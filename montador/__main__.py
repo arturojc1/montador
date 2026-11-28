@@ -3,7 +3,7 @@ import argparse
 import os
 import sys
 
-from . import catalogo, proyecto, voces
+from . import catalogo, musica, proyecto, voces
 
 
 def cmd_nuevo(args):
@@ -49,6 +49,51 @@ def cmd_catalogar(args):
           f"{buenas} con puntuación ≥ {voces.UMBRAL_SUGERIDO}")
 
 
+def cmd_musica_analizar(args):
+    d = _dir_proyecto(args)
+    canciones, errores = musica.analizar_proyecto(d, rehacer=args.rehacer, progreso=lambda t: print(t, flush=True))
+    print(f"Música en {os.path.join(d, 'musica.json')} ({len(canciones)} canción(es); copias ligeras en audio/)")
+    for c in canciones:
+        est = "—" if c["estribillo_s"] is None else f"{c['estribillo_s']:.2f} s"
+        forz = " (forzado)" if c.get("bpm_forzado") else ""
+        print(f"  {c['cancion'][:40]:40} {c['duracion_s']:7.1f} s {c['bpm']:6.1f} bpm{forz}  "
+              f"compás {c['compas_s']:.2f} s  confianza {c['confianza']:.2f}  estribillo {est}")
+    dudosas = [c for c in canciones if c["revisar"]]
+    if dudosas:
+        print("AVISO: rejilla dudosa; hay que comprobarla de oído (montador musica metronomo \"<canción>\") "
+              "y corregirla con montador musica ajustar:")
+        for c in dudosas:
+            alt = f" o {c['bpm_alternativo']}" if c.get("bpm_alternativo") else ""
+            print(f"  - {c['cancion']}: {c['bpm']}{alt} bpm, confianza {c['confianza']}")
+    sin_est = [c["cancion"] for c in canciones if c["estribillo_s"] is None]
+    if sin_est:
+        print("Sin estribillo claro (se puede marcar con --estribillo): " + ", ".join(sin_est))
+    if errores:
+        print(f"No se pudo analizar {len(errores)} canción(es):")
+        for ruta, motivo in errores:
+            print(f"  - {ruta}: {motivo}")
+
+
+def cmd_musica_ajustar(args):
+    d = _dir_proyecto(args)
+    if args.bpm is None and args.fase is None and args.estribillo is None and not args.sin_estribillo:
+        print("(sin --bpm, --fase ni --estribillo: solo se quita la marca «revisar»)")
+    e = musica.ajustar_en_proyecto(d, args.cancion, bpm=args.bpm, fase=args.fase, estribillo=args.estribillo,
+                                   sin_estribillo=args.sin_estribillo)
+    est = "ninguno" if e["estribillo_s"] is None else f"{e['estribillo_s']} s"
+    print(f"{e['cancion']}: {e['bpm']} bpm, compás {e['compas_s']} s desde {e['fase_s']} s, estribillo {est}; "
+          f"revisar = no")
+
+
+def cmd_musica_metronomo(args):
+    d = _dir_proyecto(args)
+    e = musica.buscar(musica.cargar(d), args.cancion)
+    t = musica.tramo(e, args.desde, args.hasta)
+    salida = os.path.join(d, "previas", "metronomo", f"{e['cancion'].replace('/', '_')}.mp3")
+    musica.metronomo(e, t["inicio_s"], t["fin_s"], salida)
+    print(f"Metrónomo de {t['inicio_s']} a {t['fin_s']} s en {salida}")
+
+
 def construir_parser():
     ap = argparse.ArgumentParser(prog="montador", description="Montajes de vídeo a partir de carpetas de material.")
     sub = ap.add_subparsers(dest="comando", required=True, metavar="comando")
@@ -65,6 +110,28 @@ def construir_parser():
     p.add_argument("--sin-proxies", action="store_true", help="no genera proxies (las hojas sí)")
     p.add_argument("--sin-voces", action="store_true", help="no transcribe las voces ni propone frases")
     p.set_defaults(func=cmd_catalogar)
+
+    p = sub.add_parser("musica", help="pulsos, compás, energía y estribillo de las canciones (musica.json)")
+    sm = p.add_subparsers(dest="accion", required=True, metavar="accion")
+    q = sm.add_parser("analizar", help="analiza las canciones de carpetas_musica: musica.json y audio/")
+    q.add_argument("--proyecto", help="carpeta del proyecto (montaje/); por defecto, la actual")
+    q.add_argument("--rehacer", action="store_true", help="reanaliza también las ya analizadas (conserva los ajustes)")
+    q.set_defaults(func=cmd_musica_analizar)
+    q = sm.add_parser("ajustar", help="corrige a mano la rejilla o el estribillo de una canción")
+    q.add_argument("cancion", help="nombre de la canción (sin extensión) o del archivo")
+    q.add_argument("--proyecto", help="carpeta del proyecto (montaje/); por defecto, la actual")
+    q.add_argument("--bpm", type=float, help="tempo exacto: rejilla fija en toda la canción")
+    q.add_argument("--fase", type=float, metavar="S", help="instante (s) de un inicio de compás")
+    g = q.add_mutually_exclusive_group()
+    g.add_argument("--estribillo", type=float, metavar="S", help="inicio del estribillo (s); se lleva al compás")
+    g.add_argument("--sin-estribillo", action="store_true", help="la canción no tiene estribillo claro")
+    q.set_defaults(func=cmd_musica_ajustar)
+    q = sm.add_parser("metronomo", help="mp3 del tramo con un clic en cada pulso (en previas/metronomo/)")
+    q.add_argument("cancion", help="nombre de la canción (sin extensión) o del archivo")
+    q.add_argument("--proyecto", help="carpeta del proyecto (montaje/); por defecto, la actual")
+    q.add_argument("--desde", type=float, default=0.0, metavar="S", help="inicio (s); se lleva al compás")
+    q.add_argument("--hasta", type=float, metavar="S", help="fin (s); por defecto, el final de la canción")
+    q.set_defaults(func=cmd_musica_metronomo)
     return ap
 
 
