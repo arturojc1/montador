@@ -1,13 +1,37 @@
 """CLI del montador: `montador <subcomando> ...`."""
 import argparse
+import os
 import sys
 
-from . import proyecto
+from . import catalogo, proyecto
 
 
 def cmd_nuevo(args):
     d = proyecto.nuevo(args.titulo, args.carpetas, destino=args.destino, carpetas_musica=args.musica)
     print(f"Proyecto creado en {d}")
+
+
+def _dir_proyecto(args):
+    """--proyecto, o el directorio actual, o su montaje/."""
+    for d in ([args.proyecto] if args.proyecto else [os.getcwd(), os.path.join(os.getcwd(), "montaje")]):
+        d = os.path.abspath(os.path.expanduser(d))
+        if os.path.exists(os.path.join(d, "proyecto.json")):
+            return d
+    raise FileNotFoundError("no hay proyecto.json aquí: usa --proyecto <carpeta montaje/>")
+
+
+def cmd_catalogar(args):
+    d = _dir_proyecto(args)
+    entradas, ignorados, avisos = catalogo.catalogar(d, sin_proxies=args.sin_proxies)
+    print(f"Catálogo en {os.path.join(d, 'catalogo.json')}")
+    for linea in catalogo.resumen(entradas):
+        print(linea)
+    if ignorados:
+        print(f"{len(ignorados)} fichero(s) ignorados (no son medios).")
+    if avisos:
+        print("Desajustes y avisos:")
+        for a in avisos:
+            print(f"  - {a}")
 
 
 def construir_parser():
@@ -20,6 +44,11 @@ def construir_parser():
     p.add_argument("--destino", help="carpeta donde crear montaje/ (por defecto, la primera carpeta)")
     p.add_argument("--musica", nargs="+", default=[], metavar="M", help="carpetas con la música disponible")
     p.set_defaults(func=cmd_nuevo)
+
+    p = sub.add_parser("catalogar", help="escanea el material: catalogo.json, proxies y hojas de contacto")
+    p.add_argument("--proyecto", help="carpeta del proyecto (montaje/); por defecto, la actual")
+    p.add_argument("--sin-proxies", action="store_true", help="no genera proxies (las hojas sí)")
+    p.set_defaults(func=cmd_catalogar)
     return ap
 
 
