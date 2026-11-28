@@ -1,0 +1,529 @@
+"""Elecciones por segmento (generalizadas de Suiza '26) y propuesta automática. Lógica pura: sin numpy ni ffmpeg."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from montador import elecciones, musica, propuesta, voces as vc  # noqa: E402
+from montador.elecciones import (LEAD_VOZ, COLA_VOZ, cuadrar, componer, validar, guardar, cargar)  # noqa: E402
+
+INICIO = 100.0
+
+
+def tramo(estribillo=INICIO + 8.0, segmento="s1"):
+    """Tramo sintético: un pulso cada 0,5 s, compás de 2 s, 40 pulsos (20 s), estribillo en 8,0 del tramo."""
+    return {"segmento": segmento, "inicio_s": INICIO, "fin_s": INICIO + 20.0, "tiempos_compas": 4,
+            "pulsos": [round(0.5 * k, 3) for k in range(41)], "estribillo_s": estribillo}
+
+
+def trozo(archivo, ent, sal, estado="elegido", ancla=None, voz=False, origen="propuesta"):
+    return {"archivo": archivo, "entrada_s": ent, "salida_s": sal, "estado": estado, "ancla": ancla,
+            "voz": voz, "origen": origen}
+
+
+def catalogo(*clips):
+    """clips: (archivo, hora 'HH:MM', duración)."""
+    return [{"archivo": a, "id": a.replace(".", "_"), "tipo": "video", "fecha": f"2026-11-08T{h}:00",
+             "duracion_s": d, "problemas": []} for a, h, d in clips]
+
+
+CAT = catalogo(("A.MP4", "10:00", 60.0), ("B.MP4", "09:00", 60.0), ("C.MP4", "11:00", 60.0),
+               ("D.MP4", "12:00", 60.0))
+
+
+def duraciones(r):
+    return [round(t["salida_s"] - t["entrada_s"], 3) for t in r["tomas"]]
+
+
+class TestCuadrar(unittest.TestCase):
+    def test_cuadrar_centra_dentro_del_rango(self):
+        c = cuadrar(trozo("A.MP4", 1.3, 6.9), tramo())
+        self.assertEqual(c["compases"], 2)
+        self.assertAlmostEqual(c["entrada_c"], 2.1, places=6)
+        self.assertAlmostEqual(c["salida_c"], 6.1, places=6)
+
+    def test_cuadrar_rango_menor_que_un_compas_falla(self):
+        with self.assertRaises(ValueError):
+            cuadrar(trozo("A.MP4", 1.0, 2.5), tramo())
+
+    def test_final_menor_de_8_pulsos_falla(self):
+        with self.assertRaises(ValueError) as e:
+            cuadrar(trozo("A.MP4", 0.0, 3.9, ancla="final"), tramo())
+        self.assertIn("final", str(e.exception))
+
+    def test_cuadrar_no_toca_el_trozo(self):
+        t = trozo("A.MP4", 1.3, 6.9)
+        cuadrar(t, tramo())
+        self.assertNotIn("entrada_c", t)
+
+    def test_compas_de_3_pulsos(self):
+        t = dict(tramo(None), tiempos_compas=3, pulsos=[round(0.5 * k, 3) for k in range(37)])   # 12 compases de 1,5 s
+        self.assertEqual(cuadrar(trozo("A.MP4", 0.0, 4.6), t)["compases"], 3)
+        # el final necesita 8 pulsos: 3 compases de 3
+        with self.assertRaises(ValueError):
+            cuadrar(trozo("A.MP4", 0.0, 3.1, ancla="final"), t)
+        self.assertEqual(cuadrar(trozo("A.MP4", 0.0, 4.6, ancla="final"), t)["compases"], 3)
+        r = componer([trozo("A.MP4", 0.0, 9.0), trozo("B.MP4", 0.0, 9.0)], t, CAT, [])
+        self.assertEqual((r["falta_s"], r["sobra_s"]), (0.0, 0.0))
+        self.assertAlmostEqual(sum(duraciones(r)), 18.0, places=6)
+
+
+class TestComponer(unittest.TestCase):
+    def test_orden_por_fecha_y_entrada(self):
+        trozos = [trozo("A.MP4", 6.0, 10.0), trozo("A.MP4", 0.0, 4.0), trozo("B.MP4", 0.0, 4.0)]
+        r = componer(trozos, tramo(None), CAT, [])
+        self.assertEqual([(t["archivo"], t["entrada_s"]) for t in r["tomas"]],
+                         [("B.MP4", 0.0), ("A.MP4", 0.0), ("A.MP4", 6.0)])
+        self.assertTrue(any("salto dentro del mismo vídeo" in a for a in r["avisos"]), r["avisos"])
+
+    def test_solo_los_elegidos(self):
+        trozos = [trozo("A.MP4", 0.0, 4.0), trozo("B.MP4", 0.0, 4.0, estado="propuesto"),
+                  trozo("C.MP4", 0.0, 4.0, estado="descartado")]
+        r = componer(trozos, tramo(None), CAT, [])
+        self.assertEqual([t["archivo"] for t in r["tomas"]], ["A.MP4"])
+
+    def test_ancla_estribillo_empieza_en_su_compas(self):
+        trozos = [trozo("A.MP4", 0.0, 4.0), trozo("B.MP4", 0.0, 4.0), trozo("C.MP4", 0.0, 4.0, ancla="estribillo"),
+                  trozo("D.MP4", 0.0, 4.0, ancla="final"), trozo("A.MP4", 10.0, 14.0)]
+        t = tramo()
+        r = componer(trozos, t, CAT, [])
+        est = next(x for x in r["tomas"] if x["archivo"] == "C.MP4")
+        self.assertAlmostEqual(est["t_segmento_s"], 8.0, places=6)
+        self.assertAlmostEqual(est["t_segmento_s"], t["estribillo_s"] - t["inicio_s"], places=6)
+        self.assertEqual([x["archivo"] for x in r["tomas"]], ["B.MP4", "A.MP4", "C.MP4", "A.MP4", "D.MP4"])
+        self.assertEqual(r["falta_s"], 0.0)
+        self.assertEqual(r["sobra_s"], 0.0)
+
+    def test_final_cierra_y_suma_igual_al_tramo(self):
+        trozos = [trozo("D.MP4", 0.0, 8.5, ancla="final"), trozo("A.MP4", 0.0, 4.4), trozo("B.MP4", 0.0, 8.3)]
+        r = componer(trozos, tramo(None), CAT, [])
+        self.assertEqual(r["tomas"][-1]["archivo"], "D.MP4")
+        self.assertEqual(r["tomas"][-1]["ancla"], "final")
+        self.assertAlmostEqual(sum(duraciones(r)), 20.0, places=6)
+        self.assertEqual((r["falta_s"], r["sobra_s"]), (0.0, 0.0))
+        fin = 0.0
+        for x, d in zip(r["tomas"], duraciones(r)):
+            self.assertAlmostEqual(x["t_segmento_s"], fin, places=6); fin += d
+
+    def test_falta_material_avisa_sin_rellenar(self):
+        r = componer([trozo("A.MP4", 0.0, 4.0)], tramo(None), CAT, [])
+        self.assertEqual(len(r["tomas"]), 1)
+        self.assertAlmostEqual(r["falta_s"], 16.0, places=6)
+        self.assertTrue(any("16,0 s" in a for a in r["avisos"]), r["avisos"])
+
+    def test_sobra_recorta_a_los_largos_sin_bajar_de_2_compases(self):
+        trozos = [trozo("A.MP4", 0.0, 8.0), trozo("B.MP4", 0.0, 4.0), trozo("D.MP4", 0.0, 12.0, ancla="final")]
+        r = componer(trozos, tramo(None), CAT, [])
+        dur = {x["archivo"]: d for x, d in zip(r["tomas"], duraciones(r))}
+        self.assertAlmostEqual(dur["A.MP4"], 4.0, places=6)
+        self.assertAlmostEqual(dur["B.MP4"], 4.0, places=6)
+        self.assertAlmostEqual(dur["D.MP4"], 12.0, places=6)
+        self.assertEqual(r["sobra_s"], 0.0)
+        a = next(x for x in r["tomas"] if x["archivo"] == "A.MP4")
+        self.assertTrue(0.0 <= a["entrada_s"] and a["salida_s"] <= 8.0)
+
+    def test_sobra_sin_poder_recortar_avisa(self):
+        trozos = [trozo("A.MP4", 0.0, 4.0), trozo("B.MP4", 0.0, 4.0), trozo("D.MP4", 0.0, 16.0, ancla="final")]
+        r = componer(trozos, tramo(None), CAT, [])
+        self.assertAlmostEqual(r["sobra_s"], 4.0, places=6)
+        self.assertTrue(any("4,0 s" in a and "sobra" in a for a in r["avisos"]), r["avisos"])
+
+    def test_voz_cubre_la_frase(self):
+        voces = [{"archivo": "A.MP4", "inicio_s": 5.0, "fin_s": 7.0, "texto": "hola"}]
+        r = componer([trozo("A.MP4", 1.0, 8.0, voz=True)], tramo(None), CAT, voces)
+        t = r["tomas"][0]
+        self.assertTrue(t["voz"])
+        self.assertLessEqual(t["entrada_s"], 5.0 - LEAD_VOZ)
+        self.assertGreaterEqual(t["salida_s"], 7.0 + COLA_VOZ)
+        self.assertGreaterEqual(t["entrada_s"], 1.0)
+        self.assertLessEqual(t["salida_s"], 8.0)
+        self.assertEqual(t["voz_texto"], "hola")
+
+    def test_archivo_fuera_del_catalogo_falla_con_su_nombre(self):
+        with self.assertRaises(ValueError) as e:
+            componer([trozo("Z.MP4", 0.0, 4.0)], tramo(None), CAT, [])
+        self.assertIn("Z.MP4", str(e.exception))
+
+    def test_archivo_con_carpeta_y_repetido_por_id(self):
+        cat = [{"archivo": "GoPro/X.MP4", "id": "GoPro__X", "tipo": "video", "fecha": "2026-11-08T10:00:00",
+                "duracion_s": 30.0},
+               {"archivo": "Y.MP4", "id": "c1__Y", "tipo": "video", "fecha": "2026-11-08T09:00:00", "duracion_s": 30.0},
+               {"archivo": "Y.MP4", "id": "c2__Y", "tipo": "video", "fecha": "2026-11-08T11:00:00", "duracion_s": 30.0}]
+        self.assertEqual(validar([trozo("GoPro/X.MP4", 0.0, 4.0)], tramo()), [])
+        r = componer([trozo("GoPro/X.MP4", 0.0, 4.0), trozo("c2__Y", 0.0, 4.0), trozo("c1__Y", 0.0, 4.0)],
+                     tramo(None), cat, [])
+        self.assertEqual([t["archivo"] for t in r["tomas"]], ["c1__Y", "GoPro/X.MP4", "c2__Y"])
+        with self.assertRaises(ValueError):
+            componer([trozo("Y.MP4", 0.0, 4.0)], tramo(None), cat, [])      # ambiguo: hay que usar el id
+
+    def test_componer_no_recorta_un_trozo_de_voz(self):
+        voces = [{"archivo": "A.MP4", "inicio_s": 0.25, "fin_s": 7.5, "texto": "hola"}]
+        trozos = [trozo("A.MP4", 0.0, 8.0, voz=True), trozo("B.MP4", 0.0, 8.0)]
+        t = dict(tramo(None), pulsos=[round(0.5 * k, 3) for k in range(17)])
+        r = componer(trozos, t, CAT, voces)
+        d = {x["archivo"]: round(x["salida_s"] - x["entrada_s"], 3) for x in r["tomas"]}
+        self.assertEqual(d["A.MP4"], 8.0)
+        self.assertEqual(r["falta_s"], 0.0)
+
+
+class TestValidar(unittest.TestCase):
+    def test_ancla_en_trozo_no_elegido_es_error(self):
+        for estado in ("propuesto", "descartado"):
+            errores = validar([trozo("A.MP4", 0.0, 4.0, estado=estado, ancla="final")], tramo())
+            self.assertTrue(any("ancla" in e and "elegido" in e for e in errores), (estado, errores))
+        self.assertEqual(validar([trozo("A.MP4", 0.0, 4.0, ancla="final")], tramo()), [])
+
+    def test_voz_que_corta_la_frase_es_error(self):
+        voces = [{"archivo": "A.MP4", "inicio_s": 5.0, "fin_s": 7.0}]
+        errores = validar([trozo("A.MP4", 5.0, 9.0, voz=True)], tramo(), voces)
+        self.assertTrue(any("frase" in e for e in errores), errores)
+        self.assertEqual(validar([trozo("A.MP4", 4.0, 9.0, voz=True)], tramo(), voces), [])
+
+    def test_voz_cuadrada_que_corta_la_frase_es_error(self):
+        voces = [{"archivo": "A.MP4", "inicio_s": 5.0, "fin_s": 8.0}]
+        t = trozo("A.MP4", 5.0 - LEAD_VOZ, 8.0 + COLA_VOZ, voz=True)
+        self.assertEqual(cuadrar(t, tramo())["compases"], 1)
+        errores = validar([t], tramo(), voces)
+        self.assertTrue(any("frase" in e for e in errores), errores)
+        with self.assertRaises(ValueError) as e:
+            componer([t], tramo(None), CAT, voces)
+        self.assertIn("trozo 1 (A.MP4", str(e.exception))
+        self.assertIn("frase", str(e.exception))
+
+    def test_voz_de_otro_segmento_no_cuenta(self):
+        voces = [{"segmento": "otro", "archivo": "A.MP4", "inicio_s": 5.0, "fin_s": 7.0}]
+        self.assertEqual(validar([trozo("A.MP4", 5.0, 9.0, voz=True)], tramo(), voces), [])
+        voces[0]["segmento"] = "s1"
+        self.assertTrue(validar([trozo("A.MP4", 5.0, 9.0, voz=True)], tramo(), voces))
+
+    def test_voz_con_dos_frases_las_comprueba_todas(self):
+        voces = [{"archivo": "A.MP4", "inicio_s": 1.0, "fin_s": 2.0},
+                 {"archivo": "A.MP4", "inicio_s": 7.0, "fin_s": 9.5}]
+        errores = validar([trozo("A.MP4", 0.5, 9.0, voz=True)], tramo(), voces)
+        self.assertTrue(any("frase" in e for e in errores), errores)
+        self.assertEqual(validar([trozo("A.MP4", 0.5, 10.5, voz=True)], tramo(), voces), [])
+
+    def test_descartado_repetido_no_bloquea(self):
+        self.assertEqual(validar([trozo("A.MP4", 0.0, 4.0), trozo("A.MP4", 0.0, 4.0, estado="descartado")],
+                                 tramo()), [])
+        self.assertTrue(validar([trozo("A.MP4", 0.0, 4.0), trozo("A.MP4", 0.0, 4.0, estado="propuesto")], tramo()))
+
+    def test_trozo_valido_sin_errores(self):
+        self.assertEqual(validar([trozo("A.MP4", 0.0, 4.0), trozo("B.MP4", 0.0, 1.0, estado="descartado")],
+                                 tramo()), [])
+
+    def test_valores_fuera_de_lo_permitido(self):
+        malos = [dict(trozo("A.MP4", 0.0, 4.0), estado="quizá"), dict(trozo("A.MP4", 0.0, 4.0), ancla="medio"),
+                 dict(trozo("A.MP4", 0.0, 4.0), origen="web"), trozo("../x.MP4", 0.0, 4.0),
+                 trozo("/abs/x.MP4", 0.0, 4.0), trozo("a/../../x.MP4", 0.0, 4.0),
+                 trozo("A.MP4", 4.0, 2.0), trozo("A.MP4", -1.0, 4.0), dict(trozo("A.MP4", 0.0, 4.0), extra=1)]
+        for t in malos:
+            self.assertTrue(validar([t], tramo()), t)
+
+
+# --- proyecto sintético --------------------------------------------------------------------------------------------
+
+def cancion(nombre="Clics", dur=200.0, estribillo=80.0, alta=lambda t: int(t // 4) % 2 == 0):
+    """Entrada de musica.json de una canción a 120 bpm (compás de 2 s) con energía alta donde diga `alta`."""
+    return {"cancion": nombre, "archivo": nombre + ".mp3", "ruta": f"/m/{nombre}.mp3", "duracion_s": dur,
+            "bpm": 120.0, "bpm_alternativo": None, "pulsos": [round(k * 0.5, 4) for k in range(int(dur / 0.5) + 1)],
+            "tiempos_compas": 4, "compas_s": 2.0, "fase_compas": 0, "fase_s": 0.0, "confianza": 0.9,
+            "energia": [{"t": k * 0.5, "rms": 0.5 if alta(k * 0.5) else 0.1} for k in range(int(dur / 0.5))],
+            "estribillo_s": estribillo, "estribillo_auto": estribillo, "revisar": False, "bpm_forzado": None,
+            "ajustes": {}}
+
+
+def video(archivo, hora, dur=30.0, dia=1, momentos=(), **kw):
+    e = {"id": archivo.replace("/", "__").rsplit(".", 1)[0], "archivo": archivo, "ruta": f"/v/{archivo}",
+         "carpeta": "/v", "tipo": "video", "duracion_s": dur, "fecha": f"2026-11-{9 + dia:02d}T{hora}:00",
+         "dia": dia, "problemas": [], "problemas_auto": [], "descripcion": f"desc {archivo}",
+         "momentos": list(momentos), "calidad": 4, "etiquetas": [], "proxy": None}
+    e.update(kw)
+    return e
+
+
+def foto(archivo, fecha, dia=2):
+    return {"id": archivo.rsplit(".", 1)[0], "archivo": archivo, "ruta": f"/v/{archivo}", "carpeta": "/v",
+            "tipo": "foto", "duracion_s": None, "fecha": fecha, "dia": dia, "problemas": [], "problemas_auto": [],
+            "descripcion": "", "momentos": [], "calidad": None, "etiquetas": []}
+
+
+def frase(archivo, ini, fin, punt, texto="¡Qué bonito!"):
+    return {"id": f"{archivo}@{ini}", "entrada": archivo.rsplit(".", 1)[0], "archivo": archivo,
+            "ruta": f"/v/{archivo}", "dia": 1, "fecha": "", "inicio_s": ini, "fin_s": fin, "texto": texto,
+            "confianza": 0.8, "motivos": [], "puntuacion": punt}
+
+
+class Proyecto:
+    """Un proyecto en un temporal: proyecto.json, catalogo.json, musica.json y frases.json."""
+
+    def __init__(self, segmentos, entradas, canciones=None, frases=()):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = self.tmp.name
+        self.p = {"titulo": "Prueba", "carpetas": ["/v"], "carpetas_musica": ["/m"], "segmentos": segmentos}
+        self.entradas, self.canciones, self.frases = entradas, canciones or [cancion()], list(frases)
+        for nombre, datos in (("proyecto.json", self.p), ("catalogo.json", {"entradas": entradas}),
+                              ("musica.json", {"canciones": self.canciones}), ("frases.json", {"frases": self.frases})):
+            with open(os.path.join(self.d, nombre), "w", encoding="utf-8") as f:
+                json.dump(datos, f, ensure_ascii=False)
+
+    def proponer(self, **kw):
+        return propuesta.proponer(self.d, **kw)
+
+    def leer(self, nombre):
+        with open(os.path.join(self.d, "estudio", nombre), encoding="utf-8") as f:
+            return json.load(f)
+
+    def componer(self, sid):
+        return elecciones.componer_segmento(self.d, sid)
+
+    def cerrar(self):
+        self.tmp.cleanup()
+
+
+def seg_clips(sid="s1", **kw):
+    s = {"id": sid, "tipo": "clips", "titulo": "Día 1", "dias": [1], "cancion": "Clics", "excluidos": []}
+    s.update(kw)
+    return s
+
+
+def clips(n, dur=30.0, dia=1):
+    return [video(f"GoPro/GX{k:03d}.MP4", f"{8 + k // 6:02d}:{(k % 6) * 10:02d}", dur, dia,
+                  momentos=[f"0:{5 + (k % 3) * 3:02d} – algo", "0:25 – otro"]) for k in range(n)]
+
+
+class TestGuardar(unittest.TestCase):
+    def setUp(self):
+        self.pr = Proyecto([seg_clips()], CAT)
+        self.d = self.pr.d
+
+    def tearDown(self):
+        self.pr.cerrar()
+
+    def test_guardar_y_cargar_ida_y_vuelta(self):
+        self.assertIsNone(cargar(self.d, "s1"))
+        trozos = [trozo("A.MP4", 0.0, 4.0), trozo("B.MP4", 1.0, 5.0, estado="descartado", origen="catalogo"),
+                  trozo("C.MP4", 2.0, 6.0, estado="propuesto", origen="añadido", voz=True)]
+        guardar(self.d, "s1", trozos, tramo=tramo(), voces=[])
+        guardar(self.d, "s1", trozos, tramo=tramo(), voces=[])
+        self.assertEqual(cargar(self.d, "s1"), trozos)
+        self.assertEqual(os.listdir(os.path.join(self.d, "estudio")), ["s1.json"])       # sin .tmp
+        with open(os.path.join(self.d, "estudio", "s1.json"), encoding="utf-8") as f:
+            texto = f.read()
+        self.assertIn("añadido", texto)
+        self.assertNotIn("/home", texto)
+
+    def test_guardar_rechaza_dos_estribillos(self):
+        trozos = [trozo("A.MP4", 0.0, 4.0, ancla="estribillo"), trozo("B.MP4", 0.0, 4.0, ancla="estribillo")]
+        with self.assertRaises(ValueError) as e:
+            guardar(self.d, "s1", trozos, tramo=tramo(), voces=[])
+        self.assertIn("estribillo", str(e.exception))
+        self.assertIsNone(cargar(self.d, "s1"))
+
+    def test_guardar_rechaza_estribillo_sin_estribillo_s(self):
+        with self.assertRaises(ValueError) as e:
+            guardar(self.d, "s1", [trozo("A.MP4", 0.0, 4.0, ancla="estribillo")], tramo=tramo(None), voces=[])
+        self.assertIn("estribillo", str(e.exception))
+        self.assertIsNone(cargar(self.d, "s1"))
+
+    def test_guardar_segmento_sin_tramo_falla_claro(self):
+        with self.assertRaises(ValueError) as e:
+            guardar(self.d, "s1", [trozo("A.MP4", 0.0, 4.0)], voces=[])
+        self.assertIn("s1", str(e.exception))
+        self.assertIsNone(cargar(self.d, "s1"))
+
+    def test_id_de_segmento_no_valido(self):
+        for malo in ("../x", "a/b", ".oculto", "musica", ""):
+            with self.assertRaises(ValueError, msg=malo):
+                guardar(self.d, malo, [], tramo=tramo(), voces=[])
+
+    def test_tramo_del_estudio_y_propuestas_del_segmento(self):
+        elecciones.guardar_musica_estudio(self.d, {"segmentos": {"s1": {
+            "cancion": "Clics", "tramo": {"inicio_s": 10.1, "fin_s": 29.9}, "auto": True}}})
+        t = elecciones.tramo_del_segmento(self.d, "s1")
+        self.assertEqual((t["inicio_s"], t["fin_s"], t["segmento"]), (10.0, 30.0, "s1"))
+        guardar(self.d, "s1", [trozo("A.MP4", 0.0, 4.0, voz=True)], voces=[])
+        os.makedirs(os.path.join(self.d, "proxies"))
+        open(os.path.join(self.d, "proxies", "A_MP4.mp4"), "w").close()
+        with open(os.path.join(self.d, "frases.json"), "w", encoding="utf-8") as f:
+            json.dump({"frases": [{"archivo": "A.MP4", "inicio_s": 1.0, "fin_s": 2.0, "texto": "hola"}]}, f)
+        r = elecciones.propuestas_del_segmento(self.d, "s1")
+        self.assertEqual((r[0]["proxy"], r[0]["texto"], r[0]["fecha"]),
+                         ("proxies/A_MP4.mp4", "hola", "2026-11-08T10:00:00"))
+        self.assertIsNone(elecciones.propuestas_del_segmento(self.d, "otro"))
+
+
+class TestProponer(unittest.TestCase):
+    def setUp(self):
+        self.proyectos = []
+
+    def tearDown(self):
+        for p in self.proyectos: p.cerrar()
+
+    def nuevo(self, *a, **kw):
+        p = Proyecto(*a, **kw)
+        self.proyectos.append(p)
+        return p
+
+    def test_proponer_llena_el_tramo_exacto(self):
+        for n in (3, 12, 60):                     # poco material (alarga), justo, y mucho (deja clips fuera)
+            with self.subTest(clips=n):
+                pr = self.nuevo([seg_clips()], clips(n), frases=[frase("GoPro/GX001.MP4", 10.0, 13.0, 0.8)])
+                pr.proponer()
+                me = pr.leer("musica.json")["segmentos"]["s1"]
+                self.assertEqual(me["cancion"], "Clics")
+                ini, fin = me["tramo"]["inicio_s"], me["tramo"]["fin_s"]
+                self.assertAlmostEqual(fin - ini, 60.0, delta=2.0)
+                self.assertTrue(ini <= 80.0 < fin)                       # alrededor del estribillo
+                trozos = cargar(pr.d, "s1")
+                self.assertEqual(validar(trozos, elecciones.tramo_del_segmento(pr.d, "s1"), pr.frases), [])
+                r = pr.componer("s1")
+                self.assertEqual((r["falta_s"], r["sobra_s"]), (0.0, 0.0), r["avisos"])
+                self.assertAlmostEqual(sum(duraciones(r)), fin - ini, places=3)
+                elegidos = [t for t in trozos if t["estado"] == "elegido"]
+                self.assertEqual(len(elegidos), len(r["tomas"]))
+                usos = {}
+                for t in elegidos: usos[t["archivo"]] = usos.get(t["archivo"], 0) + 1
+                self.assertLessEqual(max(usos.values()), 2)
+                self.assertTrue(all(t["estado"] in ("elegido", "propuesto") for t in trozos))
+                if n >= 12:                       # con 3 clips, sus momentos ya están todos elegidos
+                    self.assertTrue(any(t["estado"] == "propuesto" and t["origen"] == "catalogo" for t in trozos))
+                fechas = [next(e["fecha"] for e in pr.entradas if e["archivo"] == x["archivo"]) for x in r["tomas"]]
+                self.assertEqual(fechas, sorted(fechas))
+                if n == 12:
+                    # energía: 1 compás en lo intenso, 2 en lo tranquilo
+                    self.assertEqual({x["compases"] for x in r["tomas"] if not x["voz"]}, {1, 2})
+
+    def test_energia_decide_la_duracion(self):
+        pr = self.nuevo([seg_clips(duracion_s=40)], clips(40),
+                        canciones=[cancion(alta=lambda t: 100 <= t < 120, estribillo=None)])
+        pr.proponer()
+        r = pr.componer("s1")
+        self.assertEqual((r["falta_s"], r["sobra_s"]), (0.0, 0.0), r["avisos"])
+        t = elecciones.tramo_del_segmento(pr.d, "s1")
+        self.assertTrue(t["inicio_s"] < 100 and t["fin_s"] > 120, t["inicio_s"])     # el pico, dentro
+        fuera = [x for x in r["tomas"]
+                 if x["compases"] != (1 if 100 <= t["inicio_s"] + x["t_segmento_s"] < 120 else 2)]
+        self.assertLessEqual(len(fuera), 1, fuera)                      # como mucho, el ajuste del total
+        self.assertGreater(sum(1 for x in r["tomas"] if x["compases"] == 1), 5)
+
+    def test_proponer_no_pisa_lo_elegido(self):
+        pr = self.nuevo([seg_clips(), {"id": "f", "tipo": "fotos", "titulo": "Fotos", "dias": [2],
+                                       "cancion": "Clics", "excluidos": []}],
+                        clips(12) + [foto("IMG_1.jpg", "2026-11-11T10:00:00")])
+        pr.proponer()
+        trozos = cargar(pr.d, "s1")
+        trozos[0]["estado"] = "descartado"
+        guardar(pr.d, "s1", trozos)
+        fotos = pr.leer("f.json")
+        fotos["compases_por_foto"] = 3
+        elecciones.guardar_fotos(pr.d, "f", fotos)
+        me = pr.leer("musica.json")
+        me["segmentos"]["s1"] = {"cancion": "Clics", "tramo": {"inicio_s": 20.0, "fin_s": 50.0}, "auto": False}
+        elecciones.guardar_musica_estudio(pr.d, me)
+        lineas = pr.proponer()
+        self.assertEqual(cargar(pr.d, "s1"), trozos)
+        self.assertEqual(pr.leer("f.json")["compases_por_foto"], 3)
+        self.assertEqual(pr.leer("musica.json"), me)
+        self.assertTrue(any("no lo toco" in x for x in lineas), lineas)
+        # con --rehacer se rehace la propuesta, pero el tramo que eligió el autor se respeta
+        pr.proponer(rehacer=["s1"])
+        nuevos = cargar(pr.d, "s1")
+        self.assertNotEqual(nuevos, trozos)
+        self.assertEqual(pr.leer("musica.json")["segmentos"]["s1"]["tramo"], {"inicio_s": 20.0, "fin_s": 50.0})
+        self.assertEqual(pr.leer("f.json")["compases_por_foto"], 3)
+        r = pr.componer("s1")
+        self.assertEqual((r["falta_s"], r["sobra_s"]), (0.0, 0.0), r["avisos"])
+        with self.assertRaises(ValueError):
+            pr.proponer(rehacer=["no-existe"])
+
+    def test_frases_entran_con_voz(self):
+        fr = [frase("GoPro/GX001.MP4", 10.0, 13.0, 0.8, "¡Mira qué vista!"),
+              frase("GoPro/GX002.MP4", 4.0, 7.5, 0.3, "esto no"),
+              frase("GoPro/GX003.MP4", 15.0, 18.0, 0.9, "descartada"),
+              frase("GoPro/GX004.MP4", 6.0, 9.0, 0.7, "de otro segmento")]
+        fr[2]["estado"] = "descartada"
+        fr[3]["segmento"] = "otro"
+        pr = self.nuevo([seg_clips()], clips(12), frases=fr)
+        pr.proponer()
+        trozos = cargar(pr.d, "s1")
+        voz = [t for t in trozos if t["voz"]]
+        self.assertEqual(len(voz), 1)
+        t = voz[0]
+        self.assertEqual((t["archivo"], t["estado"], t["origen"]), ("GoPro/GX001.MP4", "elegido", "frase"))
+        self.assertLessEqual(t["entrada_s"], 10.0 - LEAD_VOZ)
+        self.assertGreaterEqual(t["salida_s"], 13.0 + COLA_VOZ)
+        r = pr.componer("s1")
+        self.assertEqual((r["falta_s"], r["sobra_s"]), (0.0, 0.0), r["avisos"])
+        toma = next(x for x in r["tomas"] if x["voz"])
+        self.assertEqual(toma["voz_texto"], "¡Mira qué vista!")
+        self.assertLessEqual(toma["entrada_s"], 10.0 - LEAD_VOZ)
+        self.assertGreaterEqual(toma["salida_s"], 13.0 + COLA_VOZ)
+        self.assertEqual(vc.UMBRAL_SUGERIDO, 0.55)
+
+    def test_excluidos_no_aparecen(self):
+        mat = clips(12) + [video("Movil/VID_X.mp4", "09:05", momentos=["0:05 – x"]),
+                           video("Movil/ROTO.mp4", "09:06", dur=None),
+                           video("Movil/AUSENTE.mp4", "09:07", ausente=True),
+                           video("Movil/ILEGIBLE.mp4", "09:08", problemas_auto=["no se puede leer: x"]),
+                           video("Movil/DIA2.mp4", "09:09", dia=2)]
+        pr = self.nuevo([seg_clips(excluidos=["VID_X.mp4", "GoPro/GX003.MP4"])], mat)
+        pr.proponer()
+        archivos = {t["archivo"] for t in cargar(pr.d, "s1")}
+        for fuera in ("Movil/VID_X.mp4", "GoPro/GX003.MP4", "Movil/ROTO.mp4", "Movil/AUSENTE.mp4",
+                      "Movil/ILEGIBLE.mp4", "Movil/DIA2.mp4"):
+            self.assertNotIn(fuera, archivos)
+        self.assertIn("GoPro/GX004.MP4", archivos)
+        # por `archivos` en lugar de `dias`
+        pr2 = self.nuevo([seg_clips(dias=None, archivos=["GX001.MP4", "GoPro/GX002.MP4", "Movil/DIA2.mp4"],
+                                    excluidos=["GoPro/GX002.MP4"])], mat)
+        pr2.proponer()
+        self.assertEqual({t["archivo"] for t in cargar(pr2.d, "s1")}, {"GoPro/GX001.MP4", "Movil/DIA2.mp4"})
+
+    def test_fotos_en_orden_de_fecha(self):
+        fotos = [foto("IMG_3.jpg", "2026-11-11T12:00:00"), foto("IMG_1.jpg", "2026-11-11T18:00:00"),
+                 foto("IMG-20261111-WA0030.jpg", "2026-11-11T09:00:00"), foto("IMG_2.jpg", "2026-11-11T10:00:00"),
+                 foto("IMG_EXC.jpg", "2026-11-11T11:00:00"), foto("IMG_OTRO.jpg", "2026-11-11T11:30:00", dia=3)]
+        pr = self.nuevo([{"id": "fotos", "tipo": "fotos", "titulo": "Fotos", "dias": [2], "cancion": "Clics",
+                          "excluidos": ["IMG_EXC.jpg"]}], fotos)
+        pr.proponer()
+        d = pr.leer("fotos.json")
+        self.assertEqual(d["fotos"], ["IMG-20261111-WA0030.jpg", "IMG_2.jpg", "IMG_3.jpg", "IMG_1.jpg"])
+        self.assertEqual(d["final"], "IMG_1.jpg")
+        self.assertEqual(d["compases_por_foto"], 2)
+        tr = pr.leer("musica.json")["segmentos"]["fotos"]["tramo"]
+        self.assertAlmostEqual(tr["fin_s"] - tr["inicio_s"], 3 * 2 * 2.0 + 12.0, delta=2.0)
+
+    def test_cli_proponer(self):
+        import contextlib, io
+        from montador.__main__ import main
+        pr = self.nuevo([seg_clips()], clips(12))
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(main(["proponer", "--proyecto", pr.d]), 0)
+            self.assertIsNotNone(cargar(pr.d, "s1"))
+            self.assertEqual(main(["proponer", "--proyecto", pr.d]), 0)
+            self.assertEqual(main(["proponer", "--proyecto", pr.d, "--rehacer", "s1"]), 0)
+            self.assertEqual(main(["proponer", "--proyecto", pr.d, "--rehacer", "nada"]), 1)
+        self.assertIn("no lo toco", out.getvalue())
+        self.assertIn("falta 0,0 s, sobra 0,0 s", out.getvalue())
+        self.assertIn("nada", err.getvalue())
+
+
+class TestElegirTramo(unittest.TestCase):
+    def test_sin_estribillo_va_al_pico_de_energia(self):
+        c = cancion(estribillo=None, alta=lambda t: 140 <= t < 160)
+        ini, fin = propuesta.elegir_tramo(c, 30.0)
+        self.assertTrue(ini <= 150 <= fin, (ini, fin))
+        self.assertIn(ini, musica.compases(c))
+        self.assertIn(fin, musica.compases(c))
+
+    def test_cancion_corta_entera(self):
+        c = cancion(dur=40.0)
+        self.assertEqual(propuesta.elegir_tramo(c, 60.0), (0.0, 40.0))
+
+
+if __name__ == "__main__":
+    unittest.main()

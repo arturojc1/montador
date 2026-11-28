@@ -1,0 +1,583 @@
+"""Elecciones del autor por segmento (estudio/<id>.json): validar, guardar, cargar, cuadrar a compases y componer
+la secuencia de tomas de un segmento `clips` sobre los pulsos de su tramo de música. Generaliza el elecciones.py de
+Suiza '26 (mismos campos y reglas).
+
+Un trozo es un dict con exactamente estos campos (CAMPOS):
+  archivo              el vídeo: `archivo` del catálogo (ruta relativa a su carpeta, p. ej. "GoPro/GX011390.MP4");
+                       si dos carpetas tienen el mismo `archivo`, el `id` de la entrada
+  entrada_s, salida_s  rango que marcó el autor, en s del clip (los del proxy son los mismos)
+  estado               "elegido" | "propuesto" | "descartado"
+  ancla                None | "estribillo" | "final"
+  voz                  bool: se oye el audio del vídeo (la música baja 14 dB); las frases elegidas son trozos con voz
+  origen               "propuesta" (la propuesta automática) | "frase" (una frase destacada) | "catalogo" (una
+                       alternativa de los momentos del catálogo) | "añadido" (lo añadió el autor en el estudio)
+
+Un compás son `tiempos_compas` pulsos del tramo (4 por defecto; los inicios de compás son los pulsos de índice
+múltiplo de tiempos_compas). Las «voces» que se comprueban son las frases de frases.json (archivo, inicio_s, fin_s,
+texto; opcionales lead_s y segmento): una toma con voz no puede cortar ninguna frase que solape su rango.
+
+El tramo de cada segmento sale de estudio/musica.json (ver `tramo_del_segmento`).
+"""
+import json
+import os
+import re
+import tempfile
+
+LEAD_VOZ = 0.25          # s de imagen antes de que empiece la frase en la toma de voz
+COLA_VOZ = 0.25          # s mínimos de imagen tras el final de la frase (caben la rampa del ducking y el fundido)
+MIN_FINAL = 8            # pulsos: la toma con ancla «final» dura al menos esto
+TIEMPOS_COMPAS = 4       # pulsos por compás si el tramo no lo dice
+
+Trozo = dict
+CAMPOS = ("archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen")
+ESTADOS = ("elegido", "propuesto", "descartado")
+ANCLAS = (None, "estribillo", "final")
+ORIGENES = ("propuesta", "frase", "catalogo", "añadido")
+MARGEN_2C = 0.05         # s: holgura al dimensionar n compases (igual que el estudio al añadir un trozo)
+EPS = 0.002              # s: redondeo de los tiempos a milésimas
+MIN_RECORTE = 2          # compases: el ajuste del total no deja ningún trozo por debajo
+MAX_ALTERNATIVAS = 3     # por vídeo
+DIR_ESTUDIO = "estudio"
+MUSICA_ESTUDIO = "musica.json"     # estudio/musica.json: canción y tramo de cada segmento
+RESERVADOS = {"musica"}            # ids de segmento que chocarían con otros ficheros de estudio/
+
+
+def _s(x):
+    """Segundos para un aviso: «16,0 s»."""
+    return f"{x:.1f}".replace(".", ",") + " s"
+
+
+def _nombre(i, t):
+    return f"trozo {i + 1} ({t.get('archivo', '?')} {t.get('entrada_s', '?')}–{t.get('salida_s', '?')})"
+
+
+def validar_id(segmento_id):
+    """El id de un segmento sirve como nombre de fichero en estudio/. ValueError si no."""
+    if (not isinstance(segmento_id, str) or not segmento_id or segmento_id.startswith(".")
+            or re.search(r"[/\\\0]", segmento_id) or segmento_id in RESERVADOS):
+        raise ValueError(f"id de segmento no válido: {segmento_id!r} (sin «/», sin empezar por «.», "
+                         f"y no puede ser {', '.join(sorted(RESERVADOS))})")
+    return segmento_id
+
+
+def _ruta(d, segmento_id):
+    return os.path.join(d, DIR_ESTUDIO, f"{validar_id(segmento_id)}.json")
+
+
+def _escribir_json(ruta, datos):
+    carpeta = os.path.dirname(ruta)
+    os.makedirs(carpeta, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".estudio.", suffix=".tmp", dir=carpeta)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(datos, f, ensure_ascii=False, indent=1)
+            f.write("\n")
+        os.replace(tmp, ruta)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+# --- catálogo ------------------------------------------------------------------------------------------------------
+
+def _entradas(catalogo):
+    """Lista de entradas del catálogo: acepta la lista, {"entradas": [...]} o {"videos": [...]} (formato de Suiza)."""
+    if isinstance(catalogo, dict):
+        return catalogo.get("entradas") or catalogo.get("videos") or []
+    return list(catalogo or ())
+
+
+def indice(catalogo):
+    """{clave: entrada} con el `id` y, si no se repite entre carpetas, el `archivo` de cada entrada."""
+    es = _entradas(catalogo)
+    cuenta = {}
+    for e in es:
+        cuenta[e.get("archivo")] = cuenta.get(e.get("archivo"), 0) + 1
+    res = {}
+    for e in es:
+        if e.get("id"):
+            res[e["id"]] = e
+    for e in es:
+        if e.get("archivo") and cuenta[e["archivo"]] == 1:
+            res[e["archivo"]] = e
+    return res
+
+
+def clave(e, idx=None):
+    """Lo que va en el campo `archivo` de un trozo para la entrada `e`: su `archivo`, o su `id` si se repite."""
+    if idx is None or idx.get(e.get("archivo")) is e:
+        return e.get("archivo") or e.get("id")
+    return e.get("id") or e.get("archivo")
+
+
+# --- rejilla del tramo ---------------------------------------------------------------------------------------------
+
+def _tc(tramo):
+    return int(tramo.get("tiempos_compas") or TIEMPOS_COMPAS)
+
+
+def _compases(tramo):
+    return (len(tramo["pulsos"]) - 1) // _tc(tramo)
+
+
+def _t(tramo, c):
+    """Instante (s del tramo) del inicio del compás c. Más allá del último pulso se extrapola con el pulso medio
+    (solo sirve para medir lo que sobra)."""
+    p = tramo["pulsos"]; ult = len(p) - 1; k = _tc(tramo) * c
+    if k <= ult: return p[k]
+    return p[ult] + (k - ult) * (p[ult] - p[0]) / ult
+
+
+def _min_tramo(tramo, n):
+    """Lo menos que duran n compases seguidos en algún punto del tramo (la rejilla no es regular)."""
+    N = _compases(tramo)
+    if n > N: return float("inf")
+    return min(_t(tramo, k + n) - _t(tramo, k) for k in range(N - n + 1))
+
+
+def _max_tramo(tramo, n):
+    """Lo más que duran n compases seguidos en algún punto del tramo."""
+    N = _compases(tramo)
+    if n > N: return float("inf")
+    return max(_t(tramo, k + n) - _t(tramo, k) for k in range(N - n + 1))
+
+
+def _compas_medio(tramo):
+    return (_t(tramo, _compases(tramo)) - _t(tramo, 0)) / _compases(tramo)
+
+
+def _min_final_compases(tramo):
+    return -(-MIN_FINAL // _tc(tramo))
+
+
+# --- cuadre --------------------------------------------------------------------------------------------------------
+
+def _n_compases(largo, tramo):
+    """Compases enteros que caben en `largo` s en algún punto de la rejilla."""
+    n = 0
+    while n < _compases(tramo) and _min_tramo(tramo, n + 1) <= largo + EPS: n += 1
+    return n
+
+
+def cuadrar(trozo, tramo):
+    """Copia del trozo con `compases` (los compases enteros del tramo que caben en su rango: los más que caben en
+    algún punto de la rejilla) y `entrada_c`/`salida_c`: esos compases, a su duración media en el tramo y sin pasar
+    del rango, centrados en él. La duración exacta depende de dónde caiga la toma: componer la mide allí y, si no
+    cabe, le quita un compás. ValueError si no cabe un compás, o si es el `final` y no llega a MIN_FINAL pulsos."""
+    largo = trozo["salida_s"] - trozo["entrada_s"]
+    n = _n_compases(largo, tramo)
+    if n == 0:
+        falta = _min_tramo(tramo, 1) - largo
+        raise ValueError(f"{trozo['archivo']} {trozo['entrada_s']}–{trozo['salida_s']}: el rango ({_s(largo)}) "
+                         f"es menor que un compás; le faltan {_s(falta)}")
+    if trozo.get("ancla") == "final" and _tc(tramo) * n < MIN_FINAL:
+        nmin = _min_final_compases(tramo)
+        falta = _min_tramo(tramo, nmin) - largo
+        raise ValueError(f"{trozo['archivo']} {trozo['entrada_s']}–{trozo['salida_s']}: el final necesita al menos "
+                         f"{MIN_FINAL} pulsos ({nmin} compases); le faltan {_s(falta)}")
+    return _centrar(dict(trozo, compases=n), min(n * _compas_medio(tramo), largo))
+
+
+def _centrar(c, dur, frase=None):
+    """entrada_c/salida_c: `dur` s centrados en el rango; con `frase` (a, b), desplazados lo justo para contenerla."""
+    a0, b0 = c["entrada_s"], c["salida_s"]
+    ent = (a0 + b0) / 2 - dur / 2
+    if frase:
+        ent = min(max(ent, frase[1] - dur), frase[0])
+    ent = min(max(ent, a0), b0 - dur)
+    c["entrada_c"] = round(ent, 3); c["salida_c"] = round(ent + dur, 3)
+    return c
+
+
+# --- validación ----------------------------------------------------------------------------------------------------
+
+def _frase(trozo, voces, segmento=None):
+    """Frases (de frases.json) del mismo clip que solapan el rango del trozo; las asignadas a otro segmento no
+    cuentan. -> ((inicio − LEAD_VOZ, fin + COLA_VOZ) que las cubre todas, [frases]) o None."""
+    a = trozo["archivo"]
+    vs = [v for v in voces or () if a in (v.get("archivo"), v.get("entrada"))
+          and (segmento is None or v.get("segmento") in (None, segmento))
+          and v["inicio_s"] < trozo["salida_s"] and v["fin_s"] > trozo["entrada_s"]]
+    if not vs: return None
+    return (min(v["inicio_s"] - v.get("lead_s", LEAD_VOZ) for v in vs), max(v["fin_s"] + COLA_VOZ for v in vs)), vs
+
+
+def _archivo_valido(a):
+    return (isinstance(a, str) and a and not a.startswith("/") and "\\" not in a and "\0" not in a
+            and ".." not in a.split("/"))
+
+
+def validar(trozos, tramo, voces=()):
+    """Errores que bloquean guardar o montar (lista vacía si todo está bien)."""
+    errores = []
+    if not isinstance(trozos, list): return ["las elecciones deben ser una lista de trozos"]
+    vistos = set(); anclas = {"estribillo": 0, "final": 0}
+    for i, t in enumerate(trozos):
+        if not isinstance(t, dict): errores.append(f"trozo {i + 1}: no es un objeto"); continue
+        n = _nombre(i, t)
+        if set(t) != set(CAMPOS):
+            errores.append(f"{n}: campos {sorted(t)}; se esperan {sorted(CAMPOS)}"); continue
+        a = t["archivo"]
+        if not _archivo_valido(a):
+            errores.append(f"{n}: nombre de archivo no válido"); continue
+        if t["estado"] not in ESTADOS: errores.append(f"{n}: estado «{t['estado']}» no válido")
+        if t["ancla"] not in ANCLAS: errores.append(f"{n}: ancla «{t['ancla']}» no válida")
+        if t["origen"] not in ORIGENES: errores.append(f"{n}: origen «{t['origen']}» no válido")
+        if not isinstance(t["voz"], bool): errores.append(f"{n}: voz debe ser true o false")
+        e, s = t["entrada_s"], t["salida_s"]
+        if not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in (e, s)):
+            errores.append(f"{n}: entrada_s y salida_s deben ser números"); continue
+        if e < 0 or s <= e: errores.append(f"{n}: rango no válido"); continue
+        if t["ancla"] in anclas and t["estado"] != "elegido":
+            errores.append(f"{n}: ancla «{t['ancla']}» en un trozo que no está elegido (se ignoraría)")
+        if t["estado"] == "descartado": continue      # un descartado no estorba (ni como repetido)
+        k = (a, round(e, 3), round(s, 3))
+        if k in vistos: errores.append(f"{n}: trozo repetido")
+        vistos.add(k)
+        if t["ancla"] in anclas:
+            anclas[t["ancla"]] += 1
+            if t["ancla"] == "estribillo" and tramo.get("estribillo_s") is None:
+                errores.append(f"{n}: ancla «estribillo» en un tramo sin estribillo (estribillo_s es null)")
+        if t["estado"] != "elegido": continue
+        try: cuadrar(t, tramo)
+        except ValueError as x: errores.append(f"{n}: {x}")
+        if t["voz"]:
+            f = _frase(t, voces, tramo.get("segmento"))
+            if f:
+                (fa, fb), _ = f
+                # lo que dura la toma ya cuadrada, como mucho: solo es error si en ningún sitio cabría la frase;
+                # donde cae de verdad lo comprueba componer
+                cubre = _max_tramo(tramo, _n_compases(s - e, tramo))
+                if e > fa + EPS or s < fb - EPS:
+                    errores.append(f"{n}: la toma de voz corta la frase; el rango debe cubrir "
+                                   f"{round(fa, 3)}–{round(fb, 3)} s del clip")
+                elif cubre < fb - fa - EPS:
+                    errores.append(f"{n}: la toma de voz corta la frase; cuadrada a compases dura como mucho "
+                                   f"{_s(cubre)} y la frase ({round(fa, 3)}–{round(fb, 3)} s del clip) necesita "
+                                   f"{_s(fb - fa)}")
+    for k, c in anclas.items():
+        if c > 1: errores.append(f"hay {c} trozos con ancla «{k}»; como máximo uno por segmento")
+    return errores
+
+
+# --- estudio/musica.json y tramo del segmento ----------------------------------------------------------------------
+
+def cargar_musica_estudio(d):
+    """{"segmentos": {id: {"cancion", "tramo": {"inicio_s", "fin_s"}, "auto"}}} de estudio/musica.json (vacío si
+    no existe)."""
+    ruta = os.path.join(d, DIR_ESTUDIO, MUSICA_ESTUDIO)
+    if not os.path.exists(ruta):
+        return {"segmentos": {}}
+    with open(ruta, encoding="utf-8") as f:
+        datos = json.load(f)
+    datos.setdefault("segmentos", {})
+    return datos
+
+
+def guardar_musica_estudio(d, datos):
+    for sid, m in datos.get("segmentos", {}).items():
+        validar_id(sid)
+        tr = m.get("tramo") or {}
+        if not isinstance(m.get("cancion"), str) or not m["cancion"]:
+            raise ValueError(f"estudio/musica.json, {sid}: falta la canción")
+        if not all(isinstance(tr.get(k), (int, float)) for k in ("inicio_s", "fin_s")) \
+                or tr["fin_s"] <= tr["inicio_s"] or tr["inicio_s"] < 0:
+            raise ValueError(f"estudio/musica.json, {sid}: tramo no válido {tr}")
+    _escribir_json(os.path.join(d, DIR_ESTUDIO, MUSICA_ESTUDIO), {"segmentos": datos.get("segmentos", {})})
+
+
+def _segmento(p, segmento_id):
+    s = next((s for s in p.get("segmentos", ()) if s.get("id") == segmento_id), None)
+    if s is None:
+        raise ValueError(f"no hay ningún segmento «{segmento_id}» en proyecto.json")
+    return s
+
+
+def _cancion(canciones, nombre):
+    """La entrada de musica.json de la canción (por nombre, archivo o ruta)."""
+    from . import musica
+    return musica.buscar(canciones, nombre)
+
+
+def cancion_canonica(canciones, nombre):
+    """El nombre en musica.json de la canción `nombre` (por nombre, archivo, ruta o parte del nombre), o None."""
+    try:
+        return _cancion(canciones, nombre)["cancion"]
+    except ValueError:
+        return None
+
+
+def tramo_del_segmento(d, segmento_id, p=None, canciones=None, musica_estudio=None):
+    """El tramo (musica.tramo) del segmento con su canción y su tramo de estudio/musica.json, más "segmento".
+    La canción es la de estudio/musica.json si la eligió el autor ("auto": false); si no, la de proyecto.json.
+    ValueError si el segmento no tiene canción o tramo."""
+    from . import musica, proyecto
+    p = proyecto.cargar(d) if p is None else p
+    seg = _segmento(p, segmento_id)
+    canciones = musica.cargar(d) if canciones is None else canciones
+    me = (cargar_musica_estudio(d) if musica_estudio is None else musica_estudio)["segmentos"].get(segmento_id)
+    if not me:
+        raise ValueError(f"el segmento «{segmento_id}» no tiene tramo de música en estudio/musica.json "
+                         f"(falta montador proponer)")
+    nombre = me["cancion"]
+    if me.get("auto", True) and seg.get("cancion") and cancion_canonica(canciones, seg["cancion"]) != nombre:
+        raise ValueError(f"el segmento «{segmento_id}» tiene en estudio/musica.json un tramo de «{me['cancion']}» "
+                         f"pero su canción es «{seg['cancion']}» (repite montador proponer)")
+    t = musica.tramo(_cancion(canciones, nombre), me["tramo"]["inicio_s"], me["tramo"]["fin_s"])
+    t["segmento"] = segmento_id
+    return t
+
+
+# --- frases --------------------------------------------------------------------------------------------------------
+
+def voces_del_proyecto(d=None, frases=None):
+    """Las frases de frases.json que cuentan como voz (las que no están «descartada»)."""
+    if frases is None:
+        from . import voces
+        frases = voces.cargar_frases(d)
+    return [f for f in frases if f.get("estado") != "descartada"]
+
+
+# --- ficheros ------------------------------------------------------------------------------------------------------
+
+def cargar_estudio(d, segmento_id):
+    """El contenido de estudio/<id>.json tal cual (trozos o fotos), o None si no existe."""
+    try:
+        with open(_ruta(d, segmento_id), encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return None
+
+
+def cargar(d, segmento_id):
+    """Trozos guardados del segmento `clips` (descartados incluidos), o None si no hay fichero."""
+    datos = cargar_estudio(d, segmento_id)
+    if datos is None:
+        return None
+    if "trozos" not in datos:
+        raise ValueError(f"estudio/{segmento_id}.json no es de un segmento de clips")
+    return datos["trozos"]
+
+
+def limpiar(trozos):
+    return [{k: (round(float(t[k]), 3) if k in ("entrada_s", "salida_s") else t[k]) for k in CAMPOS}
+            for t in trozos]
+
+
+def guardar(d, segmento_id, trozos, tramo=None, voces=None):
+    """Valida y escribe estudio/<id>.json de forma atómica (sobrescribe). ValueError con los errores si no vale.
+    `tramo` y `voces` por defecto: los del proyecto (tramo_del_segmento y frases.json)."""
+    validar_id(segmento_id)
+    if tramo is None: tramo = tramo_del_segmento(d, segmento_id)
+    if voces is None: voces = voces_del_proyecto(d)
+    errores = validar(trozos, tramo, voces)
+    if errores: raise ValueError("; ".join(errores))
+    _escribir_json(_ruta(d, segmento_id), {"segmento": segmento_id, "trozos": limpiar(trozos)})
+
+
+def validar_fotos(datos):
+    errores = []
+    fotos = datos.get("fotos") if isinstance(datos, dict) else None
+    if not isinstance(fotos, list) or not all(_archivo_valido(f) for f in fotos):
+        return ["«fotos» debe ser una lista de archivos del catálogo"]
+    if len(set(fotos)) != len(fotos): errores.append("hay fotos repetidas")
+    if fotos and datos.get("final") not in fotos: errores.append("«final» debe ser una de las fotos")
+    if not fotos and datos.get("final") is not None: errores.append("«final» sin fotos")
+    c = datos.get("compases_por_foto")
+    if not isinstance(c, int) or isinstance(c, bool) or c < 1: errores.append("«compases_por_foto» debe ser ≥ 1")
+    return errores
+
+
+def guardar_fotos(d, segmento_id, datos):
+    """Valida y escribe estudio/<id>.json de un segmento `fotos`: {"fotos": [...], "final", "compases_por_foto"}."""
+    errores = validar_fotos(datos)
+    if errores: raise ValueError("; ".join(errores))
+    _escribir_json(_ruta(d, segmento_id), {"segmento": segmento_id, "fotos": list(datos["fotos"]),
+                                          "final": datos.get("final"),
+                                          "compases_por_foto": datos["compases_por_foto"]})
+
+
+# --- composición ---------------------------------------------------------------------------------------------------
+
+def _repartir(cs, cap):
+    """Ajusta los compases de `cs` (cuadrados, sin ancla) a `cap`: quita compás a compás al más largo sin bajar de
+    MIN_RECORTE. Los trozos de voz no se tocan (como los anclados).
+    -> (compases por trozo, compases que faltan, compases que sobran)."""
+    n = [c["compases"] for c in cs]
+    sobra = sum(n) - cap
+    while sobra > 0:
+        j = max((j for j in range(len(n)) if n[j] > MIN_RECORTE and not cs[j].get("voz")), key=lambda j: n[j],
+                default=None)
+        if j is None: break
+        n[j] -= 1; sobra -= 1
+    return n, max(0, -sobra), max(0, sobra)
+
+
+def _desajuste(cs, cap):
+    """(compases fuera, recortes) si `cs` llena un hueco de `cap` compases."""
+    hi = sum(c["compases"] for c in cs)
+    lo = sum(c["compases"] if c.get("voz") else min(c["compases"], MIN_RECORTE) for c in cs)
+    return max(0, lo - cap) + max(0, cap - hi), max(0, hi - cap)
+
+
+def _colocar(cs, tramo):
+    """Coloca los trozos cuadrados: el estribillo en su compás, el final cerrando y los demás, en orden, en los huecos
+    que dejan (repartidos entre antes y después del estribillo como mejor llenen ambos).
+    -> ([(trozo, compás de inicio, compases)], s que faltan, s que sobran)."""
+    N = _compases(tramo)
+    tc = _tc(tramo)
+    est = next((c for c in cs if c.get("ancla") == "estribillo"), None)
+    fin = next((c for c in cs if c.get("ancla") == "final"), None)
+    libres = sorted((c for c in cs if not c.get("ancla")),
+                    key=lambda c: (c["_inicio"], c["archivo"], c["entrada_s"], c["_i"]))
+    fin_libre = N - fin["compases"] if fin else N
+    if fin_libre < 0: raise ValueError(f"{_nombre(fin['_i'], fin)}: el final es más largo que el tramo")
+    colocados = []
+    if est is not None:
+        if tramo.get("estribillo_s") is None:
+            raise ValueError("ancla «estribillo» en un tramo sin estribillo (estribillo_s es null)")
+        p = tramo["pulsos"]
+        e = min(range(N + 1), key=lambda k: abs(tramo["inicio_s"] + p[tc * k] - tramo["estribillo_s"]))
+        if e + est["compases"] > fin_libre:
+            raise ValueError(f"{_nombre(est['_i'], est)}: el estribillo (compás {e + 1}, {est['compases']} compases) "
+                             f"no cabe antes del final")
+        resto = fin_libre - e - est["compases"]
+        mejor = min(range(len(libres) + 1), key=lambda k: tuple(
+            x + y for x, y in zip(_desajuste(libres[:k], e), _desajuste(libres[k:], resto))) + (k,))
+        huecos = [(0, e, libres[:mejor]), (e + est["compases"], fin_libre, libres[mejor:])]
+        colocados.append((est, e, est["compases"]))
+    else:
+        huecos = [(0, fin_libre, libres)]
+    if fin is not None: colocados.append((fin, fin_libre, fin["compases"]))
+    falta = sobra = 0.0
+    for a, b, grupo in huecos:
+        n, fl, sb = _repartir(grupo, b - a)
+        k = a
+        for c, m in zip(grupo, n):
+            colocados.append((c, k, m)); k += m
+        if fl: falta += _t(tramo, b) - _t(tramo, k)
+        if sb: sobra += _t(tramo, k) - _t(tramo, b)
+    colocados.sort(key=lambda x: (x[1], x[0].get("ancla") is not None))
+    return colocados, falta, sobra
+
+
+def componer(trozos, tramo, catalogo, voces):
+    """Monta los trozos `elegido` sobre el tramo: cuadra, ordena (fecha del clip y entrada_s), coloca las anclas
+    (estribillo en el compás de estribillo_s, final cerrando) y ajusta el total.
+    -> {"tomas": [...], "avisos": [...], "falta_s": s, "sobra_s": s}. Cada toma: archivo, entrada_s, salida_s,
+    t_segmento_s (s desde el inicio del tramo), voz, ancla y compases (y voz_inicio_s/voz_fin_s/voz_texto si la
+    voz casa con alguna frase). ValueError si un trozo no se puede montar."""
+    por_archivo = indice(catalogo)
+    elegidos = [(i, t) for i, t in enumerate(trozos) if t.get("estado") == "elegido"]
+    cs = []
+    for i, t in elegidos:
+        n = _nombre(i, t)
+        c = por_archivo.get(t["archivo"])
+        if c is None: raise ValueError(f"{n}: el archivo no está en el catálogo")
+        if t["salida_s"] > (c.get("duracion_s") or 0) + 0.05:
+            raise ValueError(f"{n}: acaba después del final del clip ({c.get('duracion_s')} s)")
+        try: q = cuadrar(t, tramo)
+        except ValueError as x: raise ValueError(f"{n}: {x}") from None
+        q["_i"] = i; q["_inicio"] = c.get("fecha") or c.get("inicio") or ""
+        cs.append(q)
+    for k in ("estribillo", "final"):
+        if sum(1 for c in cs if c.get("ancla") == k) > 1: raise ValueError(f"hay más de un trozo con ancla «{k}»")
+    for c in cs: c["_n0"] = c["compases"]
+    nmin_final = _min_final_compases(tramo)
+    colocados, falta, sobra = [], 0.0, 0.0
+    for _ in range(sum(c["compases"] for c in cs) + 1):
+        colocados, falta, sobra = _colocar(cs, tramo)
+        # la rejilla no es regular: si en su sitio los compases no caben en el rango, el trozo pierde uno
+        largos = [c for c, k, m in colocados
+                  if _t(tramo, k + m) - _t(tramo, k) > c["salida_s"] - c["entrada_s"] + EPS]
+        if not largos: break
+        for c in largos:
+            c["compases"] -= 1
+            if c["compases"] < 1 or (c.get("ancla") == "final" and c["compases"] < nmin_final):
+                raise ValueError(f"{_nombre(c['_i'], c)}: en su sitio del tramo sus compases no caben en el rango")
+    avisos = [f"{_nombre(c['_i'], c)}: recortado de {c['_n0']} a {m} compases para que quepa"
+              for c, k, m in colocados if m < c["_n0"]]
+    tomas = []
+    for c, k, m in colocados:
+        dur = _t(tramo, k + m) - _t(tramo, k)
+        f = _frase(c, voces, tramo.get("segmento")) if c["voz"] else None
+        q = _centrar(dict(c), dur, f[0] if f else None)
+        toma = {"archivo": c["archivo"], "entrada_s": q["entrada_c"], "salida_s": round(q["entrada_c"] + dur, 3),
+                "t_segmento_s": round(_t(tramo, k), 3), "voz": bool(c["voz"]), "ancla": c.get("ancla"),
+                "compases": m}
+        if f:
+            vs = f[1]
+            if toma["entrada_s"] > f[0][0] + EPS or toma["salida_s"] < f[0][1] - EPS:
+                raise ValueError(f"{_nombre(c['_i'], c)}: la toma de voz corta la frase "
+                                 f"({round(f[0][0], 3)}–{round(f[0][1], 3)} s del clip); la toma cuadrada es "
+                                 f"{toma['entrada_s']}–{toma['salida_s']}")
+            toma.update(voz_inicio_s=min(v["inicio_s"] for v in vs), voz_fin_s=max(v["fin_s"] for v in vs),
+                        voz_texto=" ".join(v.get("texto", "") for v in sorted(vs, key=lambda v: v["inicio_s"])))
+        tomas.append(toma)
+    for x, y in zip(tomas, tomas[1:]):
+        if x["archivo"] == y["archivo"]:
+            avisos.append(f"salto dentro del mismo vídeo: {x['archivo']} ({x['entrada_s']}–{x['salida_s']} y "
+                          f"{y['entrada_s']}–{y['salida_s']})")
+    falta = round(falta, 3); sobra = round(sobra, 3)
+    if falta > 0: avisos.append(f"falta material: {_s(falta)} sin cubrir del tramo")
+    if sobra > 0: avisos.append(f"sobra material: {_s(sobra)} que no caben ni recortando a {MIN_RECORTE} compases")
+    return {"tomas": tomas, "avisos": avisos, "falta_s": falta, "sobra_s": sobra}
+
+
+def componer_segmento(d, segmento_id):
+    """componer con lo guardado del proyecto: estudio/<id>.json, su tramo, catalogo.json y frases.json."""
+    from . import catalogo as cat
+    trozos = cargar(d, segmento_id)
+    if trozos is None:
+        raise ValueError(f"no hay estudio/{segmento_id}.json (falta montador proponer)")
+    return componer(trozos, tramo_del_segmento(d, segmento_id), cat.cargar(d), voces_del_proyecto(d))
+
+
+# --- propuestas para el estudio ------------------------------------------------------------------------------------
+
+def segundos(m):
+    """Instante de un momento del catálogo «m:ss – texto» (o «h:mm:ss – …»), o None."""
+    try:
+        partes = str(m).split(" ")[0].split(":")
+        if not 2 <= len(partes) <= 3: return None
+        s = 0
+        for x in partes: s = s * 60 + int(x)
+        return s
+    except ValueError:
+        return None
+
+
+def _proxy(d, e):
+    """Ruta del proxy relativa al proyecto si existe en disco; si no, None."""
+    rel = e.get("proxy") or (f"proxies/{e['id']}.mp4" if e.get("id") else None)
+    if rel and d and os.path.isfile(os.path.join(d, rel)):
+        return rel
+    return None
+
+
+def propuestas_del_segmento(d, segmento_id, catalogo=None, frases=None):
+    """Los trozos de estudio/<id>.json (descartados incluidos) con lo que necesita el estudio para enseñarlos:
+    descripcion, momento (el primero del catálogo que cae en el rango), dia, fecha, proxy (relativo al proyecto, o
+    None si no está en disco), duracion_clip_s y, en los de voz, texto (las frases que solapa). None si el segmento
+    aún no tiene propuesta."""
+    from . import catalogo as cat
+    trozos = cargar(d, segmento_id)
+    if trozos is None:
+        return None
+    idx = indice(cat.cargar(d) if catalogo is None else catalogo)
+    voces = voces_del_proyecto(d, frases)
+    res = []
+    for t in trozos:
+        c = idx.get(t["archivo"]) or {}
+        momento = ""
+        for m in c.get("momentos") or ():
+            s = segundos(m)
+            if s is not None and t["entrada_s"] <= s <= t["salida_s"]:
+                momento = m; break
+        f = _frase(t, voces, segmento_id) if t["voz"] else None
+        res.append(dict(t, descripcion=c.get("descripcion", ""), momento=momento, dia=c.get("dia"),
+                        fecha=c.get("fecha", ""), proxy=_proxy(d, c), duracion_clip_s=c.get("duracion_s"),
+                        texto=" ".join(v.get("texto", "") for v in sorted(f[1], key=lambda v: v["inicio_s"]))
+                        if f else ""))
+    return res

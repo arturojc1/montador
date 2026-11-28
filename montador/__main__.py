@@ -3,7 +3,7 @@ import argparse
 import os
 import sys
 
-from . import catalogo, musica, proyecto, voces
+from . import catalogo, musica, propuesta, proyecto, voces
 
 
 def cmd_nuevo(args):
@@ -103,6 +103,12 @@ def cmd_musica_metronomo(args):
     print(f"Metrónomo de {t['inicio_s']} a {t['fin_s']} s en {salida}")
 
 
+def cmd_proponer(args):
+    d = _dir_proyecto(args)
+    for linea in propuesta.proponer(d, rehacer=args.rehacer or ()):
+        print(linea)
+
+
 def construir_parser():
     ap = argparse.ArgumentParser(prog="montador", description="Montajes de vídeo a partir de carpetas de material.")
     sub = ap.add_subparsers(dest="comando", required=True, metavar="comando")
@@ -142,6 +148,11 @@ def construir_parser():
     q.add_argument("--desde", type=float, default=0.0, metavar="S", help="inicio (s); se lleva al compás")
     q.add_argument("--hasta", type=float, metavar="S", help="fin (s); por defecto, el final de la canción")
     q.set_defaults(func=cmd_musica_metronomo)
+    p = sub.add_parser("proponer", help="propuesta automática de cada segmento en estudio/ (no pisa lo que ya hay)")
+    p.add_argument("--proyecto", help="carpeta del proyecto (montaje/); por defecto, la actual")
+    p.add_argument("--rehacer", action="append", metavar="SEG",
+                   help="rehace la propuesta del segmento SEG aunque ya exista (se puede repetir)")
+    p.set_defaults(func=cmd_proponer)
     return ap
 
 
