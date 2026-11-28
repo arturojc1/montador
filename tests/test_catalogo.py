@@ -97,9 +97,12 @@ class TestCatalogo(unittest.TestCase):
         self.assertEqual(e["tipo"], "video")
         self.assertTrue(e["problemas"])
         self.assertIsNone(e["duracion_s"])
-        # Aun así tiene una fecha razonable (la de modificación) y un día.
+        # Aun así tiene una fecha razonable (la de modificación), pero ningún día.
         self.assertEqual(e["fuente_fecha"], "mtime")
         self.assertIsNotNone(e["fecha"])
+        self.assertIsNone(e["dia"])
+        self.assertIn(catalogo.SIN_DIA_ILEGIBLE, e["problemas"])
+        self.assertIn("Sin día", "\n".join(catalogo.resumen(entradas)))
         self.assertEqual(len(entradas), len(self.fx["videos"]) + len(self.fx["fotos"]) + 1)
 
     def test_fecha_del_nombre_si_no_hay_exif(self):
@@ -125,6 +128,39 @@ class TestCatalogo(unittest.TestCase):
         self.assertEqual(es["GoPro/GX010002.MP4"]["dia"], 2)
         self.assertEqual(catalogo.dia_de("2026-11-11T05:59:00", "2026-11-10", "06:00"), 1)
         self.assertEqual(catalogo.dia_de("2026-11-11T06:00:00", "2026-11-10", "06:00"), 2)
+
+    def test_fecha_mtime_fuera_de_los_dias_no_crea_dia(self):
+        extra = tempfile.mkdtemp(dir=self._tmp.name, prefix="extra ")
+        for nombre, cuando in (("copia.mp4", "2026-11-25T10:00:00"), ("dentro.mp4", "2026-11-10T20:00:00")):
+            r = os.path.join(extra, nombre)
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=25:duration=1",
+                            "-c:v", "libx264", "-preset", "ultrafast", "-map_metadata", "-1", r], check=True)
+            t = catalogo._de_iso(cuando).timestamp()
+            os.utime(r, (t, t))
+        es = self.por_archivo(catalogo.escanear(dict(self.p, carpetas=[self.fx["material"], extra])))
+        self.assertEqual(es["copia.mp4"]["fuente_fecha"], "mtime")
+        self.assertIsNone(es["copia.mp4"]["dia"])
+        self.assertIn(catalogo.SIN_DIA_MTIME, es["copia.mp4"]["problemas"])
+        self.assertEqual(es["dentro.mp4"]["dia"], 1)
+        dias = {e["dia"] for e in es.values()}
+        self.assertEqual(dias, {None, 1, 2})
+
+    def test_desfase_no_se_aplica_a_la_hora_del_nombre(self):
+        es = self.por_archivo(catalogo.escanear(dict(self.p, desfases={"Móvil": 1})))
+        e = es["Móvil/VID_20261111_153000.mp4"]
+        self.assertEqual(e["fecha"], "2026-11-11T15:30:00")
+        self.assertEqual(e["desfase_h"], 0)
+        # La foto con EXIF del mismo grupo sí se corrige.
+        self.assertEqual(es["Móvil/DSC 0001.jpg"]["fecha"], "2026-11-10T19:45:00")
+        self.assertEqual(es["Móvil/DSC 0001.jpg"]["desfase_h"], 1)
+
+    def test_fallo_de_hoja_de_fotos_se_anota(self):
+        (e,) = [x for x in catalogo.escanear(self.p) if x["archivo"] == "IMG-20261111-WA0030.jpg"]
+        from unittest import mock
+        with mock.patch.object(catalogo, "_hoja_fotos", side_effect=RuntimeError("roto")):
+            catalogo.hojas(self.d, [e])
+        self.assertIsNone(e["hoja"])
+        self.assertTrue(any("hoja de fotos" in x for x in e["problemas"]))
 
     def test_desfase_por_carpeta(self):
         p = dict(self.p, desfases={"GoPro": -3})

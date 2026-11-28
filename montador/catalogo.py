@@ -296,8 +296,9 @@ def escanear(p):
             "fecha_camara": _iso(f),
             "fuente_fecha": fuente,
         }
-        # El desfase corrige el reloj de la cámara: no se aplica a la fecha de modificación.
-        h = _desfase(p.get("desfases"), e) if fuente != "mtime" else 0
+        # El desfase corrige el reloj de la cámara: solo se aplica a fechas de EXIF o metadatos.
+        # Ni a la del nombre (ya es local, también cuando corrige unos metadatos en UTC) ni a mtime.
+        h = _desfase(p.get("desfases"), e) if fuente in ("exif", "metadatos") else 0
         e["desfase_h"] = h
         e["fecha"] = _iso(f + dt.timedelta(hours=h))
         e["problemas_auto"] = problemas + avisos
@@ -313,26 +314,45 @@ def escanear(p):
     return entradas
 
 
+SIN_DIA_ILEGIBLE = "fichero ilegible: sin día"
+SIN_DIA_MTIME = "fecha de modificación fuera de los días del viaje: sin día"
+SIN_DIA_RANGO = "fecha fuera del rango del resto del material: sin día"
+
+
+def _ilegible(e):
+    return any(x.startswith("no se puede leer") for x in e["problemas_auto"])
+
+
 def _asignar_dias(entradas, corte):
-    """dia = días desde la primera jornada + 1. Las fechas a más de 60 días de la mediana quedan
-    fuera de rango (dia None y un aviso) para que una cámara sin hora no desplace todo el viaje."""
-    # La fecha de modificación no cuenta para fijar el día 1 (puede ser la de una copia).
-    jornadas = sorted(jornada(e["fecha"], corte) for e in entradas
-                      if e["fecha"] and e["fuente_fecha"] != "mtime")
-    if not jornadas:
-        jornadas = sorted(jornada(e["fecha"], corte) for e in entradas if e["fecha"])
-    if not jornadas:
-        return
-    mediana = jornadas[len(jornadas) // 2]
-    margen = dt.timedelta(days=MARGEN_FUERA_DE_RANGO_DIAS)
-    primera = min(j for j in jornadas if abs(j - mediana) <= margen)
+    """dia = días desde la primera jornada fiable + 1 (nunca 0 ni negativo). Fiables: fechas de EXIF,
+    metadatos o nombre a menos de 60 días de su mediana. Quedan sin día (None, con aviso):
+    los ficheros ilegibles, las fechas fiables fuera de ese margen y las de modificación (mtime) que
+    caen fuera del intervalo primera–última jornada fiable (una copia o un clip roto no crean días)."""
     for e in entradas:
+        e["dia"] = None
+    fiables = [(e, jornada(e["fecha"], corte)) for e in entradas
+               if e["fecha"] and e["fuente_fecha"] != "mtime" and not _ilegible(e)]
+    margen = dt.timedelta(days=MARGEN_FUERA_DE_RANGO_DIAS)
+    validas = []
+    if fiables:
+        js = sorted(j for _, j in fiables)
+        mediana = js[len(js) // 2]
+        validas = [j for j in js if abs(j - mediana) <= margen]
+    for e in entradas:
+        if _ilegible(e):
+            e["problemas_auto"].append(SIN_DIA_ILEGIBLE)
+            continue
+        if not e["fecha"]:
+            continue
         j = jornada(e["fecha"], corte)
-        if abs(j - mediana) > margen:
-            e["dia"] = None
-            e["problemas_auto"].append("fecha fuera del rango del resto del material: sin día")
-        else:
+        if not validas:
+            # Sin ninguna fecha fiable: el día sale de las fechas de modificación.
+            primera = min(jornada(x["fecha"], corte) for x in entradas if x["fecha"] and not _ilegible(x))
             e["dia"] = (j - primera).days + 1
+        elif not validas[0] <= j <= validas[-1] and (e["fuente_fecha"] == "mtime" or abs(j - mediana) > margen):
+            e["problemas_auto"].append(SIN_DIA_MTIME if e["fuente_fecha"] == "mtime" else SIN_DIA_RANGO)
+        else:
+            e["dia"] = (j - validas[0]).days + 1
 
 
 # ---------------------------------------------------------------- desajustes
@@ -352,7 +372,7 @@ def desajustes(entradas):
         a = (f"«{g}»: {len(es)} fichero(s) con los metadatos en {UTC} (se ha usado la hora local del nombre).")
         if otros:
             a += (f" Otros {len(otros)} vídeo(s) de «{g}» sin hora en el nombre probablemente también van"
-                  f" en {UTC}: revisa desfases[\"{g}\"].")
+                  f" en {UTC}: revisa desfases[\"{g}\"] (solo se aplica a las fechas de EXIF o metadatos, no a las tomadas del nombre).")
         avisos.append(a)
     # 2. Dos grupos que coinciden si a uno se le suma un número exacto de horas.
     fechables = [e for e in entradas if e.get("fecha") and e.get("fuente_fecha") != "mtime"
@@ -654,8 +674,10 @@ def hojas(d, entradas):
         nombre, grupo = t
         try:
             rel = _hoja_fotos(d, nombre, grupo)
-        except RuntimeError:
+        except RuntimeError as err:
             rel = None
+            for e in grupo:
+                _anotar(e, f"no se pudo hacer la hoja de fotos: {err}")
         for e in grupo:
             e["hoja"] = rel
     with ThreadPoolExecutor(4) as ex:
