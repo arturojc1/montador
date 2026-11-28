@@ -3,7 +3,7 @@ import argparse
 import os
 import sys
 
-from . import catalogo, proyecto
+from . import catalogo, proyecto, voces
 
 
 def cmd_nuevo(args):
@@ -32,6 +32,15 @@ def cmd_catalogar(args):
         print("Desajustes y avisos:")
         for a in avisos:
             print(f"  - {a}")
+    if args.sin_voces:
+        return
+    utiles = [e for e in entradas if voces.transcribible(e)]
+    print(f"Voces: {len(utiles)} fichero(s) con audio (las transcripciones van a .cache/transcripciones/).")
+    trans = voces.transcribir(d, entradas, progreso=lambda t: print(t, flush=True))
+    lista = voces.frases(trans, entradas, d=d)
+    buenas = sum(1 for f in lista if f["puntuacion"] >= voces.UMBRAL_SUGERIDO)
+    print(f"Frases en {os.path.join(d, 'frases.json')}: {len(lista)} candidatas, "
+          f"{buenas} con puntuación ≥ {voces.UMBRAL_SUGERIDO}")
 
 
 def construir_parser():
@@ -45,9 +54,10 @@ def construir_parser():
     p.add_argument("--musica", nargs="+", default=[], metavar="M", help="carpetas con la música disponible")
     p.set_defaults(func=cmd_nuevo)
 
-    p = sub.add_parser("catalogar", help="escanea el material: catalogo.json, proxies y hojas de contacto")
+    p = sub.add_parser("catalogar", help="escanea el material: catalogo.json, proxies, hojas de contacto y frases (voces)")
     p.add_argument("--proyecto", help="carpeta del proyecto (montaje/); por defecto, la actual")
     p.add_argument("--sin-proxies", action="store_true", help="no genera proxies (las hojas sí)")
+    p.add_argument("--sin-voces", action="store_true", help="no transcribe las voces ni propone frases")
     p.set_defaults(func=cmd_catalogar)
     return ap
 

@@ -1,0 +1,247 @@
+"""Voces: transcripción con Whisper (con caché) y propuesta de frases destacadas.
+
+- `transcribir(d, entradas)` escribe `<d>/.cache/transcripciones/<id>.json` y devuelve las transcripciones.
+  Solo usa el modelo de Whisper que ya está en la caché local: nunca descarga nada.
+- `frases(transcripciones, catalogo, d)` puntúa las frases y escribe `<d>/frases.json` (versionado).
+
+`d` es el directorio del proyecto (`montaje/`), como en `catalogo.proxies`/`hojas`.
+"""
+import json
+import math
+import os
+import re
+import subprocess
+import tempfile
+
+# Frases candidatas
+DUR_MIN_S = 2.0
+DUR_MAX_S = 15.0
+DUR_IDEAL_S = (3.0, 8.0)
+MAX_PROB_SIN_VOZ = 0.6
+UMBRAL_SUGERIDO = 0.55  # puntuación a partir de la cual una frase merece entrar en la propuesta
+PESOS = {"duracion": 0.35, "confianza": 0.35, "exclamacion": 0.2, "pregunta": 0.1, "risas": 0.2}
+
+# Campos que calcula `frases` (el resto, p. ej. «estado» o «nota», se conserva al regenerar)
+CAMPOS_FRASE = ("id", "entrada", "archivo", "ruta", "dia", "fecha", "inicio_s", "fin_s", "texto",
+                "confianza", "motivos", "puntuacion")
+
+_RX_RISAS = re.compile(r"\b(?:j[aeij]){2,}\b|\b(?:j[aei]\s*){3,}|\b(?:h[ae]){2,}\b|\brisas?\b|\[risas\]",
+                       re.IGNORECASE)
+
+_modelos = {}
+
+
+# ---------------------------------------------------------------- utilidades
+
+def _escribir_json(ruta, datos, indent=1):
+    d = os.path.dirname(ruta)
+    os.makedirs(d, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".voces.", suffix=".tmp", dir=d)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(datos, f, ensure_ascii=False, indent=indent)
+            f.write("\n")
+        os.replace(tmp, ruta)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def _nombre(e):
+    base = e.get("id") or os.path.splitext(e.get("archivo") or os.path.basename(e["ruta"]))[0]
+    return re.sub(r"[^\w.\-]+", "_", base.replace(os.sep, "__")).strip("_") or "medio"
+
+
+def transcribible(e):
+    """Vídeo o audio con pista de audio, duración conocida, legible y presente."""
+    if e.get("tipo") not in ("video", "audio") or not e.get("duracion_s") or e.get("ausente"):
+        return False
+    if e.get("tipo") == "video" and e.get("audio") is False:
+        return False
+    if any(str(x).startswith("no se puede leer") for x in e.get("problemas_auto") or []):
+        return False
+    return os.path.exists(e.get("ruta") or "")
+
+
+def _huella(ruta):
+    st = os.stat(ruta)
+    return {"tamano": st.st_size, "mtime_ns": st.st_mtime_ns}
+
+
+def _cargar_modelo(modelo):
+    """WhisperModel desde la caché local. RuntimeError en español si falta el paquete o el modelo."""
+    if modelo in _modelos:
+        return _modelos[modelo]
+    os.environ.setdefault("HF_HUB_OFFLINE", "1")  # no salir a la red bajo ningún concepto
+    try:
+        from faster_whisper import WhisperModel
+    except ImportError:
+        raise RuntimeError("no está faster_whisper (Whisper) en este Python: usa el lanzador bin/montador "
+                           "o cataloga con --sin-voces") from None
+    try:
+        m = WhisperModel(modelo, device="cpu", compute_type="int8", local_files_only=True)
+    except Exception as err:
+        raise RuntimeError(f"el modelo «{modelo}» de Whisper no está en la caché local y no lo descargo "
+                           f"({type(err).__name__}); cataloga con --sin-voces o pide permiso para "
+                           "descargarlo") from None
+    _modelos[modelo] = m
+    return m
+
+
+def _confianza(seg):
+    lp = getattr(seg, "avg_logprob", None)
+    if lp is None:
+        return None
+    return round(max(0.0, min(1.0, math.exp(lp))), 3)
+
+
+def _transcribir_uno(motor, ruta, idioma):
+    with tempfile.TemporaryDirectory() as t:
+        wav = os.path.join(t, "a.wav")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-nostdin", "-i", ruta, "-vn", "-ac", "1",
+                        "-ar", "16000", wav], check=True, capture_output=True)
+        segs, _ = motor.transcribe(wav, language=idioma, vad_filter=True, word_timestamps=True)
+        res = []
+        for s in segs:
+            texto = (s.text or "").strip()
+            if not texto:
+                continue
+            palabras = [{"inicio_s": round(w.start, 2), "fin_s": round(w.end, 2), "palabra": w.word.strip(),
+                         "prob": round(w.probability, 3)} for w in (getattr(s, "words", None) or [])]
+            res.append({"inicio_s": round(s.start, 2), "fin_s": round(s.end, 2), "texto": texto,
+                        "confianza": _confianza(s),
+                        "prob_sin_voz": round(getattr(s, "no_speech_prob", 0.0) or 0.0, 3),
+                        "palabras": palabras})
+        return res
+
+
+# ---------------------------------------------------------------- transcripción
+
+def ruta_cache(d, e):
+    return os.path.join(d, ".cache", "transcripciones", _nombre(e) + ".json")
+
+
+def _leer_cache(ruta, huella, modelo, idioma):
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            c = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if c.get("tamano") == huella["tamano"] and c.get("mtime_ns") == huella["mtime_ns"] \
+            and c.get("modelo") == modelo and c.get("idioma") == idioma and isinstance(c.get("segmentos"), list):
+        return c
+    return None
+
+
+def transcribir(d, entradas, modelo="small", motor=None, progreso=None):
+    """Transcribe los vídeos/audios con voz de `entradas` en el idioma de proyecto.json.
+    Usa la caché `.cache/transcripciones/<id>.json` mientras el original no cambie (tamaño y mtime),
+    ni el modelo ni el idioma. Devuelve la lista de transcripciones (una por entrada transcribible):
+    {id, archivo, ruta, modelo, idioma, tamano, mtime_ns, segmentos: [{inicio_s, fin_s, texto,
+    confianza, prob_sin_voz, palabras: [{inicio_s, fin_s, palabra, prob}]}]}.
+    `motor`: objeto con `.transcribe` como WhisperModel (para tests); si no, el modelo de la caché.
+    `progreso`: función opcional que recibe un texto por cada fichero que se transcribe."""
+    from . import proyecto
+    idioma = proyecto.cargar(d).get("idioma") or "es"
+    res = []
+    validas = [e for e in entradas if transcribible(e)]
+    for i, e in enumerate(validas, 1):
+        cache = ruta_cache(d, e)
+        huella = _huella(e["ruta"])
+        t = _leer_cache(cache, huella, modelo, idioma)
+        if t is None:
+            if motor is None:
+                motor = _cargar_modelo(modelo)
+            if progreso:
+                progreso(f"[{i}/{len(validas)}] transcribiendo {e.get('archivo') or e['ruta']}")
+            t = {"id": e.get("id") or _nombre(e), "archivo": e.get("archivo"), "ruta": e["ruta"],
+                 "modelo": modelo, "idioma": idioma, **huella,
+                 "segmentos": _transcribir_uno(motor, e["ruta"], idioma)}
+            _escribir_json(cache, t, indent=None)
+        res.append(t)
+    return res
+
+
+# ---------------------------------------------------------------- frases
+
+def _f_duracion(dur):
+    lo, hi = DUR_IDEAL_S
+    if dur < lo:
+        return 0.5 + 0.5 * (dur - DUR_MIN_S) / (lo - DUR_MIN_S)
+    if dur > hi:
+        return 1.0 - 0.6 * (dur - hi) / (DUR_MAX_S - hi)
+    return 1.0
+
+
+def puntuar(seg):
+    """(puntuacion 0–1, motivos) de un segmento ya filtrado."""
+    texto = seg["texto"]
+    dur = seg["fin_s"] - seg["inicio_s"]
+    conf = seg.get("confianza")
+    conf = 0.5 if conf is None else conf
+    motivos = []
+    p = PESOS["duracion"] * _f_duracion(dur) + PESOS["confianza"] * conf
+    if "!" in texto or "¡" in texto:
+        p += PESOS["exclamacion"]
+        motivos.append("exclamación")
+    if "?" in texto or "¿" in texto:
+        p += PESOS["pregunta"]
+        motivos.append("pregunta")
+    if _RX_RISAS.search(texto):
+        p += PESOS["risas"]
+        motivos.append("risas")
+    return round(min(1.0, p), 3), motivos
+
+
+def _candidata(seg):
+    dur = seg["fin_s"] - seg["inicio_s"]
+    if not (DUR_MIN_S <= dur <= DUR_MAX_S):
+        return False
+    if (seg.get("prob_sin_voz") or 0.0) > MAX_PROB_SIN_VOZ:
+        return False
+    texto = seg["texto"].strip()
+    return len(texto.split()) >= 2 or bool(_RX_RISAS.search(texto))
+
+
+def cargar_frases(d):
+    ruta = os.path.join(d, "frases.json")
+    if not os.path.exists(ruta):
+        return []
+    with open(ruta, encoding="utf-8") as f:
+        datos = json.load(f)
+    return datos.get("frases", []) if isinstance(datos, dict) else datos
+
+
+def guardar_frases(d, lista):
+    _escribir_json(os.path.join(d, "frases.json"), {"frases": lista})
+
+
+def frases(transcripciones, catalogo, d=None):
+    """Candidatas {id, entrada, archivo, ruta, dia, fecha, inicio_s, fin_s, texto, confianza, motivos,
+    puntuacion}, de 2–15 s y con voz, en orden de grabación. Si se da `d`, escribe `<d>/frases.json`
+    conservando los campos añadidos a mano (p. ej. «estado») de las frases que siguen existiendo."""
+    por_ruta = {e.get("ruta"): e for e in catalogo}
+    por_id = {e.get("id"): e for e in catalogo if e.get("id")}
+    res = []
+    for t in transcripciones:
+        e = por_ruta.get(t.get("ruta")) or por_id.get(t.get("id")) or {}
+        ident = e.get("id") or t.get("id")
+        for s in t.get("segmentos") or []:
+            if not _candidata(s):
+                continue
+            punt, motivos = puntuar(s)
+            res.append({"id": f"{ident}@{s['inicio_s']:.2f}", "entrada": ident,
+                        "archivo": e.get("archivo") or t.get("archivo"), "ruta": e.get("ruta") or t.get("ruta"),
+                        "dia": e.get("dia"), "fecha": e.get("fecha"),
+                        "inicio_s": s["inicio_s"], "fin_s": s["fin_s"], "texto": s["texto"].strip(),
+                        "confianza": s.get("confianza"), "motivos": motivos, "puntuacion": punt})
+    res.sort(key=lambda f: (f["fecha"] or "", f["ruta"] or "", f["inicio_s"]))
+    if d is not None:
+        viejas = {f.get("id"): f for f in cargar_frases(d)}
+        for f in res:
+            for k, v in (viejas.get(f["id"]) or {}).items():
+                if k not in CAMPOS_FRASE:
+                    f[k] = v
+        guardar_frases(d, res)
+    return res

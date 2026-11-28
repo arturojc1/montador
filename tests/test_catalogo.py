@@ -201,7 +201,7 @@ class TestCatalogo(unittest.TestCase):
     def test_catalogar_dos_veces_conserva_descripciones_y_no_duplica(self):
         env = dict(os.environ, MONTADOR_PYTHON=sys.executable)
         lanzador = os.path.join(RAIZ, "bin", "montador")
-        r = subprocess.run([lanzador, "catalogar", "--sin-proxies"], cwd=self.d,
+        r = subprocess.run([lanzador, "catalogar", "--sin-proxies", "--sin-voces"], cwd=self.d,
                            capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("Día 1", r.stdout)
@@ -219,7 +219,7 @@ class TestCatalogo(unittest.TestCase):
         e["problemas"].append("movido")
         catalogo.guardar(self.d, entradas)
         # Segunda vez, desde la carpeta superior con --proyecto.
-        r = subprocess.run([lanzador, "catalogar", "--sin-proxies", "--proyecto", self.d],
+        r = subprocess.run([lanzador, "catalogar", "--sin-proxies", "--sin-voces", "--proyecto", self.d],
                            cwd=self._tmp.name, capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         entradas = catalogo.cargar(self.d)
