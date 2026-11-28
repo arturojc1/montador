@@ -310,7 +310,8 @@ def cancion_canonica(canciones, nombre):
 
 def tramo_del_segmento(d, segmento_id, p=None, canciones=None, musica_estudio=None):
     """El tramo (musica.tramo) del segmento con su canción y su tramo de estudio/musica.json, más "segmento".
-    La canción es la de estudio/musica.json si la eligió el autor ("auto": false); si no, la de proyecto.json.
+    La canción es siempre la de estudio/musica.json. Si la entrada es automática ("auto": true) y la canción de
+    proyecto.json ya es otra, ValueError; sin "auto" o con "auto": false es elección del autor y manda.
     ValueError si el segmento no tiene canción o tramo."""
     from . import musica, proyecto
     p = proyecto.cargar(d) if p is None else p
@@ -321,7 +322,7 @@ def tramo_del_segmento(d, segmento_id, p=None, canciones=None, musica_estudio=No
         raise ValueError(f"el segmento «{segmento_id}» no tiene tramo de música en estudio/musica.json "
                          f"(falta montador proponer)")
     nombre = me["cancion"]
-    if me.get("auto", True) and seg.get("cancion") and cancion_canonica(canciones, seg["cancion"]) != nombre:
+    if me.get("auto") is True and seg.get("cancion") and cancion_canonica(canciones, seg["cancion"]) != nombre:
         raise ValueError(f"el segmento «{segmento_id}» tiene en estudio/musica.json un tramo de «{me['cancion']}» "
                          f"pero su canción es «{seg['cancion']}» (repite montador proponer)")
     t = musica.tramo(_cancion(canciones, nombre), me["tramo"]["inicio_s"], me["tramo"]["fin_s"])

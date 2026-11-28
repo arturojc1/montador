@@ -174,7 +174,9 @@ def _rango_voz(f, clip, archivo, tramo, voces, segmento):
             n += 1
         if n > el._compases(tramo):
             return None
-        largo = min(_largo(tramo, n), dur)
+        largo = _largo(tramo, n)
+        if largo > dur + el.EPS:
+            return None                          # el clip es más corto que n compases en algún sitio del tramo
         e = min(max((fa + fb) / 2 - largo / 2, 0.0), dur - largo)
         t = _trozo(archivo, e, e + largo, voz=True, origen="frase")
         cubre = el._frase(t, voces, segmento)
@@ -286,11 +288,12 @@ def proponer_clips(seg, tramo, cancion, clips, frases, idx, umbral=None):
                 elegidos.append(k); cuenta[k] += 1
     seq, T = plan(elegidos)
     largos = [n for _, n, _ in seq]
+    muertos = set()                              # huecos sin trozo posible: no se alargan
     regla = list(largos)                         # lo que pide la energía en cada sitio
 
     # 3. ajuste exacto: alargar (antes las tomas de lo tranquilo) o acortar (antes las que ya se alargaron)
     def ajustar(largos, diff):
-        libres = [i for i, (k, _, voz) in enumerate(seq) if not voz]
+        libres = [i for i, (k, _, voz) in enumerate(seq) if not voz and i not in muertos]
         while diff > 0:
             cand = [i for i in libres if largos[i] < cabe[seq[i][0]]]
             if not cand: break
@@ -309,18 +312,19 @@ def proponer_clips(seg, tramo, cancion, clips, frases, idx, umbral=None):
         while resto < 0:
             i = max((i for i, (_, _, voz) in enumerate(seq) if not voz and largos[i] > 0), default=None)
             if i is None: break
-            resto += largos[i]; largos[i] = 0
+            resto += largos[i]; largos[i] = 0; muertos.add(i)
         largos, resto = ajustar(largos, resto)
 
     def construir(largos):
         evitar = {k: list(v) for k, v in usados.items()}
         uso = {}
         trozos = [t for _, t, _ in vozs]
-        for (k, _, voz), n in zip(seq, largos):
-            if voz or n <= 0: continue
+        for i, ((k, _, voz), n) in enumerate(zip(seq, largos)):
+            if voz or n <= 0 or i in muertos: continue
             c = por_clave[k]
             r = subclip(c, _largo(tramo, n), uso.get(k, 0), evitar[k])
             if r is None:
+                muertos.add(i); largos[i] = 0      # no cabe sin solapar: el hueco desaparece
                 continue
             uso[k] = uso.get(k, 0) + 1
             evitar[k].append(r)
@@ -381,63 +385,87 @@ def proponer(d, p=None, catalogo=None, musica=None, frases=None, rehacer=()):
     me = el.cargar_musica_estudio(d)
     lineas = []
     for seg in segs:
-        sid, tipo = seg["id"], seg.get("tipo")
-        if tipo not in ("clips", "fotos"):
-            raise ValueError(f"segmento «{sid}»: tipo «{tipo}» no válido (clips o fotos)")
-        rehace = sid in (rehacer or ())
-        existe = el.cargar_estudio(d, sid) is not None
-        mat = material(seg, entradas, "video" if tipo == "clips" else "foto")
-        cpf = int(seg.get("compases_por_foto") or COMPASES_POR_FOTO)
-        avisos = []
-
-        # tramo de música
-        actual = me["segmentos"].get(sid)
-        canonica = el.cancion_canonica(canciones, seg["cancion"]) if seg.get("cancion") else None
-        if actual is None or (actual.get("auto", True) and (actual.get("cancion") != canonica or rehace)):
-            if not seg.get("cancion"):
-                avisos.append("sin canción en proyecto.json: no se elige tramo")
-            elif tipo == "fotos" and not mat:
-                avisos.append("sin fotos: no se elige tramo")
+        sid = seg["id"]
+        previo = me["segmentos"].get(sid)
+        try:
+            lineas += _proponer_segmento(d, p, seg, sid in (rehacer or ()), entradas, canciones, frases, idx, me)
+        except ValueError as x:
+            # un segmento que falla no para los demás ni deja estudio/musica.json a medias
+            if previo is None:
+                me["segmentos"].pop(sid, None)
             else:
-                try:
-                    c = mu.buscar(canciones, seg["cancion"])
-                    dur = duracion_objetivo(seg, tipo, len(mat), c.get("compas_s") or 2.0, cpf)
-                    ini, fin = elegir_tramo(c, dur)
-                    me["segmentos"][sid] = {"cancion": c["cancion"], "tramo": {"inicio_s": ini, "fin_s": fin},
-                                            "auto": True}
-                    el.guardar_musica_estudio(d, me)
-                    avisos.append(f"tramo de «{c['cancion']}»: {ini}–{fin} s ({round(fin - ini, 1)} s)")
-                except ValueError as x:
-                    avisos.append(f"no se puede elegir el tramo: {x}")
+                me["segmentos"][sid] = previo
+            lineas.append(f"{sid}: AVISO: sin propuesta, no se pudo hacer ({x})")
+    return lineas
 
-        if existe and not rehace:
-            lineas.append(f"{sid}: ya tiene estudio/{sid}.json; no lo toco (usa --rehacer {sid})")
-            lineas += [f"  - {a}" for a in avisos]
-            continue
 
-        if tipo == "fotos":
-            fotos = [el.clave(e, idx) for e in mat]
-            el.guardar_fotos(d, sid, {"fotos": fotos, "final": fotos[-1] if fotos else None,
-                                      "compases_por_foto": cpf})
-            lineas.append(f"{sid}: {len(fotos)} foto(s) en estudio/{sid}.json")
+def _proponer_segmento(d, p, seg, rehace, entradas, canciones, frases, idx, me):
+    """Propuesta de un segmento. Solo escribe al final, cuando ya está todo calculado: primero el tramo en
+    estudio/musica.json (si cambia) y después estudio/<id>.json. ValueError si no se puede."""
+    from . import musica as mu
+    sid, tipo = seg["id"], seg.get("tipo")
+    if tipo not in ("clips", "fotos"):
+        raise ValueError(f"tipo «{tipo}» no válido (clips o fotos)")
+    existe = el.cargar_estudio(d, sid) is not None
+    mat = material(seg, entradas, "video" if tipo == "clips" else "foto")
+    cpf = int(seg.get("compases_por_foto") or COMPASES_POR_FOTO)
+    avisos, lineas = [], []
+    cambia_tramo = False
+
+    # tramo de música: una entrada sin "auto": true es del autor y no se toca
+    actual = me["segmentos"].get(sid)
+    canonica = el.cancion_canonica(canciones, seg["cancion"]) if seg.get("cancion") else None
+    if actual is None or (actual.get("auto") is True and (actual.get("cancion") != canonica or rehace)):
+        if not seg.get("cancion"):
+            avisos.append("sin canción en proyecto.json: no se elige tramo")
+        elif tipo == "fotos" and not mat:
+            avisos.append("sin fotos: no se elige tramo")
         else:
             try:
-                tramo = el.tramo_del_segmento(d, sid, p=p, canciones=canciones, musica_estudio=me)
+                c = mu.buscar(canciones, seg["cancion"])
+                dur = duracion_objetivo(seg, tipo, len(mat), c.get("compas_s") or 2.0, cpf)
+                ini, fin = elegir_tramo(c, dur)
+                me["segmentos"][sid] = {"cancion": c["cancion"], "tramo": {"inicio_s": ini, "fin_s": fin},
+                                        "auto": True}
+                cambia_tramo = True
+                avisos.append(f"tramo de «{c['cancion']}»: {ini}–{fin} s ({round(fin - ini, 1)} s)")
             except ValueError as x:
-                lineas.append(f"{sid}: sin propuesta ({x})")
-                lineas += [f"  - {a}" for a in avisos]
-                continue
-            cancion = mu.buscar(canciones, me["segmentos"][sid]["cancion"])
-            trozos, av = proponer_clips(seg, tramo, cancion, mat, frases, idx)
-            avisos += av
-            voces = el.voces_del_proyecto(frases=frases)
-            el.guardar(d, sid, trozos, tramo=tramo, voces=voces)
-            r = el.componer(trozos, tramo, entradas, voces)
-            n_el = sum(1 for t in trozos if t["estado"] == "elegido")
-            n_voz = sum(1 for t in trozos if t["estado"] == "elegido" and t["voz"])
-            lineas.append(f"{sid}: {n_el} trozo(s) elegidos ({n_voz} con voz) y "
-                          f"{len(trozos) - n_el} alternativa(s) de {len(mat)} vídeo(s) en estudio/{sid}.json; "
-                          f"falta {el._s(r['falta_s'])}, sobra {el._s(r['sobra_s'])}")
-            avisos += r["avisos"]
-        lineas += [f"  - {a}" for a in avisos]
-    return lineas
+                avisos.append(f"no se puede elegir el tramo: {x}")
+
+    def guardar_tramo():
+        if cambia_tramo:
+            el.guardar_musica_estudio(d, me)
+
+    if existe and not rehace:
+        guardar_tramo()
+        lineas.append(f"{sid}: ya tiene estudio/{sid}.json; no lo toco (usa --rehacer {sid})")
+    elif tipo == "fotos":
+        fotos = [el.clave(e, idx) for e in mat]
+        datos = {"fotos": fotos, "final": fotos[-1] if fotos else None, "compases_por_foto": cpf}
+        errores = el.validar_fotos(datos)
+        if errores: raise ValueError("; ".join(errores))
+        guardar_tramo()
+        el.guardar_fotos(d, sid, datos)
+        lineas.append(f"{sid}: {len(fotos)} foto(s) en estudio/{sid}.json")
+    else:
+        try:
+            tramo = el.tramo_del_segmento(d, sid, p=p, canciones=canciones, musica_estudio=me)
+        except ValueError as x:
+            guardar_tramo()
+            return [f"{sid}: sin propuesta ({x})"] + [f"  - {a}" for a in avisos]
+        cancion = mu.buscar(canciones, me["segmentos"][sid]["cancion"])
+        trozos, av = proponer_clips(seg, tramo, cancion, mat, frases, idx)
+        avisos += av
+        voces = el.voces_del_proyecto(frases=frases)
+        errores = el.validar(trozos, tramo, voces)
+        if errores: raise ValueError("; ".join(errores))
+        r = el.componer(trozos, tramo, entradas, voces)
+        guardar_tramo()
+        el.guardar(d, sid, trozos, tramo=tramo, voces=voces)
+        n_el = sum(1 for t in trozos if t["estado"] == "elegido")
+        n_voz = sum(1 for t in trozos if t["estado"] == "elegido" and t["voz"])
+        lineas.append(f"{sid}: {n_el} trozo(s) elegidos ({n_voz} con voz) y "
+                      f"{len(trozos) - n_el} alternativa(s) de {len(mat)} vídeo(s) en estudio/{sid}.json; "
+                      f"falta {el._s(r['falta_s'])}, sobra {el._s(r['sobra_s'])}")
+        avisos += r["avisos"]
+    return lineas + [f"  - {a}" for a in avisos]

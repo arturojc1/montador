@@ -512,6 +512,107 @@ class TestProponer(unittest.TestCase):
         self.assertIn("nada", err.getvalue())
 
 
+def cancion_irregular(nombre="Irregular", compases=100):
+    """Rejilla irregular: compases de 1,95, 2,0 y 2,15 s (2 compases miden de 3,95 a 4,15 s), 4 pulsos cada uno."""
+    pulsos, t = [0.0], 0.0
+    for k in range(compases):
+        largo = (1.95, 2.0, 2.15)[k % 3]
+        for j in range(1, 5):
+            pulsos.append(round(t + largo * j / 4, 4))
+        t += largo
+    c = cancion(nombre, dur=round(t, 4), estribillo=None, alta=lambda t: True)
+    c.update(pulsos=pulsos, compas_s=2.0333)
+    return c
+
+
+class TestCorrecciones(unittest.TestCase):
+    def setUp(self):
+        self.proyectos = []
+
+    def tearDown(self):
+        for p in self.proyectos: p.cerrar()
+
+    def nuevo(self, *a, **kw):
+        p = Proyecto(*a, **kw)
+        self.proyectos.append(p)
+        return p
+
+    def test_voz_en_clip_corto_con_rejilla_irregular_no_rompe(self):
+        c = cancion_irregular()
+        t = musica.tramo(c, 0.0, 60.0)
+        t["segmento"] = "s1"
+        self.assertAlmostEqual(elecciones._min_tramo(t, 2), 3.95, places=3)
+        self.assertAlmostEqual(elecciones._max_tramo(t, 2), 4.15, places=3)
+        corto = video("Movil/CORTO.mp4", "07:00", dur=4.10)
+        fr = [frase("Movil/CORTO.mp4", 0.3, 3.55, 0.9, "¡Qué corto!")]
+        pr = self.nuevo([seg_clips(cancion="Irregular")], [corto] + clips(12), canciones=[c], frases=fr)
+        lineas = pr.proponer()
+        trozos = cargar(pr.d, "s1")
+        self.assertFalse([x for x in trozos if x["voz"]], trozos)
+        self.assertTrue(any("¡Qué corto!" in x and "no entra" in x for x in lineas), lineas)
+        r = pr.componer("s1")
+        self.assertEqual((r["falta_s"], r["sobra_s"]), (0.0, 0.0), r["avisos"])
+
+    def test_un_segmento_que_falla_no_para_los_demas(self):
+        from unittest import mock
+        pr = self.nuevo([seg_clips("malo"), seg_clips("bueno")], clips(12))
+        original = propuesta.proponer_clips
+
+        def falla(seg, *a, **kw):
+            if seg["id"] == "malo":
+                raise ValueError("fallo de prueba")
+            return original(seg, *a, **kw)
+
+        with mock.patch.object(propuesta, "proponer_clips", falla):
+            lineas = pr.proponer()
+        self.assertTrue(any(x.startswith("malo: AVISO") and "fallo de prueba" in x for x in lineas), lineas)
+        self.assertIsNone(cargar(pr.d, "malo"))
+        self.assertIsNotNone(cargar(pr.d, "bueno"))
+        self.assertEqual(set(pr.leer("musica.json")["segmentos"]), {"bueno"})
+        r = pr.componer("bueno")
+        self.assertEqual((r["falta_s"], r["sobra_s"]), (0.0, 0.0), r["avisos"])
+
+    def test_tramo_sin_auto_es_del_autor(self):
+        pr = self.nuevo([seg_clips()], clips(12), canciones=[cancion("Clics"), cancion("Otra")])
+        elegido = {"cancion": "Otra", "tramo": {"inicio_s": 20.0, "fin_s": 50.0}}       # sin «auto»
+        elecciones.guardar_musica_estudio(pr.d, {"segmentos": {"s1": elegido}})
+        pr.proponer()
+        pr.proponer(rehacer=["s1"])
+        self.assertEqual(pr.leer("musica.json")["segmentos"]["s1"], elegido)
+        t = elecciones.tramo_del_segmento(pr.d, "s1")
+        self.assertEqual((t["cancion"], t["inicio_s"], t["fin_s"]), ("Otra", 20.0, 50.0))
+        r = pr.componer("s1")
+        self.assertEqual((r["falta_s"], r["sobra_s"]), (0.0, 0.0), r["avisos"])
+
+    def test_segundo_uso_que_no_cabe_no_se_alarga(self):
+        # clips de 5 s: caben 2 compases por clip (uno de 2 o dos de 1), nunca dos de 2
+        from unittest import mock
+        pr = self.nuevo([seg_clips(duracion_s=30)],
+                        [video(f"C{k}.mp4", f"10:0{k}", dur=5.0, momentos=["0:02 – x"]) for k in range(3)]
+                        + [video("L.mp4", "10:05", dur=12.0)])
+        original, fallidos = propuesta.subclip, []
+
+        def espia(clip, duracion, uso=0, evitar=()):
+            r = original(clip, duracion, uso, evitar)
+            if r is None: fallidos.append((clip["archivo"], uso))
+            return r
+
+        with mock.patch.object(propuesta, "subclip", espia):
+            pr.proponer()
+        # el hueco que no cabe se descarta la primera vez: no se vuelve a alargar ni a intentar
+        self.assertTrue(fallidos)
+        self.assertEqual(len(fallidos), len(set(fallidos)), fallidos)
+        trozos = [x for x in cargar(pr.d, "s1") if x["estado"] == "elegido"]
+        for k in range(3):
+            rs = sorted((x["entrada_s"], x["salida_s"]) for x in trozos if x["archivo"] == f"C{k}.mp4")
+            self.assertTrue(all(a[1] <= b[0] for a, b in zip(rs, rs[1:])), rs)
+        r = pr.componer("s1")
+        # C0–C2 dan 2 compases cada uno; L (12 s), 5 en dos usos (2 + 3 compases: 4,05 + 6,05 s)
+        self.assertEqual(sum(x["compases"] for x in r["tomas"]), 11)
+        self.assertAlmostEqual(r["falta_s"], 8.0, places=3)
+        self.assertTrue(any("falta material" in a for a in r["avisos"]), r["avisos"])
+
+
 class TestElegirTramo(unittest.TestCase):
     def test_sin_estribillo_va_al_pico_de_energia(self):
         c = cancion(estribillo=None, alta=lambda t: 140 <= t < 160)
