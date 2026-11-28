@@ -1,0 +1,426 @@
+"""Montaje: EDL de cada segmento, render de los segmentos (con huella para no rehacerlos), unión con la transición,
+versión en baja (`montar`) y, solo con confirmación, la final en Montajes/ (`final`).
+
+- `montar(d)` escribe edl/<id>.json, renderiza cada segmento a 540p en previas/segmentos/<id>_540.mp4 (solo si
+  cambió su huella: EDL, tramo, parámetros del render y tamaño/mtime de las fuentes), su hoja en previas/<id>.jpg
+  y une todo en previas/«<título> vN (baja).mp4», con N el siguiente libre en previas/. Nunca escribe en Montajes.
+- `final(d, confirmado=True)` es lo único que escribe en Montajes/<título>/: el 1080p, la previsualización a 540p,
+  la versión de móvil y el .mlt de la versión siguiente libre, sin pisar nada (temporales «….en_curso.…» en la
+  misma carpeta y movimiento exclusivo). Antes de escribir las demás salidas comprueba que el pico real del
+  1080p no pase de −1 dBTP.
+
+Un segmento `clips` cuya composición no cuadra con el tramo (falta o sobra material) o tiene errores no se
+renderiza: se para con un mensaje que lo nombra y se corrige en el estudio.
+"""
+import hashlib
+import json
+import os
+import re
+import tempfile
+
+from . import catalogo, elecciones, fotos, mlt, proyecto, render
+from .render import FPS
+
+PICO_MAX_DB = -1.0
+TARJETA_S = 3.0                 # titulo_inicial / rotulo_final
+FUNDIDO_TARJETA_S = 0.5
+FUENTES_TARJETA = ("/usr/share/fonts/truetype/ubuntu/Ubuntu-B.ttf",
+                   "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
+PREVIA = (960, 540, ["-c:v", "libx264", "-crf", "26", "-preset", "medium"], 192)
+# Móvil: 720p a unos 3,5 Mbps en total (vídeo con techo de 3,6 Mbps + AAC 160k)
+MOVIL = (1280, 720, ["-c:v", "libx264", "-preset", "slow", "-b:v", "3300k", "-maxrate", "3600k",
+                     "-bufsize", "7200k", "-profile:v", "high", "-level", "4.0"], 160)
+
+
+class SinConfirmar(ValueError):
+    """`final` sin confirmación explícita."""
+
+
+def _s(x):
+    return f"{x:.1f}".replace(".", ",") + " s"
+
+
+def _escribir_si_cambia(ruta, datos):
+    """JSON atómico; no toca el fichero si el contenido es el mismo."""
+    texto = json.dumps(datos, ensure_ascii=False, indent=1) + "\n"
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            if f.read() == texto:
+                return
+    except FileNotFoundError:
+        pass
+    os.makedirs(os.path.dirname(ruta), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".edl.", suffix=".tmp", dir=os.path.dirname(ruta))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(texto)
+        os.replace(tmp, ruta)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+# --- EDL de cada segmento -------------------------------------------------------------------------------------------
+
+def _resumen_tramo(t):
+    return {k: t.get(k) for k in ("cancion", "archivo", "ruta", "inicio_s", "fin_s", "bpm", "tiempos_compas")}
+
+
+def _edl_clips(d, seg, entradas):
+    sid = seg["id"]
+    r = elecciones.componer_segmento(d, sid)
+    if r["falta_s"] > 0 or r["sobra_s"] > 0:
+        partes = []
+        if r["falta_s"] > 0:
+            partes.append(f"falta {_s(r['falta_s'])} de material")
+        if r["sobra_s"] > 0:
+            partes.append(f"sobra {_s(r['sobra_s'])} de material")
+        raise ValueError(" y ".join(partes) + " frente al tramo de música; ajústalo en el estudio")
+    tramo = elecciones.tramo_del_segmento(d, sid)
+    idx = elecciones.indice(entradas)
+    tomas = []
+    for t in r["tomas"]:
+        e = idx.get(t["archivo"])
+        if e is None:
+            raise ValueError(f"{t['archivo']} no está en el catálogo")
+        toma = dict(t, ruta=e.get("ruta"))
+        for k in ("corregir_luz", "realce_cara"):
+            if e.get(k):
+                toma[k] = e[k]
+        if not toma["ruta"] or not os.path.isfile(toma["ruta"]):
+            raise ValueError(f"no encuentro el vídeo {toma['ruta'] or t['archivo']}")
+        tomas.append(toma)
+    return tramo, {"tomas": tomas, "avisos": r["avisos"]}
+
+
+def _edl_fotos(d, seg, entradas):
+    sid = seg["id"]
+    eleccion = elecciones.cargar_estudio(d, sid)
+    if eleccion is None:
+        raise ValueError(f"no hay estudio/{sid}.json (falta montador proponer)")
+    if "fotos" not in eleccion:
+        raise ValueError(f"estudio/{sid}.json no es de un segmento de fotos")
+    tramo = elecciones.tramo_del_segmento(d, sid)
+    pl = fotos.plan(eleccion, tramo, entradas, f"segmento «{sid}»")
+    for f in pl["fotos"]:
+        if not f["ruta"] or not os.path.isfile(f["ruta"]):
+            raise ValueError(f"no encuentro la foto {f['ruta'] or f['archivo']}")
+    return tramo, pl
+
+
+def preparar(d, p=None):
+    """[{seg, tramo, edl}] de todos los segmentos, en orden, con edl/<id>.json escrito. Comprueba todos antes de
+    renderizar nada: ValueError con un renglón por segmento que no se puede montar."""
+    p = proyecto.cargar(d) if p is None else p
+    entradas = catalogo.cargar(d)
+    res, errores = [], []
+    segmentos = p.get("segmentos") or []
+    if not segmentos:
+        raise ValueError("proyecto.json no tiene segmentos")
+    for seg in segmentos:
+        sid = seg.get("id")
+        nombre = f"«{sid}»" + (f" ({seg['titulo']})" if seg.get("titulo") else "")
+        try:
+            elecciones.validar_id(sid)
+            if seg.get("tipo") == "clips":
+                tramo, edl = _edl_clips(d, seg, entradas)
+            elif seg.get("tipo") == "fotos":
+                tramo, edl = _edl_fotos(d, seg, entradas)
+            else:
+                raise ValueError(f"tipo de segmento desconocido: {seg.get('tipo')!r}")
+            if not tramo.get("ruta") or not os.path.isfile(tramo["ruta"]):
+                raise ValueError(f"no encuentro la canción «{tramo.get('cancion')}» ({tramo.get('ruta')})")
+        except ValueError as e:
+            msg = str(e)
+            pref = f"segmento «{sid}»: "
+            errores.append(f"segmento {nombre}: {msg[len(pref):] if msg.startswith(pref) else msg}")
+            continue
+        datos = {"segmento": sid, "tipo": seg["tipo"], "titulo": seg.get("titulo", ""),
+                 "tramo": _resumen_tramo(tramo), "frames": render.frames_total(tramo), **edl}
+        res.append({"seg": seg, "tramo": tramo, "edl": datos})
+    if errores:
+        raise ValueError("no se puede montar (corrígelo en el estudio):\n  - " + "\n  - ".join(errores))
+    for x in res:
+        _escribir_si_cambia(os.path.join(d, "edl", f"{x['seg']['id']}.json"), x["edl"])
+    return res
+
+
+# --- render de segmentos con huella ----------------------------------------------------------------------------------
+
+def _fuentes(x):
+    rutas = [x["tramo"]["ruta"]]
+    rutas += [c["ruta"] for c in x["edl"].get("tomas", [])]
+    rutas += [f["ruta"] for f in x["edl"].get("fotos", []) if x["edl"]["tipo"] == "fotos"]
+    res = {}
+    for r in rutas:
+        st = os.stat(r)
+        res[r] = [st.st_size, st.st_mtime_ns]
+    return res
+
+
+def huella(x, alto):
+    """sha256 del EDL, el tramo (con sus pulsos), los parámetros del render y el tamaño/mtime de las fuentes."""
+    datos = {"version": render.VERSION_RENDER, "alto": alto, "fps": FPS, "codificacion": render.codificacion(alto),
+             "audio": render.AUDIO, "edl": {k: v for k, v in x["edl"].items() if k != "avisos"},
+             "pulsos": x["tramo"].get("pulsos"), "fuentes": _fuentes(x),
+             "zoom": fotos.ZOOM_POR_S if x["edl"]["tipo"] == "fotos" else None}
+    return hashlib.sha256(json.dumps(datos, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def _hoja(video, destino, dur):
+    """Hoja de contacto del segmento: 4×3 fotogramas repartidos."""
+    n = 12
+    tmp = render.temporal_junto(destino)
+    try:
+        render.ffmpeg(["-i", video, "-vf", f"fps={n / max(dur, 0.04):.6f},scale=320:180:flags=lanczos,"
+                       f"tile=4x3", "-frames:v", "1", "-q:v", "4", "-f", "image2", tmp], f"hoja de {video}")
+        os.replace(tmp, destino)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def render_segmento(d, x, alto, hoja=False):
+    """Renderiza el segmento en previas/segmentos/<id>_<alto>.mp4 si cambió su huella; si no, lo reutiliza.
+    -> {ruta, dur_s, pico_db, reutilizado, hoja, avisos}."""
+    sid = x["seg"]["id"]
+    salida = os.path.join(d, "previas", "segmentos", f"{sid}_{alto}.mp4")
+    cache = os.path.join(d, ".cache", "segmentos", f"{sid}_{alto}.json")
+    h = huella(x, alto)
+    previo = None
+    try:
+        with open(cache, encoding="utf-8") as f:
+            previo = json.load(f)
+    except (FileNotFoundError, ValueError):
+        pass
+    reutilizado = False
+    if previo and previo.get("huella") == h and os.path.isfile(salida):
+        st = os.stat(salida)
+        reutilizado = [st.st_size, st.st_mtime_ns] == previo.get("salida")
+    if reutilizado:
+        dur, pico = previo["dur_s"], previo["pico_db"]
+    else:
+        if x["edl"]["tipo"] == "clips":
+            render.segmento_clips(d, x["seg"], x["edl"]["tomas"], x["tramo"], salida, alto)
+        else:
+            fotos.segmento_fotos(d, x["seg"], x["edl"], x["tramo"], salida, alto)
+        dur, pico = round(render.duracion(salida), 3), round(render.pico_real_db(salida), 2)
+        st = os.stat(salida)
+        _escribir_si_cambia(cache, {"huella": h, "salida": [st.st_size, st.st_mtime_ns], "dur_s": dur,
+                                    "pico_db": pico})
+    ruta_hoja = None
+    if hoja:
+        ruta_hoja = os.path.join(d, "previas", f"{sid}.jpg")
+        if not reutilizado or not os.path.isfile(ruta_hoja):
+            _hoja(salida, ruta_hoja, dur)
+    return {"ruta": salida, "dur_s": dur, "pico_db": pico, "reutilizado": reutilizado, "hoja": ruta_hoja,
+            "frames": x["edl"]["frames"], "avisos": list(x["edl"].get("avisos") or [])}
+
+
+# --- unión -----------------------------------------------------------------------------------------------------------
+
+def _fuente_tarjeta():
+    return next((f for f in FUENTES_TARJETA if os.path.isfile(f)), None)
+
+
+def piezas(p, segs):
+    """La línea de tiempo: [{tipo: "segmento"|"tarjeta", ..., en_f, frames}] y el hueco de la transición."""
+    tr = p.get("transicion") or {}
+    tipo = tr.get("tipo", "fundido")
+    if tipo not in ("fundido", "corte"):
+        raise ValueError(f"transición desconocida en proyecto.json: {tipo!r} (vale «fundido» o «corte»)")
+    hueco = round(float(tr.get("dur_s", 0.5)) * FPS) if tipo == "fundido" else 0
+    lista = []
+    if (p.get("titulo_inicial") or "").strip():
+        lista.append({"tipo": "tarjeta", "texto": p["titulo_inicial"].strip(), "frames": round(TARJETA_S * FPS)})
+    for x, info in segs:
+        lista.append({"tipo": "segmento", "id": x["seg"]["id"], "titulo": x["seg"].get("titulo", ""),
+                      "ruta": info["ruta"], "frames": info["frames"], "tramo": x["tramo"]})
+    if (p.get("rotulo_final") or "").strip():
+        lista.append({"tipo": "tarjeta", "texto": p["rotulo_final"].strip(), "frames": round(TARJETA_S * FPS)})
+    pos = 0
+    for k, pz in enumerate(lista):
+        pz["en_f"] = pos
+        pos += pz["frames"] + (hueco if k < len(lista) - 1 else 0)
+    return lista, hueco, pos
+
+
+def unir(d, p, segs, salida, alto):
+    """Une los segmentos renderizados (y las tarjetas) en `salida` con la transición de proyecto.json:
+    «fundido» = el vídeo se funde a negro en sus últimos dur_s y siguen dur_s de negro en silencio; «corte» = uno
+    detrás de otro. Escribe en el temporal «….en_curso.mp4» junto a `salida` (no la toca).
+    -> (piezas, frames totales, ruta del temporal)."""
+    W, H = render.tamano(alto)
+    lista, hueco, total_f = piezas(p, segs)
+    td = hueco / FPS
+    cmd, partes, etiquetas = [], [], []
+    tmpdir = tempfile.mkdtemp(prefix="tarjetas.", dir=os.path.join(d, ".cache")) \
+        if any(pz["tipo"] == "tarjeta" for pz in lista) else None
+    try:
+        n_in = 0
+        for k, pz in enumerate(lista):
+            fr = pz["frames"]
+            dur = fr / FPS
+            ultimo = k == len(lista) - 1
+            fundido = f",fade=t=out:st={max(dur - td, 0):.3f}:d={td:.3f}" if hueco and not ultimo else ""
+            if pz["tipo"] == "segmento":
+                cmd += ["-i", pz["ruta"]]
+                partes.append(f"[{n_in}:v]fps={FPS},scale={W}:{H}:flags=lanczos,setsar=1,format=yuv420p,"
+                              f"trim=end_frame={fr},setpts=PTS-STARTPTS{fundido}[pv{k}]")
+                partes.append(f"[{n_in}:a]aresample=48000,aformat=channel_layouts=stereo,apad,"
+                              f"atrim=duration={dur:.3f},asetpts=PTS-STARTPTS[pa{k}]")
+                n_in += 1
+            else:
+                fuente = _fuente_tarjeta()
+                texto = os.path.join(tmpdir, f"t{k}.txt")
+                with open(texto, "w", encoding="utf-8") as f:
+                    f.write(pz["texto"])
+                letra = f"fontfile={render.escapar_filtro(fuente)}:" if fuente else ""
+                partes.append(f"color=c=black:s={W}x{H}:r={FPS}:d={dur:.3f},format=yuv420p,"
+                              f"drawtext={letra}textfile={render.escapar_filtro(texto)}:fontcolor=white:"
+                              f"fontsize={round(H * 0.08)}:x=(w-text_w)/2:y=(h-text_h)/2,"
+                              f"fade=t=in:st=0:d={FUNDIDO_TARJETA_S},"
+                              f"fade=t=out:st={dur - FUNDIDO_TARJETA_S:.3f}:d={FUNDIDO_TARJETA_S},"
+                              f"trim=end_frame={fr},setsar=1[pv{k}]")
+                partes.append(f"anullsrc=r=48000:cl=stereo,atrim=duration={dur:.3f}[pa{k}]")
+            etiquetas.append(f"[pv{k}][pa{k}]")
+            if hueco and not ultimo:
+                partes.append(f"color=c=black:s={W}x{H}:r={FPS}:d={td:.3f},format=yuv420p,"
+                              f"trim=end_frame={hueco},setsar=1[gv{k}]")
+                partes.append(f"anullsrc=r=48000:cl=stereo,atrim=duration={td:.3f}[ga{k}]")
+                etiquetas.append(f"[gv{k}][ga{k}]")
+        n = len(etiquetas)
+        partes.append("".join(etiquetas) + f"concat=n={n}:v=1:a=1[vc][ac]")
+        partes.append(f"[vc]format=yuv420p[vout]")
+        partes.append(f"[ac]atrim=duration={total_f / FPS:.3f}[aout]")
+        tmp = render.temporal_junto(salida)
+        if os.path.exists(tmp):
+            os.unlink(tmp)                      # restos de un intento anterior (nuestros)
+        fd, script = tempfile.mkstemp(prefix="union_", suffix=".txt")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(";\n".join(partes) + "\n")
+            extra = (["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
+                     if alto == 1080 else [])
+            render.ffmpeg(cmd + ["-filter_complex_script", script, "-map", "[vout]", "-map", "[aout]",
+                                 "-r", str(FPS), *render.codificacion(alto), "-pix_fmt", "yuv420p", *extra,
+                                 *render.AUDIO, "-frames:v", str(total_f), "-map_chapters", "-1",
+                                 "-movflags", "+faststart", tmp], "unión de los segmentos")
+        finally:
+            os.unlink(script)
+        return lista, total_f, tmp
+    finally:
+        if tmpdir:
+            for f in os.listdir(tmpdir):
+                os.unlink(os.path.join(tmpdir, f))
+            os.rmdir(tmpdir)
+
+
+# --- versiones en previas/ -------------------------------------------------------------------------------------------
+
+def siguiente_baja(previas, titulo):
+    """Una más que la mayor «<titulo> vN (baja).mp4» de previas/ (1 si no hay)."""
+    rx = re.compile(r"^" + re.escape(titulo) + r" v(\d+) \(baja\)\.mp4$")
+    nombres = os.listdir(previas) if os.path.isdir(previas) else []
+    return max((int(m.group(1)) for n in nombres if (m := rx.match(n))), default=0) + 1
+
+
+def _resumen(segs):
+    return {x["seg"]["id"]: {"dur_s": i["dur_s"], "pico_db": i["pico_db"], "reutilizado": i["reutilizado"],
+                             "ruta": i["ruta"], "hoja": i["hoja"], "avisos": i["avisos"]} for x, i in segs}
+
+
+def montar(d, baja=True):
+    """La versión en baja (540p) en previas/«<título> vN (baja).mp4».
+    -> {segmentos: {id: {dur_s, pico_db, reutilizado, ruta, hoja, avisos}}, salida, version, dur_s}."""
+    if not baja:
+        raise ValueError("montar solo hace la versión en baja (--baja); la final es «montador final --confirmado»")
+    p = proyecto.cargar(d)
+    titulo = p["titulo"]
+    proyecto._validar_titulo(titulo)
+    xs = preparar(d, p)
+    os.makedirs(os.path.join(d, ".cache"), exist_ok=True)
+    segs = [(x, render_segmento(d, x, 540, hoja=True)) for x in xs]
+    previas = os.path.join(d, "previas")
+    version = siguiente_baja(previas, titulo)
+    salida = os.path.join(previas, f"{titulo} v{version} (baja).mp4")
+    proyecto.comprobar_libres([salida])
+    _, total_f, tmp = unir(d, p, segs, salida, 540)
+    try:
+        proyecto.mover_sin_pisar(tmp, salida)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+    return {"segmentos": _resumen(segs), "salida": salida, "version": version, "dur_s": round(total_f / FPS, 3)}
+
+
+def recodificar(origen, destino, ancho, alto, codif, audio_k):
+    """`origen` a ancho×alto en un temporal junto a `destino` y movimiento exclusivo (no pisa)."""
+    proyecto.comprobar_libres([destino])
+    tmp = render.temporal_junto(destino)
+    if os.path.exists(tmp):
+        os.unlink(tmp)
+    try:
+        render.ffmpeg(["-i", origen, "-vf", f"scale={ancho}:{alto}:flags=lanczos,setsar=1", *codif,
+                       "-pix_fmt", "yuv420p", "-r", str(FPS), "-c:a", "aac", "-b:a", f"{audio_k}k", "-ar", "48000",
+                       "-map_chapters", "-1", "-movflags", "+faststart", tmp], f"recodificar {destino}")
+        proyecto.mover_sin_pisar(tmp, destino)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def segmentos_mlt(lista, final):
+    """Los segmentos de la línea de tiempo para mlt.escribir, recortados del vídeo final."""
+    res = []
+    for pz in lista:
+        if pz["tipo"] != "segmento":
+            continue
+        t = pz["tramo"]
+        res.append({"id": pz["id"], "titulo": pz["titulo"], "ruta": final, "desde_s": pz["en_f"] / FPS,
+                    "en_s": pz["en_f"] / FPS, "dur_s": pz["frames"] / FPS,
+                    "musica": {"ruta": t["ruta"], "inicio_s": t["inicio_s"]}})
+    return res
+
+
+def final(d, confirmado=False, salida_dir=None, validar_mlt=True):
+    """La versión final en Montajes/<título>/ («<título> vN» siguiente libre): 1080p, previsualización 540p,
+    móvil 720p y .mlt. Se niega sin `confirmado`. Para si el pico real del 1080p pasa de −1 dBTP.
+    -> {version, rutas, pico_db, dur_s, segmentos, mlt_validado (True, o None si no hay melt)}."""
+    if confirmado is not True:
+        raise SinConfirmar("la versión final solo se renderiza con confirmación explícita "
+                           "(montador final --confirmado), después de revisar la versión en baja")
+    p = proyecto.cargar(d)
+    titulo = p["titulo"]
+    xs = preparar(d, p)
+    version = proyecto.siguiente_version(salida_dir, titulo)
+    rutas = proyecto.rutas_salida(titulo, version, salida_dir)
+    proyecto.comprobar_libres(list(rutas.values()))
+    os.makedirs(os.path.join(d, ".cache"), exist_ok=True)
+    segs = [(x, render_segmento(d, x, 1080)) for x in xs]
+    os.makedirs(os.path.dirname(rutas["final"]), exist_ok=True)
+    lista, total_f, tmp = unir(d, p, segs, rutas["final"], 1080)
+    pico = round(render.pico_real_db(tmp), 2)
+    if pico > PICO_MAX_DB:
+        raise RuntimeError(f"pico real {pico:+.1f} dBTP en el vídeo final (máximo {PICO_MAX_DB:+.1f}): no sigo. "
+                           f"Se queda en {tmp} para revisarlo (se borra en el próximo final)")
+    proyecto.mover_sin_pisar(tmp, rutas["final"])
+    recodificar(rutas["final"], rutas["previa"], *PREVIA)
+    recodificar(rutas["final"], rutas["movil"], *MOVIL)
+    tmp_mlt = render.temporal_junto(rutas["mlt"])
+    if os.path.exists(tmp_mlt):
+        os.unlink(tmp_mlt)
+    validado = None
+    try:
+        mlt.escribir(d, segmentos_mlt(lista, rutas["final"]), tmp_mlt)
+        if validar_mlt and mlt.hay_melt():
+            mlt.validar(tmp_mlt)
+            validado = True
+        proyecto.mover_sin_pisar(tmp_mlt, rutas["mlt"])
+    finally:
+        if os.path.exists(tmp_mlt):
+            os.unlink(tmp_mlt)
+    return {"version": version, "rutas": rutas, "pico_db": pico, "dur_s": round(total_f / FPS, 3),
+            "segmentos": _resumen(segs), "mlt_validado": validado}

@@ -1,0 +1,409 @@
+"""Montaje: segmentos de clips y de fotos, unión con transición, versión en baja, final y MLT (Task 6).
+
+Con la fixture: un segmento de clips de 8 s (dos tomas de 2 compases a 120 bpm, una con voz) y uno de 2 fotos de
+12 s (4 s + la final de 8 s). Nunca se escribe en el Montajes real: proyecto.MONTAJES apunta a un temporal.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import fixtures  # noqa: E402
+from montador import __main__ as cli  # noqa: E402
+from montador import elecciones, fotos, mlt, montaje, proyecto, render, voces  # noqa: E402
+
+TITULO = "Viaje 'Día 1'"
+CANCION = "Canción de prueba"
+MONTAJES_REAL = "/home/arturojc/Vídeos/Montajes"
+RAPIDO = {540: ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "30"],
+          1080: ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "30"]}
+
+
+def _probe(ruta, *entradas):
+    r = subprocess.run(["ffprobe", "-v", "error", *entradas, "-of", "json", ruta],
+                       capture_output=True, text=True, check=True)
+    return json.loads(r.stdout)
+
+
+def dur_video(ruta):
+    s = _probe(ruta, "-select_streams", "v:0", "-count_frames", "-show_entries", "stream=nb_read_frames")
+    return int(s["streams"][0]["nb_read_frames"]) / render.FPS
+
+
+def tam_video(ruta):
+    s = _probe(ruta, "-select_streams", "v:0", "-show_entries", "stream=width,height")["streams"][0]
+    return s["width"], s["height"]
+
+
+def gris_medio(ruta, t):
+    """Luminancia media (0-255) del fotograma en t, a 16×9."""
+    out = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t:.3f}", "-i", ruta, "-frames:v", "1",
+                          "-vf", "scale=16:9,format=gray", "-f", "rawvideo", "-"],
+                         capture_output=True, check=True).stdout
+    return sum(out) / len(out)
+
+
+def cancion_fija(ruta):
+    """La entrada de musica.json de la canción de clics (120 bpm, compás de 2 s desde 0), sin numpy."""
+    dur = fixtures.DUR_CANCION
+    return {"cancion": CANCION, "archivo": os.path.basename(ruta), "ruta": ruta,
+            "huella": {"tam": os.path.getsize(ruta), "mtime": int(os.path.getmtime(ruta))},
+            "duracion_s": dur, "bpm": 120.0, "bpm_alternativo": None,
+            "pulsos": [round(k * 0.5, 4) for k in range(int(dur / 0.5) + 1)],
+            "tiempos_compas": 4, "compas_s": 2.0, "fase_compas": 0, "fase_s": 0.0,
+            "confianza": 0.9, "energia": [], "estribillo_s": None, "estribillo_auto": None,
+            "revisar": False, "bpm_forzado": None, "ajustes": {}}
+
+
+TROZOS = [
+    {"archivo": "GoPro/GX010001.MP4", "entrada_s": 0.0, "salida_s": 4.1, "estado": "elegido", "ancla": None,
+     "voz": True, "origen": "frase"},
+    {"archivo": "GoPro/GX010003.MP4", "entrada_s": 0.5, "salida_s": 4.6, "estado": "elegido", "ancla": None,
+     "voz": False, "origen": "propuesta"},
+]
+FOTOS = {"fotos": ["Móvil/DSC 0001.jpg", "IMG-20261111-WA0030.jpg"], "final": "IMG-20261111-WA0030.jpg",
+         "compases_por_foto": 2}
+
+
+def crear_proyecto(base):
+    fx = fixtures.crear(os.path.join(base, "fixture"))
+    viaje = os.path.join(base, TITULO)
+    os.makedirs(viaje)
+    d = proyecto.nuevo(TITULO, [fx["material"]], destino=viaje, carpetas_musica=[fx["musica"]])
+    p = proyecto.cargar(d)
+    p["segmentos"] = [
+        {"id": "dia1", "tipo": "clips", "titulo": "Día 1", "dias": [1], "cancion": CANCION, "excluidos": []},
+        {"id": "fotos", "tipo": "fotos", "titulo": "Fotos", "dias": [1], "cancion": CANCION, "excluidos": []},
+    ]
+    proyecto.guardar(d, p)
+    entradas = []
+    for k, (rel, _, fecha) in enumerate(fixtures.VIDEOS):
+        e = {"id": f"v{k}", "archivo": rel, "ruta": fx["videos"][rel], "carpeta": fx["material"], "tipo": "video",
+             "duracion_s": fixtures.DUR_CLIP, "fecha": fecha, "dia": 1, "audio": True, "problemas": []}
+        if k == 0:
+            e["corregir_luz"] = True
+        if k == 2:
+            e["realce_cara"] = {"cx": 0.5, "cy": 0.4, "rx": 0.25, "ry": 0.45, "fuerza": 0.6, "global": 0.3}
+        entradas.append(e)
+    for k, (rel, _, fecha) in enumerate(fixtures.FOTOS):
+        entradas.append({"id": f"f{k}", "archivo": rel, "ruta": fx["fotos"][rel], "carpeta": fx["material"],
+                         "tipo": "foto", "fecha": fecha, "dia": 1, "problemas": []})
+    with open(os.path.join(d, "catalogo.json"), "w", encoding="utf-8") as f:
+        json.dump({"entradas": entradas}, f, ensure_ascii=False)
+    with open(os.path.join(d, "musica.json"), "w", encoding="utf-8") as f:
+        json.dump({"canciones": [cancion_fija(fx["cancion"])]}, f, ensure_ascii=False)
+    voces.guardar_frases(d, [{"archivo": "GoPro/GX010001.MP4", "inicio_s": 1.0, "fin_s": 2.5, "texto": "¡Hola!",
+                              "puntuacion": 0.9, "estado": "elegida"}])
+    elecciones.guardar_musica_estudio(d, {"segmentos": {
+        "dia1": {"cancion": CANCION, "tramo": {"inicio_s": 0.0, "fin_s": 8.0}, "auto": False},
+        "fotos": {"cancion": CANCION, "tramo": {"inicio_s": 8.0, "fin_s": 20.0}, "auto": False}}})
+    elecciones.guardar(d, "dia1", TROZOS)
+    elecciones.guardar_fotos(d, "fotos", FOTOS)
+    return fx, d
+
+
+class TestMontaje(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="montador-montaje-")
+        cls.montajes = os.path.join(cls.tmp, "Montajes")
+        cls.parches = [mock.patch.object(proyecto, "MONTAJES", cls.montajes),
+                       mock.patch.dict(render.CODIFICACION, RAPIDO),
+                       mock.patch.object(montaje, "PREVIA", (960, 540, RAPIDO[540], 128)),
+                       mock.patch.object(montaje, "MOVIL", (1280, 720, RAPIDO[540], 128))]
+        for pa in cls.parches:
+            pa.start()
+        cls.fx, cls.d = crear_proyecto(cls.tmp)
+        cls.originales = {r: os.stat(r).st_mtime_ns for r in list(cls.fx["videos"].values())
+                          + list(cls.fx["fotos"].values()) + [cls.fx["cancion"]]}
+        cls.r1 = montaje.montar(cls.d)
+        cls.montajes_tras_baja = os.path.exists(cls.montajes)
+
+    @classmethod
+    def tearDownClass(cls):
+        for pa in reversed(cls.parches):
+            pa.stop()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def tearDown(self):
+        # nada en el Montajes real y los originales intactos
+        self.assertFalse(os.path.exists(os.path.join(MONTAJES_REAL, TITULO)))
+        for r, m in self.originales.items():
+            self.assertEqual(os.stat(r).st_mtime_ns, m, r)
+
+    def preparado(self, sid):
+        return next(x for x in montaje.preparar(self.d) if x["seg"]["id"] == sid)
+
+    # --- segmentos -------------------------------------------------------------------------------------------------
+
+    def test_segmento_clips_duracion_y_pico(self):
+        x = self.preparado("dia1")
+        self.assertEqual([t["archivo"] for t in x["edl"]["tomas"]], ["GoPro/GX010001.MP4", "GoPro/GX010003.MP4"])
+        self.assertTrue(x["edl"]["tomas"][0]["voz"] and "voz_inicio_s" in x["edl"]["tomas"][0])
+        self.assertTrue(x["edl"]["tomas"][0]["corregir_luz"])
+        self.assertIn("realce_cara", x["edl"]["tomas"][1])
+        salida = os.path.join(self.tmp, "salida 'clips'", "dia1.mp4")
+        render.segmento_clips(self.d, x["seg"], x["edl"]["tomas"], x["tramo"], salida, 540)
+        self.assertAlmostEqual(dur_video(salida), 8.0, delta=1 / render.FPS + 1e-6)
+        self.assertAlmostEqual(render.duracion(salida), 8.0, delta=0.1)
+        self.assertEqual(tam_video(salida), (960, 540))
+        self.assertLessEqual(render.pico_real_db(salida), -1.0)
+        # el resultado de montar también
+        s = self.r1["segmentos"]["dia1"]
+        self.assertAlmostEqual(s["dur_s"], 8.0, delta=0.1)
+        self.assertLessEqual(s["pico_db"], -1.0)
+        self.assertLessEqual(self.r1["segmentos"]["fotos"]["pico_db"], -1.0)
+
+    def test_fotos_plan_cambia_en_el_compas(self):
+        x = self.preparado("fotos")
+        fs = x["edl"]["fotos"]
+        self.assertEqual([f["archivo"] for f in fs], FOTOS["fotos"])
+        self.assertEqual([(f["t_segmento_s"], f["dur_s"]) for f in fs], [(0.0, 4.0), (4.0, 8.0)])
+        # la final va la última aunque en la lista esté antes; y un tramo corto se rechaza
+        with open(os.path.join(self.d, "catalogo.json"), encoding="utf-8") as f:
+            cat = json.load(f)
+        pl = fotos.plan(dict(FOTOS, final="Móvil/DSC 0001.jpg"), x["tramo"], cat)
+        self.assertEqual(pl["fotos"][-1]["archivo"], "Móvil/DSC 0001.jpg")
+        corto = dict(x["tramo"], fin_s=x["tramo"]["inicio_s"] + 4.0, pulsos=x["tramo"]["pulsos"][:9])
+        with self.assertRaisesRegex(ValueError, "compases"):
+            fotos.plan(FOTOS, corto, [{"archivo": a, "ruta": "/x"} for a in FOTOS["fotos"]], "segmento «fotos»")
+        self.assertAlmostEqual(dur_video(self.r1["segmentos"]["fotos"]["ruta"]), 12.0, delta=1 / render.FPS + 1e-6)
+
+    def test_fotos_zoom_sin_temblor(self):
+        """Un punto brillante a través del zoom lento: su centroide avanza de forma monótona y con pasos
+        regulares (con zoompan, que redondea a píxeles enteros, iría a saltos y hasta hacia atrás)."""
+        W, H = 384, 216
+        foto = os.path.join(self.tmp, "punto.png")
+        render.ffmpeg(["-f", "lavfi", "-i", "color=black:s=640x360:d=0.04,format=gray,"
+                       "geq=lum='255*exp(-(pow(X-150.3,2)+pow(Y-120.7,2))/18)'", "-frames:v", "1", foto])
+        n = 40
+        r = subprocess.run(["ffmpeg", "-v", "error", "-i", foto, "-filter_complex",
+                            fotos.cadena_foto(0, n, W, H, ritmo=0.05).replace("format=yuv420p[v0]", "format=gray[v0]"),
+                            "-map", "[v0]", "-f", "rawvideo", "-"], capture_output=True, check=True)
+        datos = r.stdout
+        self.assertEqual(len(datos), n * W * H)
+        xs = []
+        for k in range(n):
+            f = datos[k * W * H:(k + 1) * W * H]
+            s = sx = 0
+            for i, v in enumerate(f):
+                if v:
+                    s += v
+                    sx += v * (i % W)
+            xs.append(sx / s)
+        d = [b - a for a, b in zip(xs, xs[1:])]
+        self.assertTrue(all(x < 0 for x in d), d)                 # se aleja del centro, siempre
+        self.assertLess(max(abs(x) for x in d) / min(abs(x) for x in d), 1.5, d)   # pasos regulares
+        self.assertLess(max(abs(b - a) for a, b in zip(d, d[1:])), 0.05, d)
+
+    # --- montar ----------------------------------------------------------------------------------------------------
+
+    def test_montar_baja_une_con_transicion(self):
+        r = self.r1
+        self.assertEqual(r["salida"], os.path.join(self.d, "previas", f"{TITULO} v1 (baja).mp4"))
+        self.assertTrue(os.path.isfile(r["salida"]))
+        esperado = sum(s["dur_s"] for s in r["segmentos"].values()) + 0.5 * (len(r["segmentos"]) - 1)
+        self.assertAlmostEqual(esperado, 20.5, delta=0.1)
+        self.assertAlmostEqual(dur_video(r["salida"]), esperado, delta=2 / render.FPS + 1e-6)
+        self.assertAlmostEqual(r["dur_s"], esperado, delta=2 / render.FPS + 1e-6)
+        self.assertEqual(tam_video(r["salida"]), (960, 540))
+        negro = gris_medio(r["salida"], 8.25)                       # el hueco es negro (Y=16)
+        self.assertLess(negro, 20)
+        self.assertGreater(gris_medio(r["salida"], 4.0), negro + 30)
+        self.assertLess(gris_medio(r["salida"], 7.98), gris_medio(r["salida"], 7.0) - 20)   # fundido a negro
+        self.assertLessEqual(render.pico_real_db(r["salida"]), -1.0)
+        for sid in ("dia1", "fotos"):
+            self.assertTrue(os.path.isfile(os.path.join(self.d, "edl", f"{sid}.json")))
+            self.assertTrue(os.path.isfile(os.path.join(self.d, "previas", "segmentos", f"{sid}_540.mp4")))
+            self.assertTrue(os.path.isfile(os.path.join(self.d, "previas", f"{sid}.jpg")))
+        with open(os.path.join(self.d, "edl", "dia1.json"), encoding="utf-8") as f:
+            edl = json.load(f)
+        self.assertEqual(edl["frames"], 200)
+        self.assertFalse(self.montajes_tras_baja)                   # montar no escribe en Montajes
+
+    def test_montar_dos_veces_no_rehace_segmentos_ni_pisa(self):
+        segs = os.path.join(self.d, "previas", "segmentos")
+        antes = {f: os.stat(os.path.join(segs, f)).st_mtime_ns for f in os.listdir(segs)}
+        v1 = self.r1["salida"]
+        m1 = os.stat(v1).st_mtime_ns
+        r2 = montaje.montar(self.d)
+        self.assertTrue(all(s["reutilizado"] for s in r2["segmentos"].values()))
+        self.assertEqual({f: os.stat(os.path.join(segs, f)).st_mtime_ns for f in antes}, antes)
+        self.assertNotEqual(r2["salida"], v1)
+        self.assertRegex(os.path.basename(r2["salida"]), r" v\d+ \(baja\)\.mp4$")
+        self.assertEqual(os.stat(v1).st_mtime_ns, m1)
+        # si cambia una elección, solo se rehace su segmento
+        try:
+            elecciones.guardar(self.d, "dia1", [dict(TROZOS[0]), dict(TROZOS[1], entrada_s=0.7, salida_s=4.8)])
+            r3 = montaje.montar(self.d)
+            self.assertFalse(r3["segmentos"]["dia1"]["reutilizado"])
+            self.assertTrue(r3["segmentos"]["fotos"]["reutilizado"])
+            self.assertEqual(len({v1, r2["salida"], r3["salida"]}), 3)
+        finally:
+            elecciones.guardar(self.d, "dia1", TROZOS)
+
+    def test_segmento_que_no_cuadra_se_niega(self):
+        antes = self.versiones()
+        try:
+            elecciones.guardar(self.d, "dia1", [TROZOS[0]])        # 4 s en un tramo de 8
+            with self.assertRaises(ValueError) as cm:
+                montaje.montar(self.d)
+            msg = str(cm.exception)
+            self.assertIn("«dia1»", msg)
+            self.assertIn("falta 4,0 s", msg)
+            self.assertIn("estudio", msg)
+            with self.assertRaises(ValueError):
+                montaje.final(self.d, confirmado=True)
+        finally:
+            elecciones.guardar(self.d, "dia1", TROZOS)
+        self.assertEqual(self.versiones(), antes)
+
+    def test_cli_montar(self):
+        self.assertEqual(cli.main(["montar", "--proyecto", self.d]), 1)          # sin --baja
+        with mock.patch("sys.stdout", new_callable=lambda: __import__("io").StringIO()) as out:
+            self.assertEqual(cli.main(["montar", "--baja", "--proyecto", self.d]), 0)
+        texto = out.getvalue()
+        self.assertIn("dia1: 8,0 s", texto)
+        self.assertIn("(reutilizado)", texto)
+        self.assertIn("(baja).mp4", texto)
+
+    # --- final -----------------------------------------------------------------------------------------------------
+
+    def versiones(self):
+        carpeta = os.path.join(self.montajes, TITULO)
+        return sorted(os.listdir(carpeta)) if os.path.isdir(carpeta) else []
+
+    def test_final_sin_confirmar_se_niega(self):
+        antes = self.versiones()
+        hechos = os.path.isfile(os.path.join(self.d, "previas", "segmentos", "dia1_1080.mp4"))
+        for conf in (False, None, "sí", 1):
+            with self.assertRaises(montaje.SinConfirmar):
+                montaje.final(self.d, confirmado=conf)
+        self.assertEqual(cli.main(["final", "--proyecto", self.d]), 1)
+        self.assertEqual(self.versiones(), antes)
+        self.assertEqual(os.path.isfile(os.path.join(self.d, "previas", "segmentos", "dia1_1080.mp4")), hechos)
+
+    def test_final_no_sobrescribe(self):
+        r = montaje.final(self.d, confirmado=True, validar_mlt=False)
+        carpeta = os.path.join(self.montajes, TITULO)
+        self.assertEqual(r["version"], 1)
+        self.assertEqual(r["rutas"], proyecto.rutas_salida(TITULO, 1, self.montajes))
+        for clave, tam in (("final", (1920, 1080)), ("previa", (960, 540)), ("movil", (1280, 720))):
+            self.assertTrue(os.path.isfile(r["rutas"][clave]), clave)
+            self.assertEqual(tam_video(r["rutas"][clave]), tam, clave)
+        self.assertAlmostEqual(dur_video(r["rutas"]["final"]), 20.5, delta=2 / render.FPS + 1e-6)
+        self.assertLessEqual(r["pico_db"], -1.0)
+        self.assertLessEqual(render.pico_real_db(r["rutas"]["final"]), -1.0)
+        ET.parse(r["rutas"]["mlt"])
+        self.assertEqual(sorted(os.listdir(carpeta)), sorted(os.path.basename(x) for x in r["rutas"].values()))
+        mt = {k: os.stat(v).st_mtime_ns for k, v in r["rutas"].items()}
+        # otra vez: v2, y la v1 no se toca; una versión ocupada (v3.mlt) se salta
+        with open(os.path.join(carpeta, f"{TITULO} v3.mlt"), "w") as f:
+            f.write("ocupado")
+        r2 = montaje.final(self.d, confirmado=True, validar_mlt=False)
+        self.assertEqual(r2["version"], 4)
+        self.assertTrue(all(s["reutilizado"] for s in r2["segmentos"].values()))
+        self.assertEqual({k: os.stat(v).st_mtime_ns for k, v in r["rutas"].items()}, mt)
+        with open(os.path.join(carpeta, f"{TITULO} v3.mlt")) as f:
+            self.assertEqual(f.read(), "ocupado")
+        self.assertFalse([n for n in os.listdir(carpeta) if "en_curso" in n or "anterior" in n])
+        # si una salida de la versión ya existe, no se renderiza nada
+        with mock.patch.object(proyecto, "siguiente_version", return_value=1), \
+                mock.patch.object(montaje, "unir", side_effect=AssertionError("no debe unir")):
+            with self.assertRaises(FileExistsError):
+                montaje.final(self.d, confirmado=True, validar_mlt=False)
+        # el pico alto para antes de mover el final y de hacer las demás salidas
+        def union_falsa(d, p, segs, salida, alto):
+            tmp = render.temporal_junto(salida)
+            shutil.copyfile(self.r1["salida"], tmp)
+            return [], 1, tmp
+
+        with mock.patch.object(render, "pico_real_db", return_value=-0.3), \
+                mock.patch.object(montaje, "unir", union_falsa):
+            with self.assertRaisesRegex(RuntimeError, "pico real"):
+                montaje.final(self.d, confirmado=True, validar_mlt=False)
+        v5 = proyecto.rutas_salida(TITULO, 5, self.montajes)
+        self.assertFalse([k for k, v in v5.items() if os.path.exists(v)])
+        self.assertTrue(os.path.exists(render.temporal_junto(v5["final"])))       # se queda para revisarlo
+
+    # --- mlt -------------------------------------------------------------------------------------------------------
+
+    def test_mlt_estructura(self):
+        lista, hueco, total = montaje.piezas(proyecto.cargar(self.d), [
+            (x, {"ruta": self.r1["salida"], "frames": x["edl"]["frames"]}) for x in montaje.preparar(self.d)])
+        self.assertEqual(hueco, 12)
+        segs = montaje.segmentos_mlt(lista, self.r1["salida"])
+        root = ET.fromstring(mlt.xml(segs))
+        v1 = root.find("playlist[@id='V1']")
+        self.assertEqual([e.tag for e in v1 if e.tag != "property"], ["entry", "blank", "entry"])
+        self.assertEqual(v1.find("blank").get("length"), "12")
+        entradas = v1.findall("entry")
+        self.assertEqual((entradas[0].get("in"), entradas[0].get("out")), ("0", "199"))
+        self.assertEqual((entradas[1].get("in"), entradas[1].get("out")), ("212", "511"))
+        a1 = root.find("playlist[@id='A1']")
+        self.assertEqual(len(a1.findall("entry")), 2)
+        self.assertEqual(a1.findall("entry")[1].get("in"), str(8 * render.FPS))
+        self.assertEqual(root.find("profile").get("width"), "1920")
+
+    @unittest.skipUnless(mlt.hay_melt(), "sin /snap/shotcut/current")
+    def test_mlt_valida_con_melt(self):
+        lista, _, _ = montaje.piezas(proyecto.cargar(self.d), [
+            (x, {"ruta": self.r1["salida"], "frames": x["edl"]["frames"]}) for x in montaje.preparar(self.d)])
+        ruta = os.path.join(self.tmp, "mlt 'prueba'", f"{TITULO}.mlt")
+        segs = montaje.segmentos_mlt(lista, self.r1["salida"])
+        segs[1]["dur_s"] = 1.0                       # melt recorre toda la línea de tiempo: más corta, más rápido
+        mlt.escribir(self.d, segs, ruta)
+        mlt.validar(ruta)
+        with self.assertRaises(FileExistsError):
+            mlt.escribir(self.d, [], ruta)
+        roto = os.path.join(self.tmp, "roto.mlt")
+        with open(roto, "w") as f:
+            f.write("<mlt><nada")
+        with self.assertRaises(RuntimeError):
+            mlt.validar(roto)
+
+    # --- rutas raras -----------------------------------------------------------------------------------------------
+
+    def test_rutas_con_apostrofo(self):
+        raro = os.path.join(self.tmp, "Día 'dos', a: b [c]; d")
+        os.makedirs(raro)
+        clip = os.path.join(raro, "Toma 'uno', 1: x.mp4")
+        cancion = os.path.join(raro, "Canción 'rara', 2: b.wav")
+        foto = os.path.join(raro, "Foto 'tres'; [y].jpg")
+        shutil.copyfile(self.fx["videos"]["GoPro/GX010001.MP4"], clip)
+        shutil.copyfile(self.fx["cancion"], cancion)
+        shutil.copyfile(self.fx["fotos"]["Móvil/DSC 0001.jpg"], foto)
+        x = self.preparado("dia1")
+        tramo = dict(x["tramo"], ruta=cancion)
+        tomas = [dict(t, ruta=clip) for t in x["edl"]["tomas"]]
+        salida = os.path.join(raro, "salida 'clips'.mp4")
+        render.segmento_clips(self.d, x["seg"], tomas, tramo, salida, 540)
+        self.assertAlmostEqual(dur_video(salida), 8.0, delta=1 / render.FPS + 1e-6)
+        xf = self.preparado("fotos")
+        pl = {"fotos": [dict(f, ruta=foto) for f in xf["edl"]["fotos"]], "avisos": []}
+        salida_f = os.path.join(raro, "salida 'fotos'.mp4")
+        fotos.segmento_fotos(self.d, xf["seg"], pl, dict(xf["tramo"], ruta=cancion), salida_f, 540)
+        self.assertAlmostEqual(dur_video(salida_f), 12.0, delta=1 / render.FPS + 1e-6)
+        # unión con tarjetas (drawtext con textfile en .cache/ del proyecto, que lleva apóstrofos)
+        p = dict(proyecto.cargar(self.d), titulo_inicial="Día 1: l'été, [x]; y\\z", rotulo_final="Fin")
+        segs = [(x, {"ruta": salida, "frames": 200}), (xf, {"ruta": salida_f, "frames": 300})]
+        destino = os.path.join(raro, f"{TITULO} unión.mp4")
+        lista, total_f, tmp = montaje.unir(self.d, p, segs, destino, 540)
+        self.assertEqual([pz["tipo"] for pz in lista], ["tarjeta", "segmento", "segmento", "tarjeta"])
+        self.assertEqual(total_f, 75 + 12 + 200 + 12 + 300 + 12 + 75)
+        self.assertAlmostEqual(dur_video(tmp), total_f / render.FPS, delta=1 / render.FPS + 1e-6)
+        self.assertGreater(gris_medio(tmp, 1.5), gris_medio(tmp, 0.0))      # se ve el texto
+        self.assertFalse([n for n in os.listdir(os.path.join(self.d, ".cache")) if n.startswith("tarjetas.")])
+        self.assertEqual(render.escapar_filtro("a'b:c,d"), "a\\\\\\'b\\\\:c\\,d")
+
+
+if __name__ == "__main__":
+    unittest.main()

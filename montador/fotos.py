@@ -1,0 +1,130 @@
+"""Render de un segmento `fotos`: cada foto encajada sobre negro, con un zoom lento subpíxel, cambiando en el compás;
+la última se mantiene hasta el final del tramo (~12 s). La música lleva los mismos fundidos y limitador que los
+segmentos de clips.
+
+El zoom es subpíxel y sin temblor: cada foto se escala y encaja una sola vez y después el filtro `perspective`
+(interpolación cúbica, coordenadas en coma flotante evaluadas en cada fotograma) toma en cada fotograma el
+rectángulo centrado de tamaño W/z × H/z, con z = 1 + ZOOM_POR_S·t. No hay redondeo de posición a píxeles enteros
+(lo que hace temblar a `zoompan`). No necesita numpy.
+"""
+import os
+import re
+import subprocess
+
+from . import render
+from .render import FPS
+
+ZOOM_POR_S = 0.008          # el zoom crece lo mismo por segundo en todas: 2 compases a 120 bpm ≈ ×1,03; 12 s ≈ ×1,10
+FINAL_S = 12.0              # duración esperada de la foto final
+AVISO_FINAL_S = (8.0, 16.0) # fuera de este margen, aviso
+
+ROTACION = {1: "", 2: "hflip,", 3: "hflip,vflip,", 4: "vflip,", 5: "transpose=0,", 6: "transpose=1,",
+            7: "transpose=3,", 8: "transpose=2,"}
+
+
+def orientacion_exif(ruta):
+    """Orientación EXIF (1..8; 1 si no hay). Se aplica a mano (con -noautorotate) para no depender de la versión
+    de ffmpeg."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "frame_tags=Orientation", "-of", "csv=p=0",
+                        ruta], capture_output=True, text=True)
+    m = re.search(r"[1-8]", r.stdout or "")
+    return int(m.group()) if m else 1
+
+
+def _inicios_compas(tramo):
+    tc = int(tramo.get("tiempos_compas") or 4)
+    pulsos = tramo["pulsos"]
+    n = (len(pulsos) - 1) // tc
+    return [pulsos[k * tc] for k in range(n + 1)]
+
+
+def plan(eleccion, tramo, catalogo, que="segmento"):
+    """Las fotos del segmento en el tiempo: {"fotos": [{archivo, ruta, t_segmento_s, dur_s}], "avisos": [...]}.
+    Cada foto dura `compases_por_foto` compases del tramo y la final llega hasta el fin del tramo. La `final` de
+    la elección va siempre la última. ValueError si no hay fotos, si no están en el catálogo o si no caben."""
+    from . import elecciones
+    errores = elecciones.validar_fotos(eleccion)
+    if errores:
+        raise ValueError(f"{que}: " + "; ".join(errores))
+    nombres = list(eleccion.get("fotos") or [])
+    if not nombres:
+        raise ValueError(f"{que}: no tiene fotos elegidas")
+    final = eleccion.get("final")
+    if final in nombres:
+        nombres = [n for n in nombres if n != final] + [final]
+    cpf = int(eleccion.get("compases_por_foto") or 2)
+    idx = elecciones.indice(catalogo)
+    bars = _inicios_compas(tramo)
+    n_compases = len(bars) - 1
+    total = round(tramo["fin_s"] - tramo["inicio_s"], 4)
+    necesarios = (len(nombres) - 1) * cpf + 1
+    if n_compases < necesarios:
+        raise ValueError(f"{que}: el tramo tiene {n_compases} compases y {len(nombres)} fotos a {cpf} compases "
+                         f"necesitan al menos {necesarios} (elige un tramo más largo o menos fotos en el estudio)")
+    fotos, avisos = [], []
+    for k, nombre in enumerate(nombres):
+        e = idx.get(nombre)
+        if e is None:
+            raise ValueError(f"{que}: la foto «{nombre}» no está en el catálogo")
+        t0 = bars[k * cpf]
+        t1 = total if k == len(nombres) - 1 else bars[(k + 1) * cpf]
+        fotos.append({"archivo": nombre, "ruta": e.get("ruta"), "t_segmento_s": round(t0, 3),
+                      "dur_s": round(t1 - t0, 3)})
+    dur_final = fotos[-1]["dur_s"]
+    if not AVISO_FINAL_S[0] <= dur_final <= AVISO_FINAL_S[1]:
+        avisos.append(f"la foto final dura {_s(dur_final)} (lo normal son unos {_s(FINAL_S)})")
+    return {"fotos": fotos, "avisos": avisos}
+
+
+def _s(x):
+    return f"{x:.1f}".replace(".", ",") + " s"
+
+
+def zoom_perspective(W, H, ritmo=ZOOM_POR_S, fps=FPS):
+    """Filtro `perspective` del zoom lento centrado: en el fotograma n, el rectángulo de la imagen de tamaño
+    W/z × H/z (z = 1 + ritmo·n/fps) va al cuadro entero, con coordenadas en coma flotante."""
+    s = f"(1-1/(1+{ritmo}*in/{fps}))/2"
+    x_a, x_b = f"W*{s}", f"W-W*{s}"
+    y_a, y_b = f"H*{s}", f"H-H*{s}"
+    return (f"perspective=x0='{x_a}':y0='{y_a}':x1='{x_b}':y1='{y_a}':x2='{x_a}':y2='{y_b}':"
+            f"x3='{x_b}':y3='{y_b}':interpolation=cubic:sense=source:eval=frame")
+
+
+def cadena_foto(i, frames, W, H, orientacion=1, ritmo=ZOOM_POR_S):
+    """[i:v] (un único fotograma) -> [v{i}]: encajada en W×H sobre negro (una vez), repetida `frames` veces y con
+    el zoom lento subpíxel."""
+    return (f"[{i}:v]{ROTACION.get(orientacion, '')}scale={W}:{H}:force_original_aspect_ratio=decrease:"
+            f"flags=lanczos,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=gbrp,"
+            f"loop=loop={frames - 1}:size=1:start=0,setpts=N/{FPS}/TB,{zoom_perspective(W, H, ritmo)},"
+            f"trim=end_frame={frames},format=yuv420p[v{i}]")
+
+
+def segmento_fotos(p, seg, eleccion, tramo, salida, alto=540):
+    """Renderiza el segmento `fotos` en `salida` (mp4 W×alto, 25 fps, yuv420p, AAC 48 kHz).
+
+    p: directorio del proyecto (para el catálogo); seg: el segmento de proyecto.json; eleccion: estudio/<id>.json
+    ({fotos, final, compases_por_foto}) o, ya calculado, el resultado de `plan`; tramo: el del segmento."""
+    from . import catalogo
+    que = f"segmento «{seg.get('id')}»"
+    pl = eleccion if "fotos" in eleccion and eleccion["fotos"] and isinstance(eleccion["fotos"][0], dict) \
+        else plan(eleccion, tramo, catalogo.cargar(p), que)
+    W, H = render.tamano(alto)
+    total = tramo["fin_s"] - tramo["inicio_s"]
+    n_total = render.frames_total(tramo)
+    inicios = [round(f["t_segmento_s"] * FPS) for f in pl["fotos"]] + [n_total]
+    cmd, partes, etiquetas = [], [], []
+    for i, f in enumerate(pl["fotos"]):
+        frames = inicios[i + 1] - inicios[i]
+        if frames <= 0:
+            raise ValueError(f"{que}: la foto {f['archivo']} no ocupa ningún fotograma")
+        if not f.get("ruta") or not os.path.isfile(f["ruta"]):
+            raise ValueError(f"{que}: no encuentro la foto {f.get('ruta') or f['archivo']}")
+        cmd += ["-noautorotate", "-i", f["ruta"]]
+        partes.append(cadena_foto(i, frames, W, H, orientacion_exif(f["ruta"])))
+        etiquetas.append(f"[v{i}]")
+    n = len(pl["fotos"])
+    partes.append("".join(etiquetas) + f"concat=n={n}:v=1:a=0,format=yuv420p[vout]")
+    cmd += render.entrada_musica(tramo, total, que)
+    partes.append(render.cadena_musica(n, total))
+    partes.append("[mus]" + render.limitador(total))
+    render.codificar(cmd, partes, salida, alto, n_total, que)

@@ -1,9 +1,10 @@
 """CLI del montador: `montador <subcomando> ...`."""
 import argparse
 import os
+import subprocess
 import sys
 
-from . import catalogo, musica, propuesta, proyecto, voces
+from . import catalogo, montaje, musica, propuesta, proyecto, voces
 
 
 def cmd_nuevo(args):
@@ -109,6 +110,51 @@ def cmd_proponer(args):
         print(linea)
 
 
+def _db(x):
+    return f"{x:+.1f}".replace(".", ",") + " dBTP"
+
+
+def _seg(x):
+    return f"{x:.1f}".replace(".", ",") + " s"
+
+
+def _lineas_segmentos(d, segmentos):
+    for sid, s in segmentos.items():
+        estado = "reutilizado" if s["reutilizado"] else "renderizado"
+        print(f"  {sid}: {_seg(s['dur_s'])}, pico {_db(s['pico_db'])} ({estado}) -> "
+              f"{os.path.relpath(s['ruta'], d)}" + (f", hoja {os.path.relpath(s['hoja'], d)}" if s["hoja"] else ""))
+        for a in s["avisos"]:
+            print(f"    AVISO: {a}")
+
+
+def cmd_montar(args):
+    if not args.baja:
+        raise ValueError("montar solo hace la versión en baja: usa «montador montar --baja» "
+                         "(la final es «montador final --confirmado»)")
+    d = _dir_proyecto(args)
+    print("Segmentos (540p):", flush=True)
+    r = montaje.montar(d, baja=True)
+    _lineas_segmentos(d, r["segmentos"])
+    print(f"Montaje en baja v{r['version']} ({_seg(r['dur_s'])}): {r['salida']}")
+
+
+def cmd_final(args):
+    if not args.confirmado:
+        raise ValueError("la versión final solo se renderiza con --confirmado, "
+                         "después de revisar la versión en baja (montador montar --baja)")
+    d = _dir_proyecto(args)
+    print("Segmentos (1080p) y unión; puede tardar…", flush=True)
+    r = montaje.final(d, confirmado=True)
+    _lineas_segmentos(d, r["segmentos"])
+    print(f"Versión final v{r['version']} ({_seg(r['dur_s'])}), pico real {_db(r['pico_db'])}:")
+    for clave in ("final", "previa", "movil", "mlt"):
+        print(f"  {r['rutas'][clave]}")
+    if r["mlt_validado"]:
+        print("El .mlt se ha validado con melt.")
+    else:
+        print("AVISO: no está el melt de Shotcut (/snap/shotcut/current): el .mlt no se ha validado.")
+
+
 def construir_parser():
     ap = argparse.ArgumentParser(prog="montador", description="Montajes de vídeo a partir de carpetas de material.")
     sub = ap.add_subparsers(dest="comando", required=True, metavar="comando")
@@ -153,6 +199,18 @@ def construir_parser():
     p.add_argument("--rehacer", action="append", metavar="SEG",
                    help="rehace la propuesta del segmento SEG aunque ya exista (se puede repetir)")
     p.set_defaults(func=cmd_proponer)
+
+    p = sub.add_parser("montar", help="versión en baja (540p) en previas/: segmentos, hojas y montaje «vN (baja)»")
+    p.add_argument("--proyecto", help="carpeta del proyecto (montaje/); por defecto, la actual")
+    p.add_argument("--baja", action="store_true", help="obligatorio: solo se monta en baja (la final es «final»)")
+    p.set_defaults(func=cmd_montar)
+
+    p = sub.add_parser("final", help="versión final en Montajes/<título>/ (1080p, 540p, móvil y .mlt); "
+                                     "solo con --confirmado")
+    p.add_argument("--proyecto", help="carpeta del proyecto (montaje/); por defecto, la actual")
+    p.add_argument("--confirmado", action="store_true",
+                   help="el autor ha visto la versión en baja y ha dado el visto bueno al render en alta")
+    p.set_defaults(func=cmd_final)
     return ap
 
 
@@ -162,6 +220,11 @@ def main(argv=None):
         args.func(args)
     except (FileExistsError, FileNotFoundError, NotADirectoryError, ValueError, RuntimeError) as e:
         print(f"montador: error: {e}", file=sys.stderr)
+        return 1
+    except subprocess.CalledProcessError as e:
+        detalle = (e.stderr or b"").decode(errors="replace") if isinstance(e.stderr, bytes) else (e.stderr or "")
+        ultima = (detalle.strip().splitlines() or [""])[-1]
+        print(f"montador: error: falló {e.cmd[0]} ({ultima or f'código {e.returncode}'})", file=sys.stderr)
         return 1
     return 0
 
