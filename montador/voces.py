@@ -23,7 +23,12 @@ PESOS = {"duracion": 0.35, "confianza": 0.35, "exclamacion": 0.2, "pregunta": 0.
 
 # Campos que calcula `frases` (el resto, p. ej. «estado» o «nota», se conserva al regenerar)
 CAMPOS_FRASE = ("id", "entrada", "archivo", "ruta", "dia", "fecha", "inicio_s", "fin_s", "texto",
-                "confianza", "motivos", "puntuacion")
+                "confianza", "motivos", "puntuacion", "ausente")
+# Troceado de segmentos largos
+FIN_FRASE = (".", "!", "?", "…")
+PAUSA_S = 0.5
+# Aviso que se anota en `problemas` (y `problemas_auto`) de una entrada que no se pudo transcribir
+FALLO_VOZ = "no se pudo transcribir la voz"
 
 _RX_RISAS = re.compile(r"\b(?:j[aeij]){2,}\b|\b(?:j[aei]\s*){3,}|\b(?:h[ae]){2,}\b|\brisas?\b|\[risas\]",
                        re.IGNORECASE)
@@ -53,15 +58,24 @@ def _nombre(e):
     return re.sub(r"[^\w.\-]+", "_", base.replace(os.sep, "__")).strip("_") or "medio"
 
 
+def _con_voz(e):
+    """Vídeo o audio con pista de audio y duración conocida (esté o no el original)."""
+    if e.get("tipo") not in ("video", "audio") or not e.get("duracion_s"):
+        return False
+    return not (e.get("tipo") == "video" and e.get("audio") is False)
+
+
+def _presente(e):
+    return not e.get("ausente") and os.path.exists(e.get("ruta") or "")
+
+
 def transcribible(e):
     """Vídeo o audio con pista de audio, duración conocida, legible y presente."""
-    if e.get("tipo") not in ("video", "audio") or not e.get("duracion_s") or e.get("ausente"):
-        return False
-    if e.get("tipo") == "video" and e.get("audio") is False:
+    if not _con_voz(e):
         return False
     if any(str(x).startswith("no se puede leer") for x in e.get("problemas_auto") or []):
         return False
-    return os.path.exists(e.get("ruta") or "")
+    return _presente(e)
 
 
 def _huella(ruta):
@@ -82,9 +96,9 @@ def _cargar_modelo(modelo):
     try:
         m = WhisperModel(modelo, device="cpu", compute_type="int8", local_files_only=True)
     except Exception as err:
-        raise RuntimeError(f"el modelo «{modelo}» de Whisper no está en la caché local y no lo descargo "
-                           f"({type(err).__name__}); cataloga con --sin-voces o pide permiso para "
-                           "descargarlo") from None
+        raise RuntimeError(f"no se pudo cargar el modelo «{modelo}» de Whisper desde la caché local "
+                           f"(no descargo nada): {type(err).__name__}: {err}. Cataloga con --sin-voces "
+                           "o pide permiso para descargarlo") from None
     _modelos[modelo] = m
     return m
 
@@ -123,28 +137,53 @@ def ruta_cache(d, e):
 
 
 def _leer_cache(ruta, huella, modelo, idioma):
+    """La transcripción en caché si sigue valiendo. Con `huella` None (original ausente), la que haya."""
     try:
         with open(ruta, encoding="utf-8") as f:
             c = json.load(f)
     except (OSError, ValueError):
         return None
+    if huella is None:
+        return c if isinstance(c.get("segmentos"), list) else None
     if c.get("tamano") == huella["tamano"] and c.get("mtime_ns") == huella["mtime_ns"] \
             and c.get("modelo") == modelo and c.get("idioma") == idioma and isinstance(c.get("segmentos"), list):
         return c
     return None
 
 
-def transcribir(d, entradas, modelo="small", motor=None, progreso=None):
+def _detalle(err):
+    if isinstance(err, subprocess.CalledProcessError):
+        lineas = [x for x in (err.stderr or b"").decode("utf-8", "replace").splitlines() if x.strip()]
+        return "ffmpeg no pudo extraer el audio" + (f" ({lineas[-1].strip()})" if lineas else "")
+    return f"{type(err).__name__}: {err}"
+
+
+def _anotar(e, problema):
+    for clave in ("problemas", "problemas_auto"):
+        lista = e.setdefault(clave, [])
+        if problema not in lista:
+            lista.append(problema)
+
+
+def transcribir(d, entradas, modelo="small", motor=None, progreso=None, errores=None):
     """Transcribe los vídeos/audios con voz de `entradas` en el idioma de proyecto.json.
     Usa la caché `.cache/transcripciones/<id>.json` mientras el original no cambie (tamaño y mtime),
     ni el modelo ni el idioma. Devuelve la lista de transcripciones (una por entrada transcribible):
     {id, archivo, ruta, modelo, idioma, tamano, mtime_ns, segmentos: [{inicio_s, fin_s, texto,
     confianza, prob_sin_voz, palabras: [{inicio_s, fin_s, palabra, prob}]}]}.
     `motor`: objeto con `.transcribe` como WhisperModel (para tests); si no, el modelo de la caché.
-    `progreso`: función opcional que recibe un texto por cada fichero que se transcribe."""
+    `progreso`: función opcional que recibe un texto por cada fichero que se transcribe.
+    Si falla un fichero (ffmpeg o Whisper), se anota «no se pudo transcribir la voz: …» en sus `problemas`
+    y `problemas_auto`, se añade (archivo, motivo) a la lista `errores` si se da, y se sigue con el resto.
+    Las entradas ausentes con transcripción en caché la conservan (sin comprobar la huella)."""
     from . import proyecto
     idioma = proyecto.cargar(d).get("idioma") or "es"
     res = []
+    for e in entradas:
+        if _con_voz(e) and not _presente(e):
+            t = _leer_cache(ruta_cache(d, e), None, modelo, idioma)
+            if t is not None:
+                res.append(t)
     validas = [e for e in entradas if transcribible(e)]
     for i, e in enumerate(validas, 1):
         cache = ruta_cache(d, e)
@@ -155,9 +194,16 @@ def transcribir(d, entradas, modelo="small", motor=None, progreso=None):
                 motor = _cargar_modelo(modelo)
             if progreso:
                 progreso(f"[{i}/{len(validas)}] transcribiendo {e.get('archivo') or e['ruta']}")
+            try:
+                segmentos = _transcribir_uno(motor, e["ruta"], idioma)
+            except Exception as err:  # un fichero malo no para el resto
+                motivo = _detalle(err)
+                _anotar(e, f"{FALLO_VOZ}: {motivo}")
+                if errores is not None:
+                    errores.append((e.get("archivo") or e["ruta"], motivo))
+                continue
             t = {"id": e.get("id") or _nombre(e), "archivo": e.get("archivo"), "ruta": e["ruta"],
-                 "modelo": modelo, "idioma": idioma, **huella,
-                 "segmentos": _transcribir_uno(motor, e["ruta"], idioma)}
+                 "modelo": modelo, "idioma": idioma, **huella, "segmentos": segmentos}
             _escribir_json(cache, t, indent=None)
         res.append(t)
     return res
@@ -194,6 +240,62 @@ def puntuar(seg):
     return round(min(1.0, p), 3), motivos
 
 
+def _pieza(seg, palabras):
+    return {"inicio_s": palabras[0]["inicio_s"], "fin_s": palabras[-1]["fin_s"],
+            "texto": " ".join(w["palabra"] for w in palabras).strip(),
+            "confianza": seg.get("confianza"), "prob_sin_voz": seg.get("prob_sin_voz"), "palabras": palabras}
+
+
+def _dur(ps):
+    return ps[-1]["fin_s"] - ps[0]["inicio_s"]
+
+
+def _cortar(ps, corta_tras):
+    """Parte la lista de palabras tras cada i con corta_tras(i) verdadero."""
+    trozos, actual = [], []
+    for i, w in enumerate(ps):
+        actual.append(w)
+        if i < len(ps) - 1 and corta_tras(i):
+            trozos.append(actual)
+            actual = []
+    return trozos + ([actual] if actual else [])
+
+
+def _por_limite(ps):
+    trozos, actual = [], []
+    for w in ps:
+        if actual and w["fin_s"] - actual[0]["inicio_s"] > DUR_MAX_S:
+            trozos.append(actual)
+            actual = []
+        actual.append(w)
+    return trozos + ([actual] if actual else [])
+
+
+def partir(seg):
+    """Un segmento de más de DUR_MAX_S en piezas usando las marcas de palabra: primero por final de
+    frase (. ! ? …), luego por pausas de más de PAUSA_S y, si aún hace falta, en el límite de 15 s.
+    Las piezas de menos de DUR_MIN_S se juntan con una vecina si cabe. Sin palabras, lo deja igual."""
+    ps = [w for w in seg.get("palabras") or [] if w.get("palabra")]
+    if seg["fin_s"] - seg["inicio_s"] <= DUR_MAX_S or not ps:
+        return [seg]
+    trozos = _cortar(ps, lambda i: ps[i]["palabra"].rstrip("»\"')").endswith(FIN_FRASE))
+    paso = []
+    for t in trozos:
+        if _dur(t) <= DUR_MAX_S:
+            paso.append(t)
+            continue
+        for u in _cortar(t, lambda i: t[i + 1]["inicio_s"] - t[i]["fin_s"] > PAUSA_S):
+            paso.extend([u] if _dur(u) <= DUR_MAX_S else _por_limite(u))
+    juntos = []
+    for t in paso:
+        if juntos and (_dur(t) < DUR_MIN_S or _dur(juntos[-1]) < DUR_MIN_S) \
+                and t[-1]["fin_s"] - juntos[-1][0]["inicio_s"] <= DUR_MAX_S:
+            juntos[-1] = juntos[-1] + t
+        else:
+            juntos.append(t)
+    return [_pieza(seg, t) for t in juntos]
+
+
 def _candidata(seg):
     dur = seg["fin_s"] - seg["inicio_s"]
     if not (DUR_MIN_S <= dur <= DUR_MAX_S):
@@ -227,7 +329,7 @@ def frases(transcripciones, catalogo, d=None):
     for t in transcripciones:
         e = por_ruta.get(t.get("ruta")) or por_id.get(t.get("id")) or {}
         ident = e.get("id") or t.get("id")
-        for s in t.get("segmentos") or []:
+        for s in (p for seg in t.get("segmentos") or [] for p in partir(seg)):
             if not _candidata(s):
                 continue
             punt, motivos = puntuar(s)
@@ -236,12 +338,24 @@ def frases(transcripciones, catalogo, d=None):
                         "dia": e.get("dia"), "fecha": e.get("fecha"),
                         "inicio_s": s["inicio_s"], "fin_s": s["fin_s"], "texto": s["texto"].strip(),
                         "confianza": s.get("confianza"), "motivos": motivos, "puntuacion": punt})
-    res.sort(key=lambda f: (f["fecha"] or "", f["ruta"] or "", f["inicio_s"]))
     if d is not None:
-        viejas = {f.get("id"): f for f in cargar_frases(d)}
+        viejas = cargar_frases(d)
+        por_id_vieja = {f.get("id"): f for f in viejas}
         for f in res:
-            for k, v in (viejas.get(f["id"]) or {}).items():
+            for k, v in (por_id_vieja.get(f["id"]) or {}).items():
                 if k not in CAMPOS_FRASE:
                     f[k] = v
+        # Las frases de originales que ya no están (disco desenchufado…) se conservan tal cual, marcadas
+        # «ausente», si su entrada sigue en el catálogo o si tienen algo anotado.
+        nuevas = {f["entrada"] for f in res}
+        for f in viejas:
+            if f.get("entrada") in nuevas or os.path.exists(f.get("ruta") or ""):
+                continue
+            e = por_id.get(f.get("entrada")) or por_ruta.get(f.get("ruta"))
+            anotada = any(k not in CAMPOS_FRASE for k in f)
+            if e is not None or anotada:
+                res.append(dict(f, ausente=True))
+    res.sort(key=lambda f: (f.get("fecha") or "", f.get("ruta") or "", f["inicio_s"]))
+    if d is not None:
         guardar_frases(d, res)
     return res

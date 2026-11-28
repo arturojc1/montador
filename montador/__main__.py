@@ -36,7 +36,13 @@ def cmd_catalogar(args):
         return
     utiles = [e for e in entradas if voces.transcribible(e)]
     print(f"Voces: {len(utiles)} fichero(s) con audio (las transcripciones van a .cache/transcripciones/).")
-    trans = voces.transcribir(d, entradas, progreso=lambda t: print(t, flush=True))
+    errores = []
+    trans = voces.transcribir(d, entradas, progreso=lambda t: print(t, flush=True), errores=errores)
+    if errores:
+        catalogo.guardar(d, entradas, ignorados, avisos)  # con el aviso en `problemas` de cada fichero
+        print(f"No se pudo transcribir {len(errores)} fichero(s) (anotado en sus problemas del catálogo):")
+        for archivo, motivo in errores:
+            print(f"  - {archivo}: {motivo}")
     lista = voces.frases(trans, entradas, d=d)
     buenas = sum(1 for f in lista if f["puntuacion"] >= voces.UMBRAL_SUGERIDO)
     print(f"Frases en {os.path.join(d, 'frases.json')}: {len(lista)} candidatas, "
