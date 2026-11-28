@@ -1,4 +1,5 @@
 import contextlib, importlib.util, io, json, os, shutil, subprocess, sys, tempfile, unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -94,7 +95,8 @@ class TestMusica(unittest.TestCase):
         # sin fin: hasta el final de la canción
         entera = musica.tramo(e, 0.0, None)
         self.assertEqual(entera["inicio_s"], bars[0])
-        self.assertAlmostEqual(entera["fin_s"], e["duracion_s"], delta=0.01)
+        self.assertEqual(entera["fin_s"], bars[-1], "sin fin: hasta el último inicio de compás")
+        self.assertEqual((len(entera["pulsos"]) - 1) % entera["tiempos_compas"], 0)
         # inicio y fin en el mismo compás: al menos un compás
         corto = musica.tramo(e, 6.1, 6.2)
         self.assertGreater(corto["fin_s"], corto["inicio_s"])
@@ -133,14 +135,13 @@ class TestMusica(unittest.TestCase):
         bars = musica.compases(a)
         self.assertIn(a["estribillo_s"], bars)
         self.assertEqual(a["estribillo_s"], min(bars, key=lambda x: abs(x - 7.3)))
-        self.assertFalse(a["revisar"])
         # al cambiar la rejilla después, el estribillo se vuelve a llevar al compás nuevo
         b = musica.ajustar(a, bpm=120, fase=0.25)
         self.assertIn(b["estribillo_s"], musica.compases(b))
         self.assertLessEqual(abs(b["estribillo_s"] - 7.3), b["compas_s"] / 2 + 0.01)
         self.assertEqual(b["ajustes"], {"estribillo": 7.3, "bpm": 120, "fase": 0.25})
         # el tramo lo conserva (en segundos de la canción) si cae dentro, y None si no
-        self.assertEqual(musica.tramo(b, 0, None)["estribillo_s"], b["estribillo_s"])
+        self.assertEqual(musica.tramo(b, 0, 18)["estribillo_s"], b["estribillo_s"])
         self.assertIsNone(musica.tramo(b, 12, 18)["estribillo_s"])
         # y se puede quitar
         c = musica.ajustar(b, sin_estribillo=True)
@@ -228,6 +229,161 @@ class TestMusica(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()) as err:
             self.assertEqual(cli.main(["musica", "ajustar", "No existe", "--proyecto", d, "--bpm", "90"]), 1)
         self.assertIn("No existe", err.getvalue())
+
+    def test_revisar_solo_se_quita_con_la_rejilla(self):
+        e = dict(self.entrada, revisar=True, ajustes={})
+        for kw in ({"estribillo": 7.3}, {"sin_estribillo": True}, {"tiempos": 3}):
+            self.assertTrue(musica.ajustar(e, **kw)["revisar"], kw)
+        self.assertFalse(musica.ajustar(e, fase=4.0)["revisar"])
+        self.assertFalse(musica.ajustar(e, bpm=120)["revisar"])
+        confirmada = musica.ajustar(e)          # sin nada: rejilla comprobada de oído
+        self.assertFalse(confirmada["revisar"])
+        self.assertTrue(confirmada["ajustes"]["confirmado"])
+        # al reanalizar se reaplica igual: el estribillo solo no la da por buena; la confirmación sí
+        self.assertTrue(musica.reaplicar(dict(e), {"estribillo": 7.3})["revisar"])
+        r = musica.reaplicar(dict(e), {"estribillo": 7.3, "confirmado": True})
+        self.assertFalse(r["revisar"])
+        self.assertEqual(r["ajustes"], {"estribillo": 7.3, "confirmado": True})
+
+    def test_tiempos_por_compas_editable(self):
+        e = self.entrada
+        a = musica.ajustar(e, tiempos=3, fase=1.0)
+        self.assertEqual(a["tiempos_compas"], 3)
+        self.assertAlmostEqual(a["compas_s"], 1.5, delta=0.02)
+        bars = musica.compases(a)
+        self.assertIn(1.0 if 1.0 in e["pulsos"] else min(e["pulsos"], key=lambda x: abs(x - 1)), bars)
+        for x, y in zip(bars, bars[1:]):
+            self.assertAlmostEqual(y - x, 1.5, delta=0.05)
+        t = musica.tramo(a, 2.4, 11.0)
+        self.assertEqual(t["tiempos_compas"], 3)
+        self.assertIn(t["inicio_s"], bars)
+        self.assertIn(t["fin_s"], bars)
+        self.assertEqual((len(t["pulsos"]) - 1) % 3, 0)
+        self.assertEqual(a["ajustes"]["tiempos"], 3)
+        # sobrevive a un bpm forzado posterior
+        b = musica.ajustar(a, bpm=120, fase=0.5)
+        self.assertEqual(b["tiempos_compas"], 3)
+        self.assertAlmostEqual(b["compas_s"], 1.5, places=4)
+        with self.assertRaises(ValueError):
+            musica.ajustar(e, tiempos=1)
+
+    @unittest.skipUnless(HAY_NUMPY, SIN_NUMPY)
+    def test_compas_de_4_pulsos_a_90_bpm(self):
+        ruta = os.path.join(self.tmp, "clics 90.wav")
+        clic = "if(lt(mod(t\\,2/3)\\,0.03)\\,0.8*sin(2*PI*1500*t)\\,0)"
+        _ffmpeg("-f", "lavfi", "-i", "sine=frequency=220:sample_rate=44100:duration=24",
+                "-f", "lavfi", "-i", f"aevalsrc={clic}:s=44100:d=24",
+                "-filter_complex", "[0][1]amix=inputs=2:normalize=0,volume=0.7", "-c:a", "pcm_s16le", ruta)
+        e = musica.analizar(ruta)
+        self.assertAlmostEqual(e["bpm"], 90, delta=1.0)
+        self.assertEqual(e["tiempos_compas"], 4)
+        self.assertAlmostEqual(e["compas_s"], 8 / 3, delta=0.05)
+
+
+def _analizar_falso(ruta):
+    """Sustituto de musica.analizar sin numpy: la rejilla de la canción de clics."""
+    e = {"cancion": os.path.splitext(os.path.basename(ruta))[0], "archivo": os.path.basename(ruta),
+         "ruta": os.path.abspath(ruta), "huella": musica._huella(ruta),
+         "version_analisis": musica.VERSION_ANALISIS, "duracion_s": fixtures.DUR_CANCION,
+         "bpm": 120.0, "bpm_alternativo": None,
+         "pulsos": [round(k * 0.5, 4) for k in range(int(fixtures.DUR_CANCION / 0.5))],
+         "tiempos_compas": 4, "compas_s": 2.0, "fase_compas": 0, "fase_s": 0.0, "confianza": 0.3,
+         "energia": [], "estribillo_s": None, "estribillo_auto": None, "revisar": True,
+         "bpm_forzado": None, "ajustes": {}}
+    return e
+
+
+class TestMusicaProyecto(unittest.TestCase):
+    """musica.json en el proyecto (con analizar sustituido: no necesita numpy)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.base = tempfile.mkdtemp(prefix="montador-musica-proy-")
+        cls.wav = os.path.join(cls.base, "clics.wav")
+        fixtures._cancion(cls.wav)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.base, ignore_errors=True)
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(dir=self.base)
+        self.material = os.path.join(self.tmp, "Material")
+        os.makedirs(self.material)
+        p = mock.patch.object(musica, "analizar", side_effect=_analizar_falso)
+        self.analizar = p.start()
+        self.addCleanup(p.stop)
+
+    def _carpeta(self, nombre, *canciones):
+        c = os.path.join(self.tmp, nombre)
+        os.makedirs(c, exist_ok=True)
+        for n in canciones:
+            shutil.copy2(self.wav, os.path.join(c, n))
+        return c
+
+    def _cli(self, *args):
+        from montador import __main__ as cli
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(list(args)), 0)
+        return out.getvalue()
+
+    def test_carpeta_de_musica_ausente_conserva_sus_canciones(self):
+        a = self._carpeta("Música A", "Canción de prueba.wav")
+        b = self._carpeta("Música B", "Otra.wav")
+        d = proyecto.nuevo("Ausente", [self.material], carpetas_musica=[a, b])
+        self._cli("musica", "analizar", "--proyecto", d)
+        self._cli("musica", "ajustar", "Otra", "--proyecto", d, "--bpm", "100", "--estribillo", "6")
+        fuera = b + " (desconectado)"
+        os.rename(b, fuera)
+        salida = self._cli("musica", "analizar", "--proyecto", d)
+        self.assertIn("AVISO", salida)
+        self.assertIn("no existe la carpeta de música", salida)
+        canc = {c["cancion"]: c for c in musica.cargar(d)}
+        self.assertEqual(set(canc), {"Canción de prueba", "Otra"})
+        self.assertTrue(canc["Otra"]["ausente"])
+        self.assertEqual(canc["Otra"]["ajustes"], {"bpm": 100, "estribillo": 6.0})
+        self.assertNotIn("ausente", canc["Canción de prueba"])
+        # y vuelve: deja de estar ausente y conserva lo ajustado
+        os.rename(fuera, b)
+        self._cli("musica", "analizar", "--proyecto", d)
+        canc = {c["cancion"]: c for c in musica.cargar(d)}
+        self.assertNotIn("ausente", canc["Otra"])
+        self.assertEqual(canc["Otra"]["bpm_forzado"], 100)
+
+    def test_dos_canciones_con_el_mismo_nombre_tienen_copias_distintas(self):
+        a = self._carpeta("Música A", "Canción de prueba.wav")
+        c = self._carpeta("Música C", "Canción de prueba.wav")
+        d = proyecto.nuevo("Mismo nombre", [self.material], carpetas_musica=[a, c])
+        self._cli("musica", "analizar", "--proyecto", d)
+        canc = musica.cargar(d)
+        audios = [x["audio"] for x in canc]
+        self.assertEqual(len(set(audios)), 2, audios)
+        for x in audios:
+            self.assertTrue(os.path.exists(os.path.join(d, x)))
+        # repetir no cambia los nombres ni crea más copias
+        self._cli("musica", "analizar", "--proyecto", d, "--rehacer")
+        self.assertEqual([x["audio"] for x in musica.cargar(d)], audios)
+        self.assertEqual(len(os.listdir(os.path.join(d, "audio"))), 2)
+
+    def test_carpeta_movida_conserva_los_ajustes(self):
+        a = self._carpeta("Música A", "Canción de prueba.wav")
+        d = proyecto.nuevo("Movida", [self.material], carpetas_musica=[a])
+        self._cli("musica", "analizar", "--proyecto", d)
+        self._cli("musica", "ajustar", "Canción de prueba", "--proyecto", d, "--estribillo", "8.3")
+        nueva = os.path.join(self.tmp, "Música movida")
+        shutil.move(a, nueva)
+        p = proyecto.cargar(d)
+        p["carpetas_musica"] = [nueva]
+        proyecto.guardar(d, p)
+        self.analizar.reset_mock()
+        self._cli("musica", "analizar", "--proyecto", d)
+        canc = musica.cargar(d)
+        self.assertEqual(len(canc), 1)
+        self.assertEqual(canc[0]["ruta"], os.path.join(nueva, "Canción de prueba.wav"))
+        self.assertEqual(canc[0]["estribillo_s"], 8.0)
+        self.assertEqual(canc[0]["ajustes"], {"estribillo": 8.3})
+        self.analizar.assert_not_called()   # misma huella: no se reanaliza
 
 
 if __name__ == "__main__":

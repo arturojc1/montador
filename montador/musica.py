@@ -19,7 +19,8 @@ import wave
 SR, HOP = 8000, 80          # tramas de 10 ms
 FPS = SR / HOP
 UMBRAL_CONFIANZA = 0.5      # por debajo, la rejilla debe comprobarse de oído (revisar = True)
-COMPAS_IDEAL = (1.7, 2.2)   # s: duración de compás preferida (2 o 4 pulsos por compás)
+TIEMPOS_COMPAS = 4          # pulsos por compás por defecto (editable por canción: ajustar --tiempos)
+COMPAS_IDEAL = (1.7, 2.2)   # s: compás de 4 pulsos preferido al elegir entre octavas de tempo
 VENTANA_ENERGIA = 0.5       # s por punto de la curva de energía
 VERSION_ANALISIS = 1
 EXTENSIONES = (".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus")
@@ -66,14 +67,16 @@ def _pcm(ruta, sr=SR):
     return np.frombuffer(pcm, dtype="<i2").astype(np.float64)
 
 
-def tiempos_por_compas(bpm):
-    """4 pulsos por compás salvo que 2 dejen el compás más cerca de COMPAS_IDEAL (canciones lentas)."""
+def preferencia_compas(bpm):
+    """Peso (0-1] con el que se prefiere una octava de tempo (×2 / ÷2) cuyo compás de 4 pulsos dure
+    COMPAS_IDEAL (1,7-2,2 s, es decir, 109-141 bpm); fuera, cae suave (como la preferencia hacia 120 bpm
+    de compas.py). Solo decide entre candidatos de tempo: el compás es siempre de TIEMPOS_COMPAS pulsos."""
     lo, hi = COMPAS_IDEAL
-
-    def distancia(n):
-        c = n * 60.0 / bpm
-        return 0.0 if lo <= c <= hi else min(abs(c - lo), abs(c - hi))
-    return min((4, 2), key=distancia)  # en empate gana 4
+    c = TIEMPOS_COMPAS * 60.0 / bpm
+    if lo <= c <= hi:
+        return 1.0
+    borde = lo if c < lo else hi
+    return math.exp(-0.5 * (math.log2(c / borde) / 0.6) ** 2)
 
 
 # ---------------------------------------------------------------- pulsos (como compas.py, con numpy)
@@ -127,7 +130,7 @@ def _periodo_grueso(env):
         return sum(acf(k * L) for k in ks) / len(ks)
 
     def peso(L):
-        return math.exp(-0.5 * (math.log2(60 * FPS / L / 120) / 0.6) ** 2)
+        return preferencia_compas(60 * FPS / L)
 
     l0, l1 = int(FPS * 60 / 160), int(FPS * 60 / 80) + 1
     mejor, L_m = -1e18, float(l0)
@@ -248,7 +251,7 @@ def _rejilla_de_pulsos(env):
             continue
         tr = _seguir(env, per)
         sc, clar = _puntuar(env, tr, fuertes)
-        sc *= math.exp(-0.5 * (math.log2(bpm_c / 120) / 0.6) ** 2)   # preferencia suave hacia 120 bpm
+        sc *= preferencia_compas(bpm_c)   # entre octavas, la que da un compás de 1,7-2,2 s
         if r != 1:
             sc /= 1.15   # la razón de la autocorrelación solo cede ante una mejora clara
         cands.append((sc, per, tr, clar))
@@ -339,8 +342,8 @@ def analizar(ruta):
     tr, alt, confianza = _rejilla_de_pulsos(env)
     pulsos = [round(t / FPS, 4) for t in tr]
     bpm = 60 * FPS * (len(tr) - 1) / (tr[-1] - tr[0])
-    tpc = tiempos_por_compas(bpm)
-    fase = _fase_compas(env, tr, tpc)
+    tpc = TIEMPOS_COMPAS
+    fase = _fase_compas(env, tr, tpc)   # entre los tpc pulsos candidatos a abrir compás
     e = {
         "cancion": os.path.splitext(os.path.basename(ruta))[0],
         "archivo": os.path.basename(ruta),
@@ -369,8 +372,8 @@ def analizar(ruta):
 
 
 def compases(entrada):
-    """Inicios de compás (s de la canción)."""
-    return entrada["pulsos"][entrada["fase_compas"]::entrada["tiempos_compas"]]
+    """Inicios de compás (s de la canción): cada `tiempos_compas` pulsos desde `fase_compas`."""
+    return entrada["pulsos"][entrada["fase_compas"]::entrada.get("tiempos_compas") or TIEMPOS_COMPAS]
 
 
 def _al_compas(entrada, t):
@@ -395,49 +398,59 @@ def _en_cancion(entrada, nombre, t):
     return t
 
 
-def ajustar(entrada, bpm=None, fase=None, estribillo=None, sin_estribillo=False):
+def ajustar(entrada, bpm=None, fase=None, estribillo=None, sin_estribillo=False, tiempos=None):
     """Corrección a mano; devuelve una copia (no modifica `entrada`).
 
     - `bpm` (y `fase`, en s, un inicio de compás): rejilla fija fase + k·60/bpm en toda la canción; se
       guarda `bpm_forzado`. Sin `fase` se ancla en la `fase_s` actual.
     - Solo `fase`: con `bpm_forzado`, rehace la rejilla fija; si no, el compás pasa a empezar en el pulso
       detectado más cercano (los pulsos no cambian).
+    - `tiempos`: pulsos por compás (3 para un 3/4); el compás sigue empezando en `fase` o en la `fase_s`
+      actual.
     - `estribillo` (s): se lleva al inicio de compás más cercano. Si cambia la rejilla y no se da, el
-      estribillo que hubiera se vuelve a llevar al compás. `sin_estribillo` lo quita.
-    - Siempre marca `revisar = False` y acumula lo pedido en `ajustes` (se reaplica al reanalizar).
+      estribillo pedido (o el que hubiera) se vuelve a llevar al compás. `sin_estribillo` lo quita.
+    - `revisar` pasa a False solo si se corrige la rejilla (`bpm` o `fase`) o si se llama sin nada
+      (rejilla comprobada de oído: queda `confirmado` en `ajustes`). El estribillo o los tiempos solos no
+      la dan por buena.
+    - Lo pedido se acumula en `ajustes` y se reaplica al reanalizar.
     """
     e = copy.deepcopy(entrada)
     ajustes = dict(e.get("ajustes") or {})
+    confirmar = bpm is None and fase is None and estribillo is None and not sin_estribillo and tiempos is None
     if bpm is not None:
         bpm = float(bpm)
         if not (20 <= bpm <= 400):
             raise ValueError(f"bpm {bpm} fuera de rango (20-400)")
+    if tiempos is not None:
+        if int(tiempos) != tiempos or not (2 <= tiempos <= 12):
+            raise ValueError(f"tiempos por compás {tiempos} no válido (entero de 2 a 12)")
+        tiempos = int(tiempos)
     if fase is not None:
         fase = _en_cancion(e, "fase", fase)
     if estribillo is not None:
         estribillo = _en_cancion(e, "estribillo", estribillo)
+    e["tiempos_compas"] = tiempos or e.get("tiempos_compas") or TIEMPOS_COMPAS
+    tpc = e["tiempos_compas"]
     bpm_rejilla = bpm if bpm is not None else (e.get("bpm_forzado") if fase is not None else None)
+    ancla = fase if fase is not None else e["fase_s"]
     if bpm_rejilla:
-        ancla = fase if fase is not None else e["fase_s"]
         e["pulsos"] = _rejilla_fija(bpm_rejilla, ancla, e["duracion_s"])
         e["bpm"] = e["bpm_forzado"] = _num(bpm_rejilla)
-        e["tiempos_compas"] = tiempos_por_compas(bpm_rejilla)
-        e["compas_s"] = round(e["tiempos_compas"] * 60 / bpm_rejilla, 4)
+    if bpm_rejilla or fase is not None or tiempos is not None:
         k = min(range(len(e["pulsos"])), key=lambda i: abs(e["pulsos"][i] - ancla))
-        e["fase_compas"] = k % e["tiempos_compas"]
-    elif fase is not None:
-        k = min(range(len(e["pulsos"])), key=lambda i: abs(e["pulsos"][i] - fase))
-        e["fase_compas"] = k % e["tiempos_compas"]
+        e["fase_compas"] = k % tpc
+    e["compas_s"] = round(tpc * 60 / e["bpm"], 4)
     e["fase_s"] = e["pulsos"][e["fase_compas"]]
+    cambia_rejilla = bool(bpm_rejilla) or fase is not None or tiempos is not None
     if sin_estribillo:
         e["estribillo_s"] = None
     elif estribillo is not None:
         e["estribillo_s"] = _al_compas(e, estribillo)
-    elif e.get("estribillo_s") is not None and (bpm_rejilla or fase is not None):
+    elif e.get("estribillo_s") is not None and cambia_rejilla:
         # el instante pedido a mano, si lo hay (no el ya ajustado a la rejilla anterior)
         e["estribillo_s"] = _al_compas(e, ajustes.get("estribillo", e["estribillo_s"]))
     for clave, valor in (("bpm", _num(bpm) if bpm is not None else None), ("fase", fase),
-                         ("estribillo", estribillo)):
+                         ("tiempos", tiempos), ("estribillo", estribillo)):
         if valor is not None:
             ajustes.pop(clave, None)
             ajustes[clave] = valor
@@ -446,8 +459,11 @@ def ajustar(entrada, bpm=None, fase=None, estribillo=None, sin_estribillo=False)
         ajustes["sin_estribillo"] = True
     elif estribillo is not None:
         ajustes.pop("sin_estribillo", None)
+    if confirmar:
+        ajustes["confirmado"] = True
     e["ajustes"] = ajustes
-    e["revisar"] = False
+    if confirmar or bpm is not None or fase is not None:
+        e["revisar"] = False
     return e
 
 
@@ -460,26 +476,29 @@ def reaplicar(entrada, ajustes):
     """Vuelve a aplicar sobre un análisis nuevo lo corregido a mano (en el mismo orden de ajustar)."""
     if not ajustes:
         return entrada
-    return ajustar(entrada, bpm=ajustes.get("bpm"), fase=ajustes.get("fase"),
-                   estribillo=ajustes.get("estribillo"), sin_estribillo=bool(ajustes.get("sin_estribillo")))
+    e = ajustar(entrada, bpm=ajustes.get("bpm"), fase=ajustes.get("fase"), tiempos=ajustes.get("tiempos"),
+                estribillo=ajustes.get("estribillo"), sin_estribillo=bool(ajustes.get("sin_estribillo")))
+    if ajustes.get("confirmado"):
+        e = ajustar(e)
+    e["ajustes"] = dict(ajustes)
+    return e
 
 
 def tramo(entrada, inicio_s=0.0, fin_s=None):
     """Tramo de compás a compás, con el formato de tramos.json de Suiza: inicio y fin en el inicio de
-    compás más cercano (fin None: hasta el final de la canción), pulsos relativos al inicio del tramo
+    compás más cercano (fin None: hasta el último inicio de compás), pulsos relativos al inicio del tramo
     (el primero abre compás: fase_compas 0) y estribillo_s en s de la canción, o None si cae fuera."""
     bars = compases(entrada)
     if not bars:
         raise ValueError(f"{entrada.get('cancion')}: la rejilla no tiene compases")
-    dur = entrada["duracion_s"]
     ini = min(bars, key=lambda c: abs(c - inicio_s))
     if fin_s is None:
-        fin = dur
+        fin = bars[-1]
     else:
         fin = min(bars, key=lambda c: abs(c - fin_s))
         if fin <= ini:
             siguientes = [c for c in bars if c > ini]
-            fin = siguientes[0] if siguientes else dur
+            fin = siguientes[0] if siguientes else ini
     if fin <= ini:
         raise ValueError(f"{entrada.get('cancion')}: tramo vacío ({inicio_s}-{fin_s} s)")
     rel = [round(p - ini, 4) for p in entrada["pulsos"] if ini - 1e-6 <= p <= fin + 1e-6]
@@ -492,7 +511,7 @@ def tramo(entrada, inicio_s=0.0, fin_s=None):
         "fin_s": round(fin, 4),
         "bpm": entrada["bpm"],
         "pulsos": rel,
-        "tiempos_compas": entrada["tiempos_compas"],
+        "tiempos_compas": entrada.get("tiempos_compas") or TIEMPOS_COMPAS,   # compases: (len(pulsos)-1)//tiempos
         "compas_s": entrada["compas_s"],
         "fase_compas": 0,
         "estribillo_s": est if est is not None and ini <= est < fin else None,
@@ -619,29 +638,69 @@ def _copia_ligera(origen, destino):
         raise
 
 
+def _dentro(ruta, carpeta):
+    carpeta = os.path.abspath(carpeta)
+    return os.path.abspath(ruta).startswith(carpeta.rstrip(os.sep) + os.sep)
+
+
 def analizar_proyecto(d, rehacer=False, progreso=None):
     """Analiza las canciones de `carpetas_musica` y escribe musica.json y audio/.
 
-    Una canción ya analizada con la misma huella (tamaño y mtime) no se reanaliza (salvo `rehacer`), y
-    sus ajustes a mano se reaplican si se reanaliza. Un fallo en una canción no para el resto: se devuelve
-    en `errores` (las que ya estaban en musica.json se conservan). Devuelve (canciones, errores)."""
+    - Una canción ya analizada con la misma huella (tamaño y mtime) no se reanaliza (salvo `rehacer`);
+      si se reanaliza, sus ajustes a mano se reaplican. La anterior se busca por ruta y, si la carpeta
+      se ha movido, por archivo + huella.
+    - Si una carpeta de música no existe (disco desconectado), sus canciones de musica.json se conservan
+      con `ausente: true` y sus ajustes, y se avisa: nunca se pierden.
+    - Un fallo en una canción no para el resto: va a `errores` (y la anterior, si la había, se conserva).
+    Devuelve (canciones, errores, avisos)."""
     from . import proyecto
     p = proyecto.cargar(d)
-    previas = {c["ruta"]: c for c in cargar(d)}
-    canciones, errores, usados = [], [], set()
-    for ruta in canciones_de(p.get("carpetas_musica") or []):
-        prev = previas.get(ruta)
+    previas = cargar(d)
+    por_ruta = {c["ruta"]: c for c in previas}
+    usadas = set()        # id() de las previas ya emparejadas
+    canciones, errores, avisos, usados = [], [], [], set()
+    carpetas = p.get("carpetas_musica") or []
+    faltan = [c for c in carpetas if not os.path.isdir(c)]
+    for c in faltan:
+        avisos.append(f"no existe la carpeta de música {c}: conservo sus canciones de musica.json "
+                      "(marcadas como ausentes) con sus ajustes")
+    presentes = [c for c in carpetas if os.path.isdir(c)]
+    rutas = canciones_de(presentes)
+
+    def previa_de(ruta):
+        prev = por_ruta.get(ruta)
+        if prev is None or id(prev) in usadas:
+            try:
+                h = _huella(ruta)
+            except OSError:
+                return None
+            nombre = os.path.basename(ruta)
+            prev = next((c for c in previas if id(c) not in usadas and c["ruta"] not in rutas
+                         and c.get("archivo") == nombre and c.get("huella") == h), None)
+        if prev is not None:
+            usadas.add(id(prev))
+        return prev
+
+    emparejadas = [(ruta, previa_de(ruta)) for ruta in rutas]
+    # las ausentes, primero: sus copias en audio/ conservan el nombre
+    ausentes = [c for c in previas if id(c) not in usadas and any(_dentro(c["ruta"], f) for f in faltan)]
+    for c in ausentes:
+        c["ausente"] = True
+        if c.get("audio"):
+            usados.add(os.path.basename(c["audio"]))
+    for ruta, prev in emparejadas:
         try:
             vigente = (prev is not None and not rehacer and prev.get("huella") == _huella(ruta)
                        and prev.get("version_analisis") == VERSION_ANALISIS)
             if vigente:
-                e = prev
+                e = dict(prev, ruta=ruta, archivo=os.path.basename(ruta))
+                e.pop("ausente", None)
             else:
                 if progreso:
                     progreso(f"Analizando {os.path.basename(ruta)}…")
                 e = reaplicar(analizar(ruta), (prev or {}).get("ajustes"))
             audio = (prev or {}).get("audio")
-            if not audio or audio in usados:
+            if not audio or os.path.basename(audio) in usados:
                 audio = _nombre_audio(e, usados)
             usados.add(os.path.basename(audio))
             e["audio"] = audio
@@ -653,8 +712,9 @@ def analizar_proyecto(d, rehacer=False, progreso=None):
             errores.append((ruta, str(err)))
             if prev is not None:
                 canciones.append(prev)
+    canciones.extend(ausentes)
     guardar(d, canciones)
-    return canciones, errores
+    return canciones, errores, avisos
 
 
 def ajustar_en_proyecto(d, nombre, **kw):

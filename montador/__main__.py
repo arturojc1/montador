@@ -51,11 +51,16 @@ def cmd_catalogar(args):
 
 def cmd_musica_analizar(args):
     d = _dir_proyecto(args)
-    canciones, errores = musica.analizar_proyecto(d, rehacer=args.rehacer, progreso=lambda t: print(t, flush=True))
+    canciones, errores, avisos = musica.analizar_proyecto(d, rehacer=args.rehacer,
+                                                           progreso=lambda t: print(t, flush=True))
+    for a in avisos:
+        print(f"AVISO: {a}")
     print(f"Música en {os.path.join(d, 'musica.json')} ({len(canciones)} canción(es); copias ligeras en audio/)")
     for c in canciones:
         est = "—" if c["estribillo_s"] is None else f"{c['estribillo_s']:.2f} s"
         forz = " (forzado)" if c.get("bpm_forzado") else ""
+        if c.get("ausente"):
+            forz += "  [AUSENTE: no está su carpeta]"
         print(f"  {c['cancion'][:40]:40} {c['duracion_s']:7.1f} s {c['bpm']:6.1f} bpm{forz}  "
               f"compás {c['compas_s']:.2f} s  confianza {c['confianza']:.2f}  estribillo {est}")
     dudosas = [c for c in canciones if c["revisar"]]
@@ -76,13 +81,17 @@ def cmd_musica_analizar(args):
 
 def cmd_musica_ajustar(args):
     d = _dir_proyecto(args)
-    if args.bpm is None and args.fase is None and args.estribillo is None and not args.sin_estribillo:
-        print("(sin --bpm, --fase ni --estribillo: solo se quita la marca «revisar»)")
+    if (args.bpm is None and args.fase is None and args.estribillo is None and not args.sin_estribillo
+            and args.tiempos is None):
+        print("(sin opciones: la rejilla se da por comprobada de oído y se quita la marca «revisar»)")
     e = musica.ajustar_en_proyecto(d, args.cancion, bpm=args.bpm, fase=args.fase, estribillo=args.estribillo,
-                                   sin_estribillo=args.sin_estribillo)
+                                   sin_estribillo=args.sin_estribillo, tiempos=args.tiempos)
     est = "ninguno" if e["estribillo_s"] is None else f"{e['estribillo_s']} s"
-    print(f"{e['cancion']}: {e['bpm']} bpm, compás {e['compas_s']} s desde {e['fase_s']} s, estribillo {est}; "
-          f"revisar = no")
+    print(f"{e['cancion']}: {e['bpm']} bpm, compás de {e['tiempos_compas']} pulsos ({e['compas_s']} s) "
+          f"desde {e['fase_s']} s, estribillo {est}; revisar = {'sí' if e['revisar'] else 'no'}")
+    if e["revisar"]:
+        print("La rejilla sigue pendiente de comprobar de oído (corrígela con --bpm/--fase, "
+              "o confírmala con «montador musica ajustar» sin opciones).")
 
 
 def cmd_musica_metronomo(args):
@@ -122,6 +131,7 @@ def construir_parser():
     q.add_argument("--proyecto", help="carpeta del proyecto (montaje/); por defecto, la actual")
     q.add_argument("--bpm", type=float, help="tempo exacto: rejilla fija en toda la canción")
     q.add_argument("--fase", type=float, metavar="S", help="instante (s) de un inicio de compás")
+    q.add_argument("--tiempos", type=int, metavar="N", help="pulsos por compás (por defecto 4; 3 para un 3/4)")
     g = q.add_mutually_exclusive_group()
     g.add_argument("--estribillo", type=float, metavar="S", help="inicio del estribillo (s); se lleva al compás")
     g.add_argument("--sin-estribillo", action="store_true", help="la canción no tiene estribillo claro")
