@@ -248,14 +248,22 @@ def _fecha(datos, nombre, ruta):
     return mt, "mtime", ["sin fecha en metadatos ni en el nombre: se usa la de modificación del fichero"]
 
 
-def _grupo(carpeta, rel):
+def _grupo(carpeta, rel, varias=False):
+    """Grupo de cámara: la subcarpeta del fichero (o el nombre de la carpeta si está en la raíz).
+    Con varias carpetas en el proyecto lleva delante el nombre de la carpeta («Ana/GoPro» frente a
+    «Arturo/GoPro») para que desajustes y desfases las traten por separado."""
     d = os.path.dirname(rel)
-    return d if d else os.path.basename(carpeta)
+    base = os.path.basename(carpeta)
+    if not d:
+        return base
+    return f"{base}/{d}" if varias else d
 
 
 def _desfase(desfases, e):
-    """Horas a sumar: por grupo (subcarpeta), cámara, carpeta (ruta absoluta) o nombre de la carpeta."""
-    for clave in (e["grupo"], e.get("camara"), e["carpeta"], os.path.basename(e["carpeta"])):
+    """Horas a sumar: por grupo (subcarpeta), grupo antiguo sin el nombre de la carpeta (claves de
+    proyectos de antes de distinguir carpetas), cámara, carpeta (ruta absoluta) o nombre de la carpeta."""
+    antiguo = os.path.dirname(e.get("archivo") or "") or None
+    for clave in (e["grupo"], antiguo, e.get("camara"), e["carpeta"], os.path.basename(e["carpeta"])):
         if clave and clave in (desfases or {}):
             return desfases[clave]
     return 0
@@ -270,6 +278,7 @@ def escanear(p):
     """Una entrada por fichero de medios de p["carpetas"], ordenadas por fecha. Ver el informe de la
     Task 2 o CAMPOS_OBJETIVOS para el esquema."""
     medios, _ = _recorrer(p.get("carpetas", []))
+    varias = len({os.path.abspath(c) for c in p.get("carpetas", [])}) > 1
     with ThreadPoolExecutor(6) as ex:
         sondeos = list(ex.map(lambda m: _sondear(m[1], _tipo_por_extension(m[1])), medios))
     entradas, ids = [], set()
@@ -286,7 +295,7 @@ def escanear(p):
             "archivo": rel,
             "ruta": ruta,
             "carpeta": carpeta,
-            "grupo": _grupo(carpeta, rel),
+            "grupo": _grupo(carpeta, rel, varias),
             "camara": datos.get("camara"),
             "tipo": datos["tipo"],
             "duracion_s": datos["duracion_s"],

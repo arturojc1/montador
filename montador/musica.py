@@ -410,7 +410,7 @@ def ajustar(entrada, bpm=None, fase=None, estribillo=None, sin_estribillo=False,
     - `estribillo` (s): se lleva al inicio de compás más cercano. Si cambia la rejilla y no se da, el
       estribillo pedido (o el que hubiera) se vuelve a llevar al compás. `sin_estribillo` lo quita.
     - `revisar` pasa a False solo si se corrige la rejilla (`bpm` o `fase`) o si se llama sin nada
-      (rejilla comprobada de oído: queda `confirmado` en `ajustes`). El estribillo o los tiempos solos no
+      (rejilla comprobada de oído: queda `confirmado` en `ajustes`, con la `huella_confirmado` del fichero). El estribillo o los tiempos solos no
       la dan por buena.
     - Lo pedido se acumula en `ajustes` y se reaplica al reanalizar.
     """
@@ -461,6 +461,9 @@ def ajustar(entrada, bpm=None, fase=None, estribillo=None, sin_estribillo=False,
         ajustes.pop("sin_estribillo", None)
     if confirmar:
         ajustes["confirmado"] = True
+        if e.get("huella"):
+            # la confirmación vale para este fichero: si cambia, se vuelve a pedir que se revise
+            ajustes["huella_confirmado"] = e["huella"]
     e["ajustes"] = ajustes
     if confirmar or bpm is not None or fase is not None:
         e["revisar"] = False
@@ -473,9 +476,18 @@ def _num(x):
 
 
 def reaplicar(entrada, ajustes):
-    """Vuelve a aplicar sobre un análisis nuevo lo corregido a mano (en el mismo orden de ajustar)."""
+    """Vuelve a aplicar sobre un análisis nuevo lo corregido a mano (en el mismo orden de ajustar).
+    La confirmación de oído (`confirmado`) se pierde si el fichero ha cambiado desde que se dio
+    (`huella_confirmado` distinta de la huella nueva): `revisar` vuelve a ser la del análisis."""
     if not ajustes:
         return entrada
+    ajustes = dict(ajustes)
+    hc = ajustes.get("huella_confirmado")
+    if hc is not None and entrada.get("huella") is not None and hc != entrada["huella"]:
+        ajustes.pop("confirmado", None)
+        ajustes.pop("huella_confirmado", None)
+        if not ajustes:
+            return entrada
     e = ajustar(entrada, bpm=ajustes.get("bpm"), fase=ajustes.get("fase"), tiempos=ajustes.get("tiempos"),
                 estribillo=ajustes.get("estribillo"), sin_estribillo=bool(ajustes.get("sin_estribillo")))
     if ajustes.get("confirmado"):
@@ -601,12 +613,21 @@ def buscar(canciones, nombre):
     return exactas[0]
 
 
-def canciones_de(carpetas):
-    """Rutas de las canciones (recursivo, ordenadas) de las carpetas de música."""
+def canciones_de(carpetas, proyecto_d=None):
+    """Rutas de las canciones (recursivo, ordenadas) de las carpetas de música. Se salta las carpetas
+    ocultas, las de un proyecto de montaje (con proyecto.json) y, si se da `proyecto_d`, sus audio/ y
+    previas/ (por si la carpeta de música contiene el propio proyecto)."""
     res = []
+    propias = set()
+    if proyecto_d:
+        propias = {os.path.realpath(os.path.join(proyecto_d, x)) for x in ("audio", "previas")}
     for c in carpetas:
+        if os.path.exists(os.path.join(c, "proyecto.json")):
+            continue
         for raiz, dirs, ficheros in os.walk(c):
-            dirs.sort()
+            dirs[:] = sorted(x for x in dirs if not x.startswith(".")
+                             and not os.path.exists(os.path.join(raiz, x, "proyecto.json"))
+                             and os.path.realpath(os.path.join(raiz, x)) not in propias)
             for f in sorted(ficheros):
                 if f.lower().endswith(EXTENSIONES) and not f.startswith("."):
                     res.append(os.path.join(raiz, f))
@@ -665,7 +686,7 @@ def analizar_proyecto(d, rehacer=False, progreso=None):
         avisos.append(f"no existe la carpeta de música {c}: conservo sus canciones de musica.json "
                       "(marcadas como ausentes) con sus ajustes")
     presentes = [c for c in carpetas if os.path.isdir(c)]
-    rutas = canciones_de(presentes)
+    rutas = canciones_de(presentes, d)
 
     def previa_de(ruta):
         prev = por_ruta.get(ruta)

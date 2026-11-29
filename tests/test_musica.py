@@ -386,5 +386,43 @@ class TestMusicaProyecto(unittest.TestCase):
         self.analizar.assert_not_called()   # misma huella: no se reanaliza
 
 
+    def test_confirmado_se_pierde_si_cambia_el_fichero(self):
+        a = self._carpeta("Música A", "Canción de prueba.wav")
+        d = proyecto.nuevo("Huella", [self.material], carpetas_musica=[a])
+        self._cli("musica", "analizar", "--proyecto", d)
+        self.assertTrue(musica.cargar(d)[0]["revisar"])
+        e = musica.ajustar_en_proyecto(d, "Canción de prueba")        # comprobada de oído
+        self.assertFalse(e["revisar"])
+        self.assertEqual(e["ajustes"]["huella_confirmado"], e["huella"])
+        # reanalizar el mismo fichero conserva la confirmación
+        self._cli("musica", "analizar", "--proyecto", d, "--rehacer")
+        r = musica.cargar(d)[0]
+        self.assertFalse(r["revisar"])
+        self.assertTrue(r["ajustes"]["confirmado"])
+        # otro fichero con el mismo nombre: la confirmación ya no vale y vuelve `revisar`
+        ruta = os.path.join(a, "Canción de prueba.wav")
+        with open(ruta, "ab") as f:
+            f.write(b"\0" * 4096)
+        os.utime(ruta, (1_700_000_000, 1_700_000_000))
+        self._cli("musica", "analizar", "--proyecto", d)
+        r = musica.cargar(d)[0]
+        self.assertTrue(r["revisar"])
+        self.assertNotIn("confirmado", r["ajustes"])
+        self.assertNotIn("huella_confirmado", r["ajustes"])
+
+    def test_canciones_de_salta_proyectos_ocultas_y_audio_propio(self):
+        m = self._carpeta("Música", "buena.wav")
+        for sub in ("montaje", ".oculta", "Proyecto/audio", "Proyecto/previas", "Proyecto/otras"):
+            os.makedirs(os.path.join(m, sub), exist_ok=True)
+            shutil.copy2(self.wav, os.path.join(m, sub, "x.wav"))
+        with open(os.path.join(m, "montaje", "proyecto.json"), "w") as f:
+            f.write("{}")
+        rel = lambda rs: sorted(os.path.relpath(r, m) for r in rs)
+        self.assertEqual(rel(musica.canciones_de([m], os.path.join(m, "Proyecto"))),
+                         ["Proyecto/otras/x.wav", "buena.wav"])
+        self.assertEqual(rel(musica.canciones_de([m])),
+                         ["Proyecto/audio/x.wav", "Proyecto/otras/x.wav", "Proyecto/previas/x.wav", "buena.wav"])
+
+
 if __name__ == "__main__":
     unittest.main()

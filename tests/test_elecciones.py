@@ -479,6 +479,37 @@ class TestProponer(unittest.TestCase):
         self.assertGreaterEqual(toma["salida_s"], 13.0 + COLA_VOZ)
         self.assertEqual(vc.UMBRAL_SUGERIDO, 0.55)
 
+    def test_frase_elegida_entra_aunque_puntue_poco(self):
+        fr = [frase("GoPro/GX001.MP4", 10.0, 13.0, 0.1, "elegida a mano"),
+              frase("GoPro/GX002.MP4", 10.0, 13.0, 0.95, "descartada a mano"),
+              frase("GoPro/GX003.MP4", 10.0, 13.0, 0.1, "propuesta floja")]
+        fr[0]["estado"] = "elegida"
+        fr[1]["estado"] = "descartada"
+        fr[2]["estado"] = "propuesta"
+        pr = self.nuevo([seg_clips()], clips(12), frases=fr)
+        pr.proponer()
+        voz = [t for t in cargar(pr.d, "s1") if t["voz"]]
+        self.assertEqual([t["archivo"] for t in voz], ["GoPro/GX001.MP4"])
+        r = pr.componer("s1")
+        self.assertEqual((r["falta_s"], r["sobra_s"]), (0.0, 0.0), r["avisos"])
+        # una elegida que no cabe (clip más corto que la frase) avisa en lugar de entrar
+        fr2 = [dict(frase("GoPro/GX000.MP4", 0.5, 5.5, 0.1, "larga"), estado="elegida")]
+        pr2 = self.nuevo([seg_clips()], clips(12, dur=6.0), frases=fr2)
+        lineas = pr2.proponer()
+        self.assertFalse([t for t in cargar(pr2.d, "s1") if t["voz"]])
+        self.assertTrue(any("larga" in x and "no entra" in x for x in lineas), lineas)
+
+    def test_pocos_compases_acorta_antes_de_quitar_clips(self):
+        # 3 clips de 6 s (caben 2 compases en cada uno) y un tramo de 5 compases: 2 + 2 + 1, sin falta
+        pr = self.nuevo([seg_clips(duracion_s=10)], clips(3, dur=6.0),
+                        canciones=[cancion(alta=lambda t: False, estribillo=None)])
+        pr.proponer()
+        r = pr.componer("s1")
+        self.assertEqual(elecciones._compases(elecciones.tramo_del_segmento(pr.d, "s1")), 5)
+        self.assertEqual((r["falta_s"], r["sobra_s"]), (0.0, 0.0), r["avisos"])
+        self.assertEqual(sorted(x["compases"] for x in r["tomas"]), [1, 2, 2])
+        self.assertEqual(len({x["archivo"] for x in r["tomas"]}), 3)
+
     def test_excluidos_no_aparecen(self):
         mat = clips(12) + [video("Movil/VID_X.mp4", "09:05", momentos=["0:05 – x"]),
                            video("Movil/ROTO.mp4", "09:06", dur=None),

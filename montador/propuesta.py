@@ -5,7 +5,9 @@ Reglas (precisión 3 del diseño), sin las reglas a mano de Suiza:
   `excluidos`, en orden de fecha; se saltan los que no tienen duración, los ilegibles y los ausentes;
 - cada toma dura según la energía de la canción donde cae: 1 compás si está por encima de la mediana del tramo y 2 si
   no; como mucho 2 usos por clip;
-- las frases con puntuación ≥ voces.UMBRAL_SUGERIDO entran como trozos con voz;
+- las frases con puntuación ≥ voces.UMBRAL_SUGERIDO y las «elegida» en el estudio (sea cual sea su puntuación)
+  entran como trozos con voz si caben (si no, un aviso); las «descartada», nunca;
+- si las tomas no caben en el tramo, primero se acortan todas (hasta 1 compás) y solo después se quitan clips;
 - se ajusta hasta llenar el tramo exacto (componer da falta_s = sobra_s = 0) y todo queda `elegido`; además se añaden
   alternativas `propuesto` de los `momentos` del catálogo.
 
@@ -225,11 +227,13 @@ def proponer_clips(seg, tramo, cancion, clips, frases, idx, umbral=None):
     usos = {k: 0 for k in por_clave}
     usados = {k: [] for k in por_clave}          # rangos elegidos por clip
 
-    # 1. frases destacadas, de la mejor a la peor
-    cand = [f for f in voces if f.get("puntuacion", 0) >= umbral and f.get("segmento") in (None, sid)]
+    # 1. frases: las «elegida» en el estudio (sea cual sea su puntuación) y las destacadas, de la mejor a la peor
+    cand = [f for f in voces if (f.get("estado") == "elegida" or f.get("puntuacion", 0) >= umbral)
+            and f.get("segmento") in (None, sid)]
     vozs = []                                    # (clave, trozo, compases)
     V = 0
-    for f in sorted(cand, key=lambda f: (-f.get("puntuacion", 0), f.get("fecha") or "", f["inicio_s"])):
+    for f in sorted(cand, key=lambda f: (f.get("estado") != "elegida", -f.get("puntuacion", 0),
+                                         f.get("fecha") or "", f["inicio_s"])):
         k = next((x for x in (f.get("archivo"), f.get("entrada")) if x in por_clave), None)
         if k is None:
             c = idx.get(f.get("entrada")) or idx.get(f.get("archivo"))
@@ -272,11 +276,14 @@ def proponer_clips(seg, tramo, cancion, clips, frases, idx, umbral=None):
     elegidos = list(base)
     _, T = plan(elegidos)
     if T > N:
-        k = len(base)
-        while k > 0:
-            k -= 1
-            elegidos = [base[i] for i in _repartidos(len(base), k)]
-            if plan(elegidos)[1] <= N: break
+        # antes de quitar clips enteros, se acortan todos (el ajuste del paso 3 los deja hasta en 1 compás);
+        # solo si ni a 1 compás cada uno caben se quitan clips, repartidos, hasta que quepan con la regla de energía
+        if V + len(base) > N:
+            k = len(base)
+            while k > 0:
+                k -= 1
+                elegidos = [base[i] for i in _repartidos(len(base), k)]
+                if plan(elegidos)[1] <= N: break
     else:
         cuenta = {k: usos[k] + (1 if k in base else 0) for k in por_clave}
         segundos = [k for k in extra if cuenta[k] < MAX_USOS]

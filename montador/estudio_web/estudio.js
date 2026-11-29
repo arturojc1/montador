@@ -27,12 +27,13 @@ const st = {
   sigId: 1,
   esc: {                 // Escenas
     sid: null, datos: null, trozos: [], catalogo: null, sucio: false, seqVista: 0, seqCarga: 0,
-    guardando: false, timerVista: null,
+    guardando: false, timerVista: null, ediciones: 0,
   },
   fra: { sid: null, datos: null, frases: [], seqCarga: 0, guardando: new Set() },
   fot: { sid: null, datos: null, fotos: [], final: null, cpf: 2, sucio: false, seqCarga: 0, guardando: false,
-         arrastre: null },
+         arrastre: null, ediciones: 0 },
   mus: { sid: null, datos: null, cancion: null, ini: null, fin: null, sucio: false, seqCarga: 0, guardando: false,
+         ediciones: 0,
          seqAudio: 0, buffers: new Map(), ctx: null, gesto: null, cabezal: null, hover: null },
 };
 
@@ -540,7 +541,13 @@ function fijarAncla(tz, ancla) {
   cambiar(tz, ancla ? { ancla, estado: "elegido" } : { ancla });   // un ancla solo cuenta en un trozo elegido
 }
 
+// Contadores de ediciones (E/P/M.ediciones y f._ediciones): un guardado anota el valor al empezar y, al volver la
+// respuesta, solo marca como guardado si no se ha tocado nada mientras tanto (si no, sigue «sin guardar» y no pisa
+// los valores locales más nuevos con los de la respuesta).
+const CAMBIOS_NUEVOS = "pero hay cambios más nuevos sin guardar";
+
 function tocado() {
+  E.ediciones++;
   marcarGuardado("Cambios sin guardar", true);
   clearTimeout(E.timerVista);
   E.timerVista = setTimeout(pedirVista, RETARDO_VISTA);
@@ -657,13 +664,14 @@ function mensajesEscenas(errs, avisos) {
 
 async function guardarEscenas() {
   if (E.sid === null || E.guardando) return;            // también Ctrl+S con un guardado en curso
-  const boton = $("#esc-guardar"), sid = E.sid;
+  const boton = $("#esc-guardar"), sid = E.sid, ed = E.ediciones;
   E.guardando = true; boton.disabled = true;
   try {
     const { status, d } = await pedir("POST", `/api/segmento/${encodeURIComponent(sid)}`, { trozos: paraServidor() });
     if (sid !== E.sid) return;
     if (status === 200) {
-      marcarGuardado(`Guardado a las ${ahora()}`, false);
+      if (E.ediciones === ed) marcarGuardado(`Guardado a las ${ahora()}`, false);
+      else marcarGuardado(`Guardado a las ${ahora()}, ${CAMBIOS_NUEVOS}`, true);
       E.datos.guardado = true;
       const s = st.proyecto && st.proyecto.segmentos.find(x => x.id === sid);
       if (s) s.guardado = true;
@@ -968,6 +976,7 @@ function limiteFrase(f, campo, valor) {
 }
 
 function tocadaFrase(f) {
+  f._ediciones = (f._ediciones || 0) + 1;
   f._sucia = f._ini !== f.inicio_s || f._fin !== f.fin_s;
   delete f._el.querySelector(".estado-fila").dataset.fijo;
   pintarFrase(f);
@@ -992,21 +1001,24 @@ function mensajeFrase(f, errs, texto) {
 async function enviarFrase(f, cuerpo) {
   if (F.guardando.has(f)) return false;               // doble clic: un envío a la vez por frase
   F.guardando.add(f); pintarFrase(f);
+  const ed = f._ediciones || 0;
   try {
     const { status, d } = await pedir("POST", `/api/frases/${encodeURIComponent(f.id)}`, cuerpo);
     if (!F.frases.includes(f)) return false;          // se recargó la lista mientras tanto
     if (status !== 200) { mensajeFrase(f, errores(d, status)); return false; }
     const r = d.frase;
     f.estado = r.estado || "propuesta";
+    const tocadaEntretanto = (f._ediciones || 0) !== ed;
     if ("inicio_s" in cuerpo || "fin_s" in cuerpo) {
-      f.inicio_s = r.inicio_s; f.fin_s = r.fin_s; f._ini = r.inicio_s; f._fin = r.fin_s;
+      f.inicio_s = r.inicio_s; f.fin_s = r.fin_s;
+      if (!tocadaEntretanto) { f._ini = r.inicio_s; f._fin = r.fin_s; }   // si no, se quedan los límites nuevos
       f.desde_s = redondear(f.inicio_s - f._lead); f.hasta_s = redondear(f.fin_s + f._cola);
       if (r.inicio_auto_s != null) f.inicio_auto_s = r.inicio_auto_s;
       if (r.fin_auto_s != null) f.fin_auto_s = r.fin_auto_s;
       f.ajustada = true;
-      f._sucia = false;
+      f._sucia = f._ini !== f.inicio_s || f._fin !== f.fin_s;
     }
-    mensajeFrase(f, [], `Guardado a las ${ahora()}`);
+    mensajeFrase(f, [], f._sucia ? `Guardado a las ${ahora()}, ${CAMBIOS_NUEVOS}` : `Guardado a las ${ahora()}`);
     return true;
   } catch (e) {
     mensajeFrase(f, ["sin conexión con el servidor"]);
@@ -1149,6 +1161,7 @@ function marcarFotos(texto, sucio) {
 }
 
 function tocadoFotos() {
+  P.ediciones++;
   fijarFinal();
   marcarFotos("Cambios sin guardar", true);
   lista($("#fot-errores"), []);
@@ -1310,14 +1323,15 @@ function pintarFotos() {
 
 async function guardarFotos() {
   if (P.sid === null || P.guardando) return;
-  const sid = P.sid, boton = $("#fot-guardar");
+  const sid = P.sid, boton = $("#fot-guardar"), ed = P.ediciones;
   P.guardando = true; boton.disabled = true;
   try {
     const cuerpo = { fotos: P.fotos.slice(), final: P.fotos.length ? P.final : null, compases_por_foto: P.cpf };
     const { status, d } = await pedir("POST", `/api/fotos/${encodeURIComponent(sid)}`, cuerpo);
     if (sid !== P.sid) return;
     if (status === 200) {
-      marcarFotos(`Guardado a las ${ahora()}`, false);
+      if (P.ediciones === ed) marcarFotos(`Guardado a las ${ahora()}`, false);
+      else marcarFotos(`Guardado a las ${ahora()}, ${CAMBIOS_NUEVOS}`, true);
       lista($("#fot-errores"), []); lista($("#fot-avisos"), d.avisos || []);
     } else {
       marcarFotos("No se ha guardado: corrige los errores", true);
@@ -1558,7 +1572,7 @@ function instalarOnda() {
       if (!g.movido && Math.abs(ev.clientX - g.x0) > 3) g.movido = true;
       if (g.movido) {
         const tr = tramoAlCompas(c, g.fijo, t);
-        if (tr) { M.ini = tr.ini; M.fin = tr.fin; }
+        if (tr) { M.ini = tr.ini; M.fin = tr.fin; M.ediciones++; }
         pintarMusica();
         return;
       }
@@ -1572,6 +1586,7 @@ function instalarOnda() {
     try { cv.releasePointerCapture(ev.pointerId); } catch (e) { /* nada */ }
     if (g.movido) {
       desactivar();
+      M.ediciones++;
       marcarMusica("Tramo sin guardar", true);
       lista($("#mus-avisos"), []);
       pintarMusica();
@@ -1600,6 +1615,7 @@ function cambiarCancion(nombre) {
     const tr = tramoAlCompas(c, bs[0], largo != null ? Math.min(bs[0] + largo, bs[bs.length - 1]) : bs[bs.length - 1]);
     M.ini = tr ? tr.ini : null; M.fin = tr ? tr.fin : null;
   } else { M.ini = null; M.fin = null; }
+  M.ediciones++;
   marcarMusica("Canción y tramo sin guardar", true);
   lista($("#mus-avisos"), []);
   pintarMusica();
@@ -1631,16 +1647,20 @@ async function marcarEstribillo(t, quitar = false) {
 async function guardarMusica() {
   const c = cancionActual();
   if (M.sid === null || M.guardando || !c || M.ini == null || M.fin == null) return;
-  const sid = M.sid;
+  const sid = M.sid, ed = M.ediciones;
   M.guardando = true; $("#mus-guardar").disabled = true;
   try {
     const { status, d } = await pedir("POST", `/api/musica/${encodeURIComponent(sid)}`,
       { cancion: c.cancion, inicio_s: redondear(M.ini), fin_s: redondear(M.fin) });
     if (sid !== M.sid) return;
     if (status === 200) {
-      M.ini = d.inicio_s; M.fin = d.fin_s; M.auto = false;
       M.datos.segmentos[sid] = { cancion: d.cancion, tramo: { inicio_s: d.inicio_s, fin_s: d.fin_s }, auto: false };
-      marcarMusica(`Guardado a las ${ahora()}`, false);
+      if (M.ediciones === ed) {
+        M.ini = d.inicio_s; M.fin = d.fin_s; M.auto = false;
+        marcarMusica(`Guardado a las ${ahora()}`, false);
+      } else {
+        marcarMusica(`Guardado a las ${ahora()}, ${CAMBIOS_NUEVOS}`, true);   // lo tocado después se queda
+      }
       lista($("#mus-errores"), []);
       lista($("#mus-avisos"), (d.avisos || []).map(a => `Con lo elegido del segmento: ${a}`));
       if (await cargarProyecto()) pintarSelectorSegmentos();

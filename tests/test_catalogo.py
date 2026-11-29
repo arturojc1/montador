@@ -178,6 +178,34 @@ class TestCatalogo(unittest.TestCase):
         es = self.por_archivo(catalogo.escanear(dict(self.p, desfases={self.fx["material"]: 1.5})))
         self.assertEqual(es["GoPro/GX010001.MP4"]["fecha"], "2026-11-10T11:30:00")
 
+    def test_varias_carpetas_separan_grupos_de_camara(self):
+        # Dos personas con la misma estructura «GoPro/»: el reloj de Arturo va 2 h adelantado.
+        base = tempfile.mkdtemp(dir=self._tmp.name, prefix="varias ")
+        horas = ("10:00:00", "10:20:00", "11:05:00")
+        for quien, mas in (("Ana", 0), ("Arturo", 2)):
+            os.makedirs(os.path.join(base, quien, "GoPro"))
+            for i, h in enumerate(horas):
+                hh = f"{int(h[:2]) + mas:02d}{h[2:]}"
+                fixtures._video(os.path.join(base, quien, "GoPro", f"GX01000{i}.MP4"),
+                                f"2026-11-10T{hh}Z", 440)
+        carpetas = [os.path.join(base, "Ana"), os.path.join(base, "Arturo")]
+        p = dict(self.p, carpetas=carpetas)
+        es = catalogo.escanear(p)
+        self.assertEqual({e["grupo"] for e in es}, {"Ana/GoPro", "Arturo/GoPro"})
+        texto = "\n".join(catalogo.desajustes(es))
+        self.assertIn('desfases["Arturo/GoPro"] = -2', texto)
+        # El desfase por grupo nuevo solo toca a una carpeta.
+        es = catalogo.escanear(dict(p, desfases={"Arturo/GoPro": -2}))
+        h = {(e["carpeta"], e["archivo"]): e["desfase_h"] for e in es}
+        self.assertEqual(h[(carpetas[1], "GoPro/GX010000.MP4")], -2)
+        self.assertEqual(h[(carpetas[0], "GoPro/GX010000.MP4")], 0)
+        # Compatibilidad: la clave antigua «GoPro» sigue aplicándose (a las dos, como antes).
+        es = catalogo.escanear(dict(p, desfases={"GoPro": 1}))
+        self.assertEqual({e["desfase_h"] for e in es}, {1})
+        # Con una sola carpeta, los grupos de siempre.
+        es = catalogo.escanear(dict(p, carpetas=carpetas[:1]))
+        self.assertEqual({e["grupo"] for e in es}, {"GoPro"})
+
     def test_desajustes_detecta_horas_exactas(self):
         def e(grupo, fecha):
             return {"grupo": grupo, "camara": None, "fecha": fecha, "fuente_fecha": "metadatos",
