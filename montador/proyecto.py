@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 
 MONTAJES = "/home/arturojc/Vídeos/Montajes"
+# Si está definida, sustituye a MONTAJES (la usa la prueba de extremo a extremo, que lanza la CLI en otro proceso).
+ENTORNO_MONTAJES = "MONTADOR_MONTAJES"
 RAIZ_CAJA = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 GITIGNORE = """# Generados: se rehacen desde los originales
@@ -116,9 +118,14 @@ def guardar(d, p):
         raise
 
 
+def carpeta_montajes():
+    """La carpeta de Montajes: $MONTADOR_MONTAJES si está definida y no vacía; si no, MONTAJES."""
+    return os.environ.get(ENTORNO_MONTAJES) or MONTAJES
+
+
 def _carpeta_salida(titulo, salida_dir):
     _validar_titulo(titulo)
-    return os.path.join(MONTAJES if salida_dir is None else salida_dir, titulo)
+    return os.path.join(carpeta_montajes() if salida_dir is None else salida_dir, titulo)
 
 
 def _re_version(titulo):
@@ -128,7 +135,7 @@ def _re_version(titulo):
 
 def siguiente_version(salida_dir, titulo):
     """Una más que la mayor «<titulo> vN» (final, previa, móvil o .mlt) en <salida_dir>/<titulo>/; 1 si no hay.
-    `salida_dir` es la carpeta de Montajes (None: MONTAJES)."""
+    `salida_dir` es la carpeta de Montajes (None: carpeta_montajes())."""
     carpeta = _carpeta_salida(titulo, salida_dir)
     rx = _re_version(titulo)
     nombres = os.listdir(carpeta) if os.path.isdir(carpeta) else []
@@ -137,7 +144,7 @@ def siguiente_version(salida_dir, titulo):
 
 def rutas_salida(titulo, version, salida_dir=None):
     """Rutas de las salidas de la versión: <salida_dir>/<titulo>/«<titulo> vN…». Nunca «(anterior)».
-    `salida_dir` es la carpeta de Montajes (None: MONTAJES)."""
+    `salida_dir` es la carpeta de Montajes (None: carpeta_montajes())."""
     base = os.path.join(_carpeta_salida(titulo, salida_dir), f"{titulo} v{int(version)}")
     return {
         "final": f"{base}.mp4",

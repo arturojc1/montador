@@ -1,0 +1,115 @@
+# Guía del montador
+
+Esta guía explica cómo pedirle a Claude un montaje de vídeo y cómo usar el estudio para retocarlo. No hace falta
+saber programar: Claude lanza los comandos y tú decides.
+
+## Cómo pedir un montaje
+
+Dile a Claude algo como:
+
+> Haz un montaje del viaje a Suiza con estas carpetas: `~/Vídeos/Suiza '26/GoPro` y `~/Vídeos/Suiza '26/Móvil`.
+> La música está en `~/Música/Viaje`.
+
+Conviene decirle también:
+- el **título** del vídeo (será el nombre de los ficheros);
+- qué **canciones** te gustan para cada parte, si ya lo sabes;
+- si algún aparato tenía la **hora mal** (por ejemplo, «la GoPro iba una hora atrasada»). Si no lo sabes, Claude te
+  lo preguntará al ver desajustes entre cámaras.
+
+Tus ficheros originales **nunca se tocan**: no se mueven, no se renombran y no se borran. Todo lo que se genera va a
+una carpeta nueva, `montaje/`, dentro de la primera carpeta de material (o donde tú digas).
+
+## Las fases
+
+### 1. Entrada
+Claude crea el proyecto (`montaje/proyecto.json`) con el título, las carpetas de material y las de música. No
+instala ni descarga nada sin preguntarte.
+
+### 2. Catálogo
+Se repasa todo el material: vídeos, fotos y audio. De cada fichero se saca la fecha, el día del viaje (el día
+empieza a las 06:00, así que lo de las 2 de la madrugada cuenta como el día anterior) y la duración. Se hacen copias
+ligeras para verlas rápido y «hojas de contacto» (unas cuantas imágenes de cada vídeo en una sola foto).
+
+Claude mira esas hojas y escribe una descripción corta de cada vídeo y foto. Si hay voces, se transcriben en tu
+ordenador (nada sale a internet) y se proponen las frases más interesantes.
+
+Si algo no cuadra (una cámara con la fecha equivocada, un fichero roto), Claude te lo dice.
+
+### 3. Hilo narrativo
+Antes de montar nada, Claude te propone cómo contar la historia: en qué partes (segmentos) dividir el vídeo, por
+ejemplo «Día 1», «Día 2» y «Fotos», con qué canción va cada parte y cuánto debe durar. Aquí es donde más cuenta tu
+opinión: cámbialo todo lo que quieras.
+
+Las canciones se analizan para encontrar el ritmo (los compases) y el estribillo, de modo que los cortes caigan a
+tiempo con la música. Claude no puede oír la música: si el ritmo detectado es dudoso, te pedirá que lo compruebes
+escuchando el metrónomo.
+
+### 4. Propuesta en el estudio
+Claude hace una primera propuesta de cada segmento (qué trozos de vídeo, qué fotos y qué tramo de la canción) y te
+abre el **estudio**, una página en tu navegador donde lo revisas y lo cambias a tu gusto. Ver más abajo.
+
+### 5. Montaje en baja
+Con lo que hayas guardado en el estudio, se monta una versión en **baja resolución** (540p) para verla rápido. Va a
+`montaje/previas/«<Título> vN (baja).mp4»`. Puedes volver al estudio, cambiar cosas y pedir otra versión en baja
+tantas veces como quieras; solo se rehacen los segmentos que han cambiado.
+
+### 6. Final
+**Nada se renderiza en alta resolución sin que tú lo digas expresamente** (por ejemplo, «sí, renderiza la final»).
+Cuando das el visto bueno, se crea en `Vídeos/Montajes/<Título>/`:
+- `<Título> vN.mp4`: el vídeo final en 1080p;
+- `<Título> vN (previsualización 540p).mp4`;
+- `<Título> vN (móvil).mp4`: más ligero, para enviar;
+- `<Título> vN.mlt`: el proyecto para abrirlo y retocarlo en Shotcut.
+
+Cada vez que se rehace la final se crea una **versión nueva** (v1, v2, v3…). Las anteriores nunca se sobrescriben
+ni se borran.
+
+## El estudio
+
+Pídele a Claude que abra el estudio (o, en una terminal dentro de la carpeta `montaje/`, `montador estudio`) y abre
+en el navegador la dirección que te indique (normalmente `http://127.0.0.1:8766`). Solo se ve desde tu ordenador.
+
+Arriba hay cuatro pestañas y un selector con el segmento que estás editando.
+
+### Escenas
+La lista de trozos de vídeo del segmento. Cada trozo tiene una barra para elegir dónde empieza y dónde acaba
+(se puede ampliar con el zoom), y botones para reproducirlo en bucle.
+
+- **Elegido / Propuesto / Descartado:** solo entran en el vídeo los *elegidos*. Los propuestos son sugerencias;
+  los descartados se pueden ocultar.
+- **Anclas:** marca un trozo como el del *estribillo* (empezará justo cuando entra el estribillo) o como el *final*
+  (cerrará el segmento).
+- **Añadir trozo:** para meter un vídeo del segmento que no estaba en la propuesta.
+- **El contador** de arriba suma lo elegido y lo compara con el tramo de música: «Faltan X s» (hay que elegir más),
+  «Sobran X s» (se recortarán los trozos más largos, o hay que quitar alguno) o «Cuadra con el tramo». Los trozos se
+  ajustan solos a compases enteros.
+
+### Frases
+Las frases dichas en los vídeos, con su puntuación. Puedes escucharlas, **elegirlas** o **descartarlas**, ajustar
+dónde empiezan y acaban (y «Guardar límites»), y con **«Llevar a escena»** añadir el trozo de vídeo con esa frase a
+Escenas. En el montaje, la música baja mientras suena la frase para que se entienda. Después hay que guardar en Escenas.
+
+### Fotos
+Para los segmentos de fotos. Arriba están las **elegidas**, en orden (arrástralas o usa ◀ ▶ para cambiarlo); abajo,
+las demás (un clic las añade). La foto **«de cierre»** va siempre la última y se queda en pantalla unos 12 s.
+Puedes cambiar cuántos compases dura cada foto. El contador dice si **caben** en el tramo de música o cuántas
+**sobran** (las que no caben se marcan).
+
+### Música
+Eliges la canción del segmento y, **arrastrando** sobre el dibujo de la canción, el tramo que suena (se ajusta solo
+a los compases). Puedes **escuchar el tramo**, o escucharlo **con metrónomo** para comprobar que el ritmo está bien.
+Con **Mayúsculas + clic** marcas dónde empieza el estribillo (vale para todos los segmentos con esa canción).
+Si sale el aviso **«Revisar»**, el ritmo detectado es dudoso: escúchalo con el metrónomo y díselo a Claude.
+
+### Guardar
+Cada pestaña tiene su botón **Guardar** (también vale **Ctrl+S**). Una pestaña con cambios sin guardar lleva un «•»;
+si te vas de ella sin guardar, te pregunta antes y, si aceptas, esos cambios se pierden. Lo guardado es lo que se usa
+para el montaje en baja.
+
+### Avisos y errores
+- **Avisos:** no impiden montar, pero conviene mirarlos, por ejemplo «sobra material» o «la foto de
+  cierre dura poco».
+- **Errores:** hay que corregirlos antes de montar, por ejemplo un trozo que corta una frase por la mitad
+  o un segmento sin tramo de música. El montaje en baja también se niega y dice qué segmento hay que arreglar.
+
+Cuando termines, díselo a Claude y montará una nueva versión en baja para que la veas.

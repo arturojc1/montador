@@ -165,6 +165,23 @@ class TestProyecto(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             proyecto.comprobar_libres(r.values())
 
+    def test_montajes_desde_el_entorno(self):
+        otra = os.path.join(self.tmp, "Otros Montajes")
+        with mock.patch.dict(os.environ, {"MONTADOR_MONTAJES": otra}):
+            self.assertEqual(proyecto.carpeta_montajes(), otra)
+            r = proyecto.rutas_salida("Viaje", 1)
+            self.assertEqual(r["final"], os.path.join(otra, "Viaje", "Viaje v1.mp4"))
+            os.makedirs(os.path.join(otra, "Viaje"))
+            open(os.path.join(otra, "Viaje", "Viaje v3.mp4"), "w").close()
+            self.assertEqual(proyecto.siguiente_version(None, "Viaje"), 4)
+        # vacía o sin definir: la constante (aquí, la parcheada)
+        with mock.patch.dict(os.environ, {"MONTADOR_MONTAJES": ""}):
+            self.assertEqual(proyecto.carpeta_montajes(), self.montajes)
+        entorno = {k: v for k, v in os.environ.items() if k != "MONTADOR_MONTAJES"}
+        with mock.patch.dict(os.environ, entorno, clear=True):
+            self.assertEqual(proyecto.carpeta_montajes(), self.montajes)
+            self.assertEqual(proyecto.siguiente_version(None, "Viaje"), 1)
+
     def test_titulo_con_barra_se_rechaza(self):
         with self.assertRaises(ValueError):
             proyecto.rutas_salida("a/b", 1)
