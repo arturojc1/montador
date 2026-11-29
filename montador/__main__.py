@@ -4,7 +4,7 @@ import os
 import subprocess
 import sys
 
-from . import catalogo, montaje, musica, propuesta, proyecto, voces
+from . import catalogo, estudio, montaje, musica, propuesta, proyecto, voces
 
 
 def cmd_nuevo(args):
@@ -155,6 +155,11 @@ def cmd_final(args):
         print("AVISO: no está el melt de Shotcut (/snap/shotcut/current): el .mlt no se ha validado.")
 
 
+def cmd_estudio(args):
+    d = _dir_proyecto(args)
+    estudio.servir(d, args.puerto)
+
+
 def construir_parser():
     ap = argparse.ArgumentParser(prog="montador", description="Montajes de vídeo a partir de carpetas de material.")
     sub = ap.add_subparsers(dest="comando", required=True, metavar="comando")
@@ -199,6 +204,11 @@ def construir_parser():
     p.add_argument("--rehacer", action="append", metavar="SEG",
                    help="rehace la propuesta del segmento SEG aunque ya exista (se puede repetir)")
     p.set_defaults(func=cmd_proponer)
+
+    p = sub.add_parser("estudio", help="abre el estudio (servidor local en 127.0.0.1): escenas, frases, fotos y música")
+    p.add_argument("--proyecto", help="carpeta del proyecto (montaje/); por defecto, la actual")
+    p.add_argument("--puerto", type=int, default=estudio.PUERTO, help=f"puerto (por defecto {estudio.PUERTO})")
+    p.set_defaults(func=cmd_estudio)
 
     p = sub.add_parser("montar", help="versión en baja (540p) en previas/: segmentos, hojas y montaje «vN (baja)»")
     p.add_argument("--proyecto", help="carpeta del proyecto (montaje/); por defecto, la actual")
