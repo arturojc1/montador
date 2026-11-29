@@ -331,10 +331,12 @@ def aplicar_limites_del_autor(f):
     return f
 
 
-def frases(transcripciones, catalogo, d=None):
+def frases(transcripciones, catalogo, d=None, fallidos=()):
     """Candidatas {id, entrada, archivo, ruta, dia, fecha, inicio_s, fin_s, texto, confianza, motivos,
     puntuacion}, de 2–15 s y con voz, en orden de grabación. Si se da `d`, escribe `<d>/frases.json`
-    conservando los campos añadidos a mano (p. ej. «estado») de las frases que siguen existiendo."""
+    conservando los campos añadidos a mano (p. ej. «estado») de las frases que siguen existiendo.
+    `fallidos`: archivos (o rutas o ids) cuya transcripción ha fallado en esta pasada (los de `errores` de
+    transcribir); sus frases anteriores se conservan tal cual, con su estado y notas."""
     por_ruta = {e.get("ruta"): e for e in catalogo}
     por_id = {e.get("id"): e for e in catalogo if e.get("id")}
     res = []
@@ -361,8 +363,14 @@ def frases(transcripciones, catalogo, d=None):
         # Las frases de originales que ya no están (disco desenchufado…) se conservan tal cual, marcadas
         # «ausente», si su entrada sigue en el catálogo o si tienen algo anotado.
         nuevas = {f["entrada"] for f in res}
+        fallidos = set(fallidos or ())
         for f in viejas:
-            if f.get("entrada") in nuevas or os.path.exists(f.get("ruta") or ""):
+            if f.get("entrada") in nuevas:
+                continue
+            if fallidos & {f.get("archivo"), f.get("ruta"), f.get("entrada")} - {None}:
+                res.append(dict(f))         # no se ha podido transcribir esta vez: se queda lo de antes
+                continue
+            if os.path.exists(f.get("ruta") or ""):
                 continue
             e = por_id.get(f.get("entrada")) or por_ruta.get(f.get("ruta"))
             anotada = any(k not in CAMPOS_FRASE for k in f)

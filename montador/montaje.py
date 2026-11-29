@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import tempfile
 
 from . import catalogo, elecciones, fotos, mlt, proyecto, render
@@ -385,6 +386,19 @@ def segmentos_mlt(lista, final):
     return res
 
 
+def aviso_final_incompleto(rutas, salida=None):
+    """Avisa (en stderr) de qué salidas de la versión están escritas y cuáles faltan. El 1080p no se borra."""
+    nombres = {"final": "vídeo final 1080p", "previa": "previsualización 540p", "movil": "versión móvil",
+               "mlt": "proyecto de Shotcut (.mlt)"}
+    hechas = [f"  - {nombres[k]}: {v}" for k, v in rutas.items() if os.path.exists(v)]
+    faltan = [f"  - {nombres[k]}: {v}" for k, v in rutas.items() if not os.path.exists(v)]
+    texto = ("AVISO: la versión final se ha quedado a medias (un paso ha fallado después de mover el vídeo "
+             "1080p a Montajes; no se ha borrado nada).\nEscritas:\n" + ("\n".join(hechas) or "  (ninguna)")
+             + "\nFaltan:\n" + ("\n".join(faltan) or "  (ninguna)"))
+    print(texto, file=salida or sys.stderr, flush=True)
+    return texto
+
+
 def final(d, confirmado=False, salida_dir=None, validar_mlt=True):
     """La versión final en Montajes/<título>/ («<título> vN» siguiente libre): 1080p, previsualización 540p,
     móvil 720p y .mlt. Se niega sin `confirmado`. Para si el pico real del 1080p pasa de −1 dBTP.
@@ -407,20 +421,24 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True):
         raise RuntimeError(f"pico real {pico:+.1f} dBTP en el vídeo final (máximo {PICO_MAX_DB:+.1f}): no sigo. "
                            f"Se queda en {tmp} para revisarlo (se borra en el próximo final)")
     proyecto.mover_sin_pisar(tmp, rutas["final"])
-    recodificar(rutas["final"], rutas["previa"], *PREVIA)
-    recodificar(rutas["final"], rutas["movil"], *MOVIL)
-    tmp_mlt = render.temporal_junto(rutas["mlt"])
-    if os.path.exists(tmp_mlt):
-        os.unlink(tmp_mlt)
-    validado = None
     try:
-        mlt.escribir(d, segmentos_mlt(lista, rutas["final"]), tmp_mlt)
-        if validar_mlt and mlt.hay_melt():
-            mlt.validar(tmp_mlt)
-            validado = True
-        proyecto.mover_sin_pisar(tmp_mlt, rutas["mlt"])
-    finally:
+        recodificar(rutas["final"], rutas["previa"], *PREVIA)
+        recodificar(rutas["final"], rutas["movil"], *MOVIL)
+        tmp_mlt = render.temporal_junto(rutas["mlt"])
         if os.path.exists(tmp_mlt):
             os.unlink(tmp_mlt)
+        validado = None
+        try:
+            mlt.escribir(d, segmentos_mlt(lista, rutas["final"]), tmp_mlt)
+            if validar_mlt and mlt.hay_melt():
+                mlt.validar(tmp_mlt)
+                validado = True
+            proyecto.mover_sin_pisar(tmp_mlt, rutas["mlt"])
+        finally:
+            if os.path.exists(tmp_mlt):
+                os.unlink(tmp_mlt)
+    except BaseException:
+        aviso_final_incompleto(rutas)
+        raise
     return {"version": version, "rutas": rutas, "pico_db": pico, "dur_s": round(total_f / FPS, 3),
             "segmentos": _resumen(segs), "mlt_validado": validado}

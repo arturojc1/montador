@@ -17,13 +17,14 @@ Conviene decirle también:
   lo preguntará al ver desajustes entre cámaras.
 
 Tus ficheros originales **nunca se tocan**: no se mueven, no se renombran y no se borran. Todo lo que se genera va a
-una carpeta nueva, `montaje/`, dentro de la primera carpeta de material (o donde tú digas).
+una carpeta nueva, `montaje/`, **en la carpeta del viaje** (por ejemplo `~/Vídeos/Suiza '26/montaje/`): Claude la crea
+ahí aunque el material esté repartido en varias subcarpetas (o donde tú le digas).
 
 ## Las fases
 
 ### 1. Entrada
-Claude crea el proyecto (`montaje/proyecto.json`) con el título, las carpetas de material y las de música. No
-instala ni descarga nada sin preguntarte.
+Claude crea el proyecto (`montaje/proyecto.json`, en la carpeta del viaje) con el título, las carpetas de material y
+las de música. No instala ni descarga nada sin preguntarte.
 
 ### 2. Catálogo
 Se repasa todo el material: vídeos, fotos y audio. De cada fichero se saca la fecha, el día del viaje (el día
@@ -66,8 +67,10 @@ ni se borran.
 
 ## El estudio
 
-Pídele a Claude que abra el estudio (o, en una terminal dentro de la carpeta `montaje/`, `montador estudio`) y abre
-en el navegador la dirección que te indique (normalmente `http://127.0.0.1:8766`). Solo se ve desde tu ordenador.
+Para abrir el estudio, **pídeselo a Claude** («ábreme el estudio») y abre en el navegador la dirección que te
+indique (normalmente `http://127.0.0.1:8766`). Solo se ve desde tu ordenador. (Si alguna vez lo quieres abrir tú
+desde una terminal, dentro de la carpeta `montaje/`, la orden completa es
+`/home/arturojc/Vídeos/montador/bin/montador estudio`.)
 
 Arriba hay cuatro pestañas y un selector con el segmento que estás editando.
 
@@ -111,5 +114,9 @@ para el montaje en baja.
   cierre dura poco».
 - **Errores:** hay que corregirlos antes de montar, por ejemplo un trozo que corta una frase por la mitad
   o un segmento sin tramo de música. El montaje en baja también se niega y dice qué segmento hay que arreglar.
+- **Un trozo que ya no se encuentra:** si añades una carpeta nueva con un fichero que se llama igual que otro que ya
+  usabas (por ejemplo dos `GX010001.MP4` de dos GoPro), un trozo guardado puede dejar de saber a cuál de los dos se
+  refiere. Claude te lo dirá, y se arregla en el estudio: en Escenas, vuelve a elegir ese trozo del vídeo correcto y
+  guarda.
 
 Cuando termines, díselo a Claude y montará una nueva versión en baja para que la veas.

@@ -155,6 +155,28 @@ class TestFrases(unittest.TestCase):
         self.assertEqual({f["entrada"]: f["estado"] for f in res}, {"a": "elegida", "b": "descartada"})
         self.assertFalse(any(f.get("ausente") for f in res))
 
+    def test_frases_conserva_las_de_un_fichero_que_falla_esta_vez(self):
+        ruta = os.path.join(self.d, "c.mp4")          # el original existe: no es «ausente»
+        with open(ruta, "wb") as f:
+            f.write(b"x")
+        cat = [{"id": "c", "archivo": "c.mp4", "ruta": ruta, "dia": 1, "fecha": "2026-11-10T10:00:00"},
+               {"id": "d", "archivo": "d.mp4", "ruta": "/no/existe/d.mp4", "dia": 1,
+                "fecha": "2026-11-10T11:00:00"}]
+        trans = [dict(_trans("c", [_seg(2.0, 5.0, "¡Qué frío hace hoy!")]), ruta=ruta)]
+        voces.frases(trans, cat, d=self.d)
+        datos = voces.cargar_frases(self.d)
+        self.assertEqual(len(datos), 1)
+        datos[0]["estado"] = "elegida"
+        datos[0]["nota"] = "la del frío"
+        voces.guardar_frases(self.d, datos)
+        # esta vez «c.mp4» no se puede transcribir: sus frases se quedan como estaban
+        res = voces.frases([], cat, d=self.d, fallidos=["c.mp4"])
+        self.assertEqual([(f["entrada"], f["estado"], f["nota"]) for f in res], [("c", "elegida", "la del frío")])
+        self.assertFalse(res[0].get("ausente"))
+        self.assertEqual(voces.cargar_frases(self.d), res)
+        # sin fallo (el fichero ya no tiene voz): se van, como antes
+        self.assertEqual(voces.frases([], cat, d=self.d), [])
+
     def test_partir_segmento_largo_por_palabras(self):
         # 28 s: «Hola a todos.» (0–3), un tramo sin puntos hasta 8,8 s, una pausa de 1 s y un tramo
         # continuo de 18 s sin pausas ni puntos (hay que cortarlo en el límite de 15 s).

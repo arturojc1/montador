@@ -3,6 +3,8 @@
 Con la fixture: un segmento de clips de 8 s (dos tomas de 2 compases a 120 bpm, una con voz) y uno de 2 fotos de
 12 s (4 s + la final de 8 s). Nunca se escribe en el Montajes real: proyecto.MONTAJES apunta a un temporal.
 """
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -333,6 +335,40 @@ class TestMontaje(unittest.TestCase):
         v5 = proyecto.rutas_salida(TITULO, 5, self.montajes)
         self.assertFalse([k for k, v in v5.items() if os.path.exists(v)])
         self.assertTrue(os.path.exists(render.temporal_junto(v5["final"])))       # se queda para revisarlo
+
+    def test_final_que_falla_tras_mover_el_1080p_avisa_de_lo_que_falta(self):
+        salida_dir = tempfile.mkdtemp(dir=self.tmp, prefix="Montajes-fallo ")
+
+        def union_falsa(d, p, segs, salida, alto):
+            tmp = render.temporal_junto(salida)
+            shutil.copyfile(self.r1["salida"], tmp)
+            return [], 1, tmp
+
+        original = montaje.recodificar
+
+        def recodificar(origen, destino, *a):
+            if "previsualización" in destino:
+                raise RuntimeError("falló ffmpeg (prueba)")
+            return original(origen, destino, *a)
+
+        err = io.StringIO()
+        with mock.patch.object(render, "pico_real_db", return_value=-3.0), \
+                mock.patch.object(montaje, "unir", union_falsa), \
+                mock.patch.object(montaje, "recodificar", recodificar), \
+                contextlib.redirect_stderr(err):
+            with self.assertRaisesRegex(RuntimeError, "prueba"):
+                montaje.final(self.d, confirmado=True, salida_dir=salida_dir, validar_mlt=False)
+        rutas = proyecto.rutas_salida(TITULO, 1, salida_dir)
+        self.assertTrue(os.path.isfile(rutas["final"]))                       # el 1080p no se borra
+        for k in ("previa", "movil", "mlt"):
+            self.assertFalse(os.path.exists(rutas[k]), k)
+        texto = err.getvalue()
+        self.assertIn("a medias", texto)
+        escritas, faltan = texto.split("Faltan:")
+        self.assertIn(rutas["final"], escritas)
+        for k in ("previa", "movil", "mlt"):
+            self.assertIn(rutas[k], faltan)
+            self.assertNotIn(rutas[k], escritas)
 
     # --- mlt -------------------------------------------------------------------------------------------------------
 

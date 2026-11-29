@@ -186,6 +186,39 @@ class TestProyecto(unittest.TestCase):
         with self.assertRaises(ValueError):
             proyecto.rutas_salida("a/b", 1)
 
+    def test_git_que_falla_no_deja_un_proyecto_a_medias(self):
+        bin_falso = os.path.join(self.tmp, "bin-falso")
+        os.makedirs(bin_falso)
+        with open(os.path.join(bin_falso, "git"), "w") as f:
+            f.write("#!/bin/sh\necho 'fatal: git roto de prueba' >&2\nexit 128\n")
+        os.chmod(os.path.join(bin_falso, "git"), 0o755)
+        destino = os.path.join(self.tmp, "dest")
+        os.makedirs(destino)
+        d = os.path.join(destino, "montaje")
+        roto = dict(os.environ, PATH=bin_falso + os.pathsep + os.environ.get("PATH", ""))
+        with mock.patch.dict(os.environ, roto):
+            with self.assertRaises(RuntimeError) as cm:
+                proyecto.nuevo("Viaje", [self.viaje], destino=destino)
+            self.assertIn("git roto de prueba", str(cm.exception))
+            self.assertFalse(os.path.exists(d))
+            # la CLI: error en español, sin traza
+            from montador import __main__ as cli
+            import contextlib, io
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(cli.main(["nuevo", "Viaje", self.viaje, "--destino", destino]), 1)
+            self.assertIn("no se ha podido preparar git", err.getvalue())
+            self.assertFalse(os.path.exists(d))
+            # montaje/ que ya existía (sin proyecto): se conserva, pero sin el .git a medias
+            os.makedirs(d)
+            with self.assertRaises(RuntimeError):
+                proyecto.nuevo("Viaje", [self.viaje], destino=destino)
+            self.assertEqual(os.listdir(d), [])
+        # con git bien, el reintento funciona
+        self.assertEqual(proyecto.nuevo("Viaje", [self.viaje], destino=destino), d)
+        self.assertTrue(os.path.isdir(os.path.join(d, ".git")))
+        self.assertEqual(proyecto.cargar(d)["titulo"], "Viaje")
+
     def test_cli_nuevo(self):
         destino = os.path.join(self.tmp, "cli")
         musica = os.path.join(self.tmp, "Música")

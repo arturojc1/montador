@@ -87,7 +87,8 @@ class TestExtremo(unittest.TestCase):
                 e["descripcion"] = f"Prueba: {os.path.basename(e['archivo'])}"
                 e["calidad"] = 3
                 if e["tipo"] == "video" and e.get("duracion_s"):
-                    e["momentos"] = [{"t_s": 2.0, "nota": "carta de ajuste"}]
+                    # el formato real que escribe la skill: «m:ss – texto»
+                    e["momentos"] = ["0:01 – carta de ajuste", "0:05 – sigue la carta"]
         with open(ruta_cat, "w", encoding="utf-8") as f:
             json.dump(cat, f, ensure_ascii=False, indent=1)
         cls.catalogo = cat["entradas"]
@@ -98,7 +99,8 @@ class TestExtremo(unittest.TestCase):
         with open(ruta_p, encoding="utf-8") as f:
             p = json.load(f)
         p["segmentos"] = [
-            {"id": "dia1", "tipo": "clips", "titulo": "Día 1", "dias": [1], "cancion": CANCION,
+            # los 4 vídeos (días 1 y 2) en 4 compases: 1 compás cada uno, y sitio en el clip para una alternativa
+            {"id": "dia1", "tipo": "clips", "titulo": "Día 1", "dias": [1, 2], "cancion": CANCION,
              "duracion_s": DUR_CLIPS, "excluidos": []},
             {"id": "fotos", "tipo": "fotos", "titulo": "Fotos", "dias": [1], "cancion": CANCION, "excluidos": []},
         ]
@@ -144,6 +146,11 @@ class TestExtremo(unittest.TestCase):
         t = tramos["dia1"]["tramo"]
         self.assertAlmostEqual(t["fin_s"] - t["inicio_s"], DUR_CLIPS, delta=0.05)
         self.assertIn("fotos", tramos)
+        # los momentos del catálogo se leen: alguna alternativa de la propuesta sale de ellos
+        trozos = self._cargar("estudio", "dia1.json")["trozos"]
+        alternativas = [t for t in trozos if t.get("origen") == "catalogo"]
+        self.assertTrue(alternativas, trozos)
+        self.assertTrue(all(t["estado"] == "propuesto" for t in alternativas))
 
     def test_previas_existen_y_cumplen_duraciones(self):
         tramos = self._cargar("estudio", "musica.json")["segmentos"]

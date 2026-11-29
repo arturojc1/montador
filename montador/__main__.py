@@ -44,7 +44,7 @@ def cmd_catalogar(args):
         print(f"No se pudo transcribir {len(errores)} fichero(s) (anotado en sus problemas del catálogo):")
         for archivo, motivo in errores:
             print(f"  - {archivo}: {motivo}")
-    lista = voces.frases(trans, entradas, d=d)
+    lista = voces.frases(trans, entradas, d=d, fallidos=[a for a, _ in errores])
     buenas = sum(1 for f in lista if f["puntuacion"] >= voces.UMBRAL_SUGERIDO)
     print(f"Frases en {os.path.join(d, 'frases.json')}: {len(lista)} candidatas, "
           f"{buenas} con puntuación ≥ {voces.UMBRAL_SUGERIDO}")

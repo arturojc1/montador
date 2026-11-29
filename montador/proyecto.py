@@ -5,6 +5,7 @@ Los originales nunca se tocan: el proyecto solo guarda sus rutas absolutas.
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 
@@ -68,7 +69,9 @@ def _identidad_git():
 
 def nuevo(titulo, carpetas, destino=None, carpetas_musica=()):
     """Crea <destino o carpetas[0]>/montaje/ con proyecto.json, .gitignore y git init. Devuelve la ruta.
-    Falla (FileExistsError) si ya hay un proyecto.json. Solo crea montaje/: no toca nada más."""
+    Falla (FileExistsError) si ya hay un proyecto.json. Solo crea montaje/: no toca nada más.
+    git se prepara antes de escribir nada más: si falla (RuntimeError), se deshace lo creado para que se pueda
+    volver a intentar."""
     _validar_titulo(titulo)
     if not carpetas:
         raise ValueError("hace falta al menos una carpeta de material")
@@ -79,21 +82,37 @@ def nuevo(titulo, carpetas, destino=None, carpetas_musica=()):
     ruta = os.path.join(d, "proyecto.json")
     if os.path.exists(ruta):
         raise FileExistsError(f"ya existe un proyecto en {d}: no lo piso")
+    habia_d = os.path.isdir(d)
     os.makedirs(d, exist_ok=True)
+    git_dir = os.path.join(d, ".git")
+    if not os.path.isdir(git_dir):
+        try:
+            _git(d, "init", "-q")
+            for clave, valor in _identidad_git().items():
+                _git(d, "config", clave, valor)
+        except (subprocess.CalledProcessError, OSError) as e:
+            # nada a medias: sin proyecto.json ni .git, para que un nuevo intento no choque con «ya existe»
+            if habia_d:
+                shutil.rmtree(git_dir, ignore_errors=True)
+            else:
+                shutil.rmtree(d, ignore_errors=True)
+            detalle = ""
+            if isinstance(e, subprocess.CalledProcessError):
+                detalle = ((e.stderr or "").strip().splitlines() or [f"código {e.returncode}"])[-1]
+            else:
+                detalle = str(e)
+            raise RuntimeError(f"no se ha podido preparar git en {d} ({detalle}); no se ha creado el "
+                               "proyecto: arregla git y vuelve a intentarlo") from e
     for sub in ("estudio", "edl"):
         os.makedirs(os.path.join(d, sub), exist_ok=True)
-    # Exclusivo: si otro proceso lo ha creado mientras tanto, falla.
-    with open(ruta, "x", encoding="utf-8") as f:
-        json.dump(_por_defecto(titulo, carpetas, musica), f, ensure_ascii=False, indent=2, allow_nan=False)
-        f.write("\n")
     gi = os.path.join(d, ".gitignore")
     if not os.path.exists(gi):
         with open(gi, "w", encoding="utf-8") as f:
             f.write(GITIGNORE)
-    if not os.path.isdir(os.path.join(d, ".git")):
-        _git(d, "init", "-q")
-        for clave, valor in _identidad_git().items():
-            _git(d, "config", clave, valor)
+    # Exclusivo: si otro proceso lo ha creado mientras tanto, falla.
+    with open(ruta, "x", encoding="utf-8") as f:
+        json.dump(_por_defecto(titulo, carpetas, musica), f, ensure_ascii=False, indent=2, allow_nan=False)
+        f.write("\n")
     return d
 
 
