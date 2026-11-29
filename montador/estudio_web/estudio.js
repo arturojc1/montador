@@ -1,0 +1,1823 @@
+// Estudio del montador: página del servidor montador/estudio.py. Sin librerías.
+// Cuatro pestañas sobre la API del estudio:
+//   Escenas  el selector de Suiza '26 por segmento `clips` (barra con zoom, contador, anclas y guardado);
+//   Frases   las frases destacadas del segmento: escuchar, elegir, descartar, ajustar los límites y llevar a escena;
+//   Fotos    las fotos del segmento `fotos`: elegir, ordenar arrastrando y la «de cierre», con lo que cabe;
+//   Música   canción y tramo de cada segmento sobre la forma de onda, con metrónomo (WebAudio) y el estribillo.
+// Todo el texto de los datos se pone con textContent. Un solo reproductor activo en toda la página.
+"use strict";
+
+const CAMPOS = ["archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen"];
+const RETARDO_VISTA = 350;   // ms tras el último cambio antes de pedir /vista
+const EPS = 0.005;
+const MARGEN_2C = 0.05;      // s de holgura al dimensionar n compases (como elecciones.MARGEN_2C)
+const LEAD_VOZ = 0.25, COLA_VOZ = 0.25;
+const PESTANAS = ["escenas", "frases", "fotos", "musica"];
+const NOMBRE_PESTANA = { escenas: "Escenas", frases: "Frases", fotos: "Fotos", musica: "Música" };
+
+const $ = (sel, raiz = document) => raiz.querySelector(sel);
+const $$ = (sel, raiz = document) => Array.from(raiz.querySelectorAll(sel));
+
+const st = {
+  proyecto: null,        // GET /api/proyecto
+  pestana: null,
+  seg: { clips: null, fotos: null, todos: null },   // segmento elegido por clase de pestaña
+  seqNav: 0,             // cada navegación invalida las cargas de la anterior
+  activo: null,          // el reproductor activo: {parar(), tz?, ...}
+  sigId: 1,
+  esc: {                 // Escenas
+    sid: null, datos: null, trozos: [], catalogo: null, sucio: false, seqVista: 0, seqCarga: 0,
+    guardando: false, timerVista: null,
+  },
+  fra: { sid: null, datos: null, frases: [], seqCarga: 0, guardando: new Set() },
+  fot: { sid: null, datos: null, fotos: [], final: null, cpf: 2, sucio: false, seqCarga: 0, guardando: false,
+         arrastre: null },
+  mus: { sid: null, datos: null, cancion: null, ini: null, fin: null, sucio: false, seqCarga: 0, guardando: false,
+         seqAudio: 0, buffers: new Map(), ctx: null, gesto: null, cabezal: null, hover: null },
+};
+
+// --- formato -------------------------------------------------------------------------------------------------------
+
+function num(x, dec = 1) { return Number(x).toFixed(dec).replace(".", ","); }
+function seg(x, dec = 1) { return num(x, dec) + " s"; }
+function hora(fecha) { return (fecha || "").slice(11, 19); }
+function mmss(x) {
+  const m = Math.floor(x / 60), s = x - 60 * m;
+  return `${m}:${s < 10 ? "0" : ""}${s.toFixed(1).replace(".", ",")}`;
+}
+function redondear(x) { return Math.round(x * 1000) / 1000; }
+function limitar(x, a, b) { return Math.min(Math.max(x, a), b); }
+function plural(n, uno, varios) { return `${n} ${n === 1 ? uno : varios}`; }
+function textoDia(d) { return d == null || d === "" ? "" : `Día ${d}`; }
+/** «proxies/A B.mp4» -> «/proxies/A%20B.mp4»: cada segmento de la ruta codificado. */
+function url(ruta) { return "/" + String(ruta).split("/").map(encodeURIComponent).join("/"); }
+function ahora() {
+  return new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+function lista(ul, mensajes) {
+  ul.textContent = "";
+  for (const m of mensajes) { const li = document.createElement("li"); li.textContent = m; ul.append(li); }
+}
+
+// --- red -----------------------------------------------------------------------------------------------------------
+
+async function pedir(metodo, ruta, cuerpo) {
+  const op = { method: metodo, headers: {} };
+  if (cuerpo !== undefined) { op.headers["Content-Type"] = "application/json"; op.body = JSON.stringify(cuerpo); }
+  const r = await fetch(ruta, op);
+  let d = null;
+  try { d = await r.json(); } catch (e) { d = { errores: [`respuesta no válida del servidor (${r.status})`] }; }
+  return { status: r.status, d };
+}
+
+/** Como pedir, pero un fallo de red es un {status: 0, d: {errores}} en vez de una excepción. */
+async function pedirSeguro(metodo, ruta, cuerpo) {
+  try { return await pedir(metodo, ruta, cuerpo); }
+  catch (e) { return { status: 0, d: { errores: ["sin conexión con el servidor"] } }; }
+}
+
+function errores(d, status) { return (d && d.errores && d.errores.length) ? d.errores : [`error ${status}`]; }
+
+// --- rejilla de un tramo (pulsos relativos al inicio del tramo) ----------------------------------------------------
+
+function tcDe(t) { return (t && t.tiempos_compas) || 4; }
+function compasesDe(t) { return t && t.pulsos ? Math.floor((t.pulsos.length - 1) / tcDe(t)) : 0; }
+function tCompasDe(t, k) { return t.pulsos[tcDe(t) * k]; }
+/** Lo más que duran n compases seguidos en el tramo: un trozo de ese largo cuadra a n compases en cualquier sitio. */
+function maxCompasesDe(t, n) {
+  let m = 0;
+  for (let k = 0; k + n <= compasesDe(t); k++) m = Math.max(m, tCompasDe(t, k + n) - tCompasDe(t, k));
+  return m;
+}
+function minCompasesDe(t, n) {
+  if (n > compasesDe(t)) return Infinity;
+  let m = Infinity;
+  for (let k = 0; k + n <= compasesDe(t); k++) m = Math.min(m, tCompasDe(t, k + n) - tCompasDe(t, k));
+  return m;
+}
+
+// =================================================================================================================
+// Navegación: pestañas, segmentos y cambios sin guardar
+// =================================================================================================================
+
+function clase(p) { return p === "fotos" ? "fotos" : p === "musica" ? "todos" : "clips"; }
+function segmentosDe(p) {
+  const c = clase(p), segs = (st.proyecto && st.proyecto.segmentos) || [];
+  return c === "todos" ? segs : segs.filter(s => s.tipo === c);
+}
+
+function sucia(p) {
+  if (p === "escenas") return st.esc.sucio;
+  if (p === "frases") return st.fra.frases.some(f => f._sucia);
+  if (p === "fotos") return st.fot.sucio;
+  if (p === "musica") return st.mus.sucio;
+  return false;
+}
+
+function pintarPestanas() {
+  for (const b of $$(".pestanas button")) {
+    const p = b.dataset.pestana;
+    b.setAttribute("aria-selected", p === st.pestana ? "true" : "false");
+    b.classList.toggle("sucio", sucia(p));
+  }
+}
+
+function textoSegmento(s) {
+  const partes = [s.titulo || s.id, s.tipo === "fotos" ? "fotos" : "clips"];
+  partes.push(s.cancion ? `«${s.cancion}»` : "sin canción");
+  partes.push(s.duracion_s != null ? seg(s.duracion_s) + (s.auto === false ? " (a mano)" : "") : "sin tramo");
+  return partes.join(" · ");
+}
+
+function pintarSelectorSegmentos() {
+  const sel = $("#segmento"), segs = segmentosDe(st.pestana), actual = st.seg[clase(st.pestana)];
+  sel.textContent = "";
+  if (!segs.length) {
+    const o = document.createElement("option");
+    o.value = ""; o.textContent = st.pestana === "fotos" ? "no hay segmentos de fotos" : "no hay segmentos de clips";
+    sel.append(o); sel.disabled = true; return;
+  }
+  sel.disabled = false;
+  for (const s of segs) {
+    const o = document.createElement("option");
+    o.value = s.id; o.textContent = textoSegmento(s);
+    sel.append(o);
+  }
+  if (actual !== null) sel.value = actual;
+}
+
+async function cargarProyecto() {
+  const { status, d } = await pedirSeguro("GET", "/api/proyecto");
+  if (status !== 200) { lista($("#errores-globales"), ["No se pudo cargar el proyecto:"].concat(errores(d, status))); return false; }
+  lista($("#errores-globales"), []);
+  st.proyecto = d;
+  $("#titulo-proyecto").textContent = d.titulo || "Estudio";
+  document.title = `${d.titulo || "Proyecto"} · Estudio`;
+  return true;
+}
+
+/** ¿Se puede dejar la pestaña actual (o su segmento)? Si tiene cambios sin guardar, lo pregunta. */
+function puedeDejar(que) {
+  if (!st.pestana || !sucia(st.pestana)) return true;
+  return confirm(`Hay cambios sin guardar en ${NOMBRE_PESTANA[st.pestana]}. ¿${que} y perderlos?`);
+}
+
+/** Olvida los cambios sin guardar de la pestaña `p` (al dejarla: se recarga del servidor al volver). */
+function descartarCambios(p) {
+  if (p === "escenas") { st.esc.sucio = false; clearTimeout(st.esc.timerVista); st.esc.seqVista++; }
+  if (p === "frases") for (const f of st.fra.frases) f._sucia = false;
+  if (p === "fotos") st.fot.sucio = false;
+  if (p === "musica") st.mus.sucio = false;
+}
+
+/** Va a la pestaña `p` y al segmento `sid` (o al último elegido de esa clase). Recarga sus datos del servidor:
+ * las demás pestañas pueden haberlos cambiado (p. ej. el tramo de música cambia el contador de Escenas). */
+async function irA(p, sid, { preguntar = true, alCargar } = {}) {
+  if (preguntar && p !== st.pestana && !puedeDejar(`Cambiar a ${NOMBRE_PESTANA[p]}`)) return false;
+  const nav = ++st.seqNav;
+  desactivar();
+  if (st.pestana) descartarCambios(st.pestana);
+  st.pestana = p;
+  for (const q of PESTANAS) $(`#p-${q}`).hidden = q !== p;
+  pintarPestanas();
+  if (!(await cargarProyecto()) || nav !== st.seqNav) return false;
+  const segs = segmentosDe(p), c = clase(p);
+  let elegido = sid !== undefined && segs.some(s => s.id === sid) ? sid
+    : segs.some(s => s.id === st.seg[c]) ? st.seg[c] : (segs[0] ? segs[0].id : null);
+  st.seg[c] = elegido;
+  if (elegido !== null) {
+    // la misma elección vale para las demás pestañas que pueden mostrar ese segmento
+    if (c !== "todos") st.seg.todos = elegido;
+    else { const s = segs.find(x => x.id === elegido); if (s) st.seg[s.tipo === "fotos" ? "fotos" : "clips"] = elegido; }
+  }
+  pintarSelectorSegmentos();
+  try { history.replaceState(null, "", `#${p}${elegido !== null ? "/" + encodeURIComponent(elegido) : ""}`); }
+  catch (e) { /* sin historial */ }
+  const cargar = { escenas: cargarEscenas, frases: cargarFrases, fotos: cargarFotos, musica: cargarMusica }[p];
+  await cargar(elegido, nav);
+  if (nav === st.seqNav && alCargar) alCargar();
+  pintarPestanas();
+  medirCabeza();
+  return true;
+}
+
+function vigente(nav) { return nav === st.seqNav; }
+
+function medirCabeza() {
+  document.documentElement.style.setProperty("--alto-cabeza", `${$(".cabeza").offsetHeight}px`);
+}
+
+function vacioPanel(cont, texto) {
+  cont.textContent = "";
+  const p = document.createElement("p");
+  p.className = "vacio-panel"; p.textContent = texto;
+  cont.append(p);
+}
+
+// =================================================================================================================
+// Reproductor (uno a la vez en toda la página)
+// =================================================================================================================
+
+/** Pone un <video> en `cont`. Solo hay uno activo: el anterior se para y se descarga.
+ * `rango()` -> {a, b} (s del clip) para el bucle; `alParar` repinta el contenedor en reposo. */
+function activarVideo({ cont, proxy, desde, rango, bucle = true, alTiempo, alParar, tz = null }) {
+  desactivar();
+  cont.textContent = "";
+  cont.classList.remove("vacio", "sin-proxy");
+  const v = document.createElement("video");
+  v.controls = true; v.preload = "auto"; v.playsInline = true;
+  v.src = url(proxy);
+  cont.append(v);
+  const a = { cont, video: v, tz, bucle: !!(rango && bucle), rango, alTiempo, alParar };
+  if (rango) {
+    const lab = document.createElement("label");
+    lab.className = "bucle casilla";
+    const c = document.createElement("input");
+    c.type = "checkbox"; c.checked = a.bucle;
+    c.addEventListener("change", () => { a.bucle = c.checked; });
+    lab.append(c, " bucle");
+    cont.append(lab);
+  }
+  v.addEventListener("loadedmetadata", () => {
+    v.currentTime = desde;
+    v.play().catch(() => { /* el navegador puede pedir un clic */ });
+  });
+  v.addEventListener("error", () => {
+    if (st.activo !== a) return;
+    desactivar();
+    cont.textContent = "no se pudo cargar el proxy";
+  });
+  const vigilar = () => {
+    // vuelve al inicio del rango al pasar del fin (timeupdate solo llega ~4 veces por segundo: se mira también
+    // en cada fotograma)
+    if (a.rango && !v.paused) {
+      const r = a.rango();
+      if (r && r.b > r.a && v.currentTime >= r.b) {
+        if (a.bucle) v.currentTime = r.a; else v.pause();
+      }
+    }
+    if (a.alTiempo) a.alTiempo(v.currentTime);
+  };
+  v.addEventListener("timeupdate", vigilar);
+  v.addEventListener("seeked", vigilar);
+  const bucleFotogramas = () => {
+    if (st.activo !== a) return;
+    vigilar();
+    requestAnimationFrame(bucleFotogramas);
+  };
+  a.parar = () => {
+    v.pause();
+    v.removeAttribute("src");
+    v.load();
+    if (a.alParar) a.alParar();
+  };
+  st.activo = a;
+  requestAnimationFrame(bucleFotogramas);
+  return a;
+}
+
+function desactivar() {
+  const a = st.activo;
+  if (!a) return;
+  st.activo = null;
+  a.parar();
+}
+
+// =================================================================================================================
+// Escenas (el selector de Suiza por segmento `clips`)
+// =================================================================================================================
+
+const E = st.esc;
+function compases() { return compasesDe(E.datos); }
+function maxCompases(n) { return maxCompasesDe(E.datos, n); }
+function hayTramo() { return !!(E.datos && E.datos.pulsos && E.datos.pulsos.length > 1); }
+
+function paraServidor() {
+  return E.trozos.map(t => Object.fromEntries(CAMPOS.map(k => [k, t[k]])));
+}
+
+function pintarInfoEscenas() {
+  const d = E.datos, info = $("#esc-info");
+  info.textContent = "";
+  const fuerte = document.createElement("b");
+  fuerte.textContent = d.guardado ? "Guardado" : "Sin guardar: aún no hay elecciones";
+  const partes = [d.titulo || E.sid];
+  if (hayTramo()) {
+    partes.push(`«${d.cancion}»`);
+    partes.push(`tramo ${mmss(d.inicio_s)}–${mmss(d.fin_s)} (${seg(d.fin_s - d.inicio_s)}, ${plural(compases(), "compás", "compases")})`);
+    partes.push(d.estribillo_s == null ? "sin estribillo" : `estribillo en ${mmss(d.estribillo_s)} de la canción`);
+    if (d.revisar) partes.push("la rejilla de la canción está por revisar");
+  } else {
+    partes.push(`sin tramo de música (${d.tramo_error || "no hay"}): elígelo en la pestaña Música`);
+  }
+  info.append(fuerte, " · " + partes.join(" · "));
+}
+
+async function cargarEscenas(sid, nav) {
+  const seq = ++E.seqCarga;
+  if (sid === null) {
+    E.sid = null; E.datos = null; E.trozos = []; E.sucio = false;
+    $("#esc-info").textContent = ""; $("#suma").textContent = "—"; $("#balance").textContent = "";
+    vacioPanel($("#lista"), "El proyecto no tiene segmentos de clips.");
+    return;
+  }
+  const r = await pedirSeguro("GET", `/api/segmento/${encodeURIComponent(sid)}`);
+  if (seq !== E.seqCarga || !vigente(nav)) return;          // se pidió otro segmento después: manda ese
+  const { status, d } = r;
+  if (status !== 200) {
+    E.sid = null; E.datos = null; E.trozos = [];
+    mensajesEscenas([`No se pudo cargar el segmento «${sid}»:`].concat(errores(d, status)), []);
+    $("#esc-info").textContent = ""; $("#suma").textContent = "—"; $("#balance").textContent = "";
+    vacioPanel($("#lista"), "No se puede mostrar este segmento.");
+    return;
+  }
+  cerrarAnadir();
+  E.seqVista++;                                       // una vista del segmento anterior ya no vale
+  E.sid = sid; E.datos = d; E.catalogo = null;
+  E.trozos = d.trozos.map(t => ({ ...t, _id: st.sigId++ }));
+  ordenar();
+  pintarInfoEscenas();
+  pintarListaEscenas();
+  marcarGuardado(d.guardado ? "Cargado lo guardado" : "Sin guardar", false);
+  pedirVista();
+}
+
+/** El orden de componer: fecha del clip, archivo y entrada. */
+function ordenar() {
+  E.trozos.sort((a, b) => (a.fecha || "").localeCompare(b.fecha || "") || a.archivo.localeCompare(b.archivo)
+    || a.entrada_s - b.entrada_s);
+}
+
+function pintarListaEscenas() {
+  if (st.activo && st.activo.tz) desactivar();
+  const cont = $("#lista");
+  cont.textContent = "";
+  if (!E.trozos.length) vacioPanel(cont, "No hay trozos en este segmento. Usa «Añadir trozo» o lleva una frase a escena.");
+  E.trozos.forEach((tz, i) => {
+    tz._el = crearTarjeta(tz);
+    cont.append(tz._el);
+    pintar(tz, i);
+  });
+  aplicarFiltro();
+}
+
+function vocesDe(archivo) { return (E.datos.voces || []).filter(v => v.archivo === archivo); }
+function duracionClip(tz) { return tz.duracion_clip_s || Math.max(tz.salida_s + 5, 10); }
+
+/** Lo que enseña la barra de tiempo: el rango con un margen de max(3 s, la mitad del rango) por lado, dentro del clip. */
+function ventana(a0, b0, dur) {
+  const largo = Math.max(0, b0 - a0);
+  const m = Math.max(3, largo / 2);
+  const a = Math.max(0, Math.min(a0, b0) - m), b = Math.min(dur, Math.max(a0, b0) + m);
+  return b > a ? { a, b } : { a: 0, b: dur };
+}
+
+/** Coloca `div` entre x0 y x1 (s del clip) dentro del intervalo {a, b} de su barra; lo oculta si queda fuera. */
+function situar(div, x0, x1, { a, b }) {
+  const i = limitar((x0 - a) / (b - a) * 100, 0, 100), f = limitar((x1 - a) / (b - a) * 100, 0, 100);
+  div.style.display = f > i ? "block" : "none";
+  div.style.left = `${i}%`; div.style.width = `${f - i}%`;
+}
+
+function dibujarBarra(tz) {
+  const el = tz._el;
+  if (!el) return;
+  const v = ventana(tz.entrada_s, tz.salida_s, duracionClip(tz)), clip = { a: 0, b: duracionClip(tz) };
+  tz._ventana = v;
+  situar($(".rango", el), tz.entrada_s, tz.salida_s, v);
+  $(".rango", el).title = `Rango marcado ${num(tz.entrada_s, 2)}–${num(tz.salida_s, 2)} s`;
+  const toma = $(".toma", el);
+  if (tz._toma) {
+    situar(toma, tz._toma.entrada_s, tz._toma.salida_s, v);
+    toma.title = `Toma cuadrada ${num(tz._toma.entrada_s, 2)}–${num(tz._toma.salida_s, 2)} s`;
+  } else toma.style.display = "none";
+  for (const f of $$(".linea .franja-frase", el)) situar(f, Number(f.dataset.desde), Number(f.dataset.hasta), v);
+  $(".l-ini", el).textContent = seg(v.a, 1);
+  $(".l-fin", el).textContent = seg(v.b, 1);
+  // mini-barra del clip entero: dónde está la ventana y el rango
+  situar($(".mini-ventana", el), v.a, v.b, clip);
+  situar($(".mini-rango", el), tz.entrada_s, tz.salida_s, clip);
+  $(".mini", el).title = `Clip entero: ${tz.duracion_clip_s ? seg(tz.duracion_clip_s) : "duración desconocida"}`;
+  if (st.activo && st.activo.tz === tz) moverCabezal(tz._el, tz._ventana, st.activo.video.currentTime);
+}
+
+function moverCabezal(el, v, t) {
+  const c = $(".cabezal", el);
+  c.style.display = t >= v.a && t <= v.b ? "block" : "none";
+  c.style.left = `${limitar((t - v.a) / (v.b - v.a) * 100, 0, 100)}%`;
+  $(".l-pos", el).textContent = seg(t, 2);
+}
+
+const ORIGENES = { propuesta: "propuesta", frase: "frase", catalogo: "catálogo", "añadido": "añadido" };
+
+function crearTarjeta(tz) {
+  const el = $("#tpl-trozo").content.firstElementChild.cloneNode(true);
+  el.dataset.id = tz._id;
+  $(".archivo", el).textContent = tz.archivo;
+  $(".cuando", el).textContent = tz.en_catalogo === false ? "fuera del catálogo"
+    : [textoDia(tz.dia), hora(tz.fecha)].filter(Boolean).join(" · ");
+  $(".origen", el).textContent = ORIGENES[tz.origen] || tz.origen;
+  $(".desc", el).textContent = tz.descripcion || "";
+  $(".momento", el).textContent = tz.momento ? `Momento: ${tz.momento}` : "";
+  const voces = vocesDe(tz.archivo);
+  $(".frase", el).textContent = voces.map(v => `Voz ${num(v.inicio_s)}–${num(v.fin_s)} s: «${v.texto}»`).join("  ·  ");
+
+  pintarReposo(tz, $(".reproductor", el));
+
+  // barra de tiempo: franjas de las frases (lo que el trozo debe cubrir, con lead y cola)
+  const linea = $(".linea", el);
+  $(".franja-frase", el).remove();
+  for (const v of voces) {
+    const f = document.createElement("div");
+    f.className = "franja-frase";
+    f.dataset.desde = v.desde_s; f.dataset.hasta = v.hasta_s;
+    f.title = `Frase con voz (${num(v.desde_s, 2)}–${num(v.hasta_s, 2)} s, con margen): «${v.texto}»`;
+    linea.prepend(f);
+  }
+  linea.addEventListener("click", ev => {
+    if (!tz.proxy) return;
+    const r = linea.getBoundingClientRect(), v = tz._ventana || ventana(tz.entrada_s, tz.salida_s, duracionClip(tz));
+    const t = v.a + limitar((ev.clientX - r.left) / r.width, 0, 1) * (v.b - v.a);
+    if (st.activo && st.activo.tz === tz) st.activo.video.currentTime = t;
+    else activarTrozo(tz, t);
+  });
+
+  // estado (sin elegir no hay ancla)
+  for (const b of $$(".estado button", el)) {
+    b.addEventListener("click", () => cambiar(tz, b.dataset.estado === "elegido" ? { estado: "elegido" }
+      : { estado: b.dataset.estado, ancla: null }));
+  }
+  // tiempos
+  for (const b of $$("[data-paso]", el)) {
+    b.addEventListener("click", () => ajustar(tz, b.dataset.lado, tz[b.dataset.lado] + Number(b.dataset.paso)));
+  }
+  for (const inp of $$("input[data-campo]", el)) {
+    inp.addEventListener("change", () => {
+      const v = inp.valueAsNumber;
+      if (Number.isFinite(v)) ajustar(tz, inp.dataset.campo, v); else pintar(tz);
+    });
+  }
+  for (const b of $$("[data-aqui]", el)) {
+    b.addEventListener("click", () => {
+      if (st.activo && st.activo.tz === tz) ajustar(tz, b.dataset.aqui, st.activo.video.currentTime, false);
+    });
+  }
+  // ancla
+  for (const b of $$(".ancla button", el)) {
+    if (b.dataset.ancla === "estribillo" && E.datos.estribillo_s == null) {
+      b.disabled = true; b.title = "Este tramo no tiene estribillo (márcalo en la pestaña Música)";
+    }
+    b.addEventListener("click", () => fijarAncla(tz, b.dataset.ancla || null));
+  }
+  $(".voz", el).addEventListener("change", ev => cambiar(tz, { voz: ev.target.checked }));
+  return el;
+}
+
+function pintarReposo(tz, cont) {
+  cont.textContent = "";
+  cont.classList.toggle("sin-proxy", !tz.proxy);
+  if (!tz.proxy) { cont.textContent = "sin proxy"; return; }
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "ver"; b.textContent = "▶ Ver en bucle";
+  b.addEventListener("click", () => activarTrozo(tz));
+  cont.append(b);
+}
+
+/** Refresca la tarjeta con el estado del trozo. */
+function pintar(tz, i = E.trozos.indexOf(tz)) {
+  const el = tz._el;
+  if (!el) return;
+  el.classList.remove("elegido", "propuesto", "descartado");
+  el.classList.add(tz.estado);
+  $(".num", el).textContent = `#${i + 1}`;
+  for (const b of $$(".estado button", el)) b.classList.toggle("activo", b.dataset.estado === tz.estado);
+  for (const b of $$(".ancla button", el)) b.classList.toggle("activo", (b.dataset.ancla || null) === tz.ancla);
+  for (const inp of $$("input[data-campo]", el)) {
+    if (document.activeElement !== inp) inp.value = tz[inp.dataset.campo].toFixed(2);
+  }
+  $(".voz", el).checked = !!tz.voz;
+  const activo = !!(st.activo && st.activo.tz === tz);
+  for (const b of $$("[data-aqui]", el)) {
+    b.disabled = !activo;
+    b.title = activo ? "Toma el punto actual del vídeo" : "Pulsa «Ver» para usar el punto del vídeo";
+  }
+  $(".largo", el).textContent = `Rango ${seg(tz.salida_s - tz.entrada_s)}`;
+  dibujarBarra(tz);
+  aplicarFiltro(tz);
+}
+
+function aplicarFiltro(solo) {
+  const ocultar = $("#ocultar-descartados").checked;
+  for (const tz of solo ? [solo] : E.trozos) {
+    if (tz._el) tz._el.classList.toggle("oculto", ocultar && tz.estado === "descartado" && !(st.activo && st.activo.tz === tz));
+  }
+}
+
+function cambiar(tz, cambios) {
+  Object.assign(tz, cambios);
+  pintar(tz);
+  tocado();
+}
+
+function ajustar(tz, campo, valor, mover = true) {
+  valor = redondear(limitar(valor, 0, tz.duracion_clip_s || Infinity));
+  tz[campo] = valor;
+  pintar(tz);
+  if (mover && st.activo && st.activo.tz === tz) {
+    // enseña el cambio: el principio del rango, o el último segundo y medio antes del fin
+    st.activo.video.currentTime = campo === "entrada_s" ? tz.entrada_s : Math.max(tz.entrada_s, tz.salida_s - 1.5);
+  }
+  tocado();
+}
+
+/** Como mucho un trozo con cada ancla: al ponerla en uno se quita de los demás. */
+function fijarAncla(tz, ancla) {
+  if (ancla) {
+    for (const o of E.trozos) {
+      if (o !== tz && o.ancla === ancla) { o.ancla = null; pintar(o); }
+    }
+  }
+  cambiar(tz, ancla ? { ancla, estado: "elegido" } : { ancla });   // un ancla solo cuenta en un trozo elegido
+}
+
+function tocado() {
+  marcarGuardado("Cambios sin guardar", true);
+  clearTimeout(E.timerVista);
+  E.timerVista = setTimeout(pedirVista, RETARDO_VISTA);
+}
+
+function marcarGuardado(texto, sucio) {
+  E.sucio = sucio;
+  const e = $("#esc-estado-guardado");
+  e.textContent = texto;
+  e.classList.toggle("sucio", sucio);
+  pintarPestanas();
+}
+
+async function pedirVista() {
+  clearTimeout(E.timerVista);
+  if (E.sid === null) return;
+  const seq = ++E.seqVista, sid = E.sid;
+  if (!hayTramo()) {
+    pintarContador(null);
+    repartirMensajes([`Sin tramo de música: ${E.datos.tramo_error || "elígelo en la pestaña Música"}`], []);
+    return;
+  }
+  $("#estado-vista").textContent = "calculando…";
+  const r = await pedirSeguro("POST", `/api/segmento/${encodeURIComponent(sid)}/vista`, { trozos: paraServidor() });
+  if (seq !== E.seqVista || sid !== E.sid) return;        // llegó tarde: hay una vista más nueva
+  $("#estado-vista").textContent = "";
+  if (r.status !== 200) {
+    pintarContador(null);
+    repartirMensajes(errores(r.d, r.status), []);
+    return;
+  }
+  pintarContador(r.d);
+  repartirMensajes(r.d.errores || [], r.d.avisos || []);
+  pintarTomas(r.d.tomas || []);
+}
+
+function pintarContador(v) {
+  const suma = $("#suma"), bal = $("#balance");
+  bal.className = "balance";
+  if (!hayTramo()) {
+    suma.textContent = "Elegidos: — / sin tramo de música";
+    bal.textContent = "Elige el tramo en la pestaña Música"; bal.classList.add("mal");
+    pintarTomas([]);
+    return;
+  }
+  const tramo = E.datos.fin_s - E.datos.inicio_s;
+  if (!v || (v.errores && v.errores.length)) {
+    suma.textContent = `Elegidos: — / tramo ${seg(tramo)}`;
+    bal.textContent = "No se puede montar: corrige los errores"; bal.classList.add("mal");
+    pintarTomas([]);
+    return;
+  }
+  const total = v.tomas.reduce((s, t) => s + (t.salida_s - t.entrada_s), 0);
+  const n = E.trozos.filter(t => t.estado === "elegido").length;
+  suma.textContent = `Elegidos (${n}), cuadrados: ${seg(total)} / tramo ${seg(tramo)}`;
+  if (v.falta_s > 0) { bal.textContent = `Faltan ${seg(v.falta_s)}`; bal.classList.add("falta"); }
+  else if (v.sobra_s > 0) { bal.textContent = `Sobran ${seg(v.sobra_s)}`; bal.classList.add("sobra"); }
+  else { bal.textContent = "Cuadra con el tramo"; bal.classList.add("ok"); }
+}
+
+/** Indica en cada trozo elegido qué toma sale de él (la que cae dentro de su rango). */
+function pintarTomas(tomas) {
+  const libres = tomas.slice();
+  for (const tz of E.trozos) {
+    if (!tz._el) continue;
+    const res = $(".resultado", tz._el);
+    res.textContent = ""; tz._toma = null;
+    const j = tz.estado !== "elegido" ? -1 : libres.findIndex(t => t.archivo === tz.archivo
+      && t.entrada_s >= tz.entrada_s - EPS && t.salida_s <= tz.salida_s + EPS);
+    if (j < 0) { dibujarBarra(tz); continue; }
+    const t = libres.splice(j, 1)[0];
+    tz._toma = t;
+    res.textContent = `Entra: ${plural(t.compases, "compás", "compases")} (${seg(t.salida_s - t.entrada_s, 2)}), `
+      + `usa ${num(t.entrada_s, 2)}–${num(t.salida_s, 2)} s del clip, a los ${seg(t.t_segmento_s)} del segmento`
+      + (t.ancla ? ` · ancla ${t.ancla}` : "");
+    dibujarBarra(tz);
+  }
+}
+
+/** «trozo N (archivo a–b): …» o «trozo N: …»: el número del trozo y lo que va detrás. */
+const RX_TROZO = /^trozo (\d+)(?: \(.*?–[-+\d.eE?]+\))?(?::\s*)?/;
+
+/** Los mensajes que empiezan por «trozo N» van a la tarjeta N; el resto, a la barra. */
+function repartirMensajes(errs, avisos) {
+  const gen = { errores: [], avisos: [] };
+  for (const tz of E.trozos) {
+    if (!tz._el) continue;
+    $(".trozo-errores", tz._el).textContent = ""; $(".trozo-avisos", tz._el).textContent = "";
+    tz._el.classList.remove("con-error");
+  }
+  const poner = (msgs, clase, clave) => {
+    for (const m of msgs) {
+      const x = RX_TROZO.exec(m);
+      const tz = x && E.trozos[Number(x[1]) - 1];
+      if (tz && tz._el) {
+        const li = document.createElement("li");
+        li.textContent = m.slice(x[0].length) || m;
+        $(clase, tz._el).append(li);
+        if (clave === "errores") tz._el.classList.add("con-error");
+      } else gen[clave].push(m);
+    }
+  };
+  poner(errs, ".trozo-errores", "errores");
+  poner(avisos, ".trozo-avisos", "avisos");
+  const porTrozo = errs.length - gen.errores.length;
+  if (porTrozo) gen.errores.unshift(`${porTrozo} error${porTrozo === 1 ? "" : "es"} en los trozos marcados en rojo`);
+  mensajesEscenas(gen.errores, gen.avisos);
+}
+
+function mensajesEscenas(errs, avisos) {
+  lista($("#esc-errores"), errs);
+  lista($("#esc-avisos"), avisos);
+}
+
+async function guardarEscenas() {
+  if (E.sid === null || E.guardando) return;            // también Ctrl+S con un guardado en curso
+  const boton = $("#esc-guardar"), sid = E.sid;
+  E.guardando = true; boton.disabled = true;
+  try {
+    const { status, d } = await pedir("POST", `/api/segmento/${encodeURIComponent(sid)}`, { trozos: paraServidor() });
+    if (sid !== E.sid) return;
+    if (status === 200) {
+      marcarGuardado(`Guardado a las ${ahora()}`, false);
+      E.datos.guardado = true;
+      const s = st.proyecto && st.proyecto.segmentos.find(x => x.id === sid);
+      if (s) s.guardado = true;
+      pintarInfoEscenas();
+      pedirVista();
+    } else {
+      marcarGuardado("No se ha guardado: corrige los errores", true);
+      E.seqVista++;                                       // que una vista en curso no tape los errores
+      repartirMensajes(errores(d, status), []);
+      const primero = E.trozos.find(t => t._el && t._el.classList.contains("con-error"));
+      if (primero) primero._el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  } catch (e) {
+    marcarGuardado("No se ha guardado: sin conexión con el servidor", true);
+  } finally {
+    E.guardando = false; boton.disabled = false;
+  }
+}
+
+function activarTrozo(tz, desde = tz.entrada_s) {
+  if (!tz.proxy) return;
+  activarVideo({
+    cont: $(".reproductor", tz._el), proxy: tz.proxy, desde, tz,
+    rango: () => ({ a: tz.entrada_s, b: tz.salida_s }),
+    alTiempo: t => moverCabezal(tz._el, tz._ventana || ventana(tz.entrada_s, tz.salida_s, duracionClip(tz)), t),
+    alParar: () => {
+      pintarReposo(tz, $(".reproductor", tz._el));
+      $(".cabezal", tz._el).style.display = "none";
+      $(".l-pos", tz._el).textContent = "";
+      pintar(tz);
+    },
+  });
+  pintar(tz);
+}
+
+// --- añadir trozo --------------------------------------------------------------------------------------------------
+
+async function abrirAnadir() {
+  if (E.sid === null) return;
+  const panel = $("#panel-anadir"), sid = E.sid;
+  panel.hidden = false;
+  let fallo = "";
+  if (!E.catalogo) {
+    const { status, d } = await pedirSeguro("GET", `/api/catalogo/${encodeURIComponent(sid)}`);
+    if (sid !== E.sid) return;
+    if (status === 200) E.catalogo = d; else fallo = errores(d, status).join("; ");
+  }
+  const catalogo = E.catalogo || [];                  // si falló, se reintenta al volver a abrir
+  const sel = $("#anadir-video");
+  sel.textContent = "";
+  const vacia = document.createElement("option");
+  vacia.value = ""; vacia.textContent = fallo ? "no se pudo cargar el catálogo"
+    : catalogo.length ? "— elige un vídeo —" : "no hay vídeos en este segmento";
+  sel.append(vacia);
+  catalogo.forEach((c, i) => {
+    const o = document.createElement("option");
+    o.value = i;
+    o.textContent = `${[textoDia(c.dia), hora(c.fecha)].filter(Boolean).join(" ")} · ${c.archivo} · ${seg(c.duracion_s || 0)}`
+      + (c.proxy ? "" : " · sin proxy") + (c.descripcion ? ` · ${c.descripcion.slice(0, 80)}` : "");
+    sel.append(o);
+  });
+  $("#anadir-desc").textContent = fallo ? `No se pudo cargar el catálogo (${fallo}). Cierra y vuelve a abrir para reintentar.` : "";
+  $("#anadir-pos").value = "0";
+  panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function cerrarAnadir() {
+  if (st.activo && st.activo.cont === $("#anadir-reproductor")) desactivar();
+  $("#panel-anadir").hidden = true;
+}
+
+function videoAnadir() {
+  const i = $("#anadir-video").value;
+  return i === "" || !E.catalogo ? null : E.catalogo[Number(i)];
+}
+
+function elegirVideoAnadir() {
+  const c = videoAnadir(), cont = $("#anadir-reproductor");
+  if (st.activo && st.activo.cont === cont) desactivar();
+  $("#anadir-desc").textContent = c ? c.descripcion || "" : "";
+  $("#anadir-pos").value = "0";
+  if (!c) return;
+  if (!c.proxy) { cont.textContent = "sin proxy"; cont.classList.remove("vacio"); cont.classList.add("sin-proxy"); return; }
+  activarVideo({
+    cont, proxy: c.proxy, desde: 0,
+    alTiempo: t => {
+      const inp = $("#anadir-pos");
+      if (document.activeElement !== inp) inp.value = t.toFixed(2);
+    },
+    alParar: () => { cont.textContent = "Elige un vídeo"; cont.classList.add("vacio"); },
+  });
+}
+
+function anadirAqui() {
+  const c = videoAnadir();
+  if (!c) { $("#anadir-desc").textContent = "Elige primero un vídeo."; return; }
+  const dur = c.duracion_s || Infinity;
+  // 2 compases caben en cualquier punto del tramo (sin tramo, 4 s)
+  const largo = redondear((hayTramo() && compases() >= 2 ? maxCompases(2) : 4) + MARGEN_2C);
+  let ent = limitar($("#anadir-pos").valueAsNumber || 0, 0, dur);
+  const sal = Math.min(dur, ent + largo);
+  if (sal - ent < largo) ent = Math.max(0, sal - largo);
+  const tz = nuevoTrozo(c, ent, sal, { voz: false, origen: "añadido" });
+  E.trozos.push(tz);
+  ordenar();
+  pintarListaEscenas();
+  tz._el.scrollIntoView({ behavior: "smooth", block: "center" });
+  tocado();
+}
+
+function nuevoTrozo(c, ent, sal, { voz, origen }) {
+  return {
+    archivo: c.archivo, entrada_s: redondear(ent), salida_s: redondear(sal), estado: "elegido", ancla: null,
+    voz, origen, descripcion: c.descripcion || "", momento: "", dia: c.dia, fecha: c.fecha || "",
+    proxy: c.proxy, duracion_clip_s: c.duracion_s != null ? c.duracion_s : c.duracion_clip_s, en_catalogo: true,
+    _id: st.sigId++,
+  };
+}
+
+// =================================================================================================================
+// Frases
+// =================================================================================================================
+
+const F = st.fra;
+
+async function cargarFrases(sid, nav) {
+  const seq = ++F.seqCarga;
+  const cont = $("#fra-lista");
+  lista($("#fra-errores"), []); lista($("#fra-avisos"), []);
+  if (sid === null) {
+    F.sid = null; F.frases = []; $("#fra-info").textContent = "";
+    vacioPanel(cont, "El proyecto no tiene segmentos de clips.");
+    return;
+  }
+  const r = await pedirSeguro("GET", `/api/frases?segmento=${encodeURIComponent(sid)}`);
+  if (seq !== F.seqCarga || !vigente(nav)) return;
+  if (r.status !== 200) {
+    F.sid = null; F.frases = [];
+    lista($("#fra-errores"), [`No se pudieron cargar las frases de «${sid}»:`].concat(errores(r.d, r.status)));
+    vacioPanel(cont, "No se pueden mostrar las frases de este segmento.");
+    return;
+  }
+  F.sid = sid; F.datos = r.d;
+  F.frases = r.d.frases.map(f => ({ ...f, _id: st.sigId++, _ini: f.inicio_s, _fin: f.fin_s, _sucia: false,
+                                    _lead: f.inicio_s - f.desde_s, _cola: f.hasta_s - f.fin_s }));
+  pintarInfoFrases();
+  pintarListaFrases();
+  marcarFrasesGuardadas();
+}
+
+function pintarInfoFrases() {
+  const s = st.proyecto.segmentos.find(x => x.id === F.sid);
+  const n = F.frases.length, el = F.frases.filter(f => f.estado === "elegida").length;
+  const esc = F.frases.filter(f => f.en_escena).length, desc = F.frases.filter(f => f.estado === "descartada").length;
+  const info = $("#fra-info");
+  info.textContent = "";
+  const b = document.createElement("b");
+  b.textContent = (s && s.titulo) || F.sid;
+  info.append(b, ` · ${plural(n, "frase", "frases")} · ${el} elegida${el === 1 ? "" : "s"} · ${desc} descartada${desc === 1 ? "" : "s"}`
+    + ` · ${esc} en escena`);
+}
+
+function pintarListaFrases() {
+  if (st.activo && st.activo.frase) desactivar();
+  const cont = $("#fra-lista");
+  cont.textContent = "";
+  if (!F.frases.length) {
+    vacioPanel(cont, "No hay frases destacadas en los clips de este segmento (catalogar sin --sin-voces las propone).");
+    return;
+  }
+  F.frases.forEach((f, i) => {
+    f._el = crearTarjetaFrase(f, i);
+    cont.append(f._el);
+    pintarFrase(f);
+  });
+  filtrarFrases();
+}
+
+function filtrarFrases() {
+  const ocultar = $("#ocultar-descartadas").checked;
+  for (const f of F.frases) {
+    if (f._el) f._el.classList.toggle("oculto", ocultar && f.estado === "descartada" && !(st.activo && st.activo.frase === f));
+  }
+}
+
+function ventanaFrase(f) { return ventana(f._ini - f._lead, f._fin + f._cola, f.duracion_clip_s || Math.max(f._fin + 5, 10)); }
+
+function crearTarjetaFrase(f, i) {
+  const el = $("#tpl-frase").content.firstElementChild.cloneNode(true);
+  $(".num", el).textContent = `#${i + 1}`;
+  $(".archivo", el).textContent = f.archivo;
+  $(".cuando", el).textContent = [textoDia(f.dia), hora(f.fecha)].filter(Boolean).join(" · ");
+  $(".texto-frase", el).textContent = `«${f.texto}»`;
+  const motivos = [];
+  if (f.puntuacion != null) motivos.push(`puntuación ${num(f.puntuacion, 2)}`);
+  if (f.confianza != null) motivos.push(`confianza ${num(f.confianza, 2)}`);
+  if (f.motivos && f.motivos.length) motivos.push(f.motivos.join(", "));
+  $(".motivos", el).textContent = motivos.join(" · ");
+  reposoFrase(f, $(".reproductor", el));
+  const linea = $(".linea", el);
+  linea.addEventListener("click", ev => {
+    if (!f.proxy) return;
+    const r = linea.getBoundingClientRect(), v = ventanaFrase(f);
+    const t = v.a + limitar((ev.clientX - r.left) / r.width, 0, 1) * (v.b - v.a);
+    if (st.activo && st.activo.frase === f) st.activo.video.currentTime = t;
+    else escucharFrase(f, t);
+  });
+  $(".escuchar", el).addEventListener("click", () => escucharFrase(f));
+  for (const b of $$("[data-estado]", el)) b.addEventListener("click", () => estadoFrase(f, b.dataset.estado));
+  for (const b of $$("[data-paso]", el)) {
+    b.addEventListener("click", () => limiteFrase(f, b.dataset.lado, (b.dataset.lado === "inicio_s" ? f._ini : f._fin) + Number(b.dataset.paso)));
+  }
+  for (const inp of $$("input[data-campo]", el)) {
+    inp.addEventListener("change", () => {
+      const v = inp.valueAsNumber;
+      if (Number.isFinite(v)) limiteFrase(f, inp.dataset.campo, v); else pintarFrase(f);
+    });
+  }
+  $(".automaticos", el).addEventListener("click", () => {
+    f._ini = f.inicio_auto_s; f._fin = f.fin_auto_s; tocadaFrase(f);
+  });
+  $(".guardar-frase", el).addEventListener("click", () => guardarFrase(f));
+  $(".llevar", el).addEventListener("click", () => llevarAEscena(f));
+  return el;
+}
+
+function reposoFrase(f, cont) {
+  cont.textContent = "";
+  cont.classList.toggle("sin-proxy", !f.proxy);
+  if (!f.proxy) { cont.textContent = "sin proxy"; return; }
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "ver"; b.textContent = "▶ Escuchar";
+  b.addEventListener("click", () => escucharFrase(f));
+  cont.append(b);
+}
+
+function pintarFrase(f) {
+  const el = f._el;
+  if (!el) return;
+  el.classList.remove("elegida", "propuesta", "descartada");
+  el.classList.add(f.estado);
+  el.classList.toggle("sin-guardar", f._sucia);
+  for (const b of $$("[data-estado]", el)) b.classList.toggle("activo", b.dataset.estado === f.estado);
+  for (const inp of $$("input[data-campo]", el)) {
+    if (document.activeElement !== inp) inp.value = (inp.dataset.campo === "inicio_s" ? f._ini : f._fin).toFixed(2);
+  }
+  const ins = $(".insignias", el);
+  ins.textContent = "";
+  const insignia = (texto, clase, titulo) => {
+    const s = document.createElement("span");
+    s.className = "insignia" + (clase ? " " + clase : ""); s.textContent = texto; if (titulo) s.title = titulo;
+    ins.append(s);
+  };
+  if (f.sugerida) insignia("sugerida", "fuerte", "La puntuación la propone para la escena");
+  if (f.en_trozo_elegido) insignia("en un trozo elegido", "fuerte");
+  else if (f.en_escena) insignia("en escena (sin elegir)", "aviso");
+  if (f.ajustada) insignia("límites ajustados", "aviso", `Automáticos: ${num(f.inicio_auto_s, 2)}–${num(f.fin_auto_s, 2)} s`);
+  $(".largo", el).textContent = `Frase ${num(f._ini, 2)}–${num(f._fin, 2)} s (${seg(f._fin - f._ini)})`;
+  const auto = f._ini !== f.inicio_auto_s || f._fin !== f.fin_auto_s;
+  $(".automaticos", el).disabled = !auto;
+  $(".automaticos", el).title = `Vuelve a ${num(f.inicio_auto_s, 2)}–${num(f.fin_auto_s, 2)} s`;
+  $(".guardar-frase", el).disabled = !f._sucia || F.guardando.has(f);
+  const ef = $(".estado-fila", el);
+  ef.classList.toggle("sucio", f._sucia);
+  if (f._sucia) ef.textContent = "Límites sin guardar";
+  else if (!F.guardando.has(f) && !ef.dataset.fijo) ef.textContent = "";
+  const llevar = $(".llevar", el);
+  llevar.disabled = f.estado === "descartada";
+  llevar.textContent = f.en_escena ? "Ver en escena" : "Llevar a escena";
+  llevar.title = f.estado === "descartada" ? "Está descartada: elígela antes"
+    : f.en_escena ? "Ya hay un trozo con voz que la cubre: lo muestra en Escenas"
+      : "Crea en este segmento un trozo con voz que la cubre y lo muestra en Escenas";
+  // barra
+  const v = ventanaFrase(f);
+  f._ventana = v;
+  situar($(".rango", el), f._ini, f._fin, v);
+  situar($(".auto", el), f.inicio_auto_s, f.fin_auto_s, v);
+  $(".auto", el).title = `Límites automáticos ${num(f.inicio_auto_s, 2)}–${num(f.fin_auto_s, 2)} s`;
+  $(".l-ini", el).textContent = seg(v.a, 1);
+  $(".l-fin", el).textContent = seg(v.b, 1);
+}
+
+function escucharFrase(f, desde) {
+  if (!f.proxy) return;
+  const cont = $(".reproductor", f._el);
+  const a = activarVideo({
+    cont, proxy: f.proxy, desde: desde !== undefined ? desde : Math.max(0, f._ini - f._lead),
+    rango: () => ({ a: Math.max(0, f._ini - f._lead), b: f._fin + f._cola }),
+    alTiempo: t => moverCabezal(f._el, f._ventana || ventanaFrase(f), t),
+    alParar: () => { reposoFrase(f, cont); $(".cabezal", f._el).style.display = "none"; $(".l-pos", f._el).textContent = ""; },
+  });
+  a.frase = f;
+}
+
+function limiteFrase(f, campo, valor) {
+  valor = redondear(limitar(valor, 0, f.duracion_clip_s || Infinity));
+  if (campo === "inicio_s") f._ini = valor; else f._fin = valor;
+  if (st.activo && st.activo.frase === f) {
+    st.activo.video.currentTime = campo === "inicio_s" ? Math.max(0, f._ini - f._lead) : Math.max(f._ini, f._fin - 1.5);
+  }
+  tocadaFrase(f);
+}
+
+function tocadaFrase(f) {
+  f._sucia = f._ini !== f.inicio_s || f._fin !== f.fin_s;
+  delete f._el.querySelector(".estado-fila").dataset.fijo;
+  pintarFrase(f);
+  marcarFrasesGuardadas();
+}
+
+function marcarFrasesGuardadas(texto) {
+  const n = F.frases.filter(f => f._sucia).length, e = $("#fra-estado-guardado");
+  e.textContent = n ? `${plural(n, "frase", "frases")} con límites sin guardar` : (texto || "");
+  e.classList.toggle("sucio", n > 0);
+  $("#fra-guardar").disabled = n === 0;
+  pintarPestanas();
+}
+
+function mensajeFrase(f, errs, texto) {
+  lista($(".trozo-errores", f._el), errs);
+  const ef = $(".estado-fila", f._el);
+  if (texto !== undefined) { ef.textContent = texto; ef.dataset.fijo = "1"; }
+}
+
+/** POST /api/frases/<id>; actualiza la frase con la respuesta. -> true si se guardó. */
+async function enviarFrase(f, cuerpo) {
+  if (F.guardando.has(f)) return false;               // doble clic: un envío a la vez por frase
+  F.guardando.add(f); pintarFrase(f);
+  try {
+    const { status, d } = await pedir("POST", `/api/frases/${encodeURIComponent(f.id)}`, cuerpo);
+    if (!F.frases.includes(f)) return false;          // se recargó la lista mientras tanto
+    if (status !== 200) { mensajeFrase(f, errores(d, status)); return false; }
+    const r = d.frase;
+    f.estado = r.estado || "propuesta";
+    if ("inicio_s" in cuerpo || "fin_s" in cuerpo) {
+      f.inicio_s = r.inicio_s; f.fin_s = r.fin_s; f._ini = r.inicio_s; f._fin = r.fin_s;
+      f.desde_s = redondear(f.inicio_s - f._lead); f.hasta_s = redondear(f.fin_s + f._cola);
+      if (r.inicio_auto_s != null) f.inicio_auto_s = r.inicio_auto_s;
+      if (r.fin_auto_s != null) f.fin_auto_s = r.fin_auto_s;
+      f.ajustada = true;
+      f._sucia = false;
+    }
+    mensajeFrase(f, [], `Guardado a las ${ahora()}`);
+    return true;
+  } catch (e) {
+    mensajeFrase(f, ["sin conexión con el servidor"]);
+    return false;
+  } finally {
+    F.guardando.delete(f);
+    if (f._el) { pintarFrase(f); filtrarFrases(); }
+    pintarInfoFrases();
+    marcarFrasesGuardadas();
+  }
+}
+
+function estadoFrase(f, estado) {
+  if (estado === f.estado) return;
+  enviarFrase(f, { estado });
+}
+
+function guardarFrase(f) {
+  if (!f._sucia) return Promise.resolve(true);
+  if (!(f._fin > f._ini)) { mensajeFrase(f, ["el fin tiene que ir después del inicio"]); return Promise.resolve(false); }
+  return enviarFrase(f, { inicio_s: f._ini, fin_s: f._fin });
+}
+
+async function guardarFrases() {
+  const boton = $("#fra-guardar");
+  if (boton.dataset.ocupado || !F.frases.some(f => f._sucia)) return;
+  boton.dataset.ocupado = "1"; boton.disabled = true;
+  try {
+    let fallos = 0;
+    for (const f of F.frases.filter(x => x._sucia)) if (!(await guardarFrase(f))) fallos++;
+    marcarFrasesGuardadas(fallos ? "" : `Guardado a las ${ahora()}`);
+    lista($("#fra-errores"), fallos ? [`${plural(fallos, "frase no se ha guardado", "frases no se han guardado")}: mira los mensajes en rojo`] : []);
+  } finally {
+    delete boton.dataset.ocupado;
+    marcarFrasesGuardadas($("#fra-estado-guardado").textContent);
+  }
+}
+
+/** Trozo de voz que cubre la frase (y las que solape) con los compases justos, como propuesta._rango_voz.
+ * -> {entrada_s, salida_s} o un mensaje de por qué no se puede. */
+function rangoVoz(f, d) {
+  const dur = f.duracion_clip_s;
+  if (!dur) return "no se sabe cuánto dura el clip";
+  const N = compasesDe(d);
+  let fa = f.desde_s, fb = f.hasta_s;
+  for (let it = 0; it < 10; it++) {
+    let n = 1;
+    while (n <= N && minCompasesDe(d, n) < fb - fa - EPS) n++;
+    if (n > N) return "la frase no cabe en el tramo de música";
+    const largo = maxCompasesDe(d, n) + MARGEN_2C;
+    if (largo > dur + EPS) return `el clip (${seg(dur)}) es más corto que ${plural(n, "compás", "compases")} del tramo`;
+    const e = limitar((fa + fb) / 2 - largo / 2, 0, dur - largo);
+    const vs = (d.voces || []).filter(v => v.archivo === f.archivo && v.inicio_s < e + largo && v.fin_s > e);
+    if (!vs.length) return { entrada_s: e, salida_s: e + largo };
+    const ca = Math.min(...vs.map(v => v.desde_s)), cb = Math.max(...vs.map(v => v.hasta_s));
+    if (ca >= fa - EPS && cb <= fb + EPS) return { entrada_s: e, salida_s: e + largo };
+    fa = Math.min(fa, ca); fb = Math.max(fb, cb);
+  }
+  return "no se encuentra un rango que cubra la frase sin cortar otra";
+}
+
+/** Crea en el segmento un trozo con voz que cubre la frase y lo muestra en Escenas (sin guardar: el contador dice
+ * cómo queda y se guarda allí). Si ya hay uno, solo lo muestra. */
+async function llevarAEscena(f) {
+  if (f._sucia && !(await guardarFrase(f))) return;   // los límites retocados, antes
+  if (!puedeDejar("Ir a Escenas")) return;
+  const sid = F.sid;
+  await irA("escenas", sid, {
+    preguntar: false,
+    alCargar: () => {
+      if (E.sid !== sid || !E.datos) return;
+      const cubre = tz => tz.archivo === f.archivo && tz.voz && tz.estado !== "descartado"
+        && tz.entrada_s < f.fin_s && tz.salida_s > f.inicio_s;
+      let tz = E.trozos.find(cubre);
+      if (!tz) {
+        if (!hayTramo()) { mensajesEscenas(["No se puede llevar la frase a escena: el segmento no tiene tramo de música."], []); return; }
+        const r = rangoVoz(f, E.datos);
+        if (typeof r === "string") { mensajesEscenas([`No se puede llevar «${f.texto}» a escena: ${r}.`], []); return; }
+        tz = nuevoTrozo(f, r.entrada_s, r.salida_s, { voz: true, origen: "frase" });
+        tz.texto = f.texto;
+        E.trozos.push(tz);
+        ordenar();
+        pintarListaEscenas();
+        tocado();
+        marcarGuardado("Trozo de la frase añadido: guarda para conservarlo", true);
+      }
+      tz._el.classList.add("resaltado");                 // resalta un momento la tarjeta
+      setTimeout(() => tz._el && tz._el.classList.remove("resaltado"), 2000);
+      tz._el.scrollIntoView({ behavior: "smooth", block: "center" });
+    },
+  });
+}
+
+// =================================================================================================================
+// Fotos
+// =================================================================================================================
+
+const P = st.fot;
+
+async function cargarFotos(sid, nav) {
+  const seq = ++P.seqCarga;
+  lista($("#fot-errores"), []); lista($("#fot-avisos"), []);
+  if (sid === null) {
+    P.sid = null; P.datos = null; P.fotos = []; P.final = null;
+    $("#fot-info").textContent = ""; $("#fot-suma").textContent = "—"; $("#fot-balance").textContent = "";
+    vacioPanel($("#fot-elegidas"), "El proyecto no tiene segmentos de fotos."); $("#fot-libres").textContent = "";
+    return;
+  }
+  const r = await pedirSeguro("GET", `/api/fotos/${encodeURIComponent(sid)}`);
+  if (seq !== P.seqCarga || !vigente(nav)) return;
+  if (r.status !== 200) {
+    P.sid = null; P.datos = null;
+    lista($("#fot-errores"), [`No se pudo cargar el segmento «${sid}»:`].concat(errores(r.d, r.status)));
+    $("#fot-elegidas").textContent = ""; $("#fot-libres").textContent = "";
+    return;
+  }
+  const d = r.d;
+  P.sid = sid; P.datos = d;
+  P.porNombre = new Map(d.candidatas.map(c => [c.archivo, c]));
+  P.fotos = d.fotos.slice(); P.final = d.final; P.cpf = d.compases_por_foto || 2;
+  fijarFinal();
+  $("#fot-cpf").value = P.cpf;
+  lista($("#fot-avisos"), d.avisos || []);
+  marcarFotos(d.guardado ? "Cargado lo guardado" : "Sin guardar", false);
+  pintarFotos();
+}
+
+/** La «de cierre» va siempre la última (como en fotos.plan); sin ella, la última elegida. */
+function fijarFinal() {
+  if (!P.fotos.length) { P.final = null; return; }
+  if (!P.fotos.includes(P.final)) P.final = P.fotos[P.fotos.length - 1];
+  P.fotos = P.fotos.filter(n => n !== P.final).concat([P.final]);
+}
+
+function marcarFotos(texto, sucio) {
+  P.sucio = sucio;
+  const e = $("#fot-estado-guardado");
+  e.textContent = texto; e.classList.toggle("sucio", sucio);
+  pintarPestanas();
+}
+
+function tocadoFotos() {
+  fijarFinal();
+  marcarFotos("Cambios sin guardar", true);
+  lista($("#fot-errores"), []);
+  pintarFotos();
+}
+
+/** Cuántas fotos caben en el tramo a N compases: n caben si (n − 1)·N + 1 ≤ compases del tramo. */
+function cabenFotos(compasesTramo, cpf) { return compasesTramo >= 1 ? Math.floor((compasesTramo - 1) / cpf) + 1 : 0; }
+
+function pintarInfoFotos() {
+  const d = P.datos, info = $("#fot-info");
+  info.textContent = "";
+  const b = document.createElement("b");
+  b.textContent = d.titulo || P.sid;
+  const partes = [];
+  if (d.tramo_error) partes.push(`sin tramo de música (${d.tramo_error}): elígelo en la pestaña Música`);
+  else partes.push(`«${d.cancion}»`, `tramo ${mmss(d.inicio_s)}–${mmss(d.fin_s)} (${seg(d.fin_s - d.inicio_s)}, `
+    + `${plural(d.compases_tramo, "compás", "compases")} de ${seg(d.compas_s, 2)})`);
+  partes.push(`${plural(d.candidatas.length, "candidata", "candidatas")}`);
+  info.append(b, " · " + partes.join(" · "));
+}
+
+function pintarContadorFotos() {
+  const d = P.datos, n = P.fotos.length, suma = $("#fot-suma"), bal = $("#fot-balance");
+  bal.className = "balance";
+  if (d.tramo_error) {
+    suma.textContent = `${plural(n, "foto elegida", "fotos elegidas")} · sin tramo de música`;
+    bal.textContent = "Elige el tramo en la pestaña Música"; bal.classList.add("mal");
+    return Infinity;
+  }
+  const caben = cabenFotos(d.compases_tramo, P.cpf);
+  const necesarios = n ? (n - 1) * P.cpf + 1 : 0;
+  suma.textContent = `${plural(n, "foto elegida", "fotos elegidas")} a ${plural(P.cpf, "compás", "compases")}: `
+    + `necesitan ${plural(necesarios, "compás", "compases")} de ${d.compases_tramo} · caben ${plural(caben, "foto", "fotos")}`;
+  if (!n) { bal.textContent = "Elige alguna foto"; bal.classList.add("falta"); }
+  else if (n > caben) { bal.textContent = `Sobran ${plural(n - caben, "foto", "fotos")}`; bal.classList.add("sobra"); }
+  else {
+    // la de cierre dura desde su compás hasta el final del tramo
+    const durFinal = (d.compases_tramo - (n - 1) * P.cpf) * d.compas_s;
+    bal.textContent = `Caben · la de cierre dura unos ${seg(durFinal)}`; bal.classList.add("ok");
+  }
+  return caben;
+}
+
+function miniatura(c) {
+  const m = document.createElement("div");
+  m.className = "miniatura";
+  if (c && c.hoja && c.celda) {
+    const { col, fila, cols, filas } = c.celda;
+    m.style.backgroundImage = `url("${url(c.hoja)}")`;
+    m.style.backgroundSize = `${cols * 100}% ${filas * 100}%`;
+    m.style.backgroundPosition = `${cols > 1 ? col / (cols - 1) * 100 : 0}% ${filas > 1 ? fila / (filas - 1) * 100 : 0}%`;
+  } else m.textContent = "sin miniatura";
+  return m;
+}
+
+function tarjetaFoto(nombre, i, caben) {
+  const c = P.porNombre.get(nombre) || { archivo: nombre, en_catalogo: false };
+  const el = document.createElement("article");
+  el.className = "foto";
+  el.append(miniatura(c));
+  const pie = document.createElement("div");
+  pie.className = "pie";
+  if (i !== null) { const n = document.createElement("span"); n.className = "n"; n.textContent = `${i + 1}.`; pie.append(n); }
+  const nom = document.createElement("span"); nom.className = "nombre"; nom.textContent = nombre;
+  const cuando = document.createElement("span"); cuando.className = "cuando";
+  cuando.textContent = [textoDia(c.dia), hora(c.fecha)].filter(Boolean).join(" · ");
+  pie.append(nom, cuando);
+  el.append(pie);
+  if (c.descripcion) { const p = document.createElement("p"); p.className = "desc"; p.textContent = c.descripcion; el.append(p); }
+  const problemas = [];
+  if (c.en_catalogo === false) problemas.push("no está en el catálogo");
+  else if (c.en_material === false) problemas.push("ya no está en el material del segmento");
+  if (problemas.length) { const p = document.createElement("p"); p.className = "problema"; p.textContent = problemas.join("; "); el.append(p); }
+  if (i === null) {
+    el.classList.add("libre");
+    el.title = "Clic: añadirla a las elegidas";
+    el.tabIndex = 0;
+    const anadir = () => { P.fotos.splice(Math.max(0, P.fotos.length - 1), 0, nombre); if (!P.final) P.final = nombre; tocadoFotos(); };
+    el.addEventListener("click", anadir);
+    el.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); anadir(); } });
+    return el;
+  }
+  el.classList.add("elegida");
+  const esFinal = nombre === P.final;
+  if (i >= caben) { el.classList.add("no-cabe"); el.title = "No cabe en el tramo"; }
+  if (esFinal) {
+    el.classList.add("de-cierre");
+    const e = document.createElement("span"); e.className = "etiqueta-cierre"; e.textContent = "De cierre";
+    $(".miniatura", el).append(e);
+  }
+  const botones = document.createElement("div");
+  botones.className = "botones-foto";
+  const boton = (texto, titulo, accion, desactivado) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = texto; b.title = titulo; b.disabled = !!desactivado;
+    b.addEventListener("click", ev => { ev.stopPropagation(); accion(); });
+    botones.append(b);
+  };
+  const ultimaMovible = P.fotos.length - 2;           // la de cierre no se mueve
+  boton("◀", "Antes", () => mover(i, i - 1), esFinal || i === 0);
+  boton("▶", "Después", () => mover(i, i + 1), esFinal || i >= ultimaMovible);
+  boton(esFinal ? "Es la de cierre" : "De cierre", "La que se mantiene al final (~12 s)", () => { P.final = nombre; tocadoFotos(); }, esFinal);
+  boton("Quitar", "Quitarla de las elegidas", () => {
+    P.fotos = P.fotos.filter(n => n !== nombre);
+    if (P.final === nombre) P.final = null;
+    tocadoFotos();
+  });
+  el.append(botones);
+  // arrastrar para ordenar (la de cierre se queda la última)
+  el.draggable = !esFinal;
+  el.dataset.i = i;
+  el.addEventListener("dragstart", ev => {
+    P.arrastre = i; el.classList.add("arrastrando");
+    ev.dataTransfer.effectAllowed = "move";
+    try { ev.dataTransfer.setData("text/plain", String(i)); } catch (e) { /* nada */ }
+  });
+  el.addEventListener("dragend", () => { P.arrastre = null; el.classList.remove("arrastrando"); limpiarSoltar(); });
+  el.addEventListener("dragover", ev => {
+    if (P.arrastre === null) return;
+    ev.preventDefault();
+    const r = el.getBoundingClientRect(), despues = !esFinal && ev.clientX > r.left + r.width / 2;
+    limpiarSoltar();
+    el.classList.add(despues ? "soltar-despues" : "soltar-antes");
+  });
+  el.addEventListener("dragleave", () => el.classList.remove("soltar-antes", "soltar-despues"));
+  el.addEventListener("drop", ev => {
+    if (P.arrastre === null) return;
+    ev.preventDefault();
+    const despues = el.classList.contains("soltar-despues"), de = P.arrastre;
+    limpiarSoltar();
+    let a = i + (despues ? 1 : 0);
+    if (de < a) a--;
+    P.arrastre = null;
+    mover(de, a);
+  });
+  return el;
+}
+
+function limpiarSoltar() { for (const x of $$("#fot-elegidas .foto")) x.classList.remove("soltar-antes", "soltar-despues"); }
+
+function mover(de, a) {
+  a = limitar(a, 0, P.fotos.length - 1);
+  if (de === a) return;
+  const [n] = P.fotos.splice(de, 1);
+  P.fotos.splice(a, 0, n);
+  tocadoFotos();
+}
+
+function pintarFotos() {
+  if (!P.datos) return;
+  pintarInfoFotos();
+  const caben = pintarContadorFotos();
+  const eleg = $("#fot-elegidas"), libres = $("#fot-libres");
+  eleg.textContent = ""; libres.textContent = "";
+  P.fotos.forEach((n, i) => eleg.append(tarjetaFoto(n, i, caben)));
+  for (const c of P.datos.candidatas) if (!P.fotos.includes(c.archivo)) libres.append(tarjetaFoto(c.archivo, null, caben));
+}
+
+async function guardarFotos() {
+  if (P.sid === null || P.guardando) return;
+  const sid = P.sid, boton = $("#fot-guardar");
+  P.guardando = true; boton.disabled = true;
+  try {
+    const cuerpo = { fotos: P.fotos.slice(), final: P.fotos.length ? P.final : null, compases_por_foto: P.cpf };
+    const { status, d } = await pedir("POST", `/api/fotos/${encodeURIComponent(sid)}`, cuerpo);
+    if (sid !== P.sid) return;
+    if (status === 200) {
+      marcarFotos(`Guardado a las ${ahora()}`, false);
+      lista($("#fot-errores"), []); lista($("#fot-avisos"), d.avisos || []);
+    } else {
+      marcarFotos("No se ha guardado: corrige los errores", true);
+      lista($("#fot-errores"), errores(d, status));
+    }
+  } catch (e) {
+    marcarFotos("No se ha guardado: sin conexión con el servidor", true);
+  } finally {
+    P.guardando = false; boton.disabled = false;
+  }
+}
+
+// =================================================================================================================
+// Música
+// =================================================================================================================
+
+const M = st.mus;
+
+function cancionDe(nombre) { return (M.datos && M.datos.canciones.find(c => c.cancion === nombre)) || null; }
+function cancionActual() { return cancionDe(M.cancion); }
+function barras(c) { return (c && c.compases) || []; }
+function compasCercano(c, t) {
+  const bs = barras(c);
+  if (!bs.length) return t;
+  return bs.reduce((m, b) => Math.abs(b - t) < Math.abs(m - t) ? b : m, bs[0]);
+}
+function compasesEntre(c, a, b) { return barras(c).filter(x => x >= a - 1e-6 && x <= b + 1e-6).length - 1; }
+
+async function cargarMusica(sid, nav) {
+  const seq = ++M.seqCarga;
+  lista($("#mus-errores"), []); lista($("#mus-avisos"), []); lista($("#mus-revisar"), []);
+  const r = await pedirSeguro("GET", "/api/musica");
+  if (seq !== M.seqCarga || !vigente(nav)) return;
+  if (r.status !== 200) {
+    M.sid = null; M.datos = null;
+    lista($("#mus-errores"), ["No se pudo cargar la música:"].concat(errores(r.d, r.status)));
+    return;
+  }
+  M.datos = r.d;
+  M.sid = sid;
+  const s = st.proyecto.segmentos.find(x => x.id === sid);
+  const elegido = (sid !== null && r.d.segmentos[sid]) || null;
+  M.cancion = (elegido && elegido.cancion) || (s && s.cancion) || null;
+  const c = cancionActual();
+  if (!c && M.cancion) {
+    // el nombre puede no ser el canónico (p. ej. con extensión): se busca por archivo o sin mayúsculas
+    const x = M.datos.canciones.find(k => [k.archivo, k.cancion].some(n => n && n.toLowerCase() === M.cancion.toLowerCase()));
+    if (x) M.cancion = x.cancion;
+  }
+  const tr = elegido && elegido.tramo;
+  M.ini = tr ? tr.inicio_s : null; M.fin = tr ? tr.fin_s : null;
+  M.auto = elegido ? elegido.auto : null;
+  pintarSelectorCanciones();
+  marcarMusica(sid === null ? "" : tr ? (M.auto === false ? "Tramo elegido a mano" : "Tramo de la propuesta automática")
+    : "Sin tramo: arrastra sobre la onda para elegirlo", false);
+  pintarMusica();
+}
+
+function pintarSelectorCanciones() {
+  const sel = $("#mus-cancion");
+  sel.textContent = "";
+  const cs = (M.datos && M.datos.canciones) || [];
+  if (!cancionActual()) {
+    const o = document.createElement("option");
+    o.value = ""; o.textContent = cs.length ? (M.cancion ? `«${M.cancion}» no está analizada` : "— elige canción —")
+      : "no hay canciones (montador musica analizar)";
+    sel.append(o);
+  }
+  for (const c of cs) {
+    const o = document.createElement("option");
+    o.value = c.cancion;
+    const extra = [c.duracion_s != null ? mmss(c.duracion_s) : null, c.bpm ? `${num(c.bpm, 0)} bpm` : null,
+      c.revisar ? "por revisar" : null, c.ausente ? "ausente" : null].filter(Boolean);
+    o.textContent = `${c.cancion}${extra.length ? " · " + extra.join(" · ") : ""}`;
+    sel.append(o);
+  }
+  sel.value = cancionActual() ? M.cancion : "";
+  sel.disabled = M.sid === null || !cs.length;
+}
+
+function marcarMusica(texto, sucio) {
+  M.sucio = sucio;
+  const e = $("#mus-estado-guardado");
+  e.textContent = texto; e.classList.toggle("sucio", sucio);
+  pintarPestanas();
+}
+
+function pintarMusica() {
+  const c = cancionActual(), info = $("#mus-info");
+  info.textContent = "";
+  const s = st.proyecto && st.proyecto.segmentos.find(x => x.id === M.sid);
+  if (s) {
+    const b = document.createElement("b");
+    b.textContent = s.titulo || s.id;
+    info.append(b, ` · segmento de ${s.tipo === "fotos" ? "fotos" : "clips"}`);
+  }
+  if (c) {
+    info.append(` · ${c.duracion_s != null ? mmss(c.duracion_s) : "?"} · ${c.bpm ? num(c.bpm, 1) + " bpm" : "sin bpm"}`
+      + ` · compás de ${c.tiempos_compas} pulsos (${c.compas_s ? seg(c.compas_s, 2) : "?"})`
+      + ` · ${c.estribillo_s == null ? "sin estribillo" : "estribillo en " + mmss(c.estribillo_s)}`);
+  }
+  const revisar = [];
+  if (c && c.revisar) {
+    revisar.push(`Revisar: la rejilla de «${c.cancion}» es dudosa (confianza ${c.confianza != null ? num(c.confianza, 2) : "?"}`
+      + `${c.bpm_alternativo ? `; quizá ${num(c.bpm_alternativo, 1)} bpm` : ""}). Escúchala con el metrónomo; se corrige con `
+      + "«montador musica ajustar».");
+  }
+  if (c && c.ausente) revisar.push(`«${c.cancion}» no está en su carpeta de música (disco desenchufado o movida).`);
+  if (c && !c.audio) revisar.push(`No hay copia ligera de «${c.cancion}» en audio/: no se puede escuchar.`);
+  if (c && !barras(c).length) revisar.push(`«${c.cancion}» no tiene compases: no se puede elegir tramo.`);
+  lista($("#mus-revisar"), revisar);
+  const hayTr = c && M.ini != null && M.fin != null && M.fin > M.ini;
+  const tr = $("#mus-tramo");
+  tr.textContent = hayTr ? `Tramo ${mmss(M.ini)}–${mmss(M.fin)} · ${seg(M.fin - M.ini)} · `
+    + `${plural(compasesEntre(c, M.ini, M.fin), "compás", "compases")}`
+    + (c.estribillo_s != null ? (c.estribillo_s >= M.ini && c.estribillo_s < M.fin ? " · con el estribillo dentro" : " · sin el estribillo")
+      : "") : "Sin tramo";
+  $("#mus-escuchar").disabled = !(hayTr && c.audio);
+  $("#mus-metronomo").disabled = !(hayTr && c.audio && c.pulsos.length);
+  $("#mus-parar").disabled = !(st.activo && st.activo.musica);
+  $("#mus-guardar").disabled = !(hayTr && M.sid !== null) || M.guardando;
+  $("#mus-sin-estribillo").disabled = !(c && c.estribillo_s != null);
+  dibujarOnda();
+}
+
+function color(nombre) { return getComputedStyle(document.documentElement).getPropertyValue(nombre).trim() || "#888"; }
+
+function dibujarOnda() {
+  const cv = $("#mus-onda"), c = cancionActual();
+  const ancho = cv.clientWidth || 1200, alto = cv.clientHeight || 200, dpr = window.devicePixelRatio || 1;
+  if (cv.width !== Math.round(ancho * dpr) || cv.height !== Math.round(alto * dpr)) {
+    cv.width = Math.round(ancho * dpr); cv.height = Math.round(alto * dpr);
+  }
+  const g = cv.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, ancho, alto);
+  g.fillStyle = color("--linea"); g.fillRect(0, 0, ancho, alto);
+  const dur = c && c.duracion_s;
+  $("#mus-l-ini").textContent = dur ? "0:00,0" : "";
+  $("#mus-l-fin").textContent = dur ? mmss(dur) : "";
+  if (!dur) {
+    g.fillStyle = color("--suave"); g.font = "14px system-ui, sans-serif";
+    g.fillText(c ? "La canción no tiene duración" : "Elige una canción", 16, alto / 2);
+    return;
+  }
+  const X = t => t / dur * ancho, ARRIBA = 16;
+  const hayTr = M.ini != null && M.fin != null && M.fin > M.ini;
+  // tramo
+  if (hayTr) { g.fillStyle = color("--tramo-fondo"); g.fillRect(X(M.ini), 0, X(M.fin) - X(M.ini), alto); }
+  // energía
+  const en = c.energia || [], max = Math.max(1e-9, ...en.map(p => p.rms));
+  const onda = color("--onda"), ondaTramo = color("--onda-tramo");
+  for (let i = 0; i < en.length; i++) {
+    const t0 = en[i].t, t1 = i + 1 < en.length ? en[i + 1].t : Math.min(dur, t0 + (en.length > 1 ? en[1].t - en[0].t : 0.5));
+    const h = (alto - ARRIBA - 4) * en[i].rms / max;
+    const dentro = hayTr && t0 >= M.ini - 1e-6 && t0 < M.fin;
+    g.fillStyle = dentro ? ondaTramo : onda;
+    g.fillRect(X(t0), alto - h, Math.max(1, X(t1) - X(t0) - (X(t1) - X(t0) > 3 ? 1 : 0)), h);
+  }
+  // compases (cada 4, más marcado y con su número)
+  const bs = barras(c);
+  const paso = Math.max(1, Math.ceil(28 / Math.max(1e-9, X(c.compas_s || 2))));   // que no se pisen los números
+  g.font = "10px system-ui, sans-serif"; g.textBaseline = "top";
+  const cFuerte = color("--compas-fuerte"), cDebil = color("--compas"), cSuave = color("--suave");
+  bs.forEach((b, k) => {
+    const fuerte = k % 4 === 0;
+    g.fillStyle = fuerte ? cFuerte : cDebil;
+    g.fillRect(Math.round(X(b)), fuerte ? 0 : ARRIBA, 1, alto);
+    if (fuerte && k % (4 * Math.ceil(paso / 4)) === 0) { g.fillStyle = cSuave; g.fillText(String(k + 1), X(b) + 2, 2); }
+  });
+  // bordes del tramo
+  if (hayTr) {
+    g.fillStyle = ondaTramo;
+    g.fillRect(X(M.ini) - 1, 0, 2, alto); g.fillRect(X(M.fin) - 1, 0, 2, alto);
+  }
+  // estribillo
+  if (c.estribillo_s != null) {
+    g.fillStyle = color("--estribillo");
+    g.fillRect(X(c.estribillo_s) - 1, 0, 3, alto);
+    g.font = "bold 11px system-ui, sans-serif";
+    const txt = "estribillo", w = g.measureText(txt).width;
+    g.fillText(txt, Math.min(X(c.estribillo_s) + 4, ancho - w - 2), ARRIBA);
+  }
+  // cabezal
+  if (M.cabezal != null) {
+    g.fillStyle = color("--cabezal");
+    g.fillRect(X(M.cabezal) - 1, 0, 2, alto);
+  }
+  // posición del ratón
+  if (M.hover != null) {
+    g.fillStyle = color("--texto"); g.globalAlpha = .35;
+    g.fillRect(X(M.hover), 0, 1, alto); g.globalAlpha = 1;
+  }
+}
+
+function tDeEvento(ev) {
+  const c = cancionActual(), cv = $("#mus-onda"), r = cv.getBoundingClientRect();
+  return limitar((ev.clientX - r.left) / r.width, 0, 1) * ((c && c.duracion_s) || 0);
+}
+
+/** El tramo [a, b] llevado al compás más cercano, al menos de un compás. */
+function tramoAlCompas(c, a, b) {
+  let ini = compasCercano(c, Math.min(a, b)), fin = compasCercano(c, Math.max(a, b));
+  if (fin <= ini) {
+    const sig = barras(c).find(x => x > ini + 1e-6);
+    if (sig === undefined) { const ant = [...barras(c)].reverse().find(x => x < ini - 1e-6); if (ant === undefined) return null; fin = ini; ini = ant; }
+    else fin = sig;
+  }
+  return { ini, fin };
+}
+
+function instalarOnda() {
+  const cv = $("#mus-onda");
+  cv.addEventListener("pointerdown", ev => {
+    const c = cancionActual();
+    if (!c || !c.duracion_s || ev.button !== 0) return;
+    const t = tDeEvento(ev);
+    if (ev.shiftKey) { marcarEstribillo(t); return; }
+    if (!barras(c).length) return;
+    const r = cv.getBoundingClientRect(), px = s => s / c.duracion_s * r.width, x = ev.clientX - r.left;
+    let modo = "nuevo", fijo = t;
+    if (M.ini != null && M.fin != null) {
+      if (Math.abs(x - px(M.ini)) <= 6) { modo = "borde"; fijo = M.fin; }
+      else if (Math.abs(x - px(M.fin)) <= 6) { modo = "borde"; fijo = M.ini; }
+    }
+    M.gesto = { modo, fijo, x0: ev.clientX, movido: modo === "borde", t0: t };
+    cv.setPointerCapture(ev.pointerId);
+  });
+  cv.addEventListener("pointermove", ev => {
+    const c = cancionActual();
+    if (!c || !c.duracion_s) return;
+    const t = tDeEvento(ev);
+    M.hover = t;
+    const k = barras(c).filter(b => b <= t + 1e-6).length;
+    $("#mus-l-pos").textContent = `${mmss(t)}${k ? ` · compás ${k}` : ""}`;
+    const g = M.gesto;
+    if (g) {
+      if (!g.movido && Math.abs(ev.clientX - g.x0) > 3) g.movido = true;
+      if (g.movido) {
+        const tr = tramoAlCompas(c, g.fijo, t);
+        if (tr) { M.ini = tr.ini; M.fin = tr.fin; }
+        pintarMusica();
+        return;
+      }
+    }
+    dibujarOnda();
+  });
+  const soltar = ev => {
+    const g = M.gesto;
+    M.gesto = null;
+    if (!g) return;
+    try { cv.releasePointerCapture(ev.pointerId); } catch (e) { /* nada */ }
+    if (g.movido) {
+      desactivar();
+      marcarMusica("Tramo sin guardar", true);
+      lista($("#mus-avisos"), []);
+      pintarMusica();
+    } else if (st.activo && st.activo.musica && st.activo.saltar) {
+      st.activo.saltar(g.t0);                           // clic durante la escucha: salta ahí (dentro del tramo)
+    }
+  };
+  cv.addEventListener("pointerup", soltar);
+  cv.addEventListener("pointercancel", soltar);
+  cv.addEventListener("pointerleave", () => { M.hover = null; $("#mus-l-pos").textContent = ""; if (!M.gesto) dibujarOnda(); });
+  window.addEventListener("resize", () => { if (st.pestana === "musica") dibujarOnda(); medirCabeza(); });
+  try {
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (st.pestana === "musica") dibujarOnda(); });
+  } catch (e) { /* navegador antiguo */ }
+}
+
+function cambiarCancion(nombre) {
+  const c = cancionDe(nombre);
+  if (!c) { pintarSelectorCanciones(); return; }
+  desactivar();
+  const largo = M.ini != null && M.fin != null ? M.fin - M.ini : null;
+  M.cancion = c.cancion;
+  const bs = barras(c);
+  if (bs.length >= 2) {
+    // el mismo largo desde el primer compás (o la canción entera si no llega)
+    const tr = tramoAlCompas(c, bs[0], largo != null ? Math.min(bs[0] + largo, bs[bs.length - 1]) : bs[bs.length - 1]);
+    M.ini = tr ? tr.ini : null; M.fin = tr ? tr.fin : null;
+  } else { M.ini = null; M.fin = null; }
+  marcarMusica("Canción y tramo sin guardar", true);
+  lista($("#mus-avisos"), []);
+  pintarMusica();
+}
+
+async function marcarEstribillo(t, quitar = false) {
+  const c = cancionActual();
+  if (!c || M.marcando) return;
+  const que = quitar ? `¿Quitar el estribillo de «${c.cancion}»?`
+    : `¿Marcar el estribillo de «${c.cancion}» en ${mmss(compasCercano(c, t))} (al compás)?`;
+  if (!confirm(`${que}\nVale para todos los segmentos que usan esta canción.`)) return;
+  M.marcando = true;
+  try {
+    const { status, d } = await pedir("POST", "/api/musica/ajustar", { cancion: c.cancion, estribillo_s: quitar ? null : redondear(t) });
+    if (status !== 200) { lista($("#mus-errores"), errores(d, status)); return; }
+    const i = M.datos.canciones.findIndex(x => x.cancion === c.cancion);
+    if (i >= 0) M.datos.canciones[i] = d.cancion;
+    lista($("#mus-errores"), []);
+    lista($("#mus-avisos"), [quitar ? "Estribillo quitado." : `Estribillo marcado en ${mmss(d.cancion.estribillo_s)}.`]);
+    pintarSelectorCanciones();
+    pintarMusica();
+  } catch (e) {
+    lista($("#mus-errores"), ["sin conexión con el servidor"]);
+  } finally {
+    M.marcando = false;
+  }
+}
+
+async function guardarMusica() {
+  const c = cancionActual();
+  if (M.sid === null || M.guardando || !c || M.ini == null || M.fin == null) return;
+  const sid = M.sid;
+  M.guardando = true; $("#mus-guardar").disabled = true;
+  try {
+    const { status, d } = await pedir("POST", `/api/musica/${encodeURIComponent(sid)}`,
+      { cancion: c.cancion, inicio_s: redondear(M.ini), fin_s: redondear(M.fin) });
+    if (sid !== M.sid) return;
+    if (status === 200) {
+      M.ini = d.inicio_s; M.fin = d.fin_s; M.auto = false;
+      M.datos.segmentos[sid] = { cancion: d.cancion, tramo: { inicio_s: d.inicio_s, fin_s: d.fin_s }, auto: false };
+      marcarMusica(`Guardado a las ${ahora()}`, false);
+      lista($("#mus-errores"), []);
+      lista($("#mus-avisos"), (d.avisos || []).map(a => `Con lo elegido del segmento: ${a}`));
+      if (await cargarProyecto()) pintarSelectorSegmentos();
+    } else {
+      marcarMusica("No se ha guardado: corrige los errores", true);
+      lista($("#mus-errores"), errores(d, status));
+    }
+  } catch (e) {
+    marcarMusica("No se ha guardado: sin conexión con el servidor", true);
+  } finally {
+    M.guardando = false;
+    pintarMusica();
+  }
+}
+
+// --- escucha con WebAudio (el metrónomo se genera en el navegador) ---------------------------------------------------
+
+function contexto() {
+  if (!M.ctx) {
+    const C = window.AudioContext || window.webkitAudioContext;
+    if (!C) throw new Error("este navegador no tiene WebAudio");
+    M.ctx = new C();
+  }
+  return M.ctx;
+}
+
+async function bufferDe(c) {
+  if (M.buffers.has(c.audio)) return M.buffers.get(c.audio);
+  const r = await fetch(url(c.audio));
+  if (!r.ok) throw new Error(`no se pudo cargar el audio (${r.status})`);
+  const buf = await contexto().decodeAudioData(await r.arrayBuffer());
+  M.buffers.set(c.audio, buf);
+  return buf;
+}
+
+function clic(ctx, destino, cuando, fuerte) {
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.frequency.value = fuerte ? 1760 : 1100;
+  g.gain.setValueAtTime(0, cuando);
+  g.gain.linearRampToValueAtTime(fuerte ? 0.9 : 0.5, cuando + 0.002);
+  g.gain.exponentialRampToValueAtTime(0.001, cuando + 0.05);
+  o.connect(g); g.connect(destino);
+  o.start(cuando); o.stop(cuando + 0.06);
+  return o;
+}
+
+async function escucharTramo(conMetronomo, desde) {
+  const c = cancionActual();
+  if (!c || !c.audio || M.ini == null || M.fin == null) return;
+  desactivar();
+  const seq = ++M.seqAudio, ini = M.ini, fin = M.fin, inicio = desde != null ? limitar(desde, ini, fin) : ini;
+  const estado = $("#mus-estado-audio");
+  estado.textContent = "cargando el audio…";
+  let ctx, buf;
+  try {
+    ctx = contexto();
+    await ctx.resume();
+    buf = await bufferDe(c);
+  } catch (e) {
+    if (seq === M.seqAudio) estado.textContent = `No se puede escuchar: ${e.message || e}`;
+    return;
+  }
+  if (seq !== M.seqAudio || st.pestana !== "musica" || cancionActual() !== c) { estado.textContent = ""; return; }
+  const t0 = ctx.currentTime + 0.08;
+  const general = ctx.createGain(); general.connect(ctx.destination);
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  const musica = ctx.createGain(); musica.gain.value = conMetronomo ? 0.6 : 1;
+  src.connect(musica); musica.connect(general);
+  src.start(t0, inicio, Math.max(0.01, fin - inicio));
+  const nodos = [src];
+  if (conMetronomo) {
+    const inicios = new Set(barras(c).map(b => b.toFixed(3)));
+    for (const p of c.pulsos) {
+      if (p >= inicio - 1e-6 && p < fin - 1e-6) nodos.push(clic(ctx, general, t0 + (p - inicio), inicios.has(p.toFixed(3))));
+    }
+  }
+  estado.textContent = conMetronomo ? "sonando con metrónomo" : "sonando";
+  const a = { musica: true };
+  let anim = 0;
+  const paso = () => {
+    if (st.activo !== a) return;
+    const t = inicio + (ctx.currentTime - t0);
+    if (t >= fin) { desactivar(); return; }
+    M.cabezal = Math.max(inicio, t);
+    $("#mus-l-pos").textContent = mmss(M.cabezal);
+    dibujarOnda();
+    anim = requestAnimationFrame(paso);
+  };
+  a.parar = () => {
+    cancelAnimationFrame(anim);
+    for (const n of nodos) { try { n.stop(); } catch (e) { /* ya parado */ } }
+    try { general.disconnect(); } catch (e) { /* nada */ }
+    M.cabezal = null;
+    estado.textContent = "";
+    if (st.pestana === "musica") pintarMusica();
+  };
+  a.saltar = t => escucharTramo(conMetronomo, t);
+  st.activo = a;
+  $("#mus-parar").disabled = false;
+  anim = requestAnimationFrame(paso);
+}
+
+// =================================================================================================================
+// Arranque
+// =================================================================================================================
+
+function guardarActual() {
+  if (st.pestana === "escenas") guardarEscenas();
+  else if (st.pestana === "frases") guardarFrases();
+  else if (st.pestana === "fotos") guardarFotos();
+  else if (st.pestana === "musica") guardarMusica();
+}
+
+async function iniciar() {
+  try {
+    if (localStorage.getItem("estudio.ocultarDescartados") === "1") $("#ocultar-descartados").checked = true;
+    if (localStorage.getItem("estudio.ocultarDescartadas") === "1") $("#ocultar-descartadas").checked = true;
+  } catch (e) { /* sin almacenamiento */ }
+  $("#ocultar-descartados").addEventListener("change", ev => {
+    try { localStorage.setItem("estudio.ocultarDescartados", ev.target.checked ? "1" : "0"); } catch (e) { /* nada */ }
+    aplicarFiltro();
+  });
+  $("#ocultar-descartadas").addEventListener("change", ev => {
+    try { localStorage.setItem("estudio.ocultarDescartadas", ev.target.checked ? "1" : "0"); } catch (e) { /* nada */ }
+    filtrarFrases();
+  });
+  for (const b of $$(".pestanas button")) {
+    b.addEventListener("click", () => { if (b.dataset.pestana !== st.pestana) irA(b.dataset.pestana); });
+  }
+  $("#segmento").addEventListener("change", ev => {
+    const sid = ev.target.value;
+    if (!puedeDejar("Cambiar de segmento")) { ev.target.value = st.seg[clase(st.pestana)]; return; }
+    descartarCambios(st.pestana);
+    st.seg[clase(st.pestana)] = sid;
+    irA(st.pestana, sid, { preguntar: false });
+  });
+  // Escenas
+  $("#esc-guardar").addEventListener("click", guardarEscenas);
+  $("#anadir").addEventListener("click", abrirAnadir);
+  $("#anadir-cerrar").addEventListener("click", cerrarAnadir);
+  $("#anadir-video").addEventListener("change", elegirVideoAnadir);
+  $("#anadir-ok").addEventListener("click", anadirAqui);
+  $("#anadir-pos").addEventListener("change", () => {
+    if (st.activo && st.activo.cont === $("#anadir-reproductor")) st.activo.video.currentTime = $("#anadir-pos").valueAsNumber || 0;
+  });
+  // Frases
+  $("#fra-guardar").addEventListener("click", guardarFrases);
+  // Fotos
+  $("#fot-guardar").addEventListener("click", guardarFotos);
+  $("#fot-cpf").addEventListener("change", ev => {
+    const v = Math.round(ev.target.valueAsNumber);
+    if (!Number.isFinite(v) || v < 1) { ev.target.value = P.cpf; return; }
+    P.cpf = v; ev.target.value = v;
+    tocadoFotos();
+  });
+  // Música
+  instalarOnda();
+  $("#mus-cancion").addEventListener("change", ev => cambiarCancion(ev.target.value));
+  $("#mus-escuchar").addEventListener("click", () => escucharTramo(false));
+  $("#mus-metronomo").addEventListener("click", () => escucharTramo(true));
+  $("#mus-parar").addEventListener("click", () => { M.seqAudio++; desactivar(); $("#mus-estado-audio").textContent = ""; });
+  $("#mus-guardar").addEventListener("click", guardarMusica);
+  $("#mus-sin-estribillo").addEventListener("click", () => marcarEstribillo(null, true));
+
+  window.addEventListener("beforeunload", ev => {
+    if (PESTANAS.some(sucia)) { ev.preventDefault(); ev.returnValue = ""; }
+  });
+  document.addEventListener("keydown", ev => {
+    if ((ev.ctrlKey || ev.metaKey) && (ev.key === "s" || ev.key === "S")) { ev.preventDefault(); guardarActual(); }
+  });
+
+  // #pestaña/segmento
+  const [p, s] = location.hash.slice(1).split("/");
+  let sid;
+  try { sid = s !== undefined ? decodeURIComponent(s) : undefined; } catch (e) { sid = undefined; }
+  await irA(PESTANAS.includes(p) ? p : "escenas", sid, { preguntar: false });
+}
+
+iniciar();

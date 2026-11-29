@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Estudio del montador</title>
+<link rel="stylesheet" href="/static/estudio.css">
+</head>
+<body>
+<header class="cabeza">
+  <div class="fila">
+    <h1 id="titulo-proyecto" class="titulo-proyecto">Estudio</h1>
+    <nav class="pestanas" role="tablist" aria-label="Pestañas">
+      <button type="button" role="tab" data-pestana="escenas">Escenas</button>
+      <button type="button" role="tab" data-pestana="frases">Frases</button>
+      <button type="button" role="tab" data-pestana="fotos">Fotos</button>
+      <button type="button" role="tab" data-pestana="musica">Música</button>
+    </nav>
+    <label class="seg-sel">Segmento
+      <select id="segmento"></select>
+    </label>
+  </div>
+  <ul id="errores-globales" class="mensajes errores"></ul>
+</header>
+
+<!-- ============================================================ Escenas -->
+<section id="p-escenas" class="panel" role="tabpanel" hidden>
+  <div class="barra">
+    <div class="fila">
+      <div id="esc-info" class="info-bloque"></div>
+      <div class="acciones">
+        <label class="casilla"><input type="checkbox" id="ocultar-descartados"> Ocultar descartados</label>
+        <button id="anadir" type="button">Añadir trozo</button>
+        <button id="esc-guardar" type="button" class="primario">Guardar</button>
+      </div>
+    </div>
+    <div class="fila contador">
+      <div id="suma" class="suma">—</div>
+      <div id="balance" class="balance"></div>
+      <div id="estado-vista" class="estado-vista"></div>
+      <div id="esc-estado-guardado" class="estado-guardado"></div>
+    </div>
+    <ul id="esc-avisos" class="mensajes avisos"></ul>
+    <ul id="esc-errores" class="mensajes errores"></ul>
+  </div>
+
+  <section id="panel-anadir" class="panel-anadir" hidden>
+    <h2>Añadir trozo</h2>
+    <div class="anadir-cuerpo">
+      <div class="anadir-video">
+        <div id="anadir-reproductor" class="reproductor vacio">Elige un vídeo</div>
+      </div>
+      <div class="anadir-controles">
+        <label>Vídeo del segmento
+          <select id="anadir-video"></select>
+        </label>
+        <p id="anadir-desc" class="desc"></p>
+        <label>Posición (s del clip)
+          <input id="anadir-pos" type="number" step="0.1" min="0" value="0">
+        </label>
+        <p class="nota">Crea un trozo de 2 compases que empieza en la posición actual del vídeo.</p>
+        <div class="botones">
+          <button id="anadir-ok" type="button" class="primario">Añadir aquí</button>
+          <button id="anadir-cerrar" type="button">Cerrar</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <main id="lista" class="lista"></main>
+</section>
+
+<!-- ============================================================ Frases -->
+<section id="p-frases" class="panel" role="tabpanel" hidden>
+  <div class="barra">
+    <div class="fila">
+      <div id="fra-info" class="info-bloque"></div>
+      <div class="acciones">
+        <label class="casilla"><input type="checkbox" id="ocultar-descartadas"> Ocultar descartadas</label>
+        <button id="fra-guardar" type="button" class="primario">Guardar límites</button>
+      </div>
+    </div>
+    <div class="fila">
+      <div id="fra-estado-guardado" class="estado-guardado"></div>
+    </div>
+    <ul id="fra-avisos" class="mensajes avisos"></ul>
+    <ul id="fra-errores" class="mensajes errores"></ul>
+  </div>
+  <main id="fra-lista" class="lista"></main>
+</section>
+
+<!-- ============================================================ Fotos -->
+<section id="p-fotos" class="panel" role="tabpanel" hidden>
+  <div class="barra">
+    <div class="fila">
+      <div id="fot-info" class="info-bloque"></div>
+      <div class="acciones">
+        <label class="casilla">Compases por foto
+          <input id="fot-cpf" type="number" min="1" step="1" value="2" class="corto">
+        </label>
+        <button id="fot-guardar" type="button" class="primario">Guardar</button>
+      </div>
+    </div>
+    <div class="fila contador">
+      <div id="fot-suma" class="suma">—</div>
+      <div id="fot-balance" class="balance"></div>
+      <div id="fot-estado-guardado" class="estado-guardado"></div>
+    </div>
+    <ul id="fot-avisos" class="mensajes avisos"></ul>
+    <ul id="fot-errores" class="mensajes errores"></ul>
+  </div>
+  <main class="lista">
+    <h2 class="titulo-rejilla">Elegidas <span class="nota">— arrastra para cambiar el orden; la «de cierre» va siempre la última</span></h2>
+    <div id="fot-elegidas" class="rejilla"></div>
+    <h2 class="titulo-rejilla">Sin elegir <span class="nota">— clic para añadirla (justo antes de la de cierre)</span></h2>
+    <div id="fot-libres" class="rejilla"></div>
+  </main>
+</section>
+
+<!-- ============================================================ Música -->
+<section id="p-musica" class="panel" role="tabpanel" hidden>
+  <div class="barra">
+    <div class="fila">
+      <label class="seg-sel">Canción
+        <select id="mus-cancion"></select>
+      </label>
+      <div id="mus-info" class="info-bloque"></div>
+      <div class="acciones">
+        <button id="mus-escuchar" type="button">▶ Escuchar el tramo</button>
+        <button id="mus-metronomo" type="button">▶ Con metrónomo</button>
+        <button id="mus-parar" type="button">■ Parar</button>
+        <button id="mus-guardar" type="button" class="primario">Guardar tramo</button>
+      </div>
+    </div>
+    <div class="fila contador">
+      <div id="mus-tramo" class="suma">—</div>
+      <div id="mus-estado-audio" class="estado-vista"></div>
+      <div id="mus-estado-guardado" class="estado-guardado"></div>
+    </div>
+    <ul id="mus-revisar" class="mensajes avisos revisar"></ul>
+    <ul id="mus-avisos" class="mensajes avisos"></ul>
+    <ul id="mus-errores" class="mensajes errores"></ul>
+  </div>
+  <main class="lista">
+    <div class="onda-marco">
+      <canvas id="mus-onda" class="onda" height="200"></canvas>
+      <div class="linea-leyenda"><span id="mus-l-ini"></span><span id="mus-l-pos"></span><span id="mus-l-fin"></span></div>
+    </div>
+    <p class="nota">Arrastra sobre la onda para elegir el tramo (se ajusta al compás; arrastra un borde para moverlo).
+      Mayúsculas + clic marca ahí el estribillo de la canción (vale para todos los segmentos que la usan).
+      <button id="mus-sin-estribillo" type="button">Quitar el estribillo</button></p>
+    <ul class="leyenda-onda">
+      <li><span class="muestra m-energia"></span>energía</li>
+      <li><span class="muestra m-compas"></span>compases</li>
+      <li><span class="muestra m-estribillo"></span>estribillo</li>
+      <li><span class="muestra m-tramo"></span>tramo</li>
+    </ul>
+  </main>
+</section>
+
+<!-- ============================================================ plantillas -->
+<template id="tpl-trozo">
+  <article class="trozo">
+    <div class="col-video">
+      <div class="reproductor"></div>
+      <div class="linea" title="Rango con margen. Clic: ir a ese punto del vídeo">
+        <div class="franja-frase"></div>
+        <div class="rango"></div>
+        <div class="toma"></div>
+        <div class="cabezal"></div>
+      </div>
+      <div class="linea-leyenda"><span class="l-ini"></span><span class="l-pos"></span><span class="l-fin"></span></div>
+      <div class="mini"><div class="mini-ventana"></div><div class="mini-rango"></div></div>
+    </div>
+    <div class="col-datos">
+      <div class="cabecera">
+        <span class="num"></span>
+        <span class="archivo"></span>
+        <span class="cuando"></span>
+        <span class="origen"></span>
+      </div>
+      <p class="desc"></p>
+      <p class="momento"></p>
+      <p class="frase"></p>
+      <div class="grupo estado" role="group" aria-label="Estado">
+        <button type="button" data-estado="elegido">Elegir</button>
+        <button type="button" data-estado="descartado">Descartar</button>
+        <button type="button" data-estado="propuesto">Propuesto</button>
+      </div>
+      <div class="tiempos">
+        <div class="tiempo">
+          <span class="etq">Inicio</span>
+          <button type="button" data-paso="-1" data-lado="entrada_s">−1</button>
+          <button type="button" data-paso="-0.1" data-lado="entrada_s">−0,1</button>
+          <input type="number" step="0.1" min="0" data-campo="entrada_s">
+          <button type="button" data-paso="0.1" data-lado="entrada_s">+0,1</button>
+          <button type="button" data-paso="1" data-lado="entrada_s">+1</button>
+          <button type="button" class="aqui" data-aqui="entrada_s">Inicio aquí</button>
+        </div>
+        <div class="tiempo">
+          <span class="etq">Fin</span>
+          <button type="button" data-paso="-1" data-lado="salida_s">−1</button>
+          <button type="button" data-paso="-0.1" data-lado="salida_s">−0,1</button>
+          <input type="number" step="0.1" min="0" data-campo="salida_s">
+          <button type="button" data-paso="0.1" data-lado="salida_s">+0,1</button>
+          <button type="button" data-paso="1" data-lado="salida_s">+1</button>
+          <button type="button" class="aqui" data-aqui="salida_s">Fin aquí</button>
+        </div>
+      </div>
+      <div class="fila-opciones">
+        <div class="grupo ancla" role="group" aria-label="Ancla">
+          <span class="etq">Ancla</span>
+          <button type="button" data-ancla="">Ninguna</button>
+          <button type="button" data-ancla="estribillo">Estribillo</button>
+          <button type="button" data-ancla="final">Final</button>
+        </div>
+        <label class="casilla"><input type="checkbox" class="voz"> Con voz</label>
+        <span class="largo"></span>
+      </div>
+      <p class="resultado"></p>
+      <ul class="mensajes errores trozo-errores"></ul>
+      <ul class="mensajes avisos trozo-avisos"></ul>
+    </div>
+  </article>
+</template>
+
+<template id="tpl-frase">
+  <article class="trozo frase-tarjeta">
+    <div class="col-video">
+      <div class="reproductor"></div>
+      <div class="linea" title="La frase dentro del clip. Clic: ir a ese punto del vídeo">
+        <div class="rango"></div>
+        <div class="auto"></div>
+        <div class="cabezal"></div>
+      </div>
+      <div class="linea-leyenda"><span class="l-ini"></span><span class="l-pos"></span><span class="l-fin"></span></div>
+    </div>
+    <div class="col-datos">
+      <div class="cabecera">
+        <span class="num"></span>
+        <span class="archivo"></span>
+        <span class="cuando"></span>
+        <span class="insignias"></span>
+      </div>
+      <p class="texto-frase"></p>
+      <p class="motivos"></p>
+      <div class="grupo estado" role="group" aria-label="Estado de la frase">
+        <button type="button" class="escuchar">▶ Escuchar</button>
+        <button type="button" data-estado="elegida">Elegir</button>
+        <button type="button" data-estado="descartada">Descartar</button>
+        <button type="button" data-estado="propuesta">Propuesta</button>
+        <button type="button" class="llevar">Llevar a escena</button>
+      </div>
+      <div class="tiempos">
+        <div class="tiempo">
+          <span class="etq">Inicio</span>
+          <button type="button" data-paso="-1" data-lado="inicio_s">−1</button>
+          <button type="button" data-paso="-0.1" data-lado="inicio_s">−0,1</button>
+          <input type="number" step="0.1" min="0" data-campo="inicio_s">
+          <button type="button" data-paso="0.1" data-lado="inicio_s">+0,1</button>
+          <button type="button" data-paso="1" data-lado="inicio_s">+1</button>
+        </div>
+        <div class="tiempo">
+          <span class="etq">Fin</span>
+          <button type="button" data-paso="-1" data-lado="fin_s">−1</button>
+          <button type="button" data-paso="-0.1" data-lado="fin_s">−0,1</button>
+          <input type="number" step="0.1" min="0" data-campo="fin_s">
+          <button type="button" data-paso="0.1" data-lado="fin_s">+0,1</button>
+          <button type="button" data-paso="1" data-lado="fin_s">+1</button>
+        </div>
+      </div>
+      <div class="fila-opciones">
+        <span class="largo"></span>
+        <button type="button" class="automaticos">Límites automáticos</button>
+        <button type="button" class="guardar-frase">Guardar límites</button>
+        <span class="estado-fila"></span>
+      </div>
+      <ul class="mensajes errores trozo-errores"></ul>
+    </div>
+  </article>
+</template>
+
+<script src="/static/estudio.js"></script>
+</body>
+</html>
