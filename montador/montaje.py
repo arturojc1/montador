@@ -42,7 +42,7 @@ def _s(x):
 
 def _escribir_si_cambia(ruta, datos):
     """JSON atómico; no toca el fichero si el contenido es el mismo."""
-    texto = json.dumps(datos, ensure_ascii=False, indent=1) + "\n"
+    texto = json.dumps(datos, ensure_ascii=False, indent=1, allow_nan=False) + "\n"
     try:
         with open(ruta, encoding="utf-8") as f:
             if f.read() == texto:

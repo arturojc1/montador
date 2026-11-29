@@ -47,8 +47,23 @@ TIPOS = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=u
 CARPETAS = {"proxies": (".mp4", True), "audio": (".mp3", True), "hojas": (".jpg", False)}
 
 
-class NoEncontrado(Exception):
+class ErrorApi(Exception):
+    """Error con su estado HTTP y un mensaje para {"errores": [...]}."""
+    estado = 400
+
+    def __init__(self, msg, estado=None):
+        super().__init__(msg)
+        if estado is not None:
+            self.estado = estado
+
+
+class NoEncontrado(ErrorApi):
     """404 con un mensaje JSON."""
+    estado = 404
+
+
+def _sin_constantes(nombre):
+    raise ValueError(f"{nombre} no es un número JSON válido")
 
 
 def _num(x):
@@ -116,6 +131,34 @@ class Estudio(ThreadingHTTPServer):
             return elecciones.tramo_del_segmento(self.d, sid, p=p, canciones=canciones, musica_estudio=me), None
         except ValueError as x:
             return None, str(x)
+
+    def _leer_estudio(self, sid, tipo):
+        """estudio/<id>.json comprobado por encima: la lista de trozos (clips) o el dict (fotos), o None si no existe.
+        ErrorApi 409 si está roto o no tiene la forma esperada (p. ej. editado a mano)."""
+        try:
+            datos = elecciones.cargar_estudio(self.d, sid)
+        except (ValueError, OSError) as x:
+            raise ErrorApi(f"estudio/{sid}.json no se puede leer: {x}", 409) from None
+        if datos is None:
+            return None
+        if tipo == "clips":
+            trozos = datos.get("trozos") if isinstance(datos, dict) else None
+            if not isinstance(trozos, list):
+                raise ErrorApi(f"estudio/{sid}.json no es de un segmento de clips (falta la lista «trozos»)", 409)
+            for i, t in enumerate(trozos):
+                if not (isinstance(t, dict) and isinstance(t.get("archivo"), str)
+                        and _num(t.get("entrada_s")) and _num(t.get("salida_s"))):
+                    raise ErrorApi(f"estudio/{sid}.json: el trozo {i + 1} no es válido (archivo, entrada_s y "
+                                   f"salida_s); corrígelo o vuelve a proponer el segmento", 409)
+            return trozos
+        if not isinstance(datos, dict) or not isinstance(datos.get("fotos"), list):
+            raise ErrorApi(f"estudio/{sid}.json no es de un segmento de fotos (falta la lista «fotos»)", 409)
+        return datos
+
+    def _claves_segmento(self, seg, entradas, idx, trozos):
+        """Los clips del segmento: su material más los de sus trozos (claves como en el campo `archivo`)."""
+        claves = {elecciones.clave(e, idx) for e in propuesta.material(seg, entradas, "video")}
+        return claves | {t["archivo"] for t in trozos}
 
     def _audio(self, e):
         """Ruta de la copia ligera (relativa al proyecto, «audio/<f>.mp3») si existe; si no, None."""
@@ -209,8 +252,7 @@ class Estudio(ThreadingHTTPServer):
     def _voces_segmento(self, sid, seg, entradas, idx, vs, trozos):
         """Frases (no descartadas) de los clips del segmento o de sus trozos, para la franja de voz de la página:
         desde_s/hasta_s es lo que debe cubrir una toma con voz; inicio_s/fin_s, la frase."""
-        claves = {elecciones.clave(e, idx) for e in propuesta.material(seg, entradas, "video")}
-        claves |= {t.get("archivo") for t in trozos if isinstance(t, dict)}
+        claves = self._claves_segmento(seg, entradas, idx, trozos)
         res = []
         for v in vs:
             if v.get("segmento") not in (None, sid):
@@ -231,16 +273,12 @@ class Estudio(ThreadingHTTPServer):
         entradas = catalogo.cargar(self.d)
         idx = elecciones.indice(entradas)
         vs = elecciones.voces_del_proyecto(self.d)
-        errores = []
-        try:
-            guardados = elecciones.cargar(self.d, sid)
-        except ValueError as x:
-            guardados, errores = None, [str(x)]
+        guardados = self._leer_estudio(sid, "clips")
         trozos = guardados or []
         canciones = musica.cargar(self.d)
         tramo, error = self._tramo(sid, p, canciones)
         res = {"segmento": sid, "titulo": seg.get("titulo", ""), "guardado": guardados is not None,
-               "trozos": self._enriquecer(sid, trozos, idx, vs), "errores": errores, "tramo_error": error,
+               "trozos": self._enriquecer(sid, trozos, idx, vs), "tramo_error": error,
                "cancion": None, "audio": None, "inicio_s": None, "fin_s": None, "pulsos": None,
                "tiempos_compas": None, "compas_s": None, "estribillo_s": None, "revisar": None,
                "voces": self._voces_segmento(sid, seg, entradas, idx, vs, trozos)}
@@ -309,34 +347,76 @@ class Estudio(ThreadingHTTPServer):
         seg = self._segmento(sid, "clips")
         entradas = catalogo.cargar(self.d)
         idx = elecciones.indice(entradas)
-        material = {id(e) for e in propuesta.material(seg, entradas, "video")}
-        try:
-            trozos = elecciones.cargar(self.d, sid) or []
-        except ValueError:
-            trozos = []
+        trozos = self._leer_estudio(sid, "clips") or []
+        claves = self._claves_segmento(seg, entradas, idx, trozos)
         res = []
         for f in voces.cargar_frases(self.d):
-            if f.get("segmento") not in (None, sid) or not (_num(f.get("inicio_s")) and _num(f.get("fin_s"))):
+            if not isinstance(f, dict) or f.get("segmento") not in (None, sid) \
+                    or not (_num(f.get("inicio_s")) and _num(f.get("fin_s"))):
                 continue
             e = idx.get(f.get("archivo")) or idx.get(f.get("entrada"))
-            if e is None or id(e) not in material:
+            a = elecciones.clave(e, idx) if e else f.get("archivo")
+            if a not in claves:
                 continue
-            a = elecciones.clave(e, idx)
             nombres = {a, f.get("archivo"), f.get("entrada")}
-            usos = [t for t in trozos if t.get("voz") and t.get("archivo") in nombres
+            usos = [t for t in trozos if t.get("voz") is True and t["archivo"] in nombres
                     and t["entrada_s"] < f["fin_s"] and t["salida_s"] > f["inicio_s"]]
+            e = e or {}
             res.append({"id": f.get("id"), "archivo": a, "inicio_s": f["inicio_s"], "fin_s": f["fin_s"],
+                        "inicio_auto_s": f.get("inicio_auto_s", f["inicio_s"]),
+                        "fin_auto_s": f.get("fin_auto_s", f["fin_s"]),
+                        "ajustada": voces.INICIO_AUTOR in f,
                         "texto": f.get("texto", ""), "puntuacion": f.get("puntuacion"),
                         "confianza": f.get("confianza"), "motivos": f.get("motivos") or [],
-                        "estado": f.get("estado") or "candidata", "segmento": f.get("segmento"),
+                        "estado": f.get("estado") or "propuesta", "segmento": f.get("segmento"),
                         "sugerida": (f.get("puntuacion") or 0) >= voces.UMBRAL_SUGERIDO,
-                        "elegida": any(t.get("estado") == "elegido" for t in usos),
+                        "en_trozo_elegido": any(t.get("estado") == "elegido" for t in usos),
                         "en_escena": any(t.get("estado") != "descartado" for t in usos),
                         "desde_s": round(f["inicio_s"] - f.get("lead_s", elecciones.LEAD_VOZ), 3),
                         "hasta_s": round(f["fin_s"] + elecciones.COLA_VOZ, 3),
-                        "dia": e.get("dia"), "fecha": e.get("fecha", ""), "proxy": elecciones._proxy(self.d, e),
+                        "dia": e.get("dia"), "fecha": e.get("fecha", ""),
+                        "proxy": elecciones._proxy(self.d, e) if e else None,
                         "duracion_clip_s": e.get("duracion_s")})
         return {"segmento": sid, "frases": res}
+
+    def guardar_frase(self, fid, cuerpo):
+        """Estado y límites de una frase, retocados por el autor, en frases.json (bajo el cerrojo). Los límites
+        quedan en inicio_s/fin_s (y en inicio_autor_s/fin_autor_s, que catalogar conserva); los primeros límites
+        automáticos, en inicio_auto_s/fin_auto_s."""
+        campos = {"estado", "inicio_s", "fin_s"}
+        if not cuerpo or set(cuerpo) - campos:
+            return 400, {"errores": ["el cuerpo debe ser {\"estado\", \"inicio_s\", \"fin_s\"} (alguno de ellos)"]}
+        if "estado" in cuerpo and cuerpo["estado"] not in voces.ESTADOS_FRASE:
+            return 400, {"errores": [f"«estado» debe ser {', '.join(voces.ESTADOS_FRASE)}"]}
+        for k in ("inicio_s", "fin_s"):
+            if k in cuerpo and not _num(cuerpo[k]):
+                return 400, {"errores": [f"«{k}» debe ser un número"]}
+        with self.cerrojo:
+            lista = voces.cargar_frases(self.d)
+            f = next((f for f in lista if isinstance(f, dict) and f.get("id") == fid), None)
+            if f is None:
+                raise NoEncontrado("frase desconocida")
+            ini, fin = cuerpo.get("inicio_s", f.get("inicio_s")), cuerpo.get("fin_s", f.get("fin_s"))
+            if not (_num(ini) and _num(fin)):
+                raise ErrorApi(f"frases.json: la frase «{fid}» no tiene inicio_s/fin_s numéricos", 409)
+            ini, fin = round(float(ini), 3), round(float(fin), 3)
+            idx = elecciones.indice(catalogo.cargar(self.d))
+            e = idx.get(f.get("archivo")) or idx.get(f.get("entrada")) or {}
+            dur = e.get("duracion_s")
+            if ini < 0 or fin <= ini or (_num(dur) and fin > dur + 0.05):
+                limite = f" (el clip dura {dur} s)" if _num(dur) else ""
+                return 400, {"errores": [f"límites no válidos: {ini}–{fin} s; inicio_s < fin_s y los dos dentro "
+                                         f"del clip{limite}"]}
+            if "estado" in cuerpo:
+                f["estado"] = cuerpo["estado"]
+            if "inicio_s" in cuerpo or "fin_s" in cuerpo:
+                f.setdefault("inicio_auto_s", f.get("inicio_s"))
+                f.setdefault("fin_auto_s", f.get("fin_s"))
+                f["inicio_s"] = f[voces.INICIO_AUTOR] = ini
+                f["fin_s"] = f[voces.FIN_AUTOR] = fin
+            voces.guardar_frases(self.d, lista)
+        return 200, {"frase": {k: f.get(k) for k in ("id", "archivo", "entrada", "texto", "estado", "inicio_s",
+                                                     "fin_s", "inicio_auto_s", "fin_auto_s")}}
 
     # --- fotos ---
     def _avisos_fotos(self, sid, datos, tramo, error, entradas):
@@ -354,11 +434,7 @@ class Estudio(ThreadingHTTPServer):
         seg = self._segmento(sid, "fotos", p)
         entradas = catalogo.cargar(self.d)
         idx = elecciones.indice(entradas)
-        datos = elecciones.cargar_estudio(self.d, sid)
-        errores = []
-        if datos is not None and "fotos" not in datos:
-            errores.append(f"estudio/{sid}.json no es de un segmento de fotos")
-            datos = None
+        datos = self._leer_estudio(sid, "fotos")
         guardado = datos is not None
         datos = datos or {}
         eleccion = {"fotos": list(datos.get("fotos") or []), "final": datos.get("final"),
@@ -374,7 +450,7 @@ class Estudio(ThreadingHTTPServer):
                 candidatas.append(dict(self._ficha(e, idx, celdas), en_material=False) if e else
                                   {"archivo": nombre, "en_material": False, "en_catalogo": False})
         tramo, error = self._tramo(sid, p)
-        res = dict(eleccion, segmento=sid, titulo=seg.get("titulo", ""), guardado=guardado, errores=errores,
+        res = dict(eleccion, segmento=sid, titulo=seg.get("titulo", ""), guardado=guardado,
                    candidatas=candidatas, tramo_error=error, cancion=None, inicio_s=None, fin_s=None,
                    compas_s=None, compases_tramo=None,
                    avisos=self._avisos_fotos(sid, eleccion, tramo, error, entradas) if tramo else [])
@@ -453,19 +529,24 @@ class Estudio(ThreadingHTTPServer):
                 return 400, {"errores": [str(x)]}
         tramo, error = self._tramo(sid, p, canciones)
         entradas = catalogo.cargar(self.d)
-        datos = elecciones.cargar_estudio(self.d, sid) or {}
-        if tramo is None:
-            avisos = [error]
-        elif seg.get("tipo") == "fotos":
-            avisos = self._avisos_fotos(sid, datos, tramo, None, entradas) if "fotos" in datos else []
-        elif "trozos" in datos:
-            vs = elecciones.voces_del_proyecto(self.d)
-            try:
-                avisos = elecciones.componer(datos["trozos"], tramo, entradas, vs)["avisos"]
-            except ValueError as x:
-                avisos = [str(x)]
+        tipo = "fotos" if seg.get("tipo") == "fotos" else "clips"
+        try:
+            datos = self._leer_estudio(sid, tipo)
+        except ErrorApi as x:
+            datos, avisos = None, [str(x)]
         else:
             avisos = []
+        if tramo is None:
+            avisos = [error]
+        elif datos is not None and tipo == "fotos":
+            avisos = self._avisos_fotos(sid, datos, tramo, None, entradas)
+        elif datos is not None:
+            vs = elecciones.voces_del_proyecto(self.d)
+            errores = elecciones.validar(datos, tramo, vs)
+            try:
+                avisos = errores or elecciones.componer(datos, tramo, entradas, vs)["avisos"]
+            except ValueError as x:
+                avisos = [str(x)]
         return 200, {"segmento": sid, "cancion": e["cancion"], "inicio_s": t["inicio_s"], "fin_s": t["fin_s"],
                      "duracion_s": round(t["fin_s"] - t["inicio_s"], 3),
                      "compases": (len(t["pulsos"]) - 1) // t["tiempos_compas"],
@@ -501,7 +582,7 @@ class Manejador(BaseHTTPRequestHandler):
 
     # --- respuestas ---
     def _json(self, estado, obj):
-        cuerpo = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        cuerpo = json.dumps(obj, ensure_ascii=False, allow_nan=False).encode("utf-8")
         self.send_response(estado)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(cuerpo)))
@@ -567,8 +648,8 @@ class Manejador(BaseHTTPRequestHandler):
             if p[0] == "api":
                 return self._api_get(p[1:])
             self._error(404, "no encontrado")
-        except NoEncontrado as x:
-            self._error(404, str(x))
+        except ErrorApi as x:
+            self._error(x.estado, str(x))
         except Exception as x:      # noqa: BLE001 — cualquier fallo es un 500 en JSON, nunca un cierre mudo
             self._fallo(x)
 
@@ -604,6 +685,8 @@ class Manejador(BaseHTTPRequestHandler):
             return "vista", q[1]
         if len(q) == 2 and q[0] == "fotos":
             return "fotos", q[1]
+        if len(q) == 2 and q[0] == "frases":
+            return "frase", q[1]
         if q == ["musica", "ajustar"]:
             return "ajustar", None
         if len(q) == 2 and q[0] == "musica":
@@ -620,7 +703,7 @@ class Manejador(BaseHTTPRequestHandler):
                 return self._rechazar(404, "no encontrado")
             accion, sid = r
             srv = self.server
-            if sid is not None:
+            if sid is not None and accion != "frase":
                 srv._segmento(sid, "clips" if accion in ("guardar", "vista") else
                               "fotos" if accion == "fotos" else None)
             if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
@@ -635,7 +718,7 @@ class Manejador(BaseHTTPRequestHandler):
                 return self._rechazar(413, "cuerpo demasiado grande")
             crudo = self.rfile.read(n)
             try:
-                d = json.loads(crudo.decode("utf-8"))
+                d = json.loads(crudo.decode("utf-8"), parse_constant=_sin_constantes)
             except ValueError:
                 d = None
             if not isinstance(d, dict):
@@ -648,13 +731,15 @@ class Manejador(BaseHTTPRequestHandler):
                 estado, cuerpo = srv.guardar_segmento(sid, d["trozos"])
             elif accion == "fotos":
                 estado, cuerpo = srv.guardar_fotos(sid, d)
+            elif accion == "frase":
+                estado, cuerpo = srv.guardar_frase(sid, d)
             elif accion == "ajustar":
                 estado, cuerpo = srv.ajustar_musica(d)
             else:
                 estado, cuerpo = srv.elegir_tramo(sid, d)
             self._json(estado, cuerpo)
-        except NoEncontrado as x:
-            self._rechazar(404, str(x))
+        except ErrorApi as x:
+            self._rechazar(x.estado, str(x))
         except Exception as x:      # noqa: BLE001
             self._fallo(x)
 

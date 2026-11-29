@@ -474,7 +474,7 @@ def guardar(d, entradas, ignorados=(), avisos=()):
     fd, tmp = tempfile.mkstemp(prefix=".catalogo.", suffix=".tmp", dir=d)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(datos, f, ensure_ascii=False, indent=1)
+            json.dump(datos, f, ensure_ascii=False, indent=1, allow_nan=False)
             f.write("\n")
         os.replace(tmp, os.path.join(d, "catalogo.json"))
     except BaseException:
@@ -689,7 +689,7 @@ def hojas(d, entradas):
             pass
     fd, tmp = tempfile.mkstemp(prefix=".fotos.", suffix=".tmp", dir=carpeta)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(nuevo, f, ensure_ascii=False, indent=1)
+        json.dump(nuevo, f, ensure_ascii=False, indent=1, allow_nan=False)
     os.replace(tmp, manifiesto_ruta)
 
 

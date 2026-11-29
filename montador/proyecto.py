@@ -82,7 +82,7 @@ def nuevo(titulo, carpetas, destino=None, carpetas_musica=()):
         os.makedirs(os.path.join(d, sub), exist_ok=True)
     # Exclusivo: si otro proceso lo ha creado mientras tanto, falla.
     with open(ruta, "x", encoding="utf-8") as f:
-        json.dump(_por_defecto(titulo, carpetas, musica), f, ensure_ascii=False, indent=2)
+        json.dump(_por_defecto(titulo, carpetas, musica), f, ensure_ascii=False, indent=2, allow_nan=False)
         f.write("\n")
     gi = os.path.join(d, ".gitignore")
     if not os.path.exists(gi):
@@ -105,7 +105,7 @@ def guardar(d, p):
     fd, tmp = tempfile.mkstemp(prefix=".proyecto.", suffix=".tmp", dir=d)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(p, f, ensure_ascii=False, indent=2)
+            json.dump(p, f, ensure_ascii=False, indent=2, allow_nan=False)
             f.write("\n")
             f.flush()
             os.fsync(f.fileno())

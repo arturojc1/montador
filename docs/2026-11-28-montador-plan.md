@@ -63,7 +63,7 @@
   - los POST van en JSON;
   - Range para los proxies y el audio;
   - rechaza `..`, rutas absolutas y travesía codificada;
-  - sirve solo la página, `proxies/`, `audio/` y la API.
+  - sirve solo la página, `proxies/`, `audio/`, `hojas/` (solo jpg, para las miniaturas de las fotos) y la API.
 - Interfaz, mensajes y commits en español. Los commits terminan con `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`.
 - Tests con `python3 -I -m unittest discover -s tests` desde `montador/`. Los que necesitan numpy o whisper se saltan si no están. Para los de extremo a extremo hay una fixture sintética generada con ffmpeg (clips `testsrc` de 6 s con `sine`, dos fotos `color` y una canción `sine` con clics cada 0,5 s).
 

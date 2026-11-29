@@ -117,6 +117,18 @@ class TestFrases(unittest.TestCase):
         self.assertEqual(res2[0]["estado"], "descartada")
 
 
+    def test_frases_conserva_los_limites_del_autor(self):
+        catalogo = [{"id": "a", "archivo": "a.mp4", "ruta": "/x/a.mp4", "dia": 1,
+                     "fecha": "2026-11-10T10:00:00"}]
+        trans = [_trans("a", [_seg(2.0, 5.0, "¡Qué frío hace hoy!")])]
+        voces.frases(trans, catalogo, d=self.d)
+        datos = voces.cargar_frases(self.d)
+        datos[0].update(estado="elegida", inicio_s=2.2, fin_s=4.5, inicio_autor_s=2.2, fin_autor_s=4.5)
+        voces.guardar_frases(self.d, datos)
+        res = voces.frases(trans, catalogo, d=self.d)
+        self.assertEqual((res[0]["estado"], res[0]["inicio_s"], res[0]["fin_s"]), ("elegida", 2.2, 4.5))
+        self.assertEqual(voces.cargar_frases(self.d)[0]["fin_s"], 4.5)
+
     def test_frases_conserva_las_de_un_original_ausente(self):
         cat = [{"id": "a", "archivo": "a.mp4", "ruta": "/no/existe/a.mp4", "dia": 1,
                 "fecha": "2026-11-10T10:00:00"},

@@ -466,6 +466,33 @@ class TestEscenas(Base):
         self.assertEqual(d["falta_s"], 4.0)
         self.assertFalse(os.path.exists(self.fichero()))
 
+    def test_trozos_con_tipos_raros_nunca_500(self):
+        for cambio in ({"ancla": {}}, {"estado": ["x"]}, {"origen": {}}, {"archivo": ["A.MP4"]}, {"voz": "sí"},
+                       {"entrada_s": None}, {"salida_s": {}}, {"ancla": ["estribillo"]}):
+            t = dict(trozo("A.MP4", 10.0, 18.0), **cambio)
+            s, d = self.api("POST", "/api/segmento/s1/vista", {"trozos": [t]})
+            self.assertEqual((s, d["tomas"]), (200, []), cambio)
+            self.assertTrue(d["errores"], cambio)
+            s, d = self.api("POST", "/api/segmento/s1", {"trozos": [t, t]})
+            self.assertEqual(s, 400, cambio)
+        self.assertFalse(os.path.exists(self.fichero()))
+
+    def test_nan_e_infinito_rechazados(self):
+        for crudo in (b'{"trozos": [{"archivo": "A.MP4", "entrada_s": NaN, "salida_s": 18, "estado": "elegido", '
+                      b'"ancla": null, "voz": false, "origen": "propuesta"}]}',
+                      b'{"trozos": [{"archivo": "A.MP4", "entrada_s": 10, "salida_s": Infinity, "estado": "elegido", '
+                      b'"ancla": null, "voz": false, "origen": "propuesta"}]}'):
+            for ruta in ("/api/segmento/s1", "/api/segmento/s1/vista"):
+                r, d = self.pedir("POST", ruta, crudo=crudo, cabeceras={"Content-Type": "application/json"})
+                self.assertEqual(r.status, 400, ruta)
+        r, _ = self.pedir("POST", "/api/musica/s1", crudo=b'{"cancion": "Clics", "inicio_s": 0, "fin_s": -Infinity}',
+                          cabeceras={"Content-Type": "application/json"})
+        self.assertEqual(r.status, 400)
+        self.assertFalse(os.path.exists(self.fichero()))
+        self.assertTrue(self.leer("estudio/musica.json")["segmentos"]["s1"]["auto"])
+        # y si llegara un número no finito por otro camino, validar lo para
+        self.assertTrue(elecciones.validar([trozo("A.MP4", 10.0, float("inf"))], {"pulsos": [0, 1], "inicio_s": 0}))
+
     def test_vista_error_de_componer_es_lista_no_500(self):
         s, d = self.api("POST", "/api/segmento/s1/vista", {"trozos": [trozo("NO.MP4", 10.0, 18.0)]})
         self.assertEqual((s, d["tomas"]), (200, []))
@@ -498,17 +525,86 @@ class TestFrases(Base):
         self.assertEqual(s, 200)
         por = {f["id"]: f for f in d["frases"]}
         self.assertEqual(sorted(por), ["A@11", "B@5"])      # ni la de otro segmento ni la de otro día
-        self.assertEqual((por["B@5"]["estado"], por["A@11"]["estado"]), ("descartada", "candidata"))
-        self.assertEqual((por["A@11"]["elegida"], por["A@11"]["sugerida"], por["A@11"]["proxy"]),
+        self.assertEqual((por["B@5"]["estado"], por["A@11"]["estado"]), ("descartada", "propuesta"))
+        self.assertEqual((por["A@11"]["en_trozo_elegido"], por["A@11"]["sugerida"], por["A@11"]["proxy"]),
                          (False, True, "proxies/A.mp4"))
         trozos = [trozo("A.MP4", 10.0, 18.0, voz=True, origen="frase")]
         self.assertEqual(self.api("POST", "/api/segmento/s1", {"trozos": trozos})[0], 200)
         _, d = self.api("GET", "/api/frases?segmento=s1")
         por = {f["id"]: f for f in d["frases"]}
-        self.assertEqual((por["A@11"]["elegida"], por["A@11"]["en_escena"], por["B@5"]["elegida"]),
+        self.assertEqual((por["A@11"]["en_trozo_elegido"], por["A@11"]["en_escena"], por["B@5"]["en_trozo_elegido"]),
                          (True, True, False))
         _, d = self.api("GET", "/api/frases?segmento=otro")
         self.assertEqual([f["id"] for f in d["frases"]], ["Z@1"])   # A@40 es de «otro», pero A.MP4 es del día 1
+
+    def test_frases_tambien_de_los_clips_de_sus_trozos(self):
+        # «otro» es del día 3; un trozo suyo de A.MP4 (día 1) trae la frase de A asignada a «otro»
+        escribir(self.fichero("otro"), {"segmento": "otro", "trozos": [trozo("A.MP4", 38.0, 46.0, voz=True)]})
+        _, d = self.api("GET", "/api/frases?segmento=otro")
+        self.assertEqual([f["id"] for f in d["frases"]], ["A@11", "A@40", "Z@1"])    # A@11 no tiene segmento
+        _, d = self.api("GET", "/api/segmento/otro")
+        self.assertEqual([v["id"] for v in d["voces"]], ["A@11", "A@40", "Z@1"])
+
+    def test_estudio_editado_a_mano_y_roto_da_409(self):
+        for contenido in ('{"trozos": [1]}', '{"trozos": [{"archivo": ["x"], "entrada_s": 1, "salida_s": 2}]}',
+                          '{"trozos": "x"}', '[]', '{roto', '{"fotos": []}'):
+            with open(self.fichero(), "w", encoding="utf-8") as f:
+                f.write(contenido)
+            for ruta in ("/api/frases?segmento=s1", "/api/segmento/s1"):
+                s, d = self.api("GET", ruta)
+                self.assertEqual(s, 409, (contenido, ruta))
+                self.assertIn("estudio/s1.json", d["errores"][0])
+            s, d = self.api("POST", "/api/musica/s1", {"cancion": "Clics", "inicio_s": 0, "fin_s": 20})
+            self.assertEqual(s, 200, contenido)
+            self.assertIn("estudio/s1.json", d["avisos"][0])
+        with open(self.fichero("fotos"), "w", encoding="utf-8") as f:
+            f.write('{"trozos": []}')
+        self.assertEqual(self.api("GET", "/api/fotos/fotos")[0], 409)
+
+    def test_descartar_una_frase_persiste(self):
+        s, d = self.api("POST", "/api/frases/A@11", {"estado": "descartada"})
+        self.assertEqual((s, d["frase"]["estado"]), (200, "descartada"))
+        _, d = self.api("GET", "/api/frases?segmento=s1")
+        self.assertEqual({f["id"]: f["estado"] for f in d["frases"]}["A@11"], "descartada")
+        self.assertEqual({f["id"]: f.get("estado") for f in self.leer("frases.json")["frases"]}["A@11"], "descartada")
+        _, d = self.api("GET", "/api/segmento/s1")
+        self.assertEqual(d["voces"], [])                        # ya no cuenta como voz
+        # un trozo con voz que la cortaría ya se puede guardar
+        self.assertEqual(self.api("POST", "/api/segmento/s1", {"trozos": [trozo("A.MP4", 12.0, 20.0, voz=True)]})[0],
+                         200)
+        self.assertEqual(self.api("POST", "/api/frases/A@11", {"estado": "elegida"})[0], 200)
+        self.assertEqual(self.api("GET", "/api/frases?segmento=s1")[1]["frases"][0]["estado"], "elegida")
+
+    def test_recortar_el_final_de_una_frase_permite_guardar(self):
+        escribir(os.path.join(self.d, "frases.json"), {"frases": [
+            {"id": "B@10", "entrada": "B", "archivo": "B.MP4", "inicio_s": 10.0, "fin_s": 14.0,
+             "texto": "hola y una palabra suelta", "puntuacion": 0.8}]})
+        voz = {"trozos": [trozo("B.MP4", 9.5, 13.6, voz=True, origen="frase")]}
+        s, d = self.api("POST", "/api/segmento/s1", voz)
+        self.assertEqual(s, 400)
+        self.assertTrue(any("corta la frase" in e for e in d["errores"]))
+        s, d = self.api("POST", "/api/frases/B@10", {"fin_s": 13.0})
+        self.assertEqual(s, 200, d)
+        self.assertEqual((d["frase"]["inicio_s"], d["frase"]["fin_s"], d["frase"]["fin_auto_s"]), (10.0, 13.0, 14.0))
+        s, d = self.api("POST", "/api/segmento/s1", voz)
+        self.assertEqual(s, 200, d)
+        self.assertEqual(self.api("POST", "/api/segmento/s1/vista", voz)[1]["errores"], [])
+        f = self.leer("frases.json")["frases"][0]
+        self.assertEqual((f["inicio_autor_s"], f["fin_autor_s"]), (10.0, 13.0))
+        _, d = self.api("GET", "/api/frases?segmento=s1")
+        self.assertEqual((d["frases"][0]["fin_s"], d["frases"][0]["ajustada"]), (13.0, True))
+
+    def test_frase_no_valida(self):
+        for cuerpo in ({"estado": "otra"}, {"estado": None}, {"inicio_s": 13.0}, {"fin_s": 61.0},
+                       {"inicio_s": -1}, {"fin_s": "13"}, {}, {"nota": "x"}, {"inicio_s": 5, "fin_s": 5}):
+            s, _ = self.api("POST", "/api/frases/A@11", cuerpo)
+            self.assertEqual(s, 400, cuerpo)
+        self.assertEqual(self.leer("frases.json")["frases"], FRASES)
+        self.assertEqual(self.api("POST", "/api/frases/NADA@1", {"estado": "descartada"}),
+                         (404, {"errores": ["frase desconocida"]}))
+        r, _ = self.pedir("POST", "/api/frases/A@11", crudo=b'{"inicio_s": NaN}',
+                          cabeceras={"Content-Type": "application/json"})
+        self.assertEqual(r.status, 400)
 
     def test_frases_sin_segmento_400(self):
         self.assertEqual(self.api("GET", "/api/frases")[0], 400)

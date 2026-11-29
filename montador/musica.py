@@ -43,7 +43,7 @@ def _escribir_json(ruta, datos):
     fd, tmp = tempfile.mkstemp(prefix=".musica.", suffix=".tmp", dir=d)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(datos, f, ensure_ascii=False, indent=1)
+            json.dump(datos, f, ensure_ascii=False, indent=1, allow_nan=False)
             f.write("\n")
         os.replace(tmp, ruta)
     except BaseException:

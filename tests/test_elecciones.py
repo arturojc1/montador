@@ -214,6 +214,22 @@ class TestValidar(unittest.TestCase):
         self.assertEqual(validar([trozo("A.MP4", 0.0, 4.0), trozo("B.MP4", 0.0, 1.0, estado="descartado")],
                                  tramo()), [])
 
+    def test_tipos_raros_y_no_finitos_son_errores_no_excepciones(self):
+        for cambio in ({"ancla": {}}, {"estado": ["x"]}, {"origen": {}}, {"ancla": ["final"]}, {"voz": 1},
+                       {"entrada_s": float("nan")}, {"salida_s": float("inf")}, {"entrada_s": "1"}):
+            errores = validar([dict(trozo("A.MP4", 10.0, 18.0), **cambio)], tramo())
+            self.assertTrue(errores, cambio)
+
+    def test_escribir_json_rechaza_nan(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(ValueError):
+                elecciones._escribir_json(os.path.join(d, "x.json"), {"x": float("nan")})
+            self.assertEqual(os.listdir(d), [])
+
+    def test_ajustar_es_un_id_reservado(self):
+        with self.assertRaises(ValueError):
+            elecciones.validar_id("ajustar")
+
     def test_valores_fuera_de_lo_permitido(self):
         malos = [dict(trozo("A.MP4", 0.0, 4.0), estado="quizá"), dict(trozo("A.MP4", 0.0, 4.0), ancla="medio"),
                  dict(trozo("A.MP4", 0.0, 4.0), origen="web"), trozo("../x.MP4", 0.0, 4.0),

@@ -19,6 +19,7 @@ texto; opcionales lead_s y segmento): una toma con voz no puede cortar ninguna f
 El tramo de cada segmento sale de estudio/musica.json (ver `tramo_del_segmento`).
 """
 import json
+import math
 import os
 import re
 import tempfile
@@ -39,7 +40,7 @@ MIN_RECORTE = 2          # compases: el ajuste del total no deja ningún trozo p
 MAX_ALTERNATIVAS = 3     # por vídeo
 DIR_ESTUDIO = "estudio"
 MUSICA_ESTUDIO = "musica.json"     # estudio/musica.json: canción y tramo de cada segmento
-RESERVADOS = {"musica"}            # ids de segmento que chocarían con otros ficheros de estudio/
+RESERVADOS = {"musica", "ajustar"}  # ids que chocarían con estudio/musica.json o con la ruta /api/musica/ajustar
 
 
 def _s(x):
@@ -70,7 +71,7 @@ def _escribir_json(ruta, datos):
     fd, tmp = tempfile.mkstemp(prefix=".estudio.", suffix=".tmp", dir=carpeta)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(datos, f, ensure_ascii=False, indent=1)
+            json.dump(datos, f, ensure_ascii=False, indent=1, allow_nan=False)
             f.write("\n")
         os.replace(tmp, ruta)
     except BaseException:
@@ -221,13 +222,19 @@ def validar(trozos, tramo, voces=()):
         a = t["archivo"]
         if not _archivo_valido(a):
             errores.append(f"{n}: nombre de archivo no válido"); continue
-        if t["estado"] not in ESTADOS: errores.append(f"{n}: estado «{t['estado']}» no válido")
-        if t["ancla"] not in ANCLAS: errores.append(f"{n}: ancla «{t['ancla']}» no válida")
-        if t["origen"] not in ORIGENES: errores.append(f"{n}: origen «{t['origen']}» no válido")
+        # tipos primero: un valor que no es del tipo esperado (p. ej. un objeto) no sigue adelante
+        malos = len(errores)
+        if not (isinstance(t["estado"], str) and t["estado"] in ESTADOS):
+            errores.append(f"{n}: estado «{t['estado']}» no válido")
+        if not (t["ancla"] is None or isinstance(t["ancla"], str) and t["ancla"] in ANCLAS):
+            errores.append(f"{n}: ancla «{t['ancla']}» no válida")
+        if not (isinstance(t["origen"], str) and t["origen"] in ORIGENES):
+            errores.append(f"{n}: origen «{t['origen']}» no válido")
         if not isinstance(t["voz"], bool): errores.append(f"{n}: voz debe ser true o false")
         e, s = t["entrada_s"], t["salida_s"]
-        if not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in (e, s)):
-            errores.append(f"{n}: entrada_s y salida_s deben ser números"); continue
+        if not all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) for x in (e, s)):
+            errores.append(f"{n}: entrada_s y salida_s deben ser números finitos")
+        if len(errores) > malos: continue
         if e < 0 or s <= e: errores.append(f"{n}: rango no válido"); continue
         if t["ancla"] in anclas and t["estado"] != "elegido":
             errores.append(f"{n}: ancla «{t['ancla']}» en un trozo que no está elegido (se ignoraría)")

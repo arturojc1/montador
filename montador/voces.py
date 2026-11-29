@@ -24,6 +24,10 @@ PESOS = {"duracion": 0.35, "confianza": 0.35, "exclamacion": 0.2, "pregunta": 0.
 # Campos que calcula `frases` (el resto, p. ej. «estado» o «nota», se conserva al regenerar)
 CAMPOS_FRASE = ("id", "entrada", "archivo", "ruta", "dia", "fecha", "inicio_s", "fin_s", "texto",
                 "confianza", "motivos", "puntuacion", "ausente")
+# Campos del autor (el estudio): estado ("propuesta" | "elegida" | "descartada") y los límites retocados a mano.
+# Se conservan al regenerar como cualquier campo añadido; con los límites, inicio_s/fin_s pasan a ser los del autor.
+ESTADOS_FRASE = ("propuesta", "elegida", "descartada")
+INICIO_AUTOR, FIN_AUTOR = "inicio_autor_s", "fin_autor_s"
 # Troceado de segmentos largos
 FIN_FRASE = (".", "!", "?", "…")
 PAUSA_S = 0.5
@@ -44,7 +48,7 @@ def _escribir_json(ruta, datos, indent=1):
     fd, tmp = tempfile.mkstemp(prefix=".voces.", suffix=".tmp", dir=d)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(datos, f, ensure_ascii=False, indent=indent)
+            json.dump(datos, f, ensure_ascii=False, indent=indent, allow_nan=False)
             f.write("\n")
         os.replace(tmp, ruta)
     except BaseException:
@@ -319,6 +323,14 @@ def guardar_frases(d, lista):
     _escribir_json(os.path.join(d, "frases.json"), {"frases": lista})
 
 
+def aplicar_limites_del_autor(f):
+    """Si el autor retocó los límites de la frase (inicio_autor_s/fin_autor_s), pasan a inicio_s/fin_s."""
+    a, b = f.get(INICIO_AUTOR), f.get(FIN_AUTOR)
+    if all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in (a, b)) and a < b:
+        f["inicio_s"], f["fin_s"] = a, b
+    return f
+
+
 def frases(transcripciones, catalogo, d=None):
     """Candidatas {id, entrada, archivo, ruta, dia, fecha, inicio_s, fin_s, texto, confianza, motivos,
     puntuacion}, de 2–15 s y con voz, en orden de grabación. Si se da `d`, escribe `<d>/frases.json`
@@ -345,6 +357,7 @@ def frases(transcripciones, catalogo, d=None):
             for k, v in (por_id_vieja.get(f["id"]) or {}).items():
                 if k not in CAMPOS_FRASE:
                     f[k] = v
+            aplicar_limites_del_autor(f)
         # Las frases de originales que ya no están (disco desenchufado…) se conservan tal cual, marcadas
         # «ausente», si su entrada sigue en el catálogo o si tienen algo anotado.
         nuevas = {f["entrada"] for f in res}
