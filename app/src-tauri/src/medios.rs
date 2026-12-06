@@ -1,0 +1,472 @@
+//! Medios del proyecto abierto (proxies, hojas, audio y vistas) para la ventana del estudio.
+//!
+//! Los sirve un servidor HTTP mínimo, solo en 127.0.0.1, con puerto aleatorio y una clave en la URL
+//! (`http://127.0.0.1:<puerto>/<clave>/proxies/…`): es el plan B, porque WebKitGTK no reproduce
+//! `<video>` desde un protocolo propio (ver `app/README.md`).
+//!
+//! Mismas defensas que el servidor web del estudio: solo las cuatro carpetas generadas, nada de `..`,
+//! rutas absolutas ni travesía codificada, y nunca los originales.
+
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+/// Carpetas que se sirven y la extensión que se admite en cada una.
+const CARPETAS: [(&str, &str); 4] = [("proxies", "mp4"), ("hojas", "jpg"), ("audio", "mp3"), ("vistas", "jpg")];
+
+/// Por qué no se sirve una ruta. Las dos acaban en 404; `NoExiste` deja pedir una vista al motor.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Rechazo {
+    Prohibida,
+    NoExiste,
+}
+
+/// Decodifica `%XX`. Una secuencia mal formada o un resultado que no es UTF-8 no se aceptan.
+fn decodificar(ruta: &str) -> Option<String> {
+    let b = ruta.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// Ruta de la URL (`proxies/GX011137.mp4`, con `%XX`) → fichero dentro de `raiz`.
+pub fn resolver(raiz: &Path, ruta: &str) -> Result<PathBuf, Rechazo> {
+    let ruta = decodificar(ruta).ok_or(Rechazo::Prohibida)?;
+    // `%` tras decodificar sería una doble codificación (`%252e`): no hay medios con ese nombre.
+    if ruta.contains(['\\', '\0', '%']) {
+        return Err(Rechazo::Prohibida);
+    }
+    let (carpeta, nombre) = ruta.split_once('/').ok_or(Rechazo::Prohibida)?;
+    let ext = CARPETAS.iter().find(|(c, _)| *c == carpeta).ok_or(Rechazo::Prohibida)?.1;
+    let (base, e) = nombre.rsplit_once('.').ok_or(Rechazo::Prohibida)?;
+    if nombre.contains('/') || nombre.starts_with('.') || base.is_empty() || !e.eq_ignore_ascii_case(ext) {
+        return Err(Rechazo::Prohibida);
+    }
+    let raiz = raiz.canonicalize().map_err(|_| Rechazo::NoExiste)?;
+    let fichero = raiz.join(carpeta).join(nombre);
+    if fichero.symlink_metadata().is_err() {
+        return Err(Rechazo::NoExiste);
+    }
+    // El resultado canónico (con enlaces resueltos) tiene que quedar dentro del proyecto.
+    let canon = fichero.canonicalize().map_err(|_| Rechazo::Prohibida)?;
+    if !canon.starts_with(&raiz) || !canon.is_file() {
+        return Err(Rechazo::Prohibida);
+    }
+    Ok(canon)
+}
+
+/// Cabecera `Range` → bytes `(desde, hasta)` inclusivos. `Ok(None)`: servir entero (sin cabecera, o una
+/// que no se entiende o pide varios trozos, que se ignora como permite HTTP). `Err(())`: 416.
+pub fn rango(cabecera: Option<&str>, tam: u64) -> Result<Option<(u64, u64)>, ()> {
+    let Some(espec) = cabecera.and_then(|c| c.trim().strip_prefix("bytes=")) else {
+        return Ok(None);
+    };
+    let Some((a, b)) = espec.trim().split_once('-') else {
+        return Ok(None);
+    };
+    let num = |s: &str| if s.is_empty() || !s.bytes().all(|c| c.is_ascii_digit()) { None } else { s.parse::<u64>().ok() };
+    match (a.trim(), b.trim()) {
+        ("", n) => match num(n) {
+            None => Ok(None),
+            Some(0) => Err(()),
+            Some(_) if tam == 0 => Err(()),
+            Some(n) => Ok(Some((tam.saturating_sub(n), tam - 1))),
+        },
+        (a, "") => match num(a) {
+            None => Ok(None),
+            Some(a) if a >= tam => Err(()),
+            Some(a) => Ok(Some((a, tam - 1))),
+        },
+        (a, b) => match (num(a), num(b)) {
+            (Some(a), Some(b)) if a <= b => if a >= tam { Err(()) } else { Ok(Some((a, b.min(tam - 1)))) },
+            _ => Ok(None),
+        },
+    }
+}
+
+/// La carpeta `montaje/` del proyecto abierto; `None` mientras no hay ninguno.
+pub struct Proyecto(RwLock<Option<PathBuf>>);
+
+impl Proyecto {
+    pub fn new(raiz: Option<PathBuf>) -> Self {
+        Proyecto(RwLock::new(raiz))
+    }
+
+    pub fn raiz(&self) -> Option<PathBuf> {
+        self.0.read().map(|r| r.clone()).unwrap_or(None)
+    }
+}
+
+/// El servidor de medios en marcha: `base` es lo que la página recibe en `window.__MONTADOR_MEDIOS__`.
+pub struct Servidor {
+    pub base: String,
+}
+
+/// Abre el servidor en 127.0.0.1 con un puerto que elige el sistema y una clave aleatoria de 128 bits.
+pub fn arrancar(proyecto: Arc<Proyecto>) -> io::Result<Servidor> {
+    let oyente = TcpListener::bind(("127.0.0.1", 0))?;
+    let puerto = oyente.local_addr()?.port();
+    let mut azar = [0u8; 16];
+    getrandom::fill(&mut azar).map_err(|e| io::Error::other(e.to_string()))?;
+    let clave: String = azar.iter().map(|b| format!("{b:02x}")).collect();
+    let base = format!("http://127.0.0.1:{puerto}/{clave}/");
+    let anfitrion = format!("127.0.0.1:{puerto}");
+    std::thread::Builder::new().name("medios".into()).spawn(move || {
+        for conexion in oyente.incoming().flatten() {
+            let (proyecto, clave, anfitrion) = (proyecto.clone(), clave.clone(), anfitrion.clone());
+            std::thread::spawn(move || {
+                let _ = atender(conexion, &proyecto, &clave, &anfitrion);
+            });
+        }
+    })?;
+    Ok(Servidor { base })
+}
+
+/// Una conexión, con varias peticiones seguidas si el cliente la mantiene abierta.
+fn atender(conexion: TcpStream, proyecto: &Proyecto, clave: &str, anfitrion: &str) -> io::Result<()> {
+    conexion.set_read_timeout(Some(Duration::from_secs(30)))?;
+    let mut salida = conexion.try_clone()?;
+    let mut entrada = BufReader::new(conexion);
+    loop {
+        let Some(peticion) = leer_peticion(&mut entrada)? else { return Ok(()) };
+        let seguir = !peticion.cerrar;
+        responder(&mut salida, &peticion, proyecto, clave, anfitrion)?;
+        salida.flush()?;
+        if !seguir {
+            return Ok(());
+        }
+    }
+}
+
+struct Peticion {
+    metodo: String,
+    ruta: String,
+    host: Option<String>,
+    range: Option<String>,
+    cerrar: bool,
+}
+
+/// Lee la cabecera de una petición (sin cuerpo: solo hay GET, HEAD y OPTIONS). `None` si se cerró.
+fn leer_peticion(entrada: &mut BufReader<TcpStream>) -> io::Result<Option<Peticion>> {
+    let mut linea = String::new();
+    let mut leido = 0;
+    let mut siguiente = |linea: &mut String| -> io::Result<usize> {
+        linea.clear();
+        let n = entrada.by_ref().take(8192).read_line(linea)?;
+        leido += n;
+        if leido > 16384 {
+            return Err(io::Error::other("cabecera demasiado larga"));
+        }
+        Ok(n)
+    };
+    if siguiente(&mut linea)? == 0 {
+        return Ok(None);
+    }
+    let mut partes = linea.split_whitespace();
+    let (Some(metodo), Some(ruta), Some(version)) = (partes.next(), partes.next(), partes.next()) else {
+        return Err(io::Error::other("petición mal formada"));
+    };
+    let mut p = Peticion {
+        metodo: metodo.to_string(),
+        ruta: ruta.to_string(),
+        host: None,
+        range: None,
+        cerrar: version != "HTTP/1.1",
+    };
+    loop {
+        if siguiente(&mut linea)? == 0 {
+            return Ok(None);
+        }
+        let l = linea.trim_end();
+        if l.is_empty() {
+            return Ok(Some(p));
+        }
+        let Some((nombre, valor)) = l.split_once(':') else { continue };
+        let valor = valor.trim().to_string();
+        match nombre.trim().to_ascii_lowercase().as_str() {
+            "host" => p.host = Some(valor),
+            "range" => p.range = Some(valor),
+            "connection" => p.cerrar |= valor.eq_ignore_ascii_case("close"),
+            _ => {}
+        }
+    }
+}
+
+fn tipo(fichero: &Path) -> &'static str {
+    match fichero.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
+        Some("mp4") => "video/mp4",
+        Some("mp3") => "audio/mpeg",
+        _ => "image/jpeg",
+    }
+}
+
+/// Escribe la línea de estado y las cabeceras comunes; `extra` ya trae su `\r\n` por línea.
+fn cabecera(salida: &mut impl Write, estado: &str, largo: u64, extra: &str) -> io::Result<()> {
+    write!(
+        salida,
+        "HTTP/1.1 {estado}\r\nContent-Length: {largo}\r\nCache-Control: no-store\r\n\
+         Access-Control-Allow-Origin: *\r\nAccess-Control-Expose-Headers: Content-Range, Accept-Ranges\r\n{extra}\r\n"
+    )
+}
+
+fn responder(salida: &mut impl Write, p: &Peticion, proyecto: &Proyecto, clave: &str, anfitrion: &str) -> io::Result<()> {
+    // Host distinto: otra web que apunta su nombre a 127.0.0.1 (rebinding de DNS).
+    if p.host.as_deref() != Some(anfitrion) {
+        return cabecera(salida, "403 Forbidden", 0, "");
+    }
+    let ruta = p.ruta.split(['?', '#']).next().unwrap_or("");
+    let Some(ruta) = ruta.strip_prefix('/').and_then(|r| r.strip_prefix(clave)).and_then(|r| r.strip_prefix('/')) else {
+        return cabecera(salida, "404 Not Found", 0, "");
+    };
+    match p.metodo.as_str() {
+        "GET" | "HEAD" => {}
+        // Un `fetch` con `Range` desde la página puede pedir permiso CORS antes.
+        "OPTIONS" => {
+            return cabecera(
+                salida,
+                "204 No Content",
+                0,
+                "Access-Control-Allow-Methods: GET, HEAD\r\nAccess-Control-Allow-Headers: Range\r\n",
+            )
+        }
+        _ => return cabecera(salida, "405 Method Not Allowed", 0, "Allow: GET, HEAD, OPTIONS\r\n"),
+    }
+    let Some(raiz) = proyecto.raiz() else {
+        return cabecera(salida, "404 Not Found", 0, "");
+    };
+    let fichero = match resolver(&raiz, ruta) {
+        Ok(f) => f,
+        // Tarea 6: si falta `vistas/<fid>.jpg`, pedírsela antes al motor (`vista_foto`).
+        Err(_) => return cabecera(salida, "404 Not Found", 0, ""),
+    };
+    let Ok(mut f) = File::open(&fichero) else {
+        return cabecera(salida, "404 Not Found", 0, "");
+    };
+    let tam = f.metadata()?.len();
+    let tipo = tipo(&fichero);
+    let (estado, desde, largo, extra) = match rango(p.range.as_deref(), tam) {
+        Err(()) => {
+            return cabecera(
+                salida,
+                "416 Range Not Satisfiable",
+                0,
+                &format!("Accept-Ranges: bytes\r\nContent-Range: bytes */{tam}\r\n"),
+            )
+        }
+        Ok(None) => ("200 OK", 0, tam, String::new()),
+        Ok(Some((a, b))) => ("206 Partial Content", a, b - a + 1, format!("Content-Range: bytes {a}-{b}/{tam}\r\n")),
+    };
+    cabecera(salida, estado, largo, &format!("Content-Type: {tipo}\r\nAccept-Ranges: bytes\r\n{extra}"))?;
+    if p.metodo == "GET" {
+        f.seek(SeekFrom::Start(desde))?;
+        let enviado = io::copy(&mut f.take(largo), salida)?;
+        if enviado != largo {
+            // El fichero encogió mientras se enviaba: cortar la conexión para no mentir en Content-Length.
+            return Err(io::Error::other("fichero truncado"));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+
+    /// Raíz temporal con la forma de un proyecto real, con espacio y apóstrofo en el nombre.
+    fn raiz_de_prueba(nombre: &str) -> PathBuf {
+        let base = std::env::temp_dir().join(format!("montador-medios-{}-{}", std::process::id(), nombre));
+        let _ = fs::remove_dir_all(&base);
+        let raiz = base.join("Picos de Europa 26'").join("montaje");
+        for carpeta in ["proxies", "hojas", "audio", "vistas"] {
+            fs::create_dir_all(raiz.join(carpeta)).unwrap();
+        }
+        fs::create_dir_all(base.join("Picos de Europa 26'").join("Videos")).unwrap();
+        fs::write(raiz.join("proxies/GX011137.mp4"), b"mp4").unwrap();
+        fs::write(raiz.join("proxies/x.jpg"), b"jpg").unwrap();
+        fs::write(raiz.join("hojas/fotos_01.jpg"), b"jpg").unwrap();
+        fs::write(raiz.join("audio/Moncrieff - Stubborn (Official Video).mp3"), b"mp3").unwrap();
+        fs::write(raiz.join("catalogo.json"), b"{}").unwrap();
+        fs::write(base.join("Picos de Europa 26'").join("catalogo.json"), b"{}").unwrap();
+        fs::write(base.join("Picos de Europa 26'").join("Videos/GX011137.MP4"), b"orig").unwrap();
+        fs::write(raiz.join("Videos_GX011137.MP4"), b"orig").unwrap();
+        raiz
+    }
+
+    #[test]
+    fn resolver_acepta_las_cuatro_carpetas() {
+        let raiz = raiz_de_prueba("acepta");
+        let canon = raiz.canonicalize().unwrap();
+        assert_eq!(resolver(&raiz, "proxies/GX011137.mp4"), Ok(canon.join("proxies/GX011137.mp4")));
+        assert_eq!(resolver(&raiz, "hojas/fotos_01.jpg"), Ok(canon.join("hojas/fotos_01.jpg")));
+        assert_eq!(
+            resolver(&raiz, "audio/Moncrieff%20-%20Stubborn%20(Official%20Video).mp3"),
+            Ok(canon.join("audio/Moncrieff - Stubborn (Official Video).mp3"))
+        );
+    }
+
+    #[test]
+    fn resolver_rechaza_travesias_y_lo_que_no_es_medio() {
+        let raiz = raiz_de_prueba("rechaza");
+        for ruta in [
+            "../catalogo.json",
+            "%2e%2e/x",
+            "%2E%2E/catalogo.json",
+            "proxies/%2e%2e/catalogo.json",
+            "proxies%2f..%2fcatalogo.json",
+            "%252e%252e/catalogo.json",
+            "/etc/passwd",
+            "%2fetc/passwd",
+            "proxies/../catalogo.json",
+            "proxies\\..\\catalogo.json",
+            "proxies/GX011137.mp4%00.jpg",
+            "catalogo.json",
+            "proxies/x.jpg",
+            "Videos/GX011137.MP4",
+            "../Videos/GX011137.MP4",
+            "proxies/",
+            "proxies/.mp4",
+            "proxies/sub/GX011137.mp4",
+            "",
+        ] {
+            assert_eq!(resolver(&raiz, ruta), Err(Rechazo::Prohibida), "debería rechazar {ruta:?}");
+        }
+    }
+
+    #[test]
+    fn resolver_distingue_lo_que_falta() {
+        let raiz = raiz_de_prueba("falta");
+        assert_eq!(resolver(&raiz, "vistas/GX011137.jpg"), Err(Rechazo::NoExiste));
+        assert_eq!(resolver(&raiz, "proxies/GX099999.mp4"), Err(Rechazo::NoExiste));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolver_no_sigue_enlaces_que_salen_de_la_raiz() {
+        let raiz = raiz_de_prueba("enlace");
+        let fuera = raiz.parent().unwrap().join("Videos/GX011137.MP4");
+        std::os::unix::fs::symlink(&fuera, raiz.join("proxies/fuera.mp4")).unwrap();
+        assert_eq!(resolver(&raiz, "proxies/fuera.mp4"), Err(Rechazo::Prohibida));
+    }
+
+    #[test]
+    fn rango_entiende_las_tres_formas() {
+        assert_eq!(rango(Some("bytes=0-99"), 1000), Ok(Some((0, 99))));
+        assert_eq!(rango(Some("bytes=900-"), 1000), Ok(Some((900, 999))));
+        assert_eq!(rango(Some("bytes=-100"), 1000), Ok(Some((900, 999))));
+        assert_eq!(rango(Some("bytes=0-5000"), 1000), Ok(Some((0, 999))));
+        assert_eq!(rango(Some("bytes=-5000"), 1000), Ok(Some((0, 999))));
+    }
+
+    #[test]
+    fn rango_insatisfacible_es_416() {
+        assert_eq!(rango(Some("bytes=2000-"), 1000), Err(()));
+        assert_eq!(rango(Some("bytes=1000-1001"), 1000), Err(()));
+        assert_eq!(rango(Some("bytes=-0"), 1000), Err(()));
+        assert_eq!(rango(Some("bytes=0-"), 0), Err(()));
+    }
+
+    #[test]
+    fn rango_ausente_o_ilegible_sirve_entero() {
+        assert_eq!(rango(None, 1000), Ok(None));
+        assert_eq!(rango(Some("bytes=5-2"), 1000), Ok(None));
+        assert_eq!(rango(Some("bytes=0-1,5-6"), 1000), Ok(None));
+        assert_eq!(rango(Some("items=0-1"), 1000), Ok(None));
+        assert_eq!(rango(Some("bytes=a-b"), 1000), Ok(None));
+    }
+
+    /// Manda `peticion` tal cual y devuelve la respuesta entera (la conexión se cierra al acabar).
+    fn pedir(base: &str, peticion: &str) -> String {
+        let anfitrion = base.trim_start_matches("http://").split('/').next().unwrap();
+        let mut c = TcpStream::connect(anfitrion).unwrap();
+        c.write_all(peticion.as_bytes()).unwrap();
+        let mut r = String::new();
+        c.read_to_string(&mut r).unwrap();
+        r
+    }
+
+    fn servidor(nombre: &str) -> (String, String, String) {
+        let raiz = raiz_de_prueba(nombre);
+        let s = arrancar(Arc::new(Proyecto::new(Some(raiz)))).unwrap();
+        let sin_esquema = s.base.trim_start_matches("http://");
+        let (anfitrion, clave) = sin_esquema.trim_end_matches('/').split_once('/').unwrap();
+        (s.base.clone(), anfitrion.to_string(), clave.to_string())
+    }
+
+    fn get(base: &str, anfitrion: &str, ruta: &str, extra: &str) -> String {
+        pedir(base, &format!("GET {ruta} HTTP/1.1\r\nHost: {anfitrion}\r\n{extra}Connection: close\r\n\r\n"))
+    }
+
+    #[test]
+    fn servidor_solo_en_127_con_clave_larga() {
+        let (base, anfitrion, clave) = servidor("base");
+        assert!(base.starts_with("http://127.0.0.1:") && base.ends_with('/'));
+        assert!(anfitrion.starts_with("127.0.0.1:"));
+        assert_eq!(clave.len(), 32);
+        let (_, _, otra) = servidor("base2");
+        assert_ne!(clave, otra);
+    }
+
+    #[test]
+    fn servidor_entero_parcial_y_416() {
+        let (base, a, k) = servidor("rangos");
+        let r = get(&base, &a, &format!("/{k}/proxies/GX011137.mp4"), "");
+        assert!(r.starts_with("HTTP/1.1 200 OK\r\n"), "{r}");
+        assert!(r.contains("Accept-Ranges: bytes\r\n") && r.contains("Content-Type: video/mp4\r\n"), "{r}");
+        assert!(r.ends_with("\r\n\r\nmp4"), "{r}");
+        let r = get(&base, &a, &format!("/{k}/proxies/GX011137.mp4"), "Range: bytes=1-\r\n");
+        assert!(r.starts_with("HTTP/1.1 206 Partial Content\r\n"), "{r}");
+        assert!(r.contains("Content-Range: bytes 1-2/3\r\n") && r.contains("Content-Length: 2\r\n"), "{r}");
+        assert!(r.ends_with("\r\n\r\np4"), "{r}");
+        let r = get(&base, &a, &format!("/{k}/proxies/GX011137.mp4"), "Range: bytes=10-\r\n");
+        assert!(r.starts_with("HTTP/1.1 416 ") && r.contains("Content-Range: bytes */3\r\n"), "{r}");
+        let r = get(&base, &a, &format!("/{k}/audio/Moncrieff%20-%20Stubborn%20(Official%20Video).mp3"), "");
+        assert!(r.starts_with("HTTP/1.1 200 OK\r\n") && r.contains("Content-Type: audio/mpeg\r\n"), "{r}");
+    }
+
+    #[test]
+    fn servidor_rechaza_sin_clave_otro_host_y_travesias() {
+        let (base, a, k) = servidor("rechazos");
+        let estado = |r: String| r.lines().next().unwrap_or("").to_string();
+        assert_eq!(estado(get(&base, &a, "/proxies/GX011137.mp4", "")), "HTTP/1.1 404 Not Found");
+        assert_eq!(estado(get(&base, &a, "/0123456789abcdef0123456789abcdef/proxies/GX011137.mp4", "")), "HTTP/1.1 404 Not Found");
+        assert_eq!(estado(get(&base, "malo.example:80", &format!("/{k}/proxies/GX011137.mp4"), "")), "HTTP/1.1 403 Forbidden");
+        for ruta in ["../catalogo.json", "%2e%2e/catalogo.json", "catalogo.json", "proxies/x.jpg", "vistas/NOEXISTE.jpg"] {
+            let r = get(&base, &a, &format!("/{k}/{ruta}"), "");
+            assert!(r.starts_with("HTTP/1.1 404 Not Found\r\n") && r.ends_with("\r\n\r\n"), "{ruta}: {r}");
+        }
+        let r = pedir(&base, &format!("POST /{k}/proxies/GX011137.mp4 HTTP/1.1\r\nHost: {a}\r\nConnection: close\r\n\r\n"));
+        assert!(r.starts_with("HTTP/1.1 405 "), "{r}");
+    }
+
+    #[test]
+    fn servidor_head_sin_cuerpo_y_conexion_reutilizada() {
+        let (base, a, k) = servidor("vivo");
+        let r = pedir(
+            &base,
+            &format!(
+                "HEAD /{k}/hojas/fotos_01.jpg HTTP/1.1\r\nHost: {a}\r\n\r\n\
+                 GET /{k}/proxies/GX011137.mp4 HTTP/1.1\r\nHost: {a}\r\nRange: bytes=0-0\r\nConnection: close\r\n\r\n"
+            ),
+        );
+        let (primera, segunda) = r.split_at(r.find("HTTP/1.1 206").expect("segunda respuesta"));
+        assert!(primera.starts_with("HTTP/1.1 200 OK\r\n") && primera.contains("Content-Length: 3\r\n"), "{primera}");
+        assert!(primera.ends_with("\r\n\r\n"), "HEAD no lleva cuerpo: {primera}");
+        assert!(segunda.ends_with("\r\n\r\nm"), "{segunda}");
+    }
+}
