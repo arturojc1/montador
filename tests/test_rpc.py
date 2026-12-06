@@ -99,5 +99,37 @@ class TestRpc(te.Base):
         self.assertEqual((r["id"], r["estado"]), (1, 200))
 
 
+    def test_respuesta_no_serializable_da_500(self):
+        entrada = io.StringIO(json.dumps({"id": 3, "op": "proyecto", "args": {}}) + "\n")
+        salida = io.StringIO()
+        with mock.patch.object(Api, "llamar", return_value=(200, {"raro": object()})):
+            self.assertEqual(rpc.servir(self.d, entrada, salida), 0)
+        lineas = [json.loads(x) for x in salida.getvalue().splitlines()]
+        self.assertEqual(lineas[1:], [{"id": 3, "estado": 500, "cuerpo": {"errores": ["respuesta no serializable"]}}])
+
+    def test_peticion_mal_formada_devuelve_su_id(self):
+        entrada = io.StringIO("".join(json.dumps(x) + "\n" for x in (
+            {"id": 5, "op": 3}, {"id": True, "op": 3}, {"id": "x", "args": []}, ["no", "es", "objeto"])))
+        salida = io.StringIO()
+        self.assertEqual(rpc.servir(self.d, entrada, salida), 0)
+        lineas = [json.loads(x) for x in salida.getvalue().splitlines()]
+        error = {"errores": ["petición no válida"]}
+        self.assertEqual(lineas[1:], [{"id": 5, "estado": 400, "cuerpo": error}] +
+                         [{"id": None, "estado": 400, "cuerpo": error}] * 3)
+
+    def test_bytes_no_utf8_no_tumban_el_motor(self):
+        """Aunque el sistema abra stdin/stdout en otra codificación, el motor habla UTF-8 y sigue vivo."""
+        crudo_in = io.BytesIO(b"\xff\xfe basura\n" +
+                              json.dumps({"id": 9, "op": "proyecto", "args": {}}).encode() + b"\n")
+        crudo_out = io.BytesIO()
+        entrada = io.TextIOWrapper(crudo_in, encoding="ascii", errors="strict")
+        salida = io.TextIOWrapper(crudo_out, encoding="ascii", errors="strict", write_through=True)
+        with mock.patch.object(sys, "stdin", entrada), mock.patch.object(sys, "stdout", salida):
+            self.assertEqual(rpc.servir(self.d), 0)
+        lineas = [json.loads(x) for x in crudo_out.getvalue().decode("utf-8").splitlines()]
+        self.assertEqual(lineas[1], {"id": None, "estado": 400, "cuerpo": {"errores": ["petición no válida"]}})
+        self.assertEqual((lineas[2]["id"], lineas[2]["estado"]), (9, 200))
+        self.assertEqual(lineas[2]["cuerpo"], Api(self.d).llamar("proyecto", {})[1])
+
 if __name__ == "__main__":
     unittest.main()
