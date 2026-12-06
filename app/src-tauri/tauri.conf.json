@@ -24,7 +24,28 @@
     }
   },
   "bundle": {
-    "active": false,
-    "icon": ["icons/icon.png"]
+    "active": true,
+    "targets": [
+      "deb"
+    ],
+    "category": "Video",
+    "shortDescription": "Estudio de montaje de vídeo a partir de tus carpetas",
+    "longDescription": "Montador: estudio de escritorio para montar vídeos de viaje y familia a partir de tus propias carpetas de clips y fotos.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/64x64.png",
+      "icons/128x128.png",
+      "icons/icon.png"
+    ],
+    "linux": {
+      "deb": {
+        "depends": [
+          "gstreamer1.0-libav",
+          "gstreamer1.0-plugins-good",
+          "gstreamer1.0-plugins-bad"
+        ],
+        "section": "video"
+      }
+    }
   }
 }

@@ -11,6 +11,31 @@ carguen igual en `tauri://localhost/`); el núcleo en Rust sirve los medios y ha
 - En Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev`, y GStreamer con
   `gstreamer1.0-libav`, `-good` y `-bad` (WebKitGTK reproduce h264/aac con él).
 
+## Compilar e instalar el `.deb`
+
+```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+cd app/src-tauri
+cargo tauri build --bundles deb
+```
+
+El paquete queda en `app/src-tauri/target/release/bundle/deb/Montador_<versión>_amd64.deb`. Se instala con
+
+```sh
+sudo apt install ./app/src-tauri/target/release/bundle/deb/Montador_*.deb
+```
+
+(`apt` trae solas las dependencias: WebKitGTK 4.1, GTK 3 y los plugins de GStreamer.) «Montador» aparece en el
+menú, en Sonido y vídeo.
+
+**Primera vez:** en Preferencias, elige la carpeta del montador, la que tiene `bin/montador` con el subcomando
+`rpc`. Hasta que esta rama se fusione en la copia principal, es `/home/arturojc/Vídeos/montador-app`. Después,
+Abrir proyecto y elige la carpeta `montaje/` del vídeo.
+
+El icono (`app/icono/generar.py`, solo numpy) se regenera con
+`.venv/bin/python app/icono/generar.py app/icono/icono.png` y `cargo tauri icon ../icono/icono.png` desde
+`app/src-tauri`; después se borran los tamaños de Android, iOS y Windows que no usa el `.deb`.
+
 ## Uso
 
 ```sh
