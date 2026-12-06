@@ -39,7 +39,7 @@
 
 ---
 
-### Tarea 1: la lógica de la API fuera del servidor HTTP
+### Task 1: la lógica de la API fuera del servidor HTTP
 
 **Ficheros:**
 - Crear: `montador/api.py`
@@ -85,7 +85,7 @@
 - [ ] **Paso 4:** `.venv/bin/python -m unittest discover -s tests`. Esperado: `test_api` en verde y los demás como antes. El único fallo conocido es `test_montaje.test_rutas_con_apostrofo`, que ya fallaba antes de este plan.
 - [ ] **Paso 5:** commit `refactor(estudio): la lógica de la API en montador/api.py, común a HTTP y rpc`.
 
-### Tarea 2: `montador rpc`
+### Task 2: `montador rpc`
 
 **Ficheros:**
 - Crear: `montador/rpc.py`
@@ -116,7 +116,7 @@
 - [ ] **Paso 4:** ejecutar `tests.test_rpc` y `tests.test_estudio`. Esperado: en verde.
 - [ ] **Paso 5:** commit `feat(rpc): motor por JSON en líneas para la app de escritorio`.
 
-### Tarea 3: capa de transporte en la interfaz
+### Task 3: capa de transporte en la interfaz
 
 **Ficheros:**
 - Modificar: `montador/estudio_web/estudio.js` (las funciones `url`, `pedir` y la carga de audio de la línea 2244 con `fetch(url(c.audio))`)
@@ -147,7 +147,7 @@
 - [ ] **Paso 4:** `node --check montador/estudio_web/estudio.js` y `tests.test_estudio_js tests.test_estudio`. Esperado: en verde.
 - [ ] **Paso 5:** commit `feat(estudio): capa de transporte web/app`.
 
-### Tarea 4: D1 y temas claro y oscuro (web y app)
+### Task 4: D1 y temas claro y oscuro (web y app)
 
 **Ficheros:**
 - Modificar: `montador/estudio_web/estudio.css` (tokens, temas y colores fijos de la línea a variables), `index.html` (marco D1 de la pestaña Línea y selector de tema) y `estudio.js` (tema, contador y lista de segmentos de la Línea)
@@ -172,7 +172,7 @@
 - [ ] **Paso 4:** tests en verde. Reiniciar el estudio web (`systemctl --user restart montaje-picos-estudio`), abrir `http://127.0.0.1:8766/#linea` en el panel del navegador y comparar con `.superpowers/brainstorm/209730-1796586782/content/estetica-temas.html`, en claro y en oscuro: marco, colores de la línea y botón de reproducir en el acento.
 - [ ] **Paso 5:** commit `feat(estudio): estética D1 con temas claro y oscuro`.
 
-### Tarea 5: toolchain, esqueleto de Tauri y prueba de reproducción
+### Task 5: toolchain, esqueleto de Tauri y prueba de reproducción
 
 **Ficheros:**
 - Crear: `app/src-tauri/Cargo.toml`, `app/src-tauri/tauri.conf.json`, `app/src-tauri/src/main.rs`, `app/src-tauri/src/medios.rs`, `app/src-tauri/capabilities/default.json` y `app/README.md`
@@ -213,7 +213,7 @@
   - Se anota en `app/README.md` qué camino quedó y por qué.
 - [ ] **Paso 5:** commit `feat(app): esqueleto Tauri y medios por montaje:// (o plan B)`, sin la página de prueba.
 
-### Tarea 6: puente con el motor
+### Task 6: puente con el motor
 
 **Ficheros:**
 - Crear: `app/src-tauri/src/motor.rs` y `app/src-tauri/tests/motor_falso.py`
@@ -243,7 +243,7 @@
 - [ ] **Paso 4:** `cargo tauri dev` con el proyecto Picos y la interfaz real. Comprobar que cargan Escenas, Frases, Fotos, Música y Línea; que guardar en Escenas cambia `estudio/dia1.json` igual que el estudio web; y que el zoom de una foto genera su vista. Restaurar `dia1.json` desde la copia previa.
 - [ ] **Paso 5:** commit `feat(app): puente con el motor (montador rpc)`.
 
-### Tarea 7: proyecto, menús, temas y cambios externos
+### Task 7: proyecto, menús, temas y cambios externos
 
 **Ficheros:**
 - Crear: `app/src-tauri/src/proyecto.rs` y `app/src-tauri/src/ajustes.rs`
@@ -281,7 +281,7 @@
   - cerrar con cambios sin guardar y comprobar que sale el diálogo.
 - [ ] **Paso 4:** commit `feat(app): proyectos, menús, temas y cambios externos`.
 
-### Tarea 8: paquete `.deb` y prueba de humo
+### Task 8: paquete `.deb` y prueba de humo
 
 **Ficheros:**
 - Crear: `app/src-tauri/icons/` (icono sobrio en la línea de D1: una marca de tinta con el acento como cabezal; los tamaños que pide Tauri)
