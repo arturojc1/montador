@@ -52,11 +52,12 @@ function plural(n, uno, varios) { return `${n} ${n === 1 ? uno : varios}`; }
 function textoDia(d) { return d == null || d === "" ? "" : `Día ${d}`; }
 /** Dentro de la app de escritorio (Tauri) no hay servidor HTTP: la API es `invoke("api")` y los medios van por montaje://. */
 const EN_APP = !!(window.__TAURI__ && window.__TAURI__.core && typeof window.__TAURI__.core.invoke === "function");
+/** Base de los medios en la app; `window.__MONTADOR_MEDIOS__` (plan B, servidor local) manda si existe, se lee en cada llamada. */
 const BASE_MEDIOS = "montaje://localhost/";
 /** «proxies/A B.mp4» -> «/proxies/A%20B.mp4» (en la app, «montaje://localhost/proxies/A%20B.mp4»): cada segmento codificado. */
 function url(ruta) {
   const codificada = String(ruta).split("/").map(encodeURIComponent).join("/");
-  return EN_APP ? BASE_MEDIOS + codificada : "/" + codificada;
+  return EN_APP ? (window.__MONTADOR_MEDIOS__ || BASE_MEDIOS) + codificada : "/" + codificada;
 }
 function ahora() {
   return new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit", second: "2-digit" });

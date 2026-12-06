@@ -153,6 +153,7 @@ function U() {
 const invocaciones = [], peticiones = [];
 async function fetch(ruta, op) { peticiones.push({ ruta, op }); return { status: 200, json: async () => ({ web: true }) }; }
 const window = U();
+window.__MONTADOR_MEDIOS__ = undefined;     // sin definir, como en el navegador (un comodín sería verdadero)
 window.__TAURI__ = enApp
   ? { core: { invoke: async (nombre, a) => { invocaciones.push({ nombre, a }); return { estado: 200, cuerpo: { app: true } }; } } }
   : undefined;
@@ -170,6 +171,9 @@ const esperar = () => new Promise(r => setImmediate(r));
   const res = {};
   res.en_app = run(`EN_APP`);
   res.url = run(`url("proxies/A B.mp4")`);
+  window.__MONTADOR_MEDIOS__ = "http://127.0.0.1:5000/k/";
+  res.url_plan_b = run(`url("proxies/a b.mp4")`);
+  window.__MONTADOR_MEDIOS__ = undefined;
   res.ruta = run(`[
     rutaAOp("GET", "/api/segmento/dia%201"),
     rutaAOp("POST", "/api/segmento/dia1/vista", { trozos: [] }),
@@ -231,6 +235,10 @@ class TestTransporte(unittest.TestCase):
 
     def test_url_en_app(self):
         self.assertEqual(self.app["url"], "montaje://localhost/proxies/A%20B.mp4")
+
+    def test_url_plan_b_se_lee_al_llamar(self):
+        self.assertEqual(self.app["url_plan_b"], "http://127.0.0.1:5000/k/proxies/a%20b.mp4")
+        self.assertEqual(self.web["url_plan_b"], "/proxies/a%20b.mp4")
 
     def test_web_sigue_con_fetch(self):
         self.assertIs(self.web["en_app"], False)
