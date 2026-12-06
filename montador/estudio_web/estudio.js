@@ -50,8 +50,14 @@ function redondear(x) { return Math.round(x * 1000) / 1000; }
 function limitar(x, a, b) { return Math.min(Math.max(x, a), b); }
 function plural(n, uno, varios) { return `${n} ${n === 1 ? uno : varios}`; }
 function textoDia(d) { return d == null || d === "" ? "" : `Día ${d}`; }
-/** «proxies/A B.mp4» -> «/proxies/A%20B.mp4»: cada segmento de la ruta codificado. */
-function url(ruta) { return "/" + String(ruta).split("/").map(encodeURIComponent).join("/"); }
+/** Dentro de la app de escritorio (Tauri) no hay servidor HTTP: la API es `invoke("api")` y los medios van por montaje://. */
+const EN_APP = !!(window.__TAURI__ && window.__TAURI__.core && typeof window.__TAURI__.core.invoke === "function");
+const BASE_MEDIOS = "montaje://localhost/";
+/** «proxies/A B.mp4» -> «/proxies/A%20B.mp4» (en la app, «montaje://localhost/proxies/A%20B.mp4»): cada segmento codificado. */
+function url(ruta) {
+  const codificada = String(ruta).split("/").map(encodeURIComponent).join("/");
+  return EN_APP ? BASE_MEDIOS + codificada : "/" + codificada;
+}
 function ahora() {
   return new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
@@ -62,7 +68,46 @@ function lista(ul, mensajes) {
 
 // --- red -----------------------------------------------------------------------------------------------------------
 
+/** La tabla de la API al revés: (método, ruta HTTP) -> {op, args} de Api.llamar; null si la ruta no existe. */
+function rutaAOp(metodo, ruta, cuerpo) {
+  const [camino, consulta = ""] = String(ruta).split("?");
+  const p = camino.split("/").map(decodeURIComponent);          // ["", "api", "segmento", sid, ...]
+  const post = metodo === "POST", get = metodo === "GET";
+  const c = cuerpo || {};
+  if (p[0] !== "") return null;
+  if (p[1] === "vistas" && p.length === 3 && get && /\.jpg$/.test(p[2])) return { op: "vista_foto", args: { fid: p[2].slice(0, -4) } };
+  if (p[1] !== "api") return null;
+  const [, , area, id, resto] = p;
+  if (p.length === 3) {
+    if (get && area === "proyecto") return { op: "proyecto", args: {} };
+    if (get && area === "musica") return { op: "musica", args: {} };
+    if (get && area === "linea") return { op: "linea", args: {} };
+    if (get && area === "frases") {
+      const segmento = new URLSearchParams(consulta).get("segmento");
+      return segmento == null ? null : { op: "frases", args: { segmento } };
+    }
+  }
+  if (p.length === 4 && id !== "") {
+    if (get && area === "segmento") return { op: "segmento", args: { sid: id } };
+    if (get && area === "catalogo") return { op: "catalogo", args: { sid: id } };
+    if (get && area === "fotos") return { op: "fotos", args: { sid: id } };
+    if (post && area === "segmento") return { op: "guardar", args: { sid: id, trozos: c.trozos } };
+    if (post && area === "frases") return { op: "frase", args: { fid: id, cuerpo: c } };
+    if (post && area === "fotos") return { op: "guardar_fotos", args: { sid: id, cuerpo: c } };
+    if (post && area === "musica" && id === "ajustar") return { op: "ajustar", args: { cuerpo: c } };
+    if (post && area === "musica") return { op: "tramo", args: { sid: id, cuerpo: c } };
+  }
+  if (p.length === 5 && post && area === "segmento" && id !== "" && resto === "vista") return { op: "vista", args: { sid: id, trozos: c.trozos } };
+  return null;
+}
+
 async function pedir(metodo, ruta, cuerpo) {
+  if (EN_APP) {
+    const o = rutaAOp(metodo, ruta, cuerpo);
+    if (!o) return { status: 404, d: { errores: ["ruta desconocida"] } };
+    const r = await window.__TAURI__.core.invoke("api", { op: o.op, args: o.args });
+    return { status: r.estado, d: r.cuerpo };
+  }
   const op = { method: metodo, headers: {} };
   if (cuerpo !== undefined) { op.headers["Content-Type"] = "application/json"; op.body = JSON.stringify(cuerpo); }
   const r = await fetch(ruta, op);

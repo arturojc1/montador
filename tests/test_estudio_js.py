@@ -37,6 +37,7 @@ const ctx = vm.createContext({
   setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, Date, Math, JSON, Promise, Map, Set, Array, Object,
   Number, String, Infinity, Symbol,
 });
+ctx.window.__TAURI__ = undefined;     // modo web: un comodín sería «función» y parecería la app
 vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
 const run = code => vm.runInContext(code, ctx);
 const esperar = () => new Promise(r => setImmediate(r));
@@ -128,6 +129,115 @@ class TestGuardadoConEdicionesEnCurso(unittest.TestCase):
     def test_frases_no_pisa_los_limites_nuevos(self):
         self.assertEqual(self.res["frases_false"], [False, 1.5, 1.5])
         self.assertEqual(self.res["frases_true"], [True, 1.7, 1.5])
+
+
+ARNES_TRANSPORTE = r"""
+const fs = require("fs"), vm = require("vm");
+const enApp = process.argv[process.argv.length - 2] === "app";
+function U() {
+  const guardado = {};
+  return new Proxy(function () {}, {
+    get(t, k) {
+      if (k in guardado) return guardado[k];
+      if (k === Symbol.toPrimitive) return () => 0;
+      if (k === Symbol.iterator) return function* () {};
+      if (k === "then") return undefined;
+      if (k === "length") return 0;
+      return (guardado[k] = U());
+    },
+    set(t, k, v) { guardado[k] = v; return true; },
+    apply() { return U(); },
+    construct() { return U(); },
+  });
+}
+const invocaciones = [], peticiones = [];
+async function fetch(ruta, op) { peticiones.push({ ruta, op }); return { status: 200, json: async () => ({ web: true }) }; }
+const window = U();
+window.__TAURI__ = enApp
+  ? { core: { invoke: async (nombre, a) => { invocaciones.push({ nombre, a }); return { estado: 200, cuerpo: { app: true } }; } } }
+  : undefined;
+const ctx = vm.createContext({
+  document: U(), window, location: { hash: "" }, fetch, confirm: () => true, URLSearchParams,
+  setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, Date, Math, JSON, Promise, Map, Set, Array, Object,
+  Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp,
+});
+vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
+const run = code => vm.runInContext(code, ctx);
+const esperar = () => new Promise(r => setImmediate(r));
+(async () => {
+  for (let k = 0; k < 20; k++) await esperar();
+  invocaciones.length = 0; peticiones.length = 0;
+  const res = {};
+  res.en_app = run(`EN_APP`);
+  res.url = run(`url("proxies/A B.mp4")`);
+  res.ruta = run(`[
+    rutaAOp("GET", "/api/segmento/dia%201"),
+    rutaAOp("POST", "/api/segmento/dia1/vista", { trozos: [] }),
+    rutaAOp("POST", "/api/segmento/dia1", { trozos: [1] }),
+    rutaAOp("GET", "/api/frases?segmento=s1"),
+    rutaAOp("POST", "/api/frases/f%2F1", { a: 1 }),
+    rutaAOp("POST", "/api/musica/ajustar", { cancion: "x" }),
+    rutaAOp("POST", "/api/musica/s1", { b: 2 }),
+    rutaAOp("GET", "/vistas/f1.jpg"),
+    rutaAOp("GET", "/api/nada"),
+    rutaAOp("DELETE", "/api/proyecto"),
+  ]`);
+  res.pedir = await run(`pedir("GET", "/api/proyecto")`);
+  res.pedir404 = await run(`pedir("GET", "/api/nada")`);
+  res.invocaciones = invocaciones;
+  res.peticiones = peticiones;
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+def _transporte(modo):
+    import json
+    r = subprocess.run([NODE, "-e", ARNES_TRANSPORTE, "--", modo, JS], capture_output=True, text=True, timeout=60,
+                       stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestTransporte(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _transporte("app")
+        cls.web = _transporte("web")
+
+    def test_ruta_a_op(self):
+        r = self.app["ruta"]
+        self.assertEqual(r[0], {"op": "segmento", "args": {"sid": "dia 1"}})
+        self.assertEqual(r[1], {"op": "vista", "args": {"sid": "dia1", "trozos": []}})
+        self.assertEqual(r[2], {"op": "guardar", "args": {"sid": "dia1", "trozos": [1]}})
+        self.assertEqual(r[3], {"op": "frases", "args": {"segmento": "s1"}})
+        self.assertEqual(r[4], {"op": "frase", "args": {"fid": "f/1", "cuerpo": {"a": 1}}})
+        self.assertEqual(r[5], {"op": "ajustar", "args": {"cuerpo": {"cancion": "x"}}})
+        self.assertEqual(r[6], {"op": "tramo", "args": {"sid": "s1", "cuerpo": {"b": 2}}})
+        self.assertEqual(r[7], {"op": "vista_foto", "args": {"fid": "f1"}})
+        self.assertIsNone(r[8])
+        self.assertIsNone(r[9])
+
+    def test_app_usa_invoke(self):
+        self.assertIs(self.app["en_app"], True)
+        self.assertEqual(self.app["invocaciones"], [{"nombre": "api", "a": {"op": "proyecto", "args": {}}}])
+        self.assertEqual(self.app["pedir"], {"status": 200, "d": {"app": True}})
+        self.assertEqual(self.app["peticiones"], [])
+
+    def test_app_ruta_desconocida_es_404(self):
+        self.assertEqual(self.app["pedir404"], {"status": 404, "d": {"errores": ["ruta desconocida"]}})
+
+    def test_url_en_app(self):
+        self.assertEqual(self.app["url"], "montaje://localhost/proxies/A%20B.mp4")
+
+    def test_web_sigue_con_fetch(self):
+        self.assertIs(self.web["en_app"], False)
+        self.assertEqual(self.web["url"], "/proxies/A%20B.mp4")
+        self.assertEqual(self.web["invocaciones"], [])
+        self.assertEqual(self.web["pedir"], {"status": 200, "d": {"web": True}})
+        self.assertEqual(self.web["peticiones"][0], {"ruta": "/api/proyecto", "op": {"method": "GET", "headers": {}}})
 
 
 if __name__ == "__main__":
