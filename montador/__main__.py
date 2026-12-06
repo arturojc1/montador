@@ -4,7 +4,7 @@ import os
 import subprocess
 import sys
 
-from . import catalogo, estudio, montaje, musica, propuesta, proyecto, voces
+from . import catalogo, estudio, montaje, musica, propuesta, proyecto, rpc, voces
 
 
 def cmd_nuevo(args):
@@ -155,6 +155,10 @@ def cmd_final(args):
         print("AVISO: no está el melt de Shotcut (/snap/shotcut/current): el .mlt no se ha validado.")
 
 
+def cmd_rpc(args):
+    sys.exit(rpc.servir(_dir_proyecto(args)))
+
+
 def cmd_estudio(args):
     d = _dir_proyecto(args)
     estudio.servir(d, args.puerto)
@@ -209,6 +213,10 @@ def construir_parser():
     p.add_argument("--proyecto", help="carpeta del proyecto (montaje/); por defecto, la actual")
     p.add_argument("--puerto", type=int, default=estudio.PUERTO, help=f"puerto (por defecto {estudio.PUERTO})")
     p.set_defaults(func=cmd_estudio)
+
+    p = sub.add_parser("rpc", help="motor por JSON en líneas (stdin/stdout) para la app de escritorio")
+    p.add_argument("--proyecto", help="carpeta montaje/ (por defecto, la del directorio actual)")
+    p.set_defaults(func=cmd_rpc)
 
     p = sub.add_parser("montar", help="versión en baja (540p) en previas/: segmentos, hojas y montaje «vN (baja)»")
     p.add_argument("--proyecto", help="carpeta del proyecto (montaje/); por defecto, la actual")
