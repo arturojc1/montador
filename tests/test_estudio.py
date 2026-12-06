@@ -181,6 +181,25 @@ class TestRed(Base):
         self.assertEqual(self.pedir("GET", "/static/index.html")[0].status, 200)
         self.assertEqual(self.pedir("GET", "/static/nada.js")[0].status, 404)
 
+    def test_pagina_con_rutas_relativas(self):
+        """index.html enlaza `estudio.css` y `estudio.js` relativos: así carga igual en la app (tauri://localhost/),
+        cuyo frontendDist es estudio_web/ tal cual, sin /static/."""
+        with open(os.path.join(self.pagina, "estudio.js"), "w") as f:
+            f.write("1;")
+        os.makedirs(os.path.join(self.pagina, "sub"))
+        with open(os.path.join(self.pagina, "sub", "a.css"), "w") as f:
+            f.write("a{}")
+        r, d = self.pedir("GET", "/estudio.js")
+        self.assertEqual((r.status, d, r.getheader("Content-Type")), (200, b"1;", "text/javascript; charset=utf-8"))
+        self.assertEqual(self.pedir("GET", "/sub/a.css")[1], b"a{}")
+        for ruta in ("/nada.js", "/sub", "/sub/", "/..%2fsecreto.txt", "/sub/../../secreto.txt"):
+            self.assertEqual(self.pedir("GET", ruta)[0].status, 404, ruta)
+        with open(os.path.join(estudio.PAGINA, "index.html"), encoding="utf-8") as f:
+            pagina = f.read()
+        self.assertNotIn("/static/", pagina)
+        self.assertIn('href="estudio.css"', pagina)
+        self.assertIn('src="estudio.js"', pagina)
+
     def test_sin_pagina_404_json_limpio(self):
         self.arrancar(os.path.join(self.tmp.name, "no_existe"))
         s, d = self.api("GET", "/")

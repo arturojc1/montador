@@ -7,7 +7,7 @@ y rechaza `..`, rutas absolutas y travesía codificada. Nunca sirve los original
 Uso: montador estudio [--proyecto D] [--puerto 8766]
 
 API (todo JSON, UTF-8; los errores son {"errores": [mensaje, ...]}):
-  GET  /                              estudio_web/index.html (/static/<f>: el resto de esa carpeta)
+  GET  /                              estudio_web/index.html (/<f> o /static/<f>: el resto de esa carpeta)
   GET  /proxies/<f>.mp4, /audio/<f>.mp3   200, o 206/416 con Range (Accept-Ranges: bytes)
   GET  /hojas/<f>.jpg                 hoja de contacto
   GET  /vistas/<id>.jpg               copia de una foto del catálogo a 1600 px como mucho (para verla en grande; se
@@ -149,7 +149,9 @@ class Manejador(BaseHTTPRequestHandler):
                 return self._archivo(self.server.d, cuerpo["ruta"].split("/"))
             if p[0] == "api":
                 return self._api_get(p[1:])
-            self._error(404, "no encontrado")
+            # El resto, de la carpeta de la página: index.html enlaza estudio.css y estudio.js relativos, como los
+            # ve la app de escritorio (tauri://localhost/ sirve estudio_web/ tal cual).
+            return self._archivo(self.server.dir_pagina, p)
         except ErrorApi as x:
             self._error(x.estado, str(x))
         except Exception as x:      # noqa: BLE001 — cualquier fallo es un 500 en JSON, nunca un cierre mudo
