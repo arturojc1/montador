@@ -248,5 +248,89 @@ class TestTransporte(unittest.TestCase):
         self.assertEqual(self.web["peticiones"][0], {"ruta": "/api/proyecto", "op": {"method": "GET", "headers": {}}})
 
 
+ARNES_TEMA = r"""
+const fs = require("fs"), vm = require("vm");
+function U() {
+  const guardado = {};
+  return new Proxy(function () {}, {
+    get(t, k) {
+      if (k in guardado) return guardado[k];
+      if (k === Symbol.toPrimitive) return () => 0;
+      if (k === Symbol.iterator) return function* () {};
+      if (k === "then") return undefined;
+      if (k === "length") return 0;
+      return (guardado[k] = U());
+    },
+    set(t, k, v) { guardado[k] = v; return true; },
+    apply() { return U(); },
+    construct() { return U(); },
+  });
+}
+async function fetch() { return { status: 200, json: async () => ({}) }; }
+const almacen = {}, oyentes = [], eventos = [];
+const localStorage = { getItem: k => (k in almacen ? almacen[k] : null), setItem: (k, v) => { almacen[k] = String(v); } };
+const document = U();
+document.documentElement = { dataset: {}, style: { setProperty() {} } };
+document.dispatchEvent = ev => { eventos.push(ev.type); };
+const window = U();
+window.__TAURI__ = undefined;
+let oscuro = false;
+window.matchMedia = () => ({ get matches() { return oscuro; }, addEventListener: (t, f) => oyentes.push(f) });
+const ctx = vm.createContext({
+  document, window, localStorage, location: { hash: "" }, fetch, confirm: () => true, CustomEvent,
+  setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, Date, Math, JSON, Promise, Map, Set, Array, Object,
+  Number, String, Infinity, Symbol,
+});
+vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
+const run = code => vm.runInContext(code, ctx);
+const esperar = () => new Promise(r => setImmediate(r));
+(async () => {
+  for (let k = 0; k < 20; k++) await esperar();
+  const res = {}, d = document.documentElement.dataset;
+  run(`aplicarTema("oscuro")`);
+  res.oscuro = [d.tema, almacen["estudio.tema"]];
+  oscuro = true; run(`aplicarTema("sistema")`);
+  res.sistema_oscuro = [d.tema, almacen["estudio.tema"]];
+  oscuro = false; for (const f of oyentes) f();            // «sistema» sigue el ajuste del sistema al cambiar
+  res.sigue = d.tema;
+  run(`aplicarTema("claro")`);
+  oscuro = true; for (const f of oyentes) f();             // con «claro» el cambio del sistema no cuenta
+  res.claro_fijo = d.tema;
+  run(`aplicarTema("raro")`);
+  res.invalido = d.tema;
+  res.eventos = eventos.filter(e => e === "tema-cambiado").length > 0;
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestTema(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import json
+        r = subprocess.run([NODE, "-e", ARNES_TEMA, "--", JS], capture_output=True, text=True, timeout=60,
+                           stdin=subprocess.DEVNULL)
+        if r.returncode != 0:
+            raise AssertionError(r.stderr)
+        cls.res = json.loads(r.stdout.strip().splitlines()[-1])
+
+    def test_oscuro_se_aplica_y_se_guarda(self):
+        self.assertEqual(self.res["oscuro"], ["oscuro", "oscuro"])
+
+    def test_sistema_sigue_matchmedia(self):
+        self.assertEqual(self.res["sistema_oscuro"], ["oscuro", "sistema"])
+
+    def test_sistema_sigue_los_cambios_del_sistema(self):
+        self.assertEqual(self.res["sigue"], "claro")
+        self.assertEqual(self.res["claro_fijo"], "claro")
+
+    def test_tema_desconocido_cae_en_sistema(self):
+        self.assertEqual(self.res["invalido"], "oscuro")   # el sistema decía oscuro
+
+    def test_emite_tema_cambiado(self):
+        self.assertTrue(self.res["eventos"])
+
+
 if __name__ == "__main__":
     unittest.main()

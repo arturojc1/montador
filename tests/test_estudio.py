@@ -788,6 +788,50 @@ class TestMusica(Base):
         self.assertEqual(estudio.reducir_energia(None), [])
 
 
+class TestCss(unittest.TestCase):
+    """estudio.css: tokens de D1 en los dos temas, sin colores fijos en la línea y sin bordes de acento."""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(estudio.PAGINA, "estudio.css"), encoding="utf-8") as f:
+            cls.css = f.read()
+
+    def _bloque(self, tema):
+        import re
+        m = re.search(r':root\[data-tema="%s"\]\s*\{(.*?)\n\}' % tema, self.css, re.S)
+        self.assertIsNotNone(m, tema)
+        return m.group(1)
+
+    def test_css_tokens_en_los_dos_temas(self):
+        tokens = ["fondo", "tarjeta", "texto", "suave", "borde", "boton", "acento", "video", "toma", "elegido",
+                  "estribillo", "frase-borde", "onda-tramo", "compas", "cabezal",
+                  "papel", "tinta", "hilo", "hilo-f", "clip", "clip-raya", "corte", "clip-etq", "ui", "dato"]
+        for tema in ("claro", "oscuro"):
+            b = self._bloque(tema)
+            for t in tokens:
+                self.assertIn(f"--{t}:", b, f"falta --{t} en {tema}")
+
+    def test_css_sin_colores_fijos_en_la_linea(self):
+        i = self.css.index("la línea de tiempo, a lo editor")
+        bloque = self.css[i:]
+        for fijo in ("#2a2a2e", "#34343a", "#000"):
+            self.assertNotIn(fijo, bloque)
+
+    def test_css_sin_bordes_de_acento(self):
+        import re
+        for regla in re.findall(r"[^{}]+\{[^{}]*\}", self.css):
+            sel, cuerpo = regla.split("{", 1)
+            for decl in cuerpo.rstrip("}").split(";"):
+                if "var(--acento)" not in decl:
+                    continue
+                prop = decl.split(":")[0].strip()
+                if re.fullmatch(r"border-(left|right|top|bottom)(-color)?|box-shadow", prop):
+                    self.fail(f"borde o sombra de acento: {sel.strip()} {{ {decl.strip()} }}")
+                if prop in ("border", "border-color"):
+                    # solo en botones que también rellenan con el acento
+                    self.assertIn("background: var(--acento)", cuerpo, f"borde de acento sin relleno: {sel.strip()}")
+
+
 class TestCli(unittest.TestCase):
     def test_cli_estudio_puerto_por_defecto(self):
         a = construir_parser().parse_args(["estudio"])

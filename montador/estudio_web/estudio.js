@@ -37,6 +37,29 @@ const st = {
          seqAudio: 0, buffers: new Map(), ctx: null, gesto: null, cabezal: null, hover: null },
 };
 
+// --- tema (claro / oscuro / sistema) --------------------------------------------------------------------------------
+
+const MEDIA_OSCURO = "(prefers-color-scheme: dark)";
+const TEMA = { modo: "sistema", escuchando: false };
+
+function temaDelSistema() {
+  try { return window.matchMedia(MEDIA_OSCURO).matches ? "oscuro" : "claro"; } catch (e) { return "claro"; }
+}
+
+/** Pone el tema («sistema» sigue el del sistema y lo acompaña al cambiar), lo recuerda y avisa con `tema-cambiado`. */
+function aplicarTema(tema) {
+  TEMA.modo = tema === "claro" || tema === "oscuro" ? tema : "sistema";
+  document.documentElement.dataset.tema = TEMA.modo === "sistema" ? temaDelSistema() : TEMA.modo;
+  try { localStorage.setItem("estudio.tema", TEMA.modo); } catch (e) { /* sin almacenamiento */ }
+  if (!TEMA.escuchando) {
+    TEMA.escuchando = true;
+    try {
+      window.matchMedia(MEDIA_OSCURO).addEventListener("change", () => { if (TEMA.modo === "sistema") aplicarTema("sistema"); });
+    } catch (e) { /* sin matchMedia */ }
+  }
+  if (typeof CustomEvent === "function") document.dispatchEvent(new CustomEvent("tema-cambiado", { detail: TEMA.modo }));
+}
+
 // --- formato -------------------------------------------------------------------------------------------------------
 
 function num(x, dec = 1) { return Number(x).toFixed(dec).replace(".", ","); }
@@ -45,6 +68,11 @@ function hora(fecha) { return (fecha || "").slice(11, 19); }
 function mmss(x) {
   const m = Math.floor(x / 60), s = x - 60 * m;
   return `${m}:${s < 10 ? "0" : ""}${s.toFixed(1).replace(".", ",")}`;
+}
+/** Décimas enteras de segundo -> «m:ss» y la décima aparte (el contador de la Línea muestra los decimales en el acento). */
+function relojLinea(t) {
+  const n = Math.max(0, Math.floor(t * 10 + 1e-6)), ss = Math.floor(n / 10) % 60;
+  return { cifras: `${Math.floor(n / 600)}:${ss < 10 ? "0" : ""}${ss}`, decima: n % 10 };
 }
 function redondear(x) { return Math.round(x * 1000) / 1000; }
 function limitar(x, a, b) { return Math.min(Math.max(x, a), b); }
@@ -167,6 +195,7 @@ function pintarPestanas() {
     b.setAttribute("aria-selected", p === st.pestana ? "true" : "false");
     b.classList.toggle("sucio", sucia(p));
   }
+  $(".seg-sel").hidden = st.pestana === "linea";   // la Línea tiene su propia lista de segmentos
 }
 
 function textoSegmento(s) {
@@ -1582,7 +1611,7 @@ async function cargarLinea(sid, nav) {
     const xs = s.tipo === "fotos"
       ? s.fotos.map(f => ({ tipo: "foto", seg: s, ini: s.inicio_s + f.t_segmento_s, foto: f }))
       : s.tomas.map(tm => ({ tipo: "video", seg: s, ini: s.inicio_s + tm.t_segmento_s, toma: tm }));
-    xs.forEach((x, k) => { x.fin = k + 1 < xs.length ? xs[k + 1].ini : fin; x.clave = `${s.id}#${k}`; });
+    xs.forEach((x, k) => { x.fin = k + 1 < xs.length ? xs[k + 1].ini : fin; x.clave = `${s.id}#${k}`; x.k = k + 1; x.n = xs.length; });
     L.items.push(...xs);
   }
   const errs = d.segmentos.flatMap(s => s.errores.map(e => `${s.titulo || s.id}: ${e}`));
@@ -1591,8 +1620,41 @@ async function cargarLinea(sid, nav) {
     + d.segmentos.map(s => `${s.titulo || s.id} ${seg(s.duracion_s)}${s.musica ? ` («${s.musica.cancion}»)` : ""}`).join(" · ")
     + " · con lo guardado en el estudio; los cambios sin guardar no salen";
   pintarPista();
+  pintarListaSegmentos();
   const s = d.segmentos.find(x => x.id === sid);
   buscarLinea(s && sid !== d.segmentos[0].id ? s.inicio_s : Math.min(L.t, L.total));
+}
+
+/** La lista de segmentos de la columna izquierda: nombre, canción y duración; un clic lleva el cabezal al principio. */
+function pintarListaSegmentos() {
+  const ul = $("#lin-segs");
+  ul.textContent = "";
+  L.segActivo = null;
+  for (const s of L.datos.segmentos) {
+    const li = document.createElement("li"), b = document.createElement("button");
+    const n = document.createElement("span"), c = document.createElement("em"), d = document.createElement("b");
+    li.dataset.sid = s.id; b.type = "button";
+    n.className = "n"; n.textContent = s.titulo || s.id;
+    c.textContent = s.musica ? s.musica.cancion : "";
+    d.textContent = mmss(s.duracion_s).replace(",", ".");
+    b.append(n, c, d); li.append(b); ul.append(li);
+    b.addEventListener("click", () => buscarLinea(s.inicio_s));
+  }
+}
+
+/** Contador grande, línea «de 6:31.6 · segmento · toma i de n» y el segmento activo de la lista. */
+function pintarMarcoLinea(t, x) {
+  const r = relojLinea(t), total = relojLinea(L.total);
+  const cifras = $("#lin-contador .d"), decima = $("#lin-contador .f");
+  if (L.relojCifras !== r.cifras) { L.relojCifras = r.cifras; cifras.textContent = r.cifras; }
+  if (L.relojDecima !== r.decima) { L.relojDecima = r.decima; decima.textContent = `.${r.decima}`; }
+  const s = x ? x.seg : null;
+  $("#lin-sub").textContent = `de ${total.cifras}.${total.decima}` + (x ? ` · ${s.titulo || s.id} · toma ${x.k} de ${x.n}` : "");
+  const sid = s ? s.id : null;
+  if (L.segActivo !== sid) {
+    L.segActivo = sid;
+    for (const li of $$("#lin-segs li")) li.classList.toggle("on", li.dataset.sid === sid);
+  }
 }
 
 // --- la línea de tiempo dibujada como en un editor: regla, pistas, tiras de miniaturas, onda y cabezal -------------
@@ -1885,11 +1947,11 @@ function pintarLinea() {
   }
   pintarMusicaLinea(t, x, vozActiva);
   const s = x ? x.seg : null;
-  $("#lin-tiempo").textContent = `${mmss(t)} / ${mmss(L.total)}`;
+  pintarMarcoLinea(t, x);
   $("#lin-actual").textContent = x ? `${s.titulo || s.id} · ${x.tipo === "foto" ? x.foto.archivo : x.toma.archivo
     + (x.toma.ancla === "apertura" ? " · apertura sin música" : "")}` : "";
   moverCabezalLinea(t);
-  $("#lin-play").textContent = L.jugando ? "❚❚ Pausa" : "▶ Reproducir";
+  $("#lin-play").textContent = L.jugando ? "Pausa" : "Reproducir";
   if (L.jugando) L.raf = requestAnimationFrame(pintarLinea);
 }
 
@@ -2374,6 +2436,16 @@ function guardarActual() {
 }
 
 async function iniciar() {
+  let guardado = null;
+  try { guardado = localStorage.getItem("estudio.tema"); } catch (e) { /* sin almacenamiento */ }
+  aplicarTema(guardado);
+  $("#tema-etq").hidden = EN_APP;       // en la app el tema se cambia desde el menú nativo
+  $("#tema").value = TEMA.modo;
+  $("#tema").addEventListener("change", ev => aplicarTema(ev.target.value));
+  document.addEventListener("tema-cambiado", () => {
+    $("#tema").value = TEMA.modo;
+    if (st.pestana === "linea" && L.total) pintarPista();      // la onda del canvas lee los colores del tema
+  });
   try {
     if (localStorage.getItem("estudio.ocultarDescartados") === "1") $("#ocultar-descartados").checked = true;
     if (localStorage.getItem("estudio.ocultarDescartadas") === "1") $("#ocultar-descartadas").checked = true;
@@ -2411,6 +2483,8 @@ async function iniciar() {
   $("#fot-guardar").addEventListener("click", guardarFotos);
   // Línea de tiempo
   $("#lin-play").addEventListener("click", () => (L.jugando ? pausarLinea() : reproducirLinea()));
+  $("#lin-atras").addEventListener("click", () => buscarLinea(tiempoLinea() - 5));
+  $("#lin-adelante").addEventListener("click", () => buscarLinea(tiempoLinea() + 5));
   $("#lin-recargar").addEventListener("click", () => cargarLinea(st.seg.todos, st.seqNav));
   const sc = $("#tl-scroll");
   sc.addEventListener("pointerdown", ev => {

@@ -1,0 +1,15 @@
+Tipos de letra del estudio (copiados de los instalados en el sistema; no se descargó nada).
+
+JetBrains Mono (JetBrainsMono-Regular.ttf, -SemiBold.ttf, -Bold.ttf)
+  Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+  Licencia: SIL Open Font License 1.1 (https://scripts.sil.org/OFL). Se puede usar, copiar y redistribuir
+  con el programa; no se puede vender suelta ni reutilizar el nombre reservado en una versión modificada.
+
+Nimbus Sans (NimbusSans-Regular.otf, NimbusSans-Bold.otf), de urw-base35-fonts
+  Copyright 2015 URW Software; 2013, 2014 (URW)++ Design & Development.
+  Licencia (según /usr/share/doc/fonts-urw-base35/copyright): GNU Affero General Public License v3
+  con excepción de fuentes: se permite incluir estas fuentes en un documento PostScript o PDF que contenga
+  texto mostrado o impreso con ellas, sea cual sea la licencia del documento.
+  Código fuente y texto completo: https://github.com/ArtifexSoftware/urw-base35-fonts
+
+En la hoja de estilos van con `local()` primero: si la fuente está instalada se usa la del sistema.

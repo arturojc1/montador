@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Estudio del montador</title>
+<script>
+// el tema antes del primer pintado (sin destello): lo guardado o, si es «sistema», el del sistema
+try {
+  var t = localStorage.getItem("estudio.tema");
+  if (t !== "claro" && t !== "oscuro") t = matchMedia("(prefers-color-scheme: dark)").matches ? "oscuro" : "claro";
+  document.documentElement.dataset.tema = t;
+} catch (e) { /* sin almacenamiento: manda el CSS por defecto (claro) */ }
+</script>
 <link rel="stylesheet" href="/static/estudio.css">
 </head>
 <body>
@@ -20,6 +28,13 @@
     <label class="seg-sel">Segmento
       <select id="segmento"></select>
     </label>
+    <label id="tema-etq" class="selector-tema">Tema
+      <select id="tema">
+        <option value="sistema">Sistema</option>
+        <option value="claro">Claro</option>
+        <option value="oscuro">Oscuro</option>
+      </select>
+    </label>
   </div>
   <ul id="errores-globales" class="mensajes errores"></ul>
 </header>
@@ -33,19 +48,29 @@
     </div>
     <ul id="lin-errores" class="mensajes errores"></ul>
   </div>
-  <div class="lin-cuerpo">
-    <div class="lin-pantalla">
-      <video id="lin-va" playsinline preload="auto" muted hidden></video>
-      <video id="lin-vb" playsinline preload="auto" muted hidden></video>
-      <img id="lin-foto" alt="" hidden>
-    </div>
-    <audio id="lin-audio" preload="auto"></audio>
-    <div class="lin-controles">
-      <button id="lin-play" type="button" class="primario">▶ Reproducir</button>
-      <span id="lin-tiempo" class="lin-tiempo">0:00 / 0:00</span>
-      <span id="lin-actual" class="lin-actual"></span>
+  <div class="lin-d1">
+    <aside class="lin-lateral">
+      <div id="lin-contador" class="lin-contador" aria-live="off"><span class="d">0:00</span><span class="f">.0</span></div>
+      <div id="lin-sub" class="lin-sub"></div>
+      <ul id="lin-segs" class="lin-segs"></ul>
+    </aside>
+    <div class="lin-visor">
+      <div class="lin-pantalla">
+        <video id="lin-va" playsinline preload="auto" muted hidden></video>
+        <video id="lin-vb" playsinline preload="auto" muted hidden></video>
+        <img id="lin-foto" alt="" hidden>
+      </div>
+      <audio id="lin-audio" preload="auto"></audio>
+      <div class="lin-controles">
+        <button id="lin-atras" type="button" title="Cinco segundos atrás (←)">←</button>
+        <button id="lin-play" type="button" class="primario">Reproducir</button>
+        <button id="lin-adelante" type="button" title="Cinco segundos adelante (→)">→</button>
+        <span id="lin-actual" class="lin-actual"></span>
+      </div>
       <span class="nota">Espacio: reproducir o parar · ← →: 5 s · clic o arrastrar en la línea: mover el cabezal · Ctrl + rueda: zoom</span>
     </div>
+  </div>
+  <div class="lin-pie">
     <div class="tl">
       <div class="tl-herramientas">
         <button id="tl-menos" type="button" title="Alejar (Ctrl + rueda)">−</button>
