@@ -1,8 +1,9 @@
 # Montador — app de escritorio
 
 Envoltorio de Tauri 2 para el estudio de montaje. La interfaz es la misma del estudio web
-(`montador/estudio_web`, sin bundler); el núcleo en Rust sirve los medios y, en tareas siguientes,
-habla con el motor Python (`montador rpc`) y abre proyectos.
+(`montador/estudio_web`, sin bundler, que enlaza `estudio.css` y `estudio.js` con rutas relativas para que
+carguen igual en `tauri://localhost/`); el núcleo en Rust sirve los medios y habla con el motor Python
+(`montador rpc`). Abrir proyectos llega en una tarea siguiente.
 
 ## Requisitos
 
@@ -14,11 +15,28 @@ habla con el motor Python (`montador rpc`) y abre proyectos.
 
 ```sh
 cd app/src-tauri
-cargo test                       # pruebas de medios.rs
+cargo test                       # medios.rs, navegacion.rs y tests/motor.rs (con un motor falso; pide python3)
 MONTADOR_PROYECTO="$HOME/Vídeos/Picos de Europa 26'/montaje" cargo tauri dev
 ```
 
-Hasta que la app abra proyectos, la carpeta `montaje/` llega por `MONTADOR_PROYECTO`.
+Hasta que la app abra proyectos y tenga Preferencias, la carpeta `montaje/` llega por `MONTADOR_PROYECTO` y la
+del montador por `MONTADOR_RAIZ` (por defecto, la caja en la que está `app/`). `bin/montador` elige el Python
+(`MONTADOR_PYTHON`, si no `.venv/bin/python` de la caja).
+
+## Motor: `src/motor.rs`
+
+- La primera llamada a `invoke("api", {op, args})` lanza `<montador>/bin/montador rpc --proyecto <montaje>` y
+  espera su `{"listo": true}` 15 s como mucho; el comando devuelve siempre `{estado, cuerpo}`.
+- Las respuestas se emparejan por `id` (el motor contesta en paralelo y fuera de orden).
+- Si el motor muere, lo pendiente recibe 503 «el motor se ha reiniciado: vuelve a intentarlo» y la llamada
+  siguiente lo rearranca una vez; si ese arranque falla, 503 «el motor no arranca: <última línea de stderr>».
+- Al cerrar la app se cierra stdin del motor (acaba lo que tenga en curso y sale) y a los 2 s se mata.
+- Una vista que falta (`vistas/<fid>.jpg`) la pide el servidor de medios al motor (`vista_foto`) antes de servirla.
+
+## Navegación
+
+La ventana solo navega por `tauri://localhost` (y, en desarrollo, el servidor de `cargo tauri dev`): la clave de
+los medios va en la página y no debe llegar a una de fuera (`src/navegacion.rs`).
 
 ## Medios: plan B (servidor local), no `montaje://`
 
@@ -29,7 +47,9 @@ Los proxies, hojas, audio y vistas los sirve `src/medios.rs` con un servidor HTT
   `Host: 127.0.0.1:<puerto>` (contra el rebinding de DNS);
 - mismas reglas que el servidor web: `resolver` (solo `proxies/*.mp4`, `hojas/*.jpg`, `audio/*.mp3`,
   `vistas/*.jpg`, nada de `..`, rutas absolutas, `\`, NUL ni travesía codificada, y el resultado canónico
-  dentro del proyecto) y `rango` (200, 206 con `Accept-Ranges: bytes`, 416; los errores, 404 sin cuerpo);
+  dentro de su propia carpeta) y `rango` (200, 206 con `Accept-Ranges: bytes`, 416; los errores, 404 sin cuerpo);
+- 30 s de espera de lectura y de escritura por conexión, 32 conexiones a la vez como mucho (las de más se
+  cierran) y, si `accept` falla, una pausa de 50 ms;
 - la página recibe la base en `window.__MONTADOR_MEDIOS__` con un script de inicio, antes de que corra
   `estudio.js`, cuyo `url()` la lee en cada llamada.
 

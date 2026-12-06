@@ -5,6 +5,10 @@ description = "Montador: la app de escritorio del estudio de montaje"
 edition = "2021"
 publish = false
 
+[lib]
+name = "montador_app"
+path = "src/lib.rs"
+
 [[bin]]
 name = "montador"
 path = "src/main.rs"
@@ -15,3 +19,8 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 getrandom = "0.3"
+serde_json = "1"
+tokio = { version = "1", features = ["sync", "rt"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

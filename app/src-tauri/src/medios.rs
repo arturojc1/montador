@@ -11,8 +11,16 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
+
+/// Conexiones atendidas a la vez como mucho; las que pasan de aquí se cierran nada más aceptarlas.
+pub const MAX_CONEXIONES: usize = 32;
+const ESPERA_RED: Duration = Duration::from_secs(30);
+
+/// Pide al motor la vista de una foto (`vista_foto`) y vuelve cuando ha acabado, haya salido bien o no.
+pub type PedirVista = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// Carpetas que se sirven y la extensión que se admite en cada una.
 const CARPETAS: [(&str, &str); 4] = [("proxies", "mp4"), ("hojas", "jpg"), ("audio", "mp3"), ("vistas", "jpg")];
@@ -60,12 +68,20 @@ pub fn resolver(raiz: &Path, ruta: &str) -> Result<PathBuf, Rechazo> {
     if fichero.symlink_metadata().is_err() {
         return Err(Rechazo::NoExiste);
     }
-    // El resultado canónico (con enlaces resueltos) tiene que quedar dentro del proyecto.
+    // El resultado canónico (con enlaces resueltos) tiene que quedar dentro de su propia carpeta del proyecto.
     let canon = fichero.canonicalize().map_err(|_| Rechazo::Prohibida)?;
-    if !canon.starts_with(&raiz) || !canon.is_file() {
+    if !canon.starts_with(raiz.join(carpeta)) || !canon.is_file() {
         return Err(Rechazo::Prohibida);
     }
     Ok(canon)
+}
+
+/// `vistas/<fid>.jpg` (con `%XX`) → `fid`; cualquier otra ruta, `None`.
+fn fid_de_vista(ruta: &str) -> Option<String> {
+    let ruta = decodificar(ruta)?;
+    let nombre = ruta.strip_prefix("vistas/")?;
+    let (fid, ext) = nombre.rsplit_once('.')?;
+    (ext.eq_ignore_ascii_case("jpg") && !fid.is_empty()).then(|| fid.to_string())
 }
 
 /// Cabecera `Range` → bytes `(desde, hasta)` inclusivos. `Ok(None)`: servir entero (sin cabecera, o una
@@ -115,8 +131,18 @@ pub struct Servidor {
     pub base: String,
 }
 
+/// Resta una conexión del contador al acabar su hilo, pase lo que pase.
+struct Plaza(Arc<AtomicUsize>);
+
+impl Drop for Plaza {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// Abre el servidor en 127.0.0.1 con un puerto que elige el sistema y una clave aleatoria de 128 bits.
-pub fn arrancar(proyecto: Arc<Proyecto>) -> io::Result<Servidor> {
+/// Si falta una vista (`vistas/<fid>.jpg`), se la pide a `pedir_vista` antes de contestar.
+pub fn arrancar(proyecto: Arc<Proyecto>, pedir_vista: PedirVista) -> io::Result<Servidor> {
     let oyente = TcpListener::bind(("127.0.0.1", 0))?;
     let puerto = oyente.local_addr()?.port();
     let mut azar = [0u8; 16];
@@ -125,25 +151,46 @@ pub fn arrancar(proyecto: Arc<Proyecto>) -> io::Result<Servidor> {
     let base = format!("http://127.0.0.1:{puerto}/{clave}/");
     let anfitrion = format!("127.0.0.1:{puerto}");
     std::thread::Builder::new().name("medios".into()).spawn(move || {
-        for conexion in oyente.incoming().flatten() {
-            let (proyecto, clave, anfitrion) = (proyecto.clone(), clave.clone(), anfitrion.clone());
-            std::thread::spawn(move || {
-                let _ = atender(conexion, &proyecto, &clave, &anfitrion);
+        let abiertas = Arc::new(AtomicUsize::new(0));
+        for conexion in oyente.incoming() {
+            let conexion = match conexion {
+                Ok(c) => c,
+                // Sin descriptores libres, p. ej.: esperar un poco en vez de dar vueltas en vacío.
+                Err(_) => {
+                    std::thread::sleep(Duration::from_millis(50));
+                    continue;
+                }
+            };
+            if abiertas.fetch_add(1, Ordering::SeqCst) >= MAX_CONEXIONES {
+                abiertas.fetch_sub(1, Ordering::SeqCst);
+                drop(conexion);
+                continue;
+            }
+            let plaza = Plaza(abiertas.clone());
+            let (proyecto, clave, anfitrion, pedir_vista) =
+                (proyecto.clone(), clave.clone(), anfitrion.clone(), pedir_vista.clone());
+            let lanzado = std::thread::Builder::new().name("medios-conexion".into()).spawn(move || {
+                let _plaza = plaza;
+                let _ = atender(conexion, &proyecto, &clave, &anfitrion, &pedir_vista);
             });
+            if lanzado.is_err() {
+                std::thread::sleep(Duration::from_millis(50));
+            }
         }
     })?;
     Ok(Servidor { base })
 }
 
 /// Una conexión, con varias peticiones seguidas si el cliente la mantiene abierta.
-fn atender(conexion: TcpStream, proyecto: &Proyecto, clave: &str, anfitrion: &str) -> io::Result<()> {
-    conexion.set_read_timeout(Some(Duration::from_secs(30)))?;
+fn atender(conexion: TcpStream, proyecto: &Proyecto, clave: &str, anfitrion: &str, pedir_vista: &PedirVista) -> io::Result<()> {
+    conexion.set_read_timeout(Some(ESPERA_RED))?;
+    conexion.set_write_timeout(Some(ESPERA_RED))?;
     let mut salida = conexion.try_clone()?;
     let mut entrada = BufReader::new(conexion);
     loop {
         let Some(peticion) = leer_peticion(&mut entrada)? else { return Ok(()) };
         let seguir = !peticion.cerrar;
-        responder(&mut salida, &peticion, proyecto, clave, anfitrion)?;
+        responder(&mut salida, &peticion, proyecto, clave, anfitrion, pedir_vista)?;
         salida.flush()?;
         if !seguir {
             return Ok(());
@@ -222,7 +269,14 @@ fn cabecera(salida: &mut impl Write, estado: &str, largo: u64, extra: &str) -> i
     )
 }
 
-fn responder(salida: &mut impl Write, p: &Peticion, proyecto: &Proyecto, clave: &str, anfitrion: &str) -> io::Result<()> {
+fn responder(
+    salida: &mut impl Write,
+    p: &Peticion,
+    proyecto: &Proyecto,
+    clave: &str,
+    anfitrion: &str,
+    pedir_vista: &PedirVista,
+) -> io::Result<()> {
     // Host distinto: otra web que apunta su nombre a 127.0.0.1 (rebinding de DNS).
     if p.host.as_deref() != Some(anfitrion) {
         return cabecera(salida, "403 Forbidden", 0, "");
@@ -249,8 +303,18 @@ fn responder(salida: &mut impl Write, p: &Peticion, proyecto: &Proyecto, clave: 
     };
     let fichero = match resolver(&raiz, ruta) {
         Ok(f) => f,
-        // Tarea 6: si falta `vistas/<fid>.jpg`, pedírsela antes al motor (`vista_foto`).
-        Err(_) => return cabecera(salida, "404 Not Found", 0, ""),
+        // Falta la vista de una foto: la hace el motor (`vista_foto`) y se vuelve a mirar.
+        Err(Rechazo::NoExiste) => match fid_de_vista(ruta) {
+            Some(fid) => {
+                pedir_vista(&fid);
+                match resolver(&raiz, ruta) {
+                    Ok(f) => f,
+                    Err(_) => return cabecera(salida, "404 Not Found", 0, ""),
+                }
+            }
+            None => return cabecera(salida, "404 Not Found", 0, ""),
+        },
+        Err(Rechazo::Prohibida) => return cabecera(salida, "404 Not Found", 0, ""),
     };
     let Ok(mut f) = File::open(&fichero) else {
         return cabecera(salida, "404 Not Found", 0, "");
@@ -364,6 +428,30 @@ mod tests {
         assert_eq!(resolver(&raiz, "proxies/fuera.mp4"), Err(Rechazo::Prohibida));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn resolver_exige_que_el_fichero_quede_en_su_carpeta() {
+        let raiz = raiz_de_prueba("carpeta");
+        let canon = raiz.canonicalize().unwrap();
+        // Dentro del proyecto pero en otra carpeta (y en una que no se sirve): no.
+        std::os::unix::fs::symlink("../audio/Moncrieff - Stubborn (Official Video).mp3", raiz.join("proxies/audio.mp4")).unwrap();
+        std::os::unix::fs::symlink("../catalogo.json", raiz.join("hojas/catalogo.jpg")).unwrap();
+        assert_eq!(resolver(&raiz, "proxies/audio.mp4"), Err(Rechazo::Prohibida));
+        assert_eq!(resolver(&raiz, "hojas/catalogo.jpg"), Err(Rechazo::Prohibida));
+        // Un enlace a otro fichero de la misma carpeta sí.
+        std::os::unix::fs::symlink("GX011137.mp4", raiz.join("proxies/alias.mp4")).unwrap();
+        assert_eq!(resolver(&raiz, "proxies/alias.mp4"), Ok(canon.join("proxies/GX011137.mp4")));
+    }
+
+    #[test]
+    fn fid_de_vista_solo_para_vistas_jpg() {
+        assert_eq!(fid_de_vista("vistas/F12.jpg").as_deref(), Some("F12"));
+        assert_eq!(fid_de_vista("vistas/F%2012.JPG").as_deref(), Some("F 12"));
+        assert_eq!(fid_de_vista("hojas/F12.jpg"), None);
+        assert_eq!(fid_de_vista("vistas/F12.png"), None);
+        assert_eq!(fid_de_vista("vistas/.jpg"), None);
+    }
+
     #[test]
     fn rango_entiende_las_tres_formas() {
         assert_eq!(rango(Some("bytes=0-99"), 1000), Ok(Some((0, 99))));
@@ -401,8 +489,11 @@ mod tests {
     }
 
     fn servidor(nombre: &str) -> (String, String, String) {
-        let raiz = raiz_de_prueba(nombre);
-        let s = arrancar(Arc::new(Proyecto::new(Some(raiz)))).unwrap();
+        servidor_con(raiz_de_prueba(nombre), Arc::new(|_: &str| {}))
+    }
+
+    fn servidor_con(raiz: PathBuf, pedir_vista: PedirVista) -> (String, String, String) {
+        let s = arrancar(Arc::new(Proyecto::new(Some(raiz))), pedir_vista).unwrap();
         let sin_esquema = s.base.trim_start_matches("http://");
         let (anfitrion, clave) = sin_esquema.trim_end_matches('/').split_once('/').unwrap();
         (s.base.clone(), anfitrion.to_string(), clave.to_string())
@@ -468,5 +559,53 @@ mod tests {
         assert!(primera.starts_with("HTTP/1.1 200 OK\r\n") && primera.contains("Content-Length: 3\r\n"), "{primera}");
         assert!(primera.ends_with("\r\n\r\n"), "HEAD no lleva cuerpo: {primera}");
         assert!(segunda.ends_with("\r\n\r\nm"), "{segunda}");
+    }
+
+    #[test]
+    fn servidor_pide_la_vista_que_falta_y_la_sirve() {
+        let raiz = raiz_de_prueba("vistas");
+        let pedidas = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let (r, p) = (raiz.clone(), pedidas.clone());
+        let pedir: PedirVista = Arc::new(move |fid: &str| {
+            p.lock().unwrap().push(fid.to_string());
+            if fid == "F1" {
+                fs::write(r.join("vistas/F1.jpg"), b"vista").unwrap();
+            }
+        });
+        let (base, a, k) = servidor_con(raiz, pedir);
+        let r = get(&base, &a, &format!("/{k}/vistas/F1.jpg"), "");
+        assert!(r.starts_with("HTTP/1.1 200 OK\r\n") && r.ends_with("\r\n\r\nvista"), "{r}");
+        // Ya existe: no se vuelve a pedir.
+        let r = get(&base, &a, &format!("/{k}/vistas/F1.jpg"), "");
+        assert!(r.starts_with("HTTP/1.1 200 OK\r\n"), "{r}");
+        // El motor no la hace (no es una foto): 404.
+        let r = get(&base, &a, &format!("/{k}/vistas/NADA.jpg"), "");
+        assert!(r.starts_with("HTTP/1.1 404 Not Found\r\n"), "{r}");
+        // Lo que falta fuera de vistas/ o lo prohibido no llega al motor.
+        for ruta in ["proxies/NOEXISTE.mp4", "vistas/..%2fcatalogo.jpg", "hojas/F2.jpg"] {
+            let r = get(&base, &a, &format!("/{k}/{ruta}"), "");
+            assert!(r.starts_with("HTTP/1.1 404 Not Found\r\n"), "{ruta}: {r}");
+        }
+        assert_eq!(*pedidas.lock().unwrap(), ["F1", "NADA"]);
+    }
+
+    #[test]
+    fn servidor_cierra_las_conexiones_de_mas() {
+        let (base, a, k) = servidor("muchas");
+        // Conexiones abiertas que no piden nada: ocupan todas las plazas.
+        let ocupadas: Vec<TcpStream> = (0..MAX_CONEXIONES).map(|_| TcpStream::connect(&a).unwrap()).collect();
+        std::thread::sleep(Duration::from_millis(200));
+        let mut c = TcpStream::connect(&a).unwrap();
+        let _ = c.write_all(format!("GET /{k}/proxies/GX011137.mp4 HTTP/1.1\r\nHost: {a}\r\n\r\n").as_bytes());
+        let mut r = String::new();
+        // Se cierra sin respuesta: EOF, o un reset porque la petición quedó sin leer.
+        match c.read_to_string(&mut r) {
+            Ok(_) => assert_eq!(r, "", "la conexión de más no debe recibir respuesta"),
+            Err(e) => assert_eq!(e.kind(), io::ErrorKind::ConnectionReset, "{e}"),
+        }
+        drop(ocupadas);
+        std::thread::sleep(Duration::from_millis(200));
+        let r = get(&base, &a, &format!("/{k}/proxies/GX011137.mp4"), "");
+        assert!(r.starts_with("HTTP/1.1 200 OK\r\n"), "al liberarse vuelve a atender: {r}");
     }
 }
