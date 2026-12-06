@@ -553,11 +553,10 @@ fn main() {
         })
         .setup(move |app| {
             let handle = app.handle().clone();
-            if let Some(ruta) = al_arrancar {
-                match proyecto::carpeta_montaje(&ruta) {
-                    Some(m) => fijar_proyecto(&handle, m),
-                    None => eprintln!("[proyecto] {} no es un proyecto de montaje", ruta.display()),
-                }
+            // Spec §5.4: al arrancar se abre el último proyecto; si ya no está, la pantalla de inicio.
+            let recientes = estado(&handle).ajustes.lock().unwrap().recientes.clone();
+            if let Some(m) = proyecto::proyecto_inicial(al_arrancar, &recientes) {
+                fijar_proyecto(&handle, m);
             }
             let (menu, menus) = construir_menu(&handle)?;
             app.set_menu(menu)?;

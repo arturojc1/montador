@@ -114,9 +114,12 @@ button {
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
 button:hover:not(:disabled) { background: var(--boton-hover); }
 button:disabled { opacity: .45; cursor: default; }
-button.primario { background: var(--acento); color: var(--acento-texto); border-color: var(--acento); font-weight: 600; }
-button.activo { background: var(--acento); color: var(--acento-texto); border-color: var(--acento); }
-button.primario:hover:not(:disabled), button.activo:hover:not(:disabled) { background: var(--acento); filter: brightness(1.12); }
+/* D1: el acento solo rellena Reproducir; el resto de lo «activo» es un bloque de tinta, como la pestaña. */
+button.primario, button.activo { background: var(--tinta); color: var(--papel); border-color: var(--tinta); }
+button.primario { font-weight: 600; }
+button.primario:hover:not(:disabled), button.activo:hover:not(:disabled) { background: var(--tinta); filter: brightness(1.25); }
+#lin-play { background: var(--acento); color: var(--acento-texto); border-color: var(--acento); }
+#lin-play:hover:not(:disabled) { background: var(--acento); filter: brightness(1.12); }
 select, input[type=number] {
   background: var(--tarjeta); border: 1px solid var(--borde); border-radius: var(--radio); padding: 3px 6px;
 }

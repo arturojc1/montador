@@ -99,6 +99,18 @@ pub fn vigilar(montaje: &Path, espera: Duration, aviso: impl Fn() + Send + 'stat
     Ok(Vigilancia { _vigilante: vigilante })
 }
 
+/// El proyecto con el que arranca la app: el de `MONTADOR_PROYECTO` si vale; si no, el primer reciente que siga
+/// siendo un proyecto de montaje; si no hay ninguno, `None` (pantalla de inicio). Devuelve la carpeta `montaje/`.
+pub fn proyecto_inicial(entorno: Option<PathBuf>, recientes: &[PathBuf]) -> Option<PathBuf> {
+    if let Some(ruta) = entorno {
+        match carpeta_montaje(&ruta) {
+            Some(m) => return Some(m),
+            None => eprintln!("[proyecto] {} no es un proyecto de montaje", ruta.display()),
+        }
+    }
+    recientes.iter().find_map(|r| carpeta_montaje(r))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,5 +221,26 @@ mod tests {
         fs::write(m.join("proyecto.json"), "{\"b\": 3}").unwrap();
         assert_eq!(esperar_a(&n, 2), 1);       // ya no se vigila
         let _ = fs::remove_dir_all(&m);
+    }
+
+    #[test]
+    fn proyecto_inicial_prefiere_el_entorno_y_luego_el_primer_reciente_valido() {
+        let d = carpeta("inicial");
+        let mk = |n: &str| {
+            let m = d.join(n).join("montaje");
+            fs::create_dir_all(&m).unwrap();
+            fs::write(m.join("proyecto.json"), "{}").unwrap();
+            m
+        };
+        let (a, b) = (mk("a"), mk("b"));
+        let roto = d.join("borrado");
+        assert_eq!(proyecto_inicial(Some(a.clone()), &[b.clone()]), Some(a.clone()));
+        assert_eq!(proyecto_inicial(None, &[b.clone(), a.clone()]), Some(b.clone()));
+        // un reciente que ya no existe se salta; el entorno inválido cae a los recientes
+        assert_eq!(proyecto_inicial(None, &[roto.clone(), a.clone()]), Some(a.clone()));
+        assert_eq!(proyecto_inicial(Some(roto.clone()), &[b.clone()]), Some(b.clone()));
+        assert_eq!(proyecto_inicial(None, &[roto.clone()]), None);
+        assert_eq!(proyecto_inicial(None, &[]), None);
+        let _ = fs::remove_dir_all(&d);
     }
 }

@@ -28,9 +28,18 @@ sudo apt install ./app/src-tauri/target/release/bundle/deb/Montador_*.deb
 (`apt` trae solas las dependencias: WebKitGTK 4.1, GTK 3 y los plugins de GStreamer.) «Montador» aparece en el
 menú, en Sonido y vídeo.
 
-**Primera vez:** en Preferencias, elige la carpeta del montador, la que tiene `bin/montador` con el subcomando
-`rpc`. Hasta que esta rama se fusione en la copia principal, es `/home/arturojc/Vídeos/montador-app`. Después,
-Abrir proyecto y elige la carpeta `montaje/` del vídeo.
+**Primera vez:** la app necesita una carpeta del montador cuyo `bin/montador` tenga el subcomando `rpc` **y** un
+Python que funcione (su `.venv/bin/python` o `MONTADOR_PYTHON`). Una vez fusionada esta rama en
+`~/Vídeos/montador` (que tiene `.venv`), vale la carpeta por defecto sin tocar nada. Antes de fusionar, el
+worktree `montador-app` no tiene `.venv`: si Preferencias apunta ahí, `bin/montador` cae a un Python sin numpy y
+el motor no arranca. Hasta entonces, desde una terminal:
+
+```sh
+MONTADOR_RAIZ="$HOME/Vídeos/montador-app" MONTADOR_PYTHON="$HOME/Vídeos/montador/.venv/bin/python" montador-app
+```
+
+Después, Abrir proyecto y elige la carpeta `montaje/` del vídeo. Al arrancar, la app reabre el último proyecto
+(si ya no existe, muestra la pantalla de inicio con los recientes).
 
 El icono (`app/icono/generar.py`, solo numpy) se regenera con
 `.venv/bin/python app/icono/generar.py app/icono/icono.png` y `cargo tauri icon ../icono/icono.png` desde
@@ -44,9 +53,9 @@ cargo test                       # medios.rs, navegacion.rs y tests/motor.rs (co
 MONTADOR_PROYECTO="$HOME/Vídeos/Picos de Europa 26'/montaje" cargo tauri dev
 ```
 
-Hasta que la app abra proyectos y tenga Preferencias, la carpeta `montaje/` llega por `MONTADOR_PROYECTO` y la
-del montador por `MONTADOR_RAIZ` (por defecto, la caja en la que está `app/`). `bin/montador` elige el Python
-(`MONTADOR_PYTHON`, si no `.venv/bin/python` de la caja).
+Para desarrollo, `MONTADOR_PROYECTO` abre esa carpeta `montaje/` al arrancar (manda sobre el último proyecto) y
+`MONTADOR_RAIZ` manda sobre la carpeta del montador de Preferencias, sin guardarla (por defecto, la de los
+ajustes). `bin/montador` elige el Python (`MONTADOR_PYTHON`, si no `.venv/bin/python` de su carpeta).
 
 ## Motor: `src/motor.rs`
 
@@ -54,7 +63,7 @@ del montador por `MONTADOR_RAIZ` (por defecto, la caja en la que está `app/`). 
   espera su `{"listo": true}` 15 s como mucho; el comando devuelve siempre `{estado, cuerpo}`.
 - Las respuestas se emparejan por `id` (el motor contesta en paralelo y fuera de orden).
 - Si el motor muere, lo pendiente recibe 503 «el motor se ha reiniciado: vuelve a intentarlo» y la llamada
-  siguiente lo rearranca una vez; si ese arranque falla, 503 «el motor no arranca: <última línea de stderr>».
+  siguiente lo rearranca una vez; si ese arranque falla, 503 «el motor no arranca: <última línea de stderr> Comprueba la carpeta del montador en Archivo › Preferencias.» (la misma pista acompaña al error del primer arranque).
 - Al cerrar la app se cierra stdin del motor (acaba lo que tenga en curso y sale) y a los 2 s se mata.
 - Una vista que falta (`vistas/<fid>.jpg`) la pide el servidor de medios al motor (`vista_foto`) antes de servirla.
 

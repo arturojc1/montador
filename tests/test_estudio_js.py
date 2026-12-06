@@ -372,8 +372,9 @@ window.__TAURI__ = enApp ? {
   event: { listen: async (nombre, f) => { oyentes[nombre] = f; return () => {}; } },
 } : undefined;
 const temas = [];
+class HTMLElement { constructor(escribe) { this.isContentEditable = false; this.escribe = escribe; } matches() { return this.escribe; } }
 const ctx = vm.createContext({
-  document, window, location: { hash: "" }, fetch, confirm: () => true, URLSearchParams,
+  HTMLElement, document, window, location: { hash: "" }, fetch, confirm: () => true, URLSearchParams,
   setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, Date, Math, JSON, Promise, Map, Set, Array, Object,
   Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp,
 });
@@ -412,6 +413,16 @@ const esperar = () => new Promise(r => setImmediate(r));
   for (const f of teclas) f(ev);
   for (let k = 0; k < 10; k++) await esperar();
   res.ctrl2 = run(`st.pestana`);
+  // …pero no mientras se escribe en un campo (spec §7)
+  run(`st.pestana = "escenas"`);
+  for (const [escribe, destino] of [[true, "campo"], [false, "boton"]]) {
+    run(`st.pestana = "escenas"`);
+    const ev2 = { ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, key: "2", target: new HTMLElement(escribe),
+                  preventDefault() {}, stopPropagation() {} };
+    for (const f of teclas) f(ev2);
+    for (let k = 0; k < 10; k++) await esperar();
+    res["ctrl2_" + destino] = run(`st.pestana`);
+  }
 
   // cada llamada a la API lleva la generación que dio estado_app; tras cerrarPagina() ya no se llama
   res.generaciones = invocaciones.filter(i => i.nombre === "api").map(i => i.a.generacion);
@@ -463,6 +474,10 @@ class TestApp(unittest.TestCase):
     def test_ctrl_numero_cambia_de_pestana_solo_en_la_app(self):
         self.assertEqual(self.app["ctrl2"], "frases")
         self.assertEqual(self.web["ctrl2"], "escenas")
+
+    def test_ctrl_numero_no_actua_al_escribir_en_un_campo(self):
+        self.assertEqual(self.app["ctrl2_campo"], "escenas")
+        self.assertEqual(self.app["ctrl2_boton"], "frases")
 
     def test_tema_de_los_ajustes(self):
         self.assertEqual(self.app["tema"], "oscuro")

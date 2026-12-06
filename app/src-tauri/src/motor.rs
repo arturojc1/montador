@@ -25,6 +25,8 @@ use tokio::sync::oneshot;
 pub const ESPERA_ARRANQUE: Duration = Duration::from_secs(15);
 /// Al cerrar: tras cerrar stdin, lo que se espera a que el motor salga solo antes de matarlo.
 const ESPERA_CIERRE: Duration = Duration::from_secs(2);
+/// Se añade a los errores de arranque que se enseñan a la persona.
+pub const PISTA_ARRANQUE: &str = "Comprueba la carpeta del montador en Archivo › Preferencias.";
 const REINICIADO: &str = "el motor se ha reiniciado: vuelve a intentarlo";
 
 /// Por qué no arranca el motor, con un mensaje para la persona.
@@ -140,7 +142,7 @@ impl Motor {
             }
             let proceso = match &mut *estado {
                 Estado::Vivo(p) => p,
-                Estado::Roto(m) => return error(format!("el motor no arranca: {m}")),
+                Estado::Roto(m) => return error(format!("el motor no arranca: {m} {PISTA_ARRANQUE}")),
                 Estado::Cerrado => return error("el motor está cerrado".to_string()),
             };
             let id = self.siguiente_id.fetch_add(1, Ordering::Relaxed);

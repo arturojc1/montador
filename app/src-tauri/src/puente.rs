@@ -99,7 +99,7 @@ impl Puente {
                     tauri::async_runtime::spawn_blocking(move || Motor::arrancar(&montador, &proyecto))
                         .await
                         .map_err(|e| format!("error interno: {e}"))
-                        .and_then(|r| r.map(Arc::new).map_err(|e| e.mensaje))
+                        .and_then(|r| r.map(Arc::new).map_err(|e| format!("{} {}", e.mensaje, crate::motor::PISTA_ARRANQUE)))
                 }
             };
             *motor = Some(r);

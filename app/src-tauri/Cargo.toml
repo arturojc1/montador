@@ -10,7 +10,7 @@ name = "montador_app"
 path = "src/lib.rs"
 
 [[bin]]
-name = "montador"
+name = "montador-app"
 path = "src/main.rs"
 
 [build-dependencies]

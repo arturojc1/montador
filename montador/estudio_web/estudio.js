@@ -1662,7 +1662,8 @@ function pintarMarcoLinea(t, x) {
   if (L.relojCifras !== r.cifras) { L.relojCifras = r.cifras; cifras.textContent = r.cifras; }
   if (L.relojDecima !== r.decima) { L.relojDecima = r.decima; decima.textContent = `.${r.decima}`; }
   const s = x ? x.seg : null;
-  $("#lin-sub").textContent = `de ${total.cifras}.${total.decima}` + (x ? ` · ${s.titulo || s.id} · toma ${x.k} de ${x.n}` : "");
+  const sub = `de ${total.cifras}.${total.decima}` + (x ? ` · ${s.titulo || s.id} · toma ${x.k} de ${x.n}` : "");
+  if (L.relojSub !== sub) { L.relojSub = sub; $("#lin-sub").textContent = sub; }
   const sid = s ? s.id : null;
   if (L.segActivo !== sid) {
     L.segActivo = sid;
@@ -2007,10 +2008,13 @@ function buscarLinea(t) {
   pintarLinea();
 }
 
+/** ¿El foco está en un campo donde se escribe? Los atajos de teclado no deben dispararse ahí. */
+function escribiendoEn(el) {
+  return el instanceof HTMLElement && (el.isContentEditable || el.matches("input:not([type=checkbox]), textarea, select"));
+}
 document.addEventListener("keydown", ev => {
   if (st.pestana !== "linea" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
-  const el = ev.target;
-  if (el instanceof HTMLElement && (el.isContentEditable || el.matches("input:not([type=checkbox]), textarea, select"))) return;
+  if (escribiendoEn(ev.target)) return;
   if (ev.key === " ") L.jugando ? pausarLinea() : reproducirLinea();
   else if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") buscarLinea(tiempoLinea() + (ev.key === "ArrowLeft" ? -5 : 5));
   else return;
@@ -2598,7 +2602,8 @@ async function iniciar() {
   document.addEventListener("keydown", ev => {
     if ((ev.ctrlKey || ev.metaKey) && (ev.key === "s" || ev.key === "S")) { ev.preventDefault(); guardarActual(); }
     // Ctrl+1…5: las pestañas, en la app (en el navegador son las del navegador)
-    else if (EN_APP && (ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && /^[1-5]$/.test(ev.key) && st.proyecto) {
+    else if (EN_APP && (ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && /^[1-5]$/.test(ev.key) && st.proyecto
+             && !escribiendoEn(ev.target)) {
       ev.preventDefault();
       const p = PESTANAS[Number(ev.key) - 1];
       if (p !== st.pestana) irA(p);

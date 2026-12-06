@@ -106,7 +106,7 @@ async fn si_el_rearranque_falla_no_arranca_con_la_ultima_linea_de_stderr() {
     let motor = Motor::arrancar(&montador_falso(&d, &opciones), &d.join("montaje")).unwrap();
     let (e, c) = motor.llamar("eco", json!({})).await;
     assert_eq!((e, errores(&c)), (503, vec![REINICIADO.to_string()]));
-    let esperado = "el motor no arranca: ModuleNotFoundError: No module named 'numpy'".to_string();
+    let esperado = "el motor no arranca: ModuleNotFoundError: No module named 'numpy' Comprueba la carpeta del montador en Archivo › Preferencias.".to_string();
     for _ in 0..2 {
         let (e, c) = motor.llamar("eco", json!({})).await;
         assert_eq!((e, errores(&c)), (503, vec![esperado.clone()]));

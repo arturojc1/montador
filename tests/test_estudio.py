@@ -200,6 +200,16 @@ class TestRed(Base):
         self.assertIn('href="estudio.css"', pagina)
         self.assertIn('src="estudio.js"', pagina)
 
+    def test_fuentes_con_su_tipo(self):
+        """Las fuentes de fuentes/ (las que enlaza estudio.css) se sirven con tipo de fuente."""
+        os.makedirs(os.path.join(self.pagina, "fuentes"))
+        for nombre, tipo in (("a.ttf", "font/ttf"), ("b.otf", "font/otf"), ("c.woff2", "font/woff2")):
+            with open(os.path.join(self.pagina, "fuentes", nombre), "wb") as f:
+                f.write(b"\x00\x01\x00\x00")
+            for ruta in (f"/fuentes/{nombre}", f"/static/fuentes/{nombre}"):
+                r, d = self.pedir("GET", ruta)
+                self.assertEqual((r.status, r.getheader("Content-Type"), d), (200, tipo, b"\x00\x01\x00\x00"), ruta)
+
     def test_sin_pagina_404_json_limpio(self):
         self.arrancar(os.path.join(self.tmp.name, "no_existe"))
         s, d = self.api("GET", "/")
@@ -849,6 +859,22 @@ class TestCss(unittest.TestCase):
                 if prop in ("border", "border-color"):
                     # solo en botones que también rellenan con el acento
                     self.assertIn("background: var(--acento)", cuerpo, f"borde de acento sin relleno: {sel.strip()}")
+
+    def test_css_acento_solo_rellena_reproducir(self):
+        """D1: el acento no es relleno de botón (activo, primario…); solo #lin-play, y el contorno de foco."""
+        import re
+        permitidos = {"#lin-play", "#lin-play:hover:not(:disabled)"}
+        for regla in re.findall(r"[^{}]+\{[^{}]*\}", self.css):
+            sel, cuerpo = regla.split("{", 1)
+            sel = re.sub(r"/\*.*?\*/", "", sel, flags=re.S).strip()
+            for decl in cuerpo.rstrip("}").split(";"):
+                if "var(--acento)" not in decl:
+                    continue
+                prop = decl.split(":")[0].strip()
+                if prop in ("background", "background-color", "border-color", "border"):
+                    self.assertIn(sel, permitidos, f"relleno de acento fuera de Reproducir: {sel} {{ {decl.strip()} }}")
+        for sel in ("button.activo", "button.primario"):
+            self.assertRegex(self.css, re.escape(sel) + r"[^{]*\{[^}]*background: var\(--tinta\)")
 
 
 class TestCli(unittest.TestCase):

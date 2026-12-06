@@ -45,7 +45,7 @@ TROZO_FICHERO = 65536
 TIPOS = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
          ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml",
          ".png": "image/png", ".ico": "image/x-icon", ".jpg": "image/jpeg", ".mp4": "video/mp4",
-         ".mp3": "audio/mpeg"}
+         ".mp3": "audio/mpeg", ".otf": "font/otf", ".ttf": "font/ttf", ".woff2": "font/woff2"}
 # carpeta del proyecto -> extensión que se sirve y si admite Range
 CARPETAS = {"proxies": (".mp4", True), "audio": (".mp3", True), "hojas": (".jpg", False)}
 
