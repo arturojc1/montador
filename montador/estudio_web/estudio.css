@@ -250,6 +250,21 @@ body { min-width: 1280px; }
 .seg-sel[hidden] { display: none; }
 .seg-sel select { min-width: 22em; max-width: 40em; }
 .panel[hidden] { display: none; }
+.pestanas[hidden] { display: none; }
+
+/* ---------------------------------------------------------------- app: cambios de fuera e inicio sin proyecto */
+.aviso-fuera { margin-top: 6px; padding: 4px 8px; border-radius: var(--radio); color: var(--aviso); background: var(--aviso-fondo); }
+.aviso-fuera[hidden] { display: none; }
+.aviso-fuera button { margin-left: 4px; padding: 1px 8px; }
+.inicio { max-width: 640px; margin: 48px auto; padding: 0 16px; }
+.inicio[hidden] { display: none; }
+.inicio h2 { margin: 0 0 4px; font-size: 20px; }
+.inicio h3 { margin: 28px 0 8px; font-size: 14px; color: var(--suave); font-weight: 600; }
+.inicio > button { margin-top: 14px; }
+.inicio-recientes { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--hilo); }
+.inicio-recientes li { display: flex; align-items: baseline; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--hilo); }
+.inicio-recientes button { flex: none; font-weight: 600; }
+.inicio-recientes .nota { font-family: var(--dato); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 input.corto { width: 4.5em; }
 .vacio-panel { color: var(--suave); padding: 30px; text-align: center; }
 

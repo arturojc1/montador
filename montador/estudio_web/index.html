@@ -37,7 +37,20 @@ try {
     </label>
   </div>
   <ul id="errores-globales" class="mensajes errores"></ul>
+  <div id="aviso-fuera" class="aviso-fuera" role="status" hidden>
+    Han cambiado los datos fuera de la app · <button id="aviso-fuera-recargar" type="button">Recargar</button>
+  </div>
 </header>
+
+<!-- ============================================================ Inicio (app sin proyecto) -->
+<section id="inicio" class="inicio" hidden>
+  <h2>Abrir un proyecto</h2>
+  <p class="nota">La carpeta del viaje (con montaje/proyecto.json) o su carpeta montaje.</p>
+  <button id="inicio-abrir" type="button">Abrir proyecto…</button>
+  <h3>Recientes</h3>
+  <ul id="inicio-recientes" class="inicio-recientes"></ul>
+  <p id="inicio-sin-recientes" class="nota" hidden>Todavía no has abierto ningún proyecto.</p>
+</section>
 
 <!-- ============================================================ Línea de tiempo -->
 <section id="p-linea" class="panel" role="tabpanel" hidden>

@@ -20,6 +20,7 @@ const $$ = (sel, raiz = document) => Array.from(raiz.querySelectorAll(sel));
 
 const st = {
   proyecto: null,        // GET /api/proyecto
+  recientes: [],         // en la app: [{ruta, nombre}] de los ajustes, para la pantalla de inicio
   pestana: null,
   seg: { clips: null, fotos: null, todos: null },   // segmento elegido por clase de pestaña
   seqNav: 0,             // cada navegación invalida las cargas de la anterior
@@ -2428,11 +2429,62 @@ async function escucharTramo(conMetronomo, desde) {
 // Arranque
 // =================================================================================================================
 
+/** Guarda la pestaña activa; la promesa acaba cuando acaba el guardado (salga bien o no). */
 function guardarActual() {
-  if (st.pestana === "escenas") guardarEscenas();
-  else if (st.pestana === "frases") guardarFrases();
-  else if (st.pestana === "fotos") guardarFotos();
-  else if (st.pestana === "musica") guardarMusica();
+  if (st.pestana === "escenas") return guardarEscenas();
+  if (st.pestana === "frases") return guardarFrases();
+  if (st.pestana === "fotos") return guardarFotos();
+  if (st.pestana === "musica") return guardarMusica();
+  return Promise.resolve();
+}
+
+// --- app de escritorio: cierre, cambios de fuera y pantalla de inicio -----------------------------------------------
+
+/** ¿Tiene la pestaña activa cambios sin guardar? (Rust lo pregunta antes de cerrar o de cambiar de proyecto.) */
+function hayCambiosSinGuardar() { return sucia(st.pestana); }
+
+/** Contesta a Rust (`cambios_respuesta`) si quedan cambios sin guardar; con `guardar`, antes intenta guardarlos. */
+async function responderCambios(seq, guardar) {
+  if (guardar && hayCambiosSinGuardar()) {
+    try { await guardarActual(); } catch (e) { /* el error ya se ve en la pestaña */ }
+  }
+  await window.__TAURI__.core.invoke("cambios_respuesta",
+    { seq, sucia: hayCambiosSinGuardar(), pestana: NOMBRE_PESTANA[st.pestana] || "" });
+}
+
+/** Otro programa ha cambiado proyecto.json o estudio/ (Rust emite `proyecto-cambiado`): se ofrece recargar. */
+function escucharCambiosDeFuera() {
+  const ev = window.__TAURI__.event;
+  if (!ev || typeof ev.listen !== "function") return;
+  ev.listen("proyecto-cambiado", () => { if (st.proyecto) $("#aviso-fuera").hidden = false; });
+}
+
+/** «Recargar» de la barra: vuelve a leer los datos de la pestaña activa (preguntando si hay cambios sin guardar). */
+async function recargarDatos() {
+  if (!st.pestana || !puedeDejar("Recargar")) return;
+  descartarCambios(st.pestana);
+  $("#aviso-fuera").hidden = true;
+  await irA(st.pestana, st.seg[clase(st.pestana)], { preguntar: false });
+}
+
+/** Sin proyecto (o si no se ha podido abrir): «Abrir proyecto…» y los recientes, en lugar de las pestañas. */
+function mostrarInicio() {
+  $("#inicio").hidden = false;
+  $(".pestanas").hidden = true;
+  $(".seg-sel").hidden = true;
+  for (const q of PESTANAS) $(`#p-${q}`).hidden = true;
+  $("#titulo-proyecto").textContent = "Montador";
+  document.title = "Montador";
+  const ul = $("#inicio-recientes");
+  ul.textContent = "";
+  for (const r of st.recientes) {
+    const li = document.createElement("li"), b = document.createElement("button"), ruta = document.createElement("span");
+    b.type = "button"; b.textContent = r.nombre; b.title = r.ruta;
+    b.addEventListener("click", () => window.__TAURI__.core.invoke("abrir_reciente", { ruta: r.ruta }));
+    ruta.className = "nota"; ruta.textContent = r.ruta;
+    li.append(b, ruta); ul.append(li);
+  }
+  $("#inicio-sin-recientes").hidden = st.recientes.length > 0;
 }
 
 async function iniciar() {
@@ -2527,12 +2579,32 @@ async function iniciar() {
   $("#mus-guardar").addEventListener("click", guardarMusica);
   $("#mus-sin-estribillo").addEventListener("click", () => marcarEstribillo(null, true));
 
-  window.addEventListener("beforeunload", ev => {
+  // en la app pregunta Rust (con «Guardar / Descartar / Cancelar») antes de cerrar o de recargar la página
+  if (!EN_APP) window.addEventListener("beforeunload", ev => {
     if (PESTANAS.some(sucia)) { ev.preventDefault(); ev.returnValue = ""; }
   });
   document.addEventListener("keydown", ev => {
     if ((ev.ctrlKey || ev.metaKey) && (ev.key === "s" || ev.key === "S")) { ev.preventDefault(); guardarActual(); }
+    // Ctrl+1…5: las pestañas, en la app (en el navegador son las del navegador)
+    else if (EN_APP && (ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && /^[1-5]$/.test(ev.key) && st.proyecto) {
+      ev.preventDefault();
+      const p = PESTANAS[Number(ev.key) - 1];
+      if (p !== st.pestana) irA(p);
+    }
   });
+
+  if (EN_APP) {
+    $("#inicio-abrir").addEventListener("click", () => window.__TAURI__.core.invoke("abrir_proyecto"));
+    $("#aviso-fuera-recargar").addEventListener("click", recargarDatos);
+    escucharCambiosDeFuera();
+    let estado = null;
+    try { estado = await window.__TAURI__.core.invoke("estado_app"); } catch (e) { estado = null; }
+    if (estado) aplicarTema(estado.tema);   // en la app manda el tema de los ajustes
+    st.recientes = (estado && estado.recientes) || [];
+    if (!estado || !estado.proyecto) { mostrarInicio(); return; }
+    // si el motor no arranca, el error queda en #errores-globales y se puede abrir otro proyecto o reintentar
+    if (!(await cargarProyecto())) { mostrarInicio(); return; }
+  }
 
   // #pestaña/segmento
   const [p, s] = location.hash.slice(1).split("/");

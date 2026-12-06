@@ -332,5 +332,145 @@ class TestTema(unittest.TestCase):
         self.assertTrue(self.res["eventos"])
 
 
+ARNES_APP = r"""
+const fs = require("fs"), vm = require("vm");
+const enApp = process.argv[process.argv.length - 3] === "app";
+const conProyecto = process.argv[process.argv.length - 2] === "proyecto";
+function U() {
+  const guardado = {};
+  return new Proxy(function () {}, {
+    get(t, k) {
+      if (k in guardado) return guardado[k];
+      if (k === Symbol.toPrimitive) return () => 0;
+      if (k === Symbol.iterator) return function* () {};
+      if (k === "then") return undefined;
+      if (k === "length") return 0;
+      return (guardado[k] = U());
+    },
+    set(t, k, v) { guardado[k] = v; return true; },
+    apply() { return U(); },
+    construct() { return U(); },
+  });
+}
+const invocaciones = [], oyentes = {}, teclas = [];
+async function fetch() { return { status: 200, json: async () => ({ segmentos: [] }) }; }
+const els = {};
+const document = U();
+document.querySelector = sel => els[sel] || (els[sel] = U());
+document.addEventListener = (tipo, f) => { if (tipo === "keydown") teclas.push(f); };
+const window = U();
+window.__MONTADOR_MEDIOS__ = undefined;
+const ESTADO = { tema: "oscuro", proyecto: conProyecto ? "/v/Picos/montaje" : null,
+                 recientes: [{ ruta: "/v/Picos/montaje", nombre: "Picos" }, { ruta: "/v/Suiza/montaje", nombre: "Suiza" }] };
+window.__TAURI__ = enApp ? {
+  core: { invoke: async (nombre, a) => {
+    invocaciones.push({ nombre, a });
+    if (nombre === "estado_app") return ESTADO;
+    if (nombre === "api") return { estado: 200, cuerpo: { segmentos: [], titulo: "Picos" } };
+    return null;
+  } },
+  event: { listen: async (nombre, f) => { oyentes[nombre] = f; return () => {}; } },
+} : undefined;
+const temas = [];
+const ctx = vm.createContext({
+  document, window, location: { hash: "" }, fetch, confirm: () => true, URLSearchParams,
+  setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, Date, Math, JSON, Promise, Map, Set, Array, Object,
+  Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp,
+});
+vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
+const run = code => vm.runInContext(code, ctx);
+const esperar = () => new Promise(r => setImmediate(r));
+(async () => {
+  for (let k = 0; k < 40; k++) await esperar();
+  const res = {};
+  res.tema = run(`TEMA.modo`);
+  res.inicio_visible = els["#inicio"] ? els["#inicio"].hidden === false : false;
+  res.pidio_proyecto = invocaciones.some(i => i.nombre === "api" && i.a.op === "proyecto");
+  res.recientes_pintados = run(`(st.recientes || []).map(r => r.nombre)`);
+
+  // hayCambiosSinGuardar() refleja sucia(st.pestana)
+  res.sucia = run(`[
+    (st.pestana = "escenas", st.esc.sucio = true, hayCambiosSinGuardar()),
+    (st.esc.sucio = false, hayCambiosSinGuardar()),
+    (st.pestana = "fotos", st.fot.sucio = true, hayCambiosSinGuardar()),
+    (st.pestana = "linea", hayCambiosSinGuardar()),
+    (st.pestana = null, hayCambiosSinGuardar()),
+  ]`);
+  run(`st.fot.sucio = false`);
+
+  // el evento proyecto-cambiado muestra la barra
+  const barra = els["#aviso-fuera"] || (els["#aviso-fuera"] = U());
+  barra.hidden = true;
+  res.oyente = typeof oyentes["proyecto-cambiado"] === "function";
+  if (res.oyente) oyentes["proyecto-cambiado"]({ payload: null });
+  res.barra_visible = barra.hidden === false;
+
+  // Ctrl+2 cambia a Frases solo en la app
+  run(`st.pestana = "escenas"`);
+  const ev = { ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, key: "2", target: null,
+               preventDefault() { this.prevenido = true; }, stopPropagation() {} };
+  for (const f of teclas) f(ev);
+  for (let k = 0; k < 10; k++) await esperar();
+  res.ctrl2 = run(`st.pestana`);
+
+  // pregunta de Rust antes de cerrar: responde con lo que haya sin guardar
+  invocaciones.length = 0;
+  run(`st.pestana = "escenas"; st.esc.sucio = true`);
+  if (enApp) await run(`responderCambios(7, false)`);
+  res.respuesta = invocaciones.filter(i => i.nombre === "cambios_respuesta").map(i => i.a);
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+def _app(modo, proyecto):
+    import json
+    r = subprocess.run([NODE, "-e", ARNES_APP, "--", modo, proyecto, JS], capture_output=True, text=True, timeout=60,
+                       stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestApp(unittest.TestCase):
+    """Lo propio de la app de escritorio: cambios sin guardar, cambios de fuera, Ctrl+1…5 e inicio sin proyecto."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _app("app", "proyecto")
+        cls.inicio = _app("app", "sin")
+        cls.web = _app("web", "sin")
+
+    def test_hay_cambios_sin_guardar_refleja_sucia(self):
+        self.assertEqual(self.app["sucia"], [True, False, True, False, False])
+        self.assertEqual(self.web["sucia"], [True, False, True, False, False])
+
+    def test_proyecto_cambiado_muestra_la_barra(self):
+        self.assertTrue(self.app["oyente"])
+        self.assertTrue(self.app["barra_visible"])
+        self.assertFalse(self.web["oyente"])
+
+    def test_ctrl_numero_cambia_de_pestana_solo_en_la_app(self):
+        self.assertEqual(self.app["ctrl2"], "frases")
+        self.assertEqual(self.web["ctrl2"], "escenas")
+
+    def test_tema_de_los_ajustes(self):
+        self.assertEqual(self.app["tema"], "oscuro")
+
+    def test_con_proyecto_no_hay_inicio(self):
+        self.assertFalse(self.app["inicio_visible"])
+        self.assertTrue(self.app["pidio_proyecto"])
+
+    def test_sin_proyecto_pantalla_de_inicio_con_recientes(self):
+        self.assertTrue(self.inicio["inicio_visible"])
+        self.assertFalse(self.inicio["pidio_proyecto"])
+        self.assertEqual(self.inicio["recientes_pintados"], ["Picos", "Suiza"])
+
+    def test_responde_a_la_pregunta_de_cerrar(self):
+        self.assertEqual(self.app["respuesta"],
+                         [{"seq": 7, "sucia": True, "pestana": "Escenas"}])
+
+
 if __name__ == "__main__":
     unittest.main()

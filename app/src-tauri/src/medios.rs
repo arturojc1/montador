@@ -124,6 +124,13 @@ impl Proyecto {
     pub fn raiz(&self) -> Option<PathBuf> {
         self.0.read().map(|r| r.clone()).unwrap_or(None)
     }
+
+    /// Cambia la carpeta que se sirve (al abrir otro proyecto).
+    pub fn fijar(&self, raiz: Option<PathBuf>) {
+        if let Ok(mut r) = self.0.write() {
+            *r = raiz;
+        }
+    }
 }
 
 /// El servidor de medios en marcha: `base` es lo que la página recibe en `window.__MONTADOR_MEDIOS__`.
