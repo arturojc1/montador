@@ -1,0 +1,138 @@
+//! El puente con el motor del proyecto abierto. El motor se arranca con la primera llamada (las que llegan
+//! mientras, esperan) y se vuelve a arrancar tras `cambiar` (abrir otro proyecto, otra carpeta del montador o
+//! Recargar), también si el arranque anterior falló.
+//!
+//! Cada `cambiar` sube la generación, y la página manda con cada llamada la que leyó al cargar: una página que se
+//! ha quedado atrás (la del proyecto anterior, hasta que se recarga) no puede llegar al motor nuevo.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use serde_json::{json, Value};
+
+use crate::motor::Motor;
+use crate::proyecto::Escrituras;
+
+/// Lo que recibe una llamada de una página de otra generación.
+pub const PROYECTO_CAMBIADO: &str = "el proyecto ha cambiado: recarga";
+/// Operaciones del motor que escriben en el proyecto: lo que cambie mientras no es «de fuera».
+pub const OPS_QUE_ESCRIBEN: [&str; 5] = ["guardar", "guardar_fotos", "frase", "tramo", "ajustar"];
+
+pub enum Cambio {
+    Proyecto(PathBuf),
+    Montador(PathBuf),
+    Recargar,
+}
+
+pub struct Puente {
+    montador: Mutex<PathBuf>,
+    proyecto: Mutex<Option<PathBuf>>,
+    /// Solo cambia con el cerrojo de `motor` cogido: quien lo coge después ve la nueva.
+    generacion: AtomicU64,
+    motor: tokio::sync::Mutex<Option<Result<Arc<Motor>, String>>>,
+    pub escrituras: Escrituras,
+}
+
+/// Cuenta una escritura de la app mientras vive (también si la llamada acaba antes de tiempo).
+struct Propia<'a>(&'a Escrituras);
+
+impl Drop for Propia<'_> {
+    fn drop(&mut self) {
+        self.0.acabar();
+    }
+}
+
+impl Puente {
+    pub fn new(montador: PathBuf) -> Self {
+        Puente {
+            montador: Mutex::new(montador),
+            proyecto: Mutex::new(None),
+            generacion: AtomicU64::new(1),
+            motor: Default::default(),
+            escrituras: Escrituras::default(),
+        }
+    }
+
+    pub fn proyecto(&self) -> Option<PathBuf> {
+        self.proyecto.lock().unwrap().clone()
+    }
+
+    pub fn montador(&self) -> PathBuf {
+        self.montador.lock().unwrap().clone()
+    }
+
+    pub fn generacion(&self) -> u64 {
+        self.generacion.load(Ordering::SeqCst)
+    }
+
+    /// Cambia el proyecto o el montador (o nada, para Recargar), sube la generación y cierra el motor viejo; el
+    /// siguiente se arranca con la primera llamada. Devuelve la generación nueva. Bloquea: no se llama desde tokio
+    /// ni desde el hilo principal.
+    pub fn cambiar(&self, cambio: Cambio) -> u64 {
+        let mut motor = self.motor.blocking_lock();
+        let generacion = self.generacion.fetch_add(1, Ordering::SeqCst) + 1;
+        match cambio {
+            Cambio::Proyecto(p) => *self.proyecto.lock().unwrap() = Some(p),
+            Cambio::Montador(m) => *self.montador.lock().unwrap() = m,
+            Cambio::Recargar => {}
+        }
+        let viejo = motor.take();
+        drop(motor);
+        if let Some(Ok(m)) = viejo {
+            m.cerrar();
+        }
+        generacion
+    }
+
+    /// `generacion`: la de la página que llama; `None` es una llamada de la propia app (sin comprobar).
+    async fn motor(&self, generacion: Option<u64>) -> Result<Arc<Motor>, (u16, String)> {
+        let mut motor = self.motor.lock().await;
+        if generacion.is_some_and(|g| g != self.generacion()) {
+            return Err((409, PROYECTO_CAMBIADO.to_string()));
+        }
+        if motor.is_none() {
+            let r = match self.proyecto() {
+                None => Err("no hay ningún proyecto abierto".to_string()),
+                Some(proyecto) => {
+                    let montador = self.montador();
+                    tauri::async_runtime::spawn_blocking(move || Motor::arrancar(&montador, &proyecto))
+                        .await
+                        .map_err(|e| format!("error interno: {e}"))
+                        .and_then(|r| r.map(Arc::new).map_err(|e| e.mensaje))
+                }
+            };
+            *motor = Some(r);
+        }
+        motor.clone().unwrap().map_err(|e| (503, e))
+    }
+
+    async fn llamar_con(&self, op: &str, args: Value, generacion: Option<u64>) -> (u16, Value) {
+        let _propia = OPS_QUE_ESCRIBEN.contains(&op).then(|| {
+            self.escrituras.empezar();
+            Propia(&self.escrituras)
+        });
+        match self.motor(generacion).await {
+            Ok(motor) => motor.llamar(op, args).await,
+            Err((estado, e)) => (estado, json!({"errores": [e]})),
+        }
+    }
+
+    /// Una llamada de la página, con la generación que leyó al cargar. Sin generación o con otra: 409.
+    pub async fn llamar(&self, op: &str, args: Value, generacion: Option<u64>) -> (u16, Value) {
+        self.llamar_con(op, args, Some(generacion.unwrap_or(0))).await
+    }
+
+    /// Una llamada de la propia app (el servidor de medios), sobre el proyecto de ahora.
+    pub async fn llamar_interna(&self, op: &str, args: Value) -> (u16, Value) {
+        self.llamar_con(op, args, None).await
+    }
+
+    /// Cierra el motor al salir (sin cambiar la generación). Bloquea.
+    pub fn cerrar(&self) {
+        let viejo = self.motor.blocking_lock().take();
+        if let Some(Ok(m)) = viejo {
+            m.cerrar();
+        }
+    }
+}

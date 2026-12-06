@@ -360,7 +360,7 @@ document.querySelector = sel => els[sel] || (els[sel] = U());
 document.addEventListener = (tipo, f) => { if (tipo === "keydown") teclas.push(f); };
 const window = U();
 window.__MONTADOR_MEDIOS__ = undefined;
-const ESTADO = { tema: "oscuro", proyecto: conProyecto ? "/v/Picos/montaje" : null,
+const ESTADO = { tema: "oscuro", generacion: 7, proyecto: conProyecto ? "/v/Picos/montaje" : null,
                  recientes: [{ ruta: "/v/Picos/montaje", nombre: "Picos" }, { ruta: "/v/Suiza/montaje", nombre: "Suiza" }] };
 window.__TAURI__ = enApp ? {
   core: { invoke: async (nombre, a) => {
@@ -412,6 +412,15 @@ const esperar = () => new Promise(r => setImmediate(r));
   for (const f of teclas) f(ev);
   for (let k = 0; k < 10; k++) await esperar();
   res.ctrl2 = run(`st.pestana`);
+
+  // cada llamada a la API lleva la generación que dio estado_app; tras cerrarPagina() ya no se llama
+  res.generaciones = invocaciones.filter(i => i.nombre === "api").map(i => i.a.generacion);
+  if (enApp) {
+    run(`cerrarPagina()`);
+    const n = invocaciones.length;
+    res.tras_cerrar = await run(`pedir("GET", "/api/proyecto")`);
+    res.tras_cerrar_invoca = invocaciones.length > n;
+  }
 
   // pregunta de Rust antes de cerrar: responde con lo que haya sin guardar
   invocaciones.length = 0;
@@ -466,6 +475,14 @@ class TestApp(unittest.TestCase):
         self.assertTrue(self.inicio["inicio_visible"])
         self.assertFalse(self.inicio["pidio_proyecto"])
         self.assertEqual(self.inicio["recientes_pintados"], ["Picos", "Suiza"])
+
+    def test_api_lleva_la_generacion(self):
+        self.assertTrue(self.app["generaciones"])
+        self.assertEqual(set(self.app["generaciones"]), {7})
+
+    def test_pagina_cerrada_no_llama(self):
+        self.assertEqual(self.app["tras_cerrar"], {"status": 409, "d": {"errores": ["el proyecto ha cambiado: recarga"]}})
+        self.assertFalse(self.app["tras_cerrar_invoca"])
 
     def test_responde_a_la_pregunta_de_cerrar(self):
         self.assertEqual(self.app["respuesta"],

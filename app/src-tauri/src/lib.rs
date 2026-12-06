@@ -6,3 +6,4 @@ pub mod medios;
 pub mod motor;
 pub mod navegacion;
 pub mod proyecto;
+pub mod puente;

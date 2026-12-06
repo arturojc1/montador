@@ -7,83 +7,20 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use montador_app::ajustes::{self, Ajustes};
-use montador_app::proyecto::{self, Escrituras, Vigilancia};
-use montador_app::{medios, motor::Motor, navegacion};
+use montador_app::proyecto::{self, Vigilancia};
+use montador_app::puente::{Cambio, Puente};
+use montador_app::{medios, navegacion};
 use serde_json::{json, Value};
 use tauri::menu::{CheckMenuItem, CheckMenuItemBuilder, Menu, MenuBuilder, MenuItemBuilder, Submenu, SubmenuBuilder};
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult};
 
-/// Operaciones del motor que escriben `proyecto.json` o `estudio/`: lo que cambie mientras no es «de fuera».
-const OPS_QUE_ESCRIBEN: [&str; 5] = ["guardar", "guardar_fotos", "frase", "tramo", "ajustar"];
 /// Lo que se espera a que la página diga si hay cambios sin guardar; si no contesta (no ha cargado o ha fallado),
 /// no hay nada que perder y se sigue.
 const ESPERA_PAGINA: Duration = Duration::from_secs(2);
 /// Lo más que se espera al «Guardar» del diálogo antes de olvidar la acción (no se hace: se puede volver a pedir).
 const ESPERA_GUARDADO: Duration = Duration::from_secs(60);
-
-/// El motor del proyecto abierto. Se arranca con la primera llamada (las que llegan mientras, esperan) y se vuelve a
-/// arrancar tras `reiniciar` (al abrir otro proyecto, cambiar la carpeta del montador o Recargar), también si falló.
-struct Puente {
-    montador: Mutex<PathBuf>,
-    proyecto: Mutex<Option<PathBuf>>,
-    motor: tokio::sync::Mutex<Option<Result<Arc<Motor>, String>>>,
-    escrituras: Escrituras,
-}
-
-/// Cuenta una escritura de la app mientras vive (también si la llamada acaba antes de tiempo).
-struct Propia<'a>(&'a Escrituras);
-
-impl Drop for Propia<'_> {
-    fn drop(&mut self) {
-        self.0.acabar();
-    }
-}
-
-impl Puente {
-    fn proyecto(&self) -> Option<PathBuf> {
-        self.proyecto.lock().unwrap().clone()
-    }
-
-    async fn motor(&self) -> Result<Arc<Motor>, String> {
-        let mut motor = self.motor.lock().await;
-        if motor.is_none() {
-            let r = match self.proyecto() {
-                None => Err("no hay ningún proyecto abierto".to_string()),
-                Some(proyecto) => {
-                    let montador = self.montador.lock().unwrap().clone();
-                    tauri::async_runtime::spawn_blocking(move || Motor::arrancar(&montador, &proyecto))
-                        .await
-                        .map_err(|e| format!("error interno: {e}"))
-                        .and_then(|r| r.map(Arc::new).map_err(|e| e.mensaje))
-                }
-            };
-            *motor = Some(r);
-        }
-        motor.clone().unwrap()
-    }
-
-    async fn llamar(&self, op: &str, args: Value) -> (u16, Value) {
-        let _propia = OPS_QUE_ESCRIBEN.contains(&op).then(|| {
-            self.escrituras.empezar();
-            Propia(&self.escrituras)
-        });
-        match self.motor().await {
-            Ok(motor) => motor.llamar(op, args).await,
-            Err(e) => (503, json!({"errores": [e]})),
-        }
-    }
-
-    /// Cierra el motor (si lo hay) y olvida cómo fue su arranque: la siguiente llamada arranca otro con el proyecto
-    /// y el montador de ese momento. Bloquea: no se llama desde el hilo principal.
-    fn reiniciar(&self) {
-        let viejo = tauri::async_runtime::block_on(self.motor.lock()).take();
-        if let Some(Ok(motor)) = viejo {
-            motor.cerrar();
-        }
-    }
-}
 
 /// Lo que se hace después de preguntar a la página por los cambios sin guardar.
 #[derive(Clone, Debug)]
@@ -293,7 +230,7 @@ fn abrir_ruta(app: &AppHandle, ruta: PathBuf) {
 fn preferencias(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
-        let actual = estado(&app).puente.montador.lock().unwrap().clone();
+        let actual = estado(&app).puente.montador();
         let mut d = app.dialog().file().set_title("Carpeta del montador (la que tiene bin/montador)");
         if actual.is_dir() {
             d = d.set_directory(&actual);
@@ -313,8 +250,7 @@ fn preferencias(app: &AppHandle) {
 /// Deja `m` como proyecto abierto: motor nuevo, medios, recientes, menú, vigilancia y título (sin recargar la página).
 fn fijar_proyecto(app: &AppHandle, m: PathBuf) {
     let est = estado(app);
-    *est.puente.proyecto.lock().unwrap() = Some(m.clone());
-    est.puente.reiniciar();
+    est.puente.cambiar(Cambio::Proyecto(m.clone()));
     est.medios.fijar(Some(m.clone()));
     {
         let mut a = est.ajustes.lock().unwrap();
@@ -476,6 +412,13 @@ fn responder_dialogo(app: &AppHandle, seq: u64, boton: &str) {
 /// Hace la acción ya sin preguntar. Bloquea (cierra el motor): no se llama desde el hilo principal.
 fn ejecutar(app: &AppHandle, accion: Accion) {
     let est = estado(app);
+    if !matches!(accion, Accion::Cerrar) {
+        // La página saliente deja de pedir nada antes del cambio (y aunque llegara a pedir, el cambio de
+        // generación del puente la rechaza): no puede escribir en el proyecto nuevo.
+        if let Some(w) = ventana(app) {
+            let _ = w.eval("typeof cerrarPagina === 'function' && cerrarPagina()");
+        }
+    }
     match accion {
         Accion::Cerrar => {
             if let Some(w) = ventana(app) {
@@ -485,7 +428,7 @@ fn ejecutar(app: &AppHandle, accion: Accion) {
         }
         Accion::Abrir(m) => fijar_proyecto(app, m),
         Accion::Recargar => {
-            est.puente.reiniciar();
+            est.puente.cambiar(Cambio::Recargar);
             vigilar(app); // por si estudio/ no existía al abrir
         }
         Accion::Montador(m) => {
@@ -494,8 +437,7 @@ fn ejecutar(app: &AppHandle, accion: Accion) {
                 a.montador = m.clone();
                 guardar_ajustes(&a);
             }
-            *est.puente.montador.lock().unwrap() = m;
-            est.puente.reiniciar();
+            est.puente.cambiar(Cambio::Montador(m));
         }
     }
     if let Some(w) = ventana(app) {
@@ -509,8 +451,10 @@ fn ejecutar(app: &AppHandle, accion: Accion) {
 
 /// Lo que la página pide con `invoke("api", {op, args})`; devuelve `{estado, cuerpo}` (nunca un error de Tauri).
 #[tauri::command]
-async fn api(op: String, args: Value, estado: State<'_, Arc<Puente>>) -> Result<Value, String> {
-    let (estado, cuerpo) = estado.llamar(&op, args).await;
+/// `generacion` es la que la página leyó de `estado_app` al cargar: la de una página que se ha quedado atrás (la
+/// del proyecto anterior, hasta que se recarga) da 409 y no llega al motor.
+async fn api(op: String, args: Value, generacion: Option<u64>, estado: State<'_, Arc<Puente>>) -> Result<Value, String> {
+    let (estado, cuerpo) = estado.llamar(&op, args, generacion).await;
     Ok(json!({"estado": estado, "cuerpo": cuerpo}))
 }
 
@@ -527,6 +471,7 @@ fn estado_app(app: AppHandle) -> Value {
     json!({
         "tema": a.tema,
         "proyecto": est.puente.proyecto().map(|p| p.to_string_lossy().into_owned()),
+        "generacion": est.puente.generacion(),
         "recientes": recientes,
     })
 }
@@ -553,16 +498,11 @@ fn main() {
     let montador = std::env::var_os("MONTADOR_RAIZ").map(PathBuf::from).unwrap_or_else(|| ajustes.montador.clone());
     let al_arrancar = std::env::var_os("MONTADOR_PROYECTO").map(PathBuf::from);
 
-    let puente = Arc::new(Puente {
-        montador: Mutex::new(montador),
-        proyecto: Mutex::new(None),
-        motor: Default::default(),
-        escrituras: Escrituras::default(),
-    });
+    let puente = Arc::new(Puente::new(montador));
     let medios_proyecto = Arc::new(medios::Proyecto::new(None));
     let p = puente.clone();
     let pedir_vista: medios::PedirVista = Arc::new(move |fid: &str| {
-        let (estado, cuerpo) = tauri::async_runtime::block_on(p.llamar("vista_foto", json!({"fid": fid})));
+        let (estado, cuerpo) = tauri::async_runtime::block_on(p.llamar_interna("vista_foto", json!({"fid": fid})));
         if estado != 200 {
             eprintln!("[medios] vista_foto {fid}: {estado} {cuerpo}");
         }
@@ -642,7 +582,7 @@ fn main() {
     app.run(move |app, evento| {
         if let RunEvent::Exit = evento {
             // Cerrar stdin del motor y darle 2 s antes de matarlo.
-            estado(app).puente.reiniciar();
+            estado(app).puente.cerrar();
         }
     });
 }

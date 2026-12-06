@@ -131,11 +131,23 @@ function rutaAOp(metodo, ruta, cuerpo) {
   return null;
 }
 
+/** En la app: la generación del proyecto que dio `estado_app` al cargar la página. Va con cada llamada y Rust
+ * rechaza (409) las de una página que se ha quedado atrás tras abrir otro proyecto o recargar. */
+const APP = { generacion: null, cerrada: false };
+const PROYECTO_CAMBIADO = "el proyecto ha cambiado: recarga";
+
+/** Rust la llama antes de cambiar de proyecto, de montador o de recargar: la página ya no pide nada más. */
+function cerrarPagina() {
+  APP.cerrada = true;
+  try { document.body.hidden = true; } catch (e) { /* sin DOM */ }
+}
+
 async function pedir(metodo, ruta, cuerpo) {
   if (EN_APP) {
+    if (APP.cerrada) return { status: 409, d: { errores: [PROYECTO_CAMBIADO] } };
     const o = rutaAOp(metodo, ruta, cuerpo);
     if (!o) return { status: 404, d: { errores: ["ruta desconocida"] } };
-    const r = await window.__TAURI__.core.invoke("api", { op: o.op, args: o.args });
+    const r = await window.__TAURI__.core.invoke("api", { op: o.op, args: o.args, generacion: APP.generacion });
     return { status: r.estado, d: r.cuerpo };
   }
   const op = { method: metodo, headers: {} };
@@ -2599,7 +2611,7 @@ async function iniciar() {
     escucharCambiosDeFuera();
     let estado = null;
     try { estado = await window.__TAURI__.core.invoke("estado_app"); } catch (e) { estado = null; }
-    if (estado) aplicarTema(estado.tema);   // en la app manda el tema de los ajustes
+    if (estado) { aplicarTema(estado.tema); APP.generacion = estado.generacion; }   // en la app manda el tema de los ajustes
     st.recientes = (estado && estado.recientes) || [];
     if (!estado || !estado.proyecto) { mostrarInicio(); return; }
     // si el motor no arranca, el error queda en #errores-globales y se puede abrir otro proyecto o reintentar
