@@ -20,6 +20,8 @@ AVISO_FINAL_S = (8.0, 16.0) # fuera de este margen, aviso
 
 ROTACION = {1: "", 2: "hflip,", 3: "hflip,vflip,", 4: "vflip,", 5: "transpose=0,", 6: "transpose=1,",
             7: "transpose=3,", 8: "transpose=2,"}
+# giro que pide el autor en el estudio (grados, sentido de las agujas del reloj), después de la orientación EXIF
+GIRO = {0: "", 90: "transpose=1,", 180: "hflip,vflip,", 270: "transpose=2,"}
 
 
 def orientacion_exif(ruta):
@@ -68,8 +70,10 @@ def plan(eleccion, tramo, catalogo, que="segmento"):
             raise ValueError(f"{que}: la foto «{nombre}» no está en el catálogo")
         t0 = bars[k * cpf]
         t1 = total if k == len(nombres) - 1 else bars[(k + 1) * cpf]
-        fotos.append({"archivo": nombre, "ruta": e.get("ruta"), "t_segmento_s": round(t0, 3),
-                      "dur_s": round(t1 - t0, 3)})
+        f = {"archivo": nombre, "ruta": e.get("ruta"), "t_segmento_s": round(t0, 3), "dur_s": round(t1 - t0, 3)}
+        if (eleccion.get("giros") or {}).get(nombre):
+            f["giro"] = eleccion["giros"][nombre]
+        fotos.append(f)
     dur_final = fotos[-1]["dur_s"]
     if not AVISO_FINAL_S[0] <= dur_final <= AVISO_FINAL_S[1]:
         avisos.append(f"la foto final dura {_s(dur_final)} (lo normal son unos {_s(FINAL_S)})")
@@ -90,10 +94,11 @@ def zoom_perspective(W, H, ritmo=ZOOM_POR_S, fps=FPS):
             f"x3='{x_b}':y3='{y_b}':interpolation=cubic:sense=source:eval=frame")
 
 
-def cadena_foto(i, frames, W, H, orientacion=1, ritmo=ZOOM_POR_S):
-    """[i:v] (un único fotograma) -> [v{i}]: encajada en W×H sobre negro (una vez), repetida `frames` veces y con
-    el zoom lento subpíxel."""
-    return (f"[{i}:v]{ROTACION.get(orientacion, '')}scale={W}:{H}:force_original_aspect_ratio=decrease:"
+def cadena_foto(i, frames, W, H, orientacion=1, ritmo=ZOOM_POR_S, giro=0):
+    """[i:v] (un único fotograma) -> [v{i}]: enderezada (EXIF y giro del autor), encajada en W×H sobre negro (una
+    vez), repetida `frames` veces y con el zoom lento subpíxel."""
+    return (f"[{i}:v]{ROTACION.get(orientacion, '')}{GIRO.get(giro or 0, '')}"
+            f"scale={W}:{H}:force_original_aspect_ratio=decrease:"
             f"flags=lanczos,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=gbrp,"
             f"loop=loop={frames - 1}:size=1:start=0,setpts=N/{FPS}/TB,{zoom_perspective(W, H, ritmo)},"
             f"trim=end_frame={frames},format=yuv420p[v{i}]")
@@ -120,11 +125,11 @@ def segmento_fotos(p, seg, eleccion, tramo, salida, alto=540):
         if not f.get("ruta") or not os.path.isfile(f["ruta"]):
             raise ValueError(f"{que}: no encuentro la foto {f.get('ruta') or f['archivo']}")
         cmd += ["-noautorotate", "-i", f["ruta"]]
-        partes.append(cadena_foto(i, frames, W, H, orientacion_exif(f["ruta"])))
+        partes.append(cadena_foto(i, frames, W, H, orientacion_exif(f["ruta"]), giro=f.get("giro", 0)))
         etiquetas.append(f"[v{i}]")
     n = len(pl["fotos"])
     partes.append("".join(etiquetas) + f"concat=n={n}:v=1:a=0,format=yuv420p[vout]")
     cmd += render.entrada_musica(tramo, total, que)
-    partes.append(render.cadena_musica(n, total))
+    partes.append(render.cadena_musica(n, total, ganancia=render.ganancia_musica(tramo, total)))
     partes.append("[mus]" + render.limitador(total))
     render.codificar(cmd, partes, salida, alto, n_total, que)

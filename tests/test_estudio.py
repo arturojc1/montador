@@ -393,6 +393,23 @@ class TestEscenas(Base):
         self.assertEqual(elecciones.cargar(self.d, "s1"), trozos)
         self.assertEqual(sorted(os.listdir(os.path.join(self.d, "estudio"))), ["musica.json", "s1.json"])
 
+    def test_comentario_se_guarda_y_vuelve(self):
+        a = dict(trozo("A.MP4", 10.0, 14.0), comentario="  mejor más corto  ")
+        b = dict(trozo("B.MP4", 20.0, 28.0, "descartado"), comentario="   ")
+        self.assertEqual(self.api("POST", "/api/segmento/s1", {"trozos": [a, b]})[0], 200)
+        guardados = elecciones.cargar(self.d, "s1")
+        self.assertEqual(guardados[0]["comentario"], "mejor más corto")
+        self.assertNotIn("comentario", guardados[1])          # vacío: no se guarda
+        _, d = self.api("GET", "/api/segmento/s1")
+        self.assertEqual(d["trozos"][0]["comentario"], "mejor más corto")
+
+    def test_comentario_no_valido_se_niega(self):
+        for malo in (12, "x" * (elecciones.MAX_COMENTARIO + 1)):
+            s, d = self.api("POST", "/api/segmento/s1", {"trozos": [dict(trozo("A.MP4", 10.0, 14.0), comentario=malo)]})
+            self.assertEqual(s, 400)
+            self.assertIn("comentario", d["errores"][0])
+        self.assertFalse(os.path.exists(self.fichero("s1")))
+
     def test_guardar_acepta_campos_de_pantalla_y_no_los_guarda(self):
         trozos = [trozo("A.MP4", 25.0, 33.0), trozo("Móvil/C.MP4", 1.0, 9.0, "propuesto")]
         self.assertEqual(self.api("POST", "/api/segmento/s1", {"trozos": trozos})[0], 200)
@@ -427,10 +444,9 @@ class TestEscenas(Base):
         self.assertTrue(any("estribillo" in e for e in d["errores"]))
         self.assertFalse(os.path.exists(self.fichero()))
 
-    def test_voz_que_corta_la_frase_400(self):
+    def test_voz_que_corta_la_frase_se_guarda(self):
         s, d = self.api("POST", "/api/segmento/s1", {"trozos": [trozo("A.MP4", 12.0, 20.0, voz=True)]})
-        self.assertEqual(s, 400)
-        self.assertTrue(any("corta la frase" in e for e in d["errores"]))
+        self.assertEqual(s, 200, d)
 
     def test_cuerpo_invalido_400(self):
         for crudo in (b"{no json", b"[]", b"\xff\xfe", b'"x"'):
@@ -580,9 +596,6 @@ class TestFrases(Base):
             {"id": "B@10", "entrada": "B", "archivo": "B.MP4", "inicio_s": 10.0, "fin_s": 14.0,
              "texto": "hola y una palabra suelta", "puntuacion": 0.8}]})
         voz = {"trozos": [trozo("B.MP4", 9.5, 13.6, voz=True, origen="frase")]}
-        s, d = self.api("POST", "/api/segmento/s1", voz)
-        self.assertEqual(s, 400)
-        self.assertTrue(any("corta la frase" in e for e in d["errores"]))
         s, d = self.api("POST", "/api/frases/B@10", {"fin_s": 13.0})
         self.assertEqual(s, 200, d)
         self.assertEqual((d["frase"]["inicio_s"], d["frase"]["fin_s"], d["frase"]["fin_auto_s"]), (10.0, 13.0, 14.0))
@@ -645,6 +658,67 @@ class TestFotos(Base):
             s, _ = self.api("POST", "/api/fotos/fotos", cuerpo)
             self.assertEqual(s, 400, cuerpo)
         self.assertFalse(os.path.exists(self.fichero("fotos")))
+
+    def test_linea_de_tiempo(self):
+        self.assertEqual(self.api("POST", "/api/segmento/s1", {"trozos": [trozo("A.MP4", 10.0, 30.0)]})[0], 200)
+        s, d = self.api("GET", "/api/linea")
+        self.assertEqual(s, 200, d)
+        segs = {x["id"]: x for x in d["segmentos"]}
+        s1 = segs["s1"]
+        self.assertEqual((s1["tipo"], s1["inicio_s"], s1["apertura_s"]), ("clips", 0.0, 0.0))
+        self.assertTrue(s1["tomas"] and all("proxy" in t and "t_segmento_s" in t for t in s1["tomas"]))
+        self.assertEqual(s1["musica"]["desde_s"], 100.0)
+        # los segmentos van seguidos en la línea y la duración total es su suma
+        inicio = 0.0
+        for x in d["segmentos"]:
+            self.assertAlmostEqual(x["inicio_s"], inicio, places=3)
+            inicio += x["duracion_s"]
+        self.assertAlmostEqual(d["duracion_s"], inicio, places=3)
+
+    def test_giros_se_guardan_y_vuelven(self):
+        cuerpo = {"fotos": ["F1.jpg"], "final": "F1.jpg", "compases_por_foto": 2,
+                  "giros": {"F1.jpg": 90, "F2.jpg": 270, "F3.jpg": 0}}
+        self.assertEqual(self.api("POST", "/api/fotos/fotos", cuerpo)[0], 200)
+        self.assertEqual(self.leer("estudio/fotos.json")["giros"], {"F1.jpg": 90, "F2.jpg": 270})   # sin los 0
+        _, d = self.api("GET", "/api/fotos/fotos")
+        self.assertEqual(d["giros"], {"F1.jpg": 90, "F2.jpg": 270})
+        cuerpo["giros"] = {}
+        self.assertEqual(self.api("POST", "/api/fotos/fotos", cuerpo)[0], 200)
+        self.assertNotIn("giros", self.leer("estudio/fotos.json"))
+
+    def test_giros_no_validos_400(self):
+        for giros in ({"F1.jpg": 45}, {"F1.jpg": "90"}, {"../F1.jpg": 90}, [90], {"F1.jpg": True}):
+            s, _ = self.api("POST", "/api/fotos/fotos", {"fotos": ["F1.jpg"], "final": "F1.jpg",
+                                                         "compases_por_foto": 2, "giros": giros})
+            self.assertEqual(s, 400, giros)
+        self.assertFalse(os.path.exists(self.fichero("fotos")))
+
+    def test_giro_en_el_plan_y_en_el_render(self):
+        from montador import fotos as mf
+        t = {"pulsos": [0.5 * k for k in range(41)], "tiempos_compas": 4, "inicio_s": 0.0, "fin_s": 20.0}
+        pl = mf.plan({"fotos": ["F1.jpg", "F2.jpg"], "final": "F2.jpg", "compases_por_foto": 2,
+                      "giros": {"F1.jpg": 90}}, t, ENTRADAS)
+        self.assertEqual([f.get("giro") for f in pl["fotos"]], [90, None])
+        self.assertIn("transpose=1,scale=", mf.cadena_foto(0, 10, 960, 540, 1, giro=90))
+        self.assertIn("transpose=2,scale=", mf.cadena_foto(0, 10, 960, 540, 1, giro=270))
+        self.assertIn("]scale=", mf.cadena_foto(0, 10, 960, 540, 1))
+
+    def test_vista_grande_de_una_foto(self):
+        import subprocess
+        orig = os.path.join(self.originales, "F1.jpg")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=2400x1800:d=0.04",
+                        "-frames:v", "1", orig], check=True)
+        entradas = [dict(e, ruta=orig) if e["archivo"] == "F1.jpg" else e for e in ENTRADAS]
+        escribir(os.path.join(self.d, "catalogo.json"), {"entradas": entradas})
+        r, datos = self.pedir("GET", "/vistas/F1.jpg")
+        self.assertEqual((r.status, r.getheader("Content-Type")), (200, "image/jpeg"))
+        vista = os.path.join(self.d, "vistas", "F1.jpg")
+        self.assertTrue(os.path.isfile(vista))
+        ancho = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width", "-of", "csv=p=0", vista],
+                               capture_output=True, text=True).stdout.strip()
+        self.assertEqual(ancho, "1600")                                   # reducida, nunca el original
+        for malo in ("/vistas/A.jpg", "/vistas/NO.jpg", "/vistas/F2.jpg", "/vistas/F1.png"):
+            self.assertEqual(self.pedir("GET", malo)[0].status, 404, malo)  # vídeo, no existe, sin original
 
     def test_fotos_que_no_caben_se_guardan_con_aviso(self):
         s, d = self.api("POST", "/api/fotos/fotos", {"fotos": ["F1.jpg", "F2.jpg", "F3.jpg"], "final": "F3.jpg",

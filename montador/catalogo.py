@@ -19,6 +19,9 @@ EXT_AUDIO = {".mp3", ".m4a", ".wav", ".flac", ".ogg", ".opus", ".aac", ".wma", "
 PROXY_W, PROXY_H = 768, 432
 HOJA_COLS, HOJA_FILAS = 4, 3
 HOJA_W, HOJA_H = 320, 180
+# Todas las celdas en el mismo formato: si cambia a mitad de la secuencia (las JPEG de Fujifilm son 4:2:2 y las del
+# móvil 4:2:0), tile se queda solo con las últimas y el resto de la hoja sale en negro.
+HOJA_FORMATO = ",format=yuvj420p"
 FUENTE_LETRA = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 MARGEN_FUERA_DE_RANGO_DIAS = 60
 TOLERANCIA_COINCIDENCIA_S = 10 * 60
@@ -595,7 +598,7 @@ def _hoja_video(d, e):
         for k in range(n):
             t = dur * (k + 0.5) / n
             subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{t:.3f}", "-i", fuente,
-                            "-frames:v", "1", "-vf", _escala(HOJA_W, HOJA_H) + "," + _rotulo(_mmss(t)),
+                            "-frames:v", "1", "-vf", _escala(HOJA_W, HOJA_H) + "," + _rotulo(_mmss(t)) + HOJA_FORMATO,
                             "-q:v", "4", os.path.join(tmp, f"{k:02d}.jpg")],
                            capture_output=True, stdin=subprocess.DEVNULL)
         hechos = sorted(x for x in os.listdir(tmp) if x.endswith(".jpg"))
@@ -623,9 +626,20 @@ def _hoja_fotos(d, nombre, grupo):
             f = os.path.join(tmp, f"{k:02d}.jpg")
             if k < len(grupo):
                 e = grupo[k]
-                subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", e["ruta"], "-frames:v", "1",
-                                "-vf", _escala(HOJA_W, HOJA_H) + "," + _rotulo(os.path.basename(e["archivo"])[:30]),
-                                "-q:v", "4", f], capture_output=True, stdin=subprocess.DEVNULL)
+                cmd = ["ffmpeg", "-v", "error", "-y", "-i", e["ruta"], "-frames:v", "1",
+                       "-vf", _escala(HOJA_W, HOJA_H) + "," + _rotulo(os.path.basename(e["archivo"])[:30]) + HOJA_FORMATO,
+                       "-q:v", "4", f]
+                # un fallo puntual (memoria, E/S) no debe dejar la foto en negro sin avisar: se reintenta y, si
+                # sigue fallando, se anota en sus problemas (la celda queda en negro)
+                for _ in range(3):
+                    r = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                    if r.returncode == 0 and os.path.exists(f) and os.path.getsize(f) > 0:
+                        break
+                    if os.path.exists(f):
+                        os.unlink(f)
+                else:
+                    ultima = (r.stderr.strip().splitlines() or [f"ffmpeg salió con {r.returncode}"])[-1]
+                    _anotar(e, f"no se pudo sacar la miniatura para la hoja: {ultima}")
             if not os.path.exists(f):
                 subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
                                 f"color=c=black:s={HOJA_W}x{HOJA_H}:d=0.04", "-frames:v", "1", f],

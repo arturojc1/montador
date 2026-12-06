@@ -92,7 +92,7 @@ def _edl_clips(d, seg, entradas):
         if not toma["ruta"] or not os.path.isfile(toma["ruta"]):
             raise ValueError(f"no encuentro el vídeo {toma['ruta'] or t['archivo']}")
         tomas.append(toma)
-    return tramo, {"tomas": tomas, "avisos": r["avisos"]}
+    return tramo, {"tomas": tomas, "avisos": r["avisos"], "apertura_s": r.get("apertura_s", 0.0)}
 
 
 def _edl_fotos(d, seg, entradas):
@@ -138,7 +138,8 @@ def preparar(d, p=None):
             errores.append(f"segmento {nombre}: {msg[len(pref):] if msg.startswith(pref) else msg}")
             continue
         datos = {"segmento": sid, "tipo": seg["tipo"], "titulo": seg.get("titulo", ""),
-                 "tramo": _resumen_tramo(tramo), "frames": render.frames_total(tramo), **edl}
+                 "tramo": _resumen_tramo(tramo),
+                 "frames": render.frames_total(tramo) + round((edl.get("apertura_s") or 0) * FPS), **edl}
         res.append({"seg": seg, "tramo": tramo, "edl": datos})
     if errores:
         raise ValueError("no se puede montar (corrígelo en el estudio):\n  - " + "\n  - ".join(errores))

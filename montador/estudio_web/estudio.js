@@ -7,13 +7,13 @@
 // Todo el texto de los datos se pone con textContent. Un solo reproductor activo en toda la página.
 "use strict";
 
-const CAMPOS = ["archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen"];
+const CAMPOS = ["archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen", "comentario", "tras"];
 const RETARDO_VISTA = 350;   // ms tras el último cambio antes de pedir /vista
 const EPS = 0.005;
 const MARGEN_2C = 0.05;      // s de holgura al dimensionar n compases (como elecciones.MARGEN_2C)
 const LEAD_VOZ = 0.25, COLA_VOZ = 0.25;
-const PESTANAS = ["escenas", "frases", "fotos", "musica"];
-const NOMBRE_PESTANA = { escenas: "Escenas", frases: "Frases", fotos: "Fotos", musica: "Música" };
+const PESTANAS = ["escenas", "frases", "fotos", "musica", "linea"];
+const NOMBRE_PESTANA = { escenas: "Escenas", frases: "Frases", fotos: "Fotos", musica: "Música", linea: "Línea de tiempo" };
 
 const $ = (sel, raiz = document) => raiz.querySelector(sel);
 const $$ = (sel, raiz = document) => Array.from(raiz.querySelectorAll(sel));
@@ -101,7 +101,7 @@ function minCompasesDe(t, n) {
 // Navegación: pestañas, segmentos y cambios sin guardar
 // =================================================================================================================
 
-function clase(p) { return p === "fotos" ? "fotos" : p === "musica" ? "todos" : "clips"; }
+function clase(p) { return p === "fotos" ? "fotos" : p === "musica" || p === "linea" ? "todos" : "clips"; }
 function segmentosDe(p) {
   const c = clase(p), segs = (st.proyecto && st.proyecto.segmentos) || [];
   return c === "todos" ? segs : segs.filter(s => s.tipo === c);
@@ -177,6 +177,7 @@ async function irA(p, sid, { preguntar = true, alCargar } = {}) {
   if (preguntar && p !== st.pestana && !puedeDejar(`Cambiar a ${NOMBRE_PESTANA[p]}`)) return false;
   const nav = ++st.seqNav;
   desactivar();
+  pararLinea();
   if (st.pestana) descartarCambios(st.pestana);
   st.pestana = p;
   for (const q of PESTANAS) $(`#p-${q}`).hidden = q !== p;
@@ -194,7 +195,7 @@ async function irA(p, sid, { preguntar = true, alCargar } = {}) {
   pintarSelectorSegmentos();
   try { history.replaceState(null, "", `#${p}${elegido !== null ? "/" + encodeURIComponent(elegido) : ""}`); }
   catch (e) { /* sin historial */ }
-  const cargar = { escenas: cargarEscenas, frases: cargarFrases, fotos: cargarFotos, musica: cargarMusica }[p];
+  const cargar = { escenas: cargarEscenas, frases: cargarFrases, fotos: cargarFotos, musica: cargarMusica, linea: cargarLinea }[p];
   await cargar(elegido, nav);
   if (nav === st.seqNav && alCargar) alCargar();
   pintarPestanas();
@@ -248,19 +249,25 @@ function activarVideo({ cont, proxy, desde, rango, bucle = true, alTiempo, alPar
     desactivar();
     cont.textContent = "no se pudo cargar el proxy";
   });
+  // Último instante visto al reproducir: el bucle solo salta cuando la reproducción cruza el fin del rango desde
+  // dentro. Si Arturo salta a mano más allá del fin (barra, controles), sigue reproduciendo desde ahí.
+  a.previo = null;
   const vigilar = () => {
     // vuelve al inicio del rango al pasar del fin (timeupdate solo llega ~4 veces por segundo: se mira también
     // en cada fotograma)
-    if (a.rango && !v.paused) {
+    const t = v.currentTime;
+    if (a.rango && !v.paused && !v.seeking && a.previo != null) {
       const r = a.rango();
-      if (r && r.b > r.a && v.currentTime >= r.b) {
-        if (a.bucle) v.currentTime = r.a; else v.pause();
+      if (r && r.b > r.a && a.previo >= r.a - 0.05 && a.previo < r.b && t >= r.b) {
+        if (a.bucle) { v.currentTime = r.a; a.previo = null; } else v.pause();
       }
     }
-    if (a.alTiempo) a.alTiempo(v.currentTime);
+    if (!v.seeking) a.previo = t;
+    if (a.alTiempo) a.alTiempo(t);
   };
   v.addEventListener("timeupdate", vigilar);
-  v.addEventListener("seeked", vigilar);
+  v.addEventListener("seeking", () => { a.previo = null; });
+  v.addEventListener("seeked", () => { a.previo = v.currentTime; if (a.alTiempo) a.alTiempo(v.currentTime); });
   const bucleFotogramas = () => {
     if (st.activo !== a) return;
     vigilar();
@@ -276,6 +283,26 @@ function activarVideo({ cont, proxy, desde, rango, bucle = true, alTiempo, alPar
   requestAnimationFrame(bucleFotogramas);
   return a;
 }
+
+// Teclado para el vídeo activo: espacio reproduce/para, ← y → retroceden/avanzan 5 s. No actúa mientras se escribe
+// en un campo (los numéricos usan las flechas). Se captura antes que los controles del <video> y los botones, para
+// que el espacio no reproduzca dos veces ni vuelva a pulsar el último botón.
+const SALTO_TECLA_S = 5;
+document.addEventListener("keydown", ev => {
+  const a = st.activo;
+  if (!a || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const el = ev.target;
+  if (el instanceof HTMLElement && (el.isContentEditable || el.matches("input:not([type=checkbox]), textarea, select"))) return;
+  const v = a.video;
+  if (ev.key === " ") {
+    if (v.paused) v.play().catch(() => {}); else v.pause();
+  } else if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") {
+    const d = ev.key === "ArrowLeft" ? -SALTO_TECLA_S : SALTO_TECLA_S;
+    v.currentTime = limitar(v.currentTime + d, 0, Number.isFinite(v.duration) ? v.duration : Infinity);
+  } else return;
+  ev.preventDefault();
+  ev.stopPropagation();
+}, true);
 
 function desactivar() {
   const a = st.activo;
@@ -402,6 +429,28 @@ function dibujarBarra(tz) {
   if (st.activo && st.activo.tz === tz) moverCabezal(tz._el, tz._ventana, st.activo.video.currentTime);
 }
 
+/** Rellena el selector de orden de `tz` con los trozos elegidos (en su orden cronológico) y marca el actual. */
+function opcionesTras(tz, sel) {
+  sel.textContent = "";
+  const op = (valor, texto) => { const o = document.createElement("option"); o.value = valor; o.textContent = texto; sel.append(o); return o; };
+  op("", "En su hora");
+  op("inicio", "Al principio del segmento");
+  const otros = E.trozos.filter(o => o !== tz && o.estado === "elegido")
+    .sort((a, b) => (a.fecha || "").localeCompare(b.fecha || "") || a.archivo.localeCompare(b.archivo) || a.entrada_s - b.entrada_s);
+  let marcado = tz.tras === "inicio" ? "inicio" : "";
+  for (const o of otros) {
+    const v = JSON.stringify({ archivo: o.archivo, entrada_s: o.entrada_s });
+    op(v, `Después de ${hora(o.fecha) || ""} ${o.archivo} (${num(o.entrada_s, 1)} s)`.replace(/\s+/g, " "));
+    if (tz.tras && typeof tz.tras === "object" && tz.tras.archivo === o.archivo && Math.abs(tz.tras.entrada_s - o.entrada_s) < 0.6) marcado = v;
+  }
+  if (tz.tras && typeof tz.tras === "object" && !marcado) {
+    marcado = JSON.stringify(tz.tras);
+    op(marcado, `Después de ${tz.tras.archivo} (${num(tz.tras.entrada_s, 1)} s) · ya no está elegido`);
+  }
+  sel.value = marcado;
+  sel.title = "Dónde va en el montaje: en su hora (orden cronológico) o fuera de orden";
+}
+
 function moverCabezal(el, v, t) {
   const c = $(".cabezal", el);
   c.style.display = t >= v.a && t <= v.b ? "block" : "none";
@@ -424,6 +473,25 @@ function crearTarjeta(tz) {
   $(".frase", el).textContent = voces.map(v => `Voz ${num(v.inicio_s)}–${num(v.fin_s)} s: «${v.texto}»`).join("  ·  ");
 
   pintarReposo(tz, $(".reproductor", el));
+
+  // orden: en su hora, al principio o detrás de otro trozo elegido (fuera del orden cronológico)
+  const selTras = $(".orden select", el);
+  opcionesTras(tz, selTras);
+  selTras.addEventListener("focus", () => opcionesTras(tz, selTras));
+  selTras.addEventListener("mousedown", () => opcionesTras(tz, selTras));
+  selTras.addEventListener("change", () => {
+    const v = selTras.value;
+    cambiar(tz, { tras: v === "" ? undefined : v === "inicio" ? "inicio" : JSON.parse(v) });
+  });
+
+  // comentario libre: se guarda con el trozo, no cambia el montaje (no hace falta recalcular la vista)
+  const com = $(".comentario textarea", el);
+  com.value = tz.comentario || "";
+  com.addEventListener("input", () => {
+    tz.comentario = com.value;
+    E.ediciones++;
+    marcarGuardado("Cambios sin guardar", true);
+  });
 
   // barra de tiempo: franjas de las frases (lo que el trozo debe cubrir, con lead y cola)
   const linea = $(".linea", el);
@@ -600,9 +668,11 @@ function pintarContador(v) {
     pintarTomas([]);
     return;
   }
-  const total = v.tomas.reduce((s, t) => s + (t.salida_s - t.entrada_s), 0);
+  const conMusica = v.tomas.filter(t => t.ancla !== "apertura");
+  const total = conMusica.reduce((s, t) => s + (t.salida_s - t.entrada_s), 0);
   const n = E.trozos.filter(t => t.estado === "elegido").length;
-  suma.textContent = `Elegidos (${n}), cuadrados: ${seg(total)} / tramo ${seg(tramo)}`;
+  suma.textContent = `Elegidos (${n}), cuadrados: ${seg(total)} / tramo ${seg(tramo)}`
+    + (v.apertura_s ? ` · antes, apertura sin música de ${seg(v.apertura_s)}` : "");
   if (v.falta_s > 0) { bal.textContent = `Faltan ${seg(v.falta_s)}`; bal.classList.add("falta"); }
   else if (v.sobra_s > 0) { bal.textContent = `Sobran ${seg(v.sobra_s)}`; bal.classList.add("sobra"); }
   else { bal.textContent = "Cuadra con el tramo"; bal.classList.add("ok"); }
@@ -620,9 +690,11 @@ function pintarTomas(tomas) {
     if (j < 0) { dibujarBarra(tz); continue; }
     const t = libres.splice(j, 1)[0];
     tz._toma = t;
-    res.textContent = `Entra: ${plural(t.compases, "compás", "compases")} (${seg(t.salida_s - t.entrada_s, 2)}), `
+    res.textContent = t.ancla === "apertura"
+      ? `Abre el segmento antes de la música: ${seg(t.salida_s - t.entrada_s, 2)} con su sonido; la canción empieza al acabar`
+      : `Entra: ${plural(t.compases, "compás", "compases")} (${seg(t.salida_s - t.entrada_s, 2)}), `
       + `usa ${num(t.entrada_s, 2)}–${num(t.salida_s, 2)} s del clip, a los ${seg(t.t_segmento_s)} del segmento`
-      + (t.ancla ? ` · ancla ${t.ancla}` : "");
+      + (t.ancla && t.ancla !== "apertura" ? ` · ancla ${t.ancla}` : "");
     dibujarBarra(tz);
   }
 }
@@ -659,7 +731,20 @@ function repartirMensajes(errs, avisos) {
 
 function mensajesEscenas(errs, avisos) {
   lista($("#esc-errores"), errs);
-  lista($("#esc-avisos"), avisos);
+  listaDesplegable($("#esc-avisos-caja"), avisos);
+}
+
+const RX_SALTO = /^salto dentro del mismo vídeo/;
+
+/** Avisos dentro de un <details> cerrado: el resumen dice cuántos hay, nombra los que no son saltos (falta o sobra
+ * material…) y cuenta los saltos dentro del mismo vídeo. Conserva si Arturo lo dejó abierto. */
+function listaDesplegable(caja, mensajes) {
+  lista($("ul", caja), mensajes);
+  caja.hidden = !mensajes.length;
+  const saltos = mensajes.filter(m => RX_SALTO.test(m)).length;
+  const partes = mensajes.filter(m => !RX_SALTO.test(m));
+  if (saltos) partes.push(`${saltos} salto${saltos === 1 ? "" : "s"} dentro del mismo vídeo`);
+  $("summary", caja).textContent = `${mensajes.length} aviso${mensajes.length === 1 ? "" : "s"}: ${partes.join(" · ")}`;
 }
 
 async function guardarEscenas() {
@@ -1139,6 +1224,7 @@ async function cargarFotos(sid, nav) {
   P.sid = sid; P.datos = d;
   P.porNombre = new Map(d.candidatas.map(c => [c.archivo, c]));
   P.fotos = d.fotos.slice(); P.final = d.final; P.cpf = d.compases_por_foto || 2;
+  P.giros = Object.assign({}, d.giros || {});
   fijarFinal();
   $("#fot-cpf").value = P.cpf;
   lista($("#fot-avisos"), d.avisos || []);
@@ -1211,12 +1297,92 @@ function miniatura(c) {
   m.className = "miniatura";
   if (c && c.hoja && c.celda) {
     const { col, fila, cols, filas } = c.celda;
-    m.style.backgroundImage = `url("${url(c.hoja)}")`;
-    m.style.backgroundSize = `${cols * 100}% ${filas * 100}%`;
-    m.style.backgroundPosition = `${cols > 1 ? col / (cols - 1) * 100 : 0}% ${filas > 1 ? fila / (filas - 1) * 100 : 0}%`;
+    const img = document.createElement("div");          // capa aparte: se gira sin girar las etiquetas
+    img.className = "mini-img";
+    img.style.backgroundImage = `url("${url(c.hoja)}")`;
+    img.style.backgroundSize = `${cols * 100}% ${filas * 100}%`;
+    img.style.backgroundPosition = `${cols > 1 ? col / (cols - 1) * 100 : 0}% ${filas > 1 ? fila / (filas - 1) * 100 : 0}%`;
+    img.style.transform = transformGiro(giroDe(c.archivo), 9 / 16);
+    m.append(img);
   } else m.textContent = "sin miniatura";
   return m;
 }
+
+// --- giro y zoom de las fotos ----------------------------------------------------------------------------------------
+
+function giroDe(nombre) { return (P.giros && P.giros[nombre]) || 0; }
+
+/** rotate(g) y, si queda de lado, reducida por `escala` para que quepa en el mismo hueco. */
+function transformGiro(g, escala) {
+  return g % 180 ? `rotate(${g}deg) scale(${escala})` : (g ? `rotate(${g}deg)` : "");
+}
+
+function girar(nombre, paso) {
+  P.giros = P.giros || {};
+  P.giros[nombre] = ((giroDe(nombre) + paso) % 360 + 360) % 360;
+  if (!P.giros[nombre]) delete P.giros[nombre];
+  tocadoFotos();
+  if (P.zoom === nombre) pintarZoom();
+}
+
+/** Botones 🔍 ⟲ ⟳ de una tarjeta de foto (no la añaden ni la arrastran). */
+function botonesVista(nombre, c) {
+  const caja = document.createElement("div");
+  caja.className = "botones-vista";
+  const b = (texto, titulo, accion, desactivado) => {
+    const x = document.createElement("button");
+    x.type = "button"; x.textContent = texto; x.title = titulo; x.disabled = !!desactivado;
+    x.addEventListener("click", ev => { ev.stopPropagation(); accion(); });
+    x.addEventListener("keydown", ev => ev.stopPropagation());
+    x.draggable = false;
+    caja.append(x);
+  };
+  b("🔍", "Verla en grande", () => abrirZoom(nombre), !(c && c.id && c.en_catalogo !== false));
+  b("⟲", "Girar 90° a la izquierda", () => girar(nombre, -90));
+  b("⟳", "Girar 90° a la derecha", () => girar(nombre, 90));
+  return caja;
+}
+
+function abrirZoom(nombre) {
+  P.zoom = nombre;
+  pintarZoom();
+  $("#zoom-foto").hidden = false;
+  $("#zoom-cerrar").focus();
+}
+
+function cerrarZoom() { P.zoom = null; $("#zoom-foto").hidden = true; }
+
+/** Las fotos en el orden en que se ven en la pestaña (elegidas y luego el resto), para pasar con ← →. */
+function ordenZoom() {
+  return P.fotos.concat(P.datos.candidatas.map(c => c.archivo).filter(n => !P.fotos.includes(n)));
+}
+
+function pintarZoom() {
+  const nombre = P.zoom, c = P.porNombre.get(nombre);
+  if (!nombre || !c) return cerrarZoom();
+  const img = $("#zoom-img"), g = giroDe(nombre);
+  const src = url(`vistas/${c.id}.jpg`);
+  if (img.dataset.src !== src) { img.dataset.src = src; img.src = src; }
+  img.classList.toggle("de-lado", g % 180 !== 0);
+  img.style.transform = g ? `rotate(${g}deg)` : "";
+  const i = ordenZoom().indexOf(nombre);
+  $("#zoom-titulo").textContent = `${nombre} · ${[textoDia(c.dia), hora(c.fecha)].filter(Boolean).join(" · ")}`
+    + (P.fotos.includes(nombre) ? ` · elegida (${P.fotos.indexOf(nombre) + 1})` : "");
+  $("#zoom-desc").textContent = c.descripcion || "";
+  $("#zoom-ant").disabled = i <= 0;
+  $("#zoom-sig").disabled = i >= ordenZoom().length - 1;
+}
+
+function pasarZoom(d) {
+  const orden = ordenZoom(), i = orden.indexOf(P.zoom) + d;
+  if (i >= 0 && i < orden.length) { P.zoom = orden[i]; pintarZoom(); }
+}
+
+document.addEventListener("keydown", ev => {
+  if (!P.zoom || $("#zoom-foto").hidden) return;
+  const acciones = { Escape: cerrarZoom, ArrowLeft: () => pasarZoom(-1), ArrowRight: () => pasarZoom(1) };
+  if (acciones[ev.key]) { ev.preventDefault(); ev.stopPropagation(); acciones[ev.key](); }
+}, true);
 
 function tarjetaFoto(nombre, i, caben) {
   const c = P.porNombre.get(nombre) || { archivo: nombre, en_catalogo: false };
@@ -1232,6 +1398,7 @@ function tarjetaFoto(nombre, i, caben) {
   pie.append(nom, cuando);
   el.append(pie);
   if (c.descripcion) { const p = document.createElement("p"); p.className = "desc"; p.textContent = c.descripcion; el.append(p); }
+  el.append(botonesVista(nombre, c));
   const problemas = [];
   if (c.en_catalogo === false) problemas.push("no está en el catálogo");
   else if (c.en_material === false) problemas.push("ya no está en el material del segmento");
@@ -1326,7 +1493,8 @@ async function guardarFotos() {
   const sid = P.sid, boton = $("#fot-guardar"), ed = P.ediciones;
   P.guardando = true; boton.disabled = true;
   try {
-    const cuerpo = { fotos: P.fotos.slice(), final: P.fotos.length ? P.final : null, compases_por_foto: P.cpf };
+    const giros = Object.fromEntries(Object.entries(P.giros || {}).filter(([, g]) => g));
+    const cuerpo = { fotos: P.fotos.slice(), final: P.fotos.length ? P.final : null, compases_por_foto: P.cpf, giros };
     const { status, d } = await pedir("POST", `/api/fotos/${encodeURIComponent(sid)}`, cuerpo);
     if (sid !== P.sid) return;
     if (status === 200) {
@@ -1343,6 +1511,390 @@ async function guardarFotos() {
     P.guardando = false; boton.disabled = false;
   }
 }
+
+// =================================================================================================================
+// Línea de tiempo: el montaje con lo guardado, reproducido con los proxies (sin render)
+// =================================================================================================================
+
+const L = { datos: null, items: [], total: 0, t: 0, jugando: false, t0: 0, reloj0: 0, raf: 0, cargado: new Map(),
+            audioSeg: null, seqCarga: 0 };
+const DUCK = Math.pow(10, -14 / 20);   // la música baja 14 dB bajo las voces (como el render)
+const FUNDIDO_ENTRADA = 0.4, FUNDIDO_SALIDA = 3.0, DERIVA_MAX = 0.3;
+
+function tiempoLinea() { return L.jugando ? L.t0 + (performance.now() - L.reloj0) / 1000 : L.t; }
+
+async function cargarLinea(sid, nav) {
+  const seq = ++L.seqCarga;
+  lista($("#lin-errores"), []);
+  $("#lin-info").textContent = "Cargando el montaje…";
+  const { status, d } = await pedirSeguro("GET", "/api/linea");
+  if (seq !== L.seqCarga || !vigente(nav)) return;
+  if (status !== 200) { $("#lin-info").textContent = ""; lista($("#lin-errores"), errores(d, status)); return; }
+  L.datos = d; L.total = d.duracion_s; L.items = [];
+  for (const s of d.segmentos) {
+    const fin = s.inicio_s + s.duracion_s;
+    const xs = s.tipo === "fotos"
+      ? s.fotos.map(f => ({ tipo: "foto", seg: s, ini: s.inicio_s + f.t_segmento_s, foto: f }))
+      : s.tomas.map(tm => ({ tipo: "video", seg: s, ini: s.inicio_s + tm.t_segmento_s, toma: tm }));
+    xs.forEach((x, k) => { x.fin = k + 1 < xs.length ? xs[k + 1].ini : fin; x.clave = `${s.id}#${k}`; });
+    L.items.push(...xs);
+  }
+  const errs = d.segmentos.flatMap(s => s.errores.map(e => `${s.titulo || s.id}: ${e}`));
+  lista($("#lin-errores"), errs);
+  $("#lin-info").textContent = `${d.titulo} · ${seg(L.total)} · `
+    + d.segmentos.map(s => `${s.titulo || s.id} ${seg(s.duracion_s)}${s.musica ? ` («${s.musica.cancion}»)` : ""}`).join(" · ")
+    + " · con lo guardado en el estudio; los cambios sin guardar no salen";
+  pintarPista();
+  const s = d.segmentos.find(x => x.id === sid);
+  buscarLinea(s && sid !== d.segmentos[0].id ? s.inicio_s : Math.min(L.t, L.total));
+}
+
+// --- la línea de tiempo dibujada como en un editor: regla, pistas, tiras de miniaturas, onda y cabezal -------------
+
+const HOJA_VIDEO = { cols: 4, filas: 3 };   // las hojas de los vídeos: 12 fotogramas repartidos (catalogo.py)
+const PPS_MAX = 60;                          // zoom máximo: px por segundo
+const ALTO_MINI = 56;                        // alto de las miniaturas de la pista de vídeo (el del bloque)
+
+function ppsAjustado() { return Math.max(($("#tl-scroll").clientWidth - 2) / Math.max(L.total, 1), 0.5); }
+
+function fijarZoom(pps, ancla) {
+  const sc = $("#tl-scroll"), min = ppsAjustado();
+  const t = ancla !== undefined ? (sc.scrollLeft + ancla) / L.pps : null;
+  L.pps = limitar(pps, min, PPS_MAX);
+  L.ajustado = L.pps <= min + 1e-6;
+  pintarPista();
+  if (t !== null) sc.scrollLeft = t * L.pps - ancla;
+}
+
+function x_(t) { return t * L.pps; }
+
+/** Paso de la regla (s) para que las etiquetas no se pisen. */
+function pasoRegla() {
+  for (const p of [1, 2, 5, 10, 15, 30, 60, 120, 300]) if (p * L.pps >= 70) return p;
+  return 600;
+}
+
+function bloque(cls, ini, fin, titulo) {
+  const b = document.createElement("div");
+  b.className = cls;
+  b.style.left = `${x_(ini)}px`; b.style.width = `${Math.max(x_(fin) - x_(ini), 1)}px`;
+  if (titulo) b.title = titulo;
+  return b;
+}
+
+function celdaFondo(el, hoja, col, fila, cols, filas) {
+  el.style.backgroundImage = `url("${url(hoja)}")`;
+  el.style.backgroundSize = `${cols * 100}% ${filas * 100}%`;
+  el.style.backgroundPosition = `${cols > 1 ? col / (cols - 1) * 100 : 0}% ${filas > 1 ? fila / (filas - 1) * 100 : 0}%`;
+}
+
+/** Fondo de una miniatura de `alto` px con la celda (col, fila) de una hoja de celdas 16:9, recortando las bandas
+ * negras de la celda: solo se ve la imagen, de proporción `aspecto` (4:3 de la GoPro, vertical del móvil…). */
+function celdaRecortada(el, hoja, col, fila, cols, filas, alto, aspecto) {
+  const a = aspecto && aspecto < 16 / 9 ? aspecto : 16 / 9;
+  const cw = alto * 16 / 9, mw = alto * a;                // ancho de la celda y de la imagen dentro de ella
+  el.style.width = `${mw}px`;
+  el.style.backgroundImage = `url("${url(hoja)}")`;
+  el.style.backgroundSize = `${cols * cw}px ${filas * alto}px`;
+  el.style.backgroundPosition = `${-(col * cw + (cw - mw) / 2)}px ${-(fila * alto)}px`;
+}
+
+/** Tira de miniaturas de una toma: tantos fotogramas como quepan, del momento del clip que cae en cada uno. */
+function tiraVideo(b, x, ancho) {
+  const tm = x.toma, dur = tm.duracion_clip_s;
+  if (!tm.hoja || !dur) return;
+  const alto = ALTO_MINI, a = tm.aspecto && tm.aspecto < 16 / 9 ? tm.aspecto : 16 / 9, w = alto * a;
+  const n = Math.max(1, Math.ceil(ancho / w)), tira = document.createElement("div");
+  tira.className = "tl-tira";
+  const tramo = Math.max(tm.salida_s - tm.entrada_s, 0.01);
+  for (let i = 0; i < n; i++) {
+    const tc = tm.entrada_s + Math.min((i + 0.5) * w / ancho, 1) * tramo;
+    const k = limitar(Math.floor(tc / dur * 12), 0, 11);
+    const m = document.createElement("div");
+    m.className = "tl-mini";
+    celdaRecortada(m, tm.hoja, k % HOJA_VIDEO.cols, Math.floor(k / HOJA_VIDEO.cols), HOJA_VIDEO.cols, HOJA_VIDEO.filas, alto, a);
+    tira.append(m);
+  }
+  b.append(tira);
+}
+
+function etiqueta(b, texto, sub) {
+  const e = document.createElement("div");
+  e.className = "tl-etq";
+  const n = document.createElement("span"); n.className = "tl-etq-nombre"; n.textContent = texto;
+  e.append(n);
+  if (sub) { const s2 = document.createElement("span"); s2.className = "tl-etq-sub"; s2.textContent = sub; e.append(s2); }
+  b.append(e);
+}
+
+function pintarPista() {
+  const lienzo = $("#tl-lienzo");
+  lienzo.textContent = "";
+  if (!L.total) return;
+  if (!L.pps || L.ajustado) L.pps = ppsAjustado();
+  const W = x_(L.total);
+  lienzo.style.width = `${W}px`;
+  $("#tl-zoom").textContent = L.ajustado ? "Todo" : `${L.pps < 10 ? num(L.pps, 1) : Math.round(L.pps)} px/s`;
+
+  // regla
+  const regla = document.createElement("div"); regla.className = "tl-regla";
+  const paso = pasoRegla(), menor = paso / 5;
+  for (let t = 0; t <= L.total + 1e-6; t += menor) {
+    const mayor = Math.abs(t / paso - Math.round(t / paso)) < 1e-6;
+    const tk = document.createElement("div");
+    tk.className = mayor ? "tl-tick mayor" : "tl-tick";
+    tk.style.left = `${x_(t)}px`;
+    if (mayor) { const l = document.createElement("span"); l.textContent = mmss(t); tk.append(l); }
+    regla.append(tk);
+  }
+  lienzo.append(regla);
+
+  const pista = cls => { const p = document.createElement("div"); p.className = `tl-pista ${cls}`; lienzo.append(p); return p; };
+  const pSeg = pista("tl-p-seg"), pVid = pista("tl-p-video"), pVoz = pista("tl-p-voz"), pMus = pista("tl-p-musica");
+
+  L.datos.segmentos.forEach((s, k) => {
+    const fin = s.inicio_s + s.duracion_s;
+    const b = bloque(`tl-seg tono${k % 3}` + (s.errores.length ? " con-error" : ""), s.inicio_s, fin,
+      `${s.titulo || s.id} · ${seg(s.duracion_s)}` + (s.errores.length ? `\n${s.errores.join("\n")}` : ""));
+    etiqueta(b, s.titulo || s.id, seg(s.duracion_s));
+    pSeg.append(b);
+
+    // música: onda, compases, fundidos y bajadas bajo las voces
+    if (s.musica) {
+      const ini = s.inicio_s + s.apertura_s, m = s.musica;
+      const mb = bloque(`tl-mus tono${k % 3}`, ini, ini + m.duracion_s, `«${m.cancion}» · ${seg(m.duracion_s)} desde ${mmss(m.desde_s)}`
+        + ` · ${m.ganancia_db >= 0 ? "+" : ""}${num(m.ganancia_db, 1)} dB`);
+      const cv = document.createElement("canvas");
+      mb.append(cv);
+      etiqueta(mb, m.cancion);
+      pMus.append(mb);
+      requestAnimationFrame(() => dibujarOndaLinea(cv, s));
+    }
+  });
+
+  for (const x of L.items) {
+    const ancho = x_(x.fin) - x_(x.ini);
+    if (x.tipo === "video") {
+      const tm = x.toma, ap = tm.ancla === "apertura";
+      const b = bloque("tl-clip" + (ap ? " apertura" : "") + (tm.voz ? " con-voz" : ""), x.ini, x.fin,
+        `${tm.archivo} · ${num(tm.entrada_s, 2)}–${num(tm.salida_s, 2)} s del clip · ${seg(x.fin - x.ini, 2)}`
+        + (ap ? "\nApertura: antes de la música, con su sonido" : "") + (tm.ancla === "final" ? "\nAncla: final" : "")
+        + (tm.descripcion ? `\n${tm.descripcion}` : ""));
+      tiraVideo(b, x, ancho);
+      const marcas = (ap ? "♪̸ " : "") + (tm.ancla === "final" ? "⚑ " : "");
+      etiqueta(b, marcas + tm.archivo.replace(/\.[^.]+$/, ""), seg(x.fin - x.ini, 1));
+      b.dataset.clave = x.clave;
+      pVid.append(b);
+      // voces
+      if (ap) pVoz.append(Object.assign(bloque("tl-voz apertura", x.ini, x.fin, "Sonido de la apertura"), {}));
+      else if (tm.voz && tm.voz_inicio_s != null) {
+        const a = x.ini + (tm.voz_inicio_s - tm.entrada_s), z = x.ini + (tm.voz_fin_s - tm.entrada_s);
+        const vb = bloque("tl-voz", a, z, tm.voz_texto ? `«${tm.voz_texto}»` : "Voz");
+        if (tm.voz_texto) etiqueta(vb, tm.voz_texto);
+        pVoz.append(vb);
+      }
+    } else {
+      const f = x.foto;
+      const b = bloque("tl-clip foto", x.ini, x.fin, `${f.archivo} · ${seg(x.fin - x.ini, 2)}`
+        + (f.giro ? ` · girada ${f.giro}°` : "") + (f.descripcion ? `\n${f.descripcion}` : ""));
+      if (f.hoja && f.celda) {
+        const m = document.createElement("div"); m.className = "tl-mini foto";
+        celdaFondo(m, f.hoja, f.celda.col, f.celda.fila, f.celda.cols, f.celda.filas);
+        if (f.giro) m.style.transform = `rotate(${f.giro}deg) scale(${f.giro % 180 ? 9 / 16 : 1})`;
+        const tira = document.createElement("div"); tira.className = "tl-tira"; tira.append(m);
+        b.append(tira);
+      }
+      etiqueta(b, f.archivo.split("/").pop().replace(/\.[^.]+$/, ""), seg(x.fin - x.ini, 1));
+      b.dataset.clave = x.clave;
+      pVid.append(b);
+    }
+  }
+  const c = document.createElement("div"); c.id = "tl-cabezal"; c.className = "tl-cabezal";
+  const mango = document.createElement("div"); mango.className = "tl-mango"; c.append(mango);
+  lienzo.append(c);
+  moverCabezalLinea(tiempoLinea());
+}
+
+function colorVar(nombre) { return getComputedStyle(document.documentElement).getPropertyValue(nombre).trim() || "#888"; }
+
+/** Onda del tramo (energía), compases, fundidos y bajadas bajo las voces, en el canvas de su bloque de música. */
+function dibujarOndaLinea(cv, s) {
+  const m = s.musica, w = cv.clientWidth, h = cv.clientHeight;
+  if (!w || !h) return;
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  const g = cv.getContext("2d");
+  g.scale(dpr, dpr);
+  const px = t => t / m.duracion_s * w;
+  // compases
+  g.fillStyle = colorVar("--compas");
+  for (const c of m.compases || []) g.fillRect(Math.round(px(c)), 0, 1, h);
+  // envolvente de volumen: fundidos y voces (en tiempo de la canción)
+  const voces = [];
+  for (const x of L.items) {
+    if (x.seg !== s || x.tipo !== "video" || !x.toma.voz || x.toma.voz_inicio_s == null) continue;
+    const a = x.ini - s.inicio_s - s.apertura_s + (x.toma.voz_inicio_s - x.toma.entrada_s);
+    voces.push([a, a + (x.toma.voz_fin_s - x.toma.voz_inicio_s)]);
+  }
+  const env = t => Math.max(0, Math.min(1, t / FUNDIDO_ENTRADA, (m.duracion_s - t) / FUNDIDO_SALIDA))
+    * (voces.some(([a, b]) => t >= a && t <= b) ? DUCK * 2.2 : 1);
+  const en = m.energia || [], max = Math.max(...en.map(p => p.rms), 1e-6), mid = h / 2;
+  g.fillStyle = colorVar("--onda-tramo");
+  g.globalAlpha = 0.75;
+  for (let i = 0; i < en.length; i++) {
+    const p = en[i], sig = en[i + 1], x0 = px(p.t), x1 = sig ? px(sig.t) : px(p.t) + 2;
+    const a = Math.sqrt(p.rms / max) * (h / 2 - 3) * env(p.t);
+    g.fillRect(x0, mid - a, Math.max(x1 - x0 - 0.5, 1), Math.max(a * 2, 1));
+  }
+  g.globalAlpha = 1;
+  // línea de volumen
+  g.strokeStyle = colorVar("--texto"); g.globalAlpha = 0.55; g.lineWidth = 1; g.beginPath();
+  for (let xx = 0; xx <= w; xx += 2) { const y = 3 + (1 - env(xx / w * m.duracion_s)) * (h - 6); xx ? g.lineTo(xx, y) : g.moveTo(xx, y); }
+  g.stroke(); g.globalAlpha = 1;
+}
+
+function moverCabezalLinea(t) {
+  const c = $("#tl-cabezal");
+  if (!c || !L.total) return;
+  const x = x_(Math.min(t, L.total));
+  c.style.left = `${x}px`;
+  const sc = $("#tl-scroll");
+  if (L.jugando && $("#tl-seguir").checked && (x < sc.scrollLeft || x > sc.scrollLeft + sc.clientWidth - 40))
+    sc.scrollLeft = x - 40;
+  const act = itemEn(Math.min(t, L.total - 1e-3));
+  if (L.clipActivo !== (act && act.clave)) {
+    for (const b of $$(".tl-clip.activo")) b.classList.remove("activo");
+    if (act) { const b = $(`.tl-clip[data-clave="${act.clave}"]`); if (b) b.classList.add("activo"); }
+    L.clipActivo = act && act.clave;
+  }
+}
+
+/** Arrastrar sobre la regla o las pistas mueve el cabezal (scrub). */
+function scrubLinea(ev) {
+  const sc = $("#tl-scroll"), r = sc.getBoundingClientRect();
+  buscarLinea((ev.clientX - r.left + sc.scrollLeft) / L.pps);
+}
+
+function itemEn(t) {
+  for (const x of L.items) if (t >= x.ini && t < x.fin) return x;
+  return null;
+}
+
+function videosLinea() { return [$("#lin-va"), $("#lin-vb")]; }
+
+/** Carga en `v` el proxy de `x` en su entrada (si no lo tiene ya). */
+function cargarEn(v, x) {
+  if (L.cargado.get(v) === x.clave) return;
+  const src = url(x.toma.proxy);
+  L.cargado.set(v, x.clave);
+  if (v.dataset.src !== src) { v.dataset.src = src; v.src = src; }
+  const fijar = () => { if (L.cargado.get(v) === x.clave) v.currentTime = x.toma.entrada_s; };
+  if (v.readyState >= 1) fijar(); else v.addEventListener("loadedmetadata", fijar, { once: true });
+}
+
+/** El <video> para el item actual: el que ya lo tiene (precargado) o, si ninguno, el que no se está viendo. */
+function videoPara(x) {
+  const [va, vb] = videosLinea();
+  let v = [va, vb].find(e => L.cargado.get(e) === x.clave);
+  if (!v) { v = va.hidden ? va : vb; cargarEn(v, x); }
+  return v;
+}
+
+function escalaToma(tm) {
+  const a = tm.aspecto;
+  return a && a >= 1.2 && a < 16 / 9 - 0.02 ? (16 / 9) / a : 1;   // 4:3 y 3:2 llenan el cuadro (como el render)
+}
+
+function pintarLinea() {
+  const t = tiempoLinea();
+  if (L.jugando && t >= L.total) { pausarLinea(); L.t = L.total; }
+  const x = itemEn(Math.min(t, L.total - 1e-3));
+  const [va, vb] = videosLinea(), img = $("#lin-foto");
+  let vozActiva = false;
+  if (x && x.tipo === "video" && x.toma.proxy) {
+    img.hidden = true;
+    const v = videoPara(x), otro = v === va ? vb : va;
+    const desde = x.toma.entrada_s + (t - x.ini);
+    if (v.readyState >= 1 && Math.abs(v.currentTime - desde) > DERIVA_MAX) v.currentTime = desde;
+    v.hidden = false; otro.hidden = true;
+    v.style.transform = `scale(${escalaToma(x.toma)})`;
+    vozActiva = x.toma.ancla === "apertura"
+      || (x.toma.voz && x.toma.voz_inicio_s != null && desde >= x.toma.voz_inicio_s && desde <= x.toma.voz_fin_s);
+    v.muted = !vozActiva;
+    if (L.jugando && v.paused) v.play().catch(() => {});
+    if (!L.jugando && !v.paused) v.pause();
+    if (!otro.paused) otro.pause();
+    // precarga la siguiente toma en el otro <video>
+    const sig = L.items[L.items.indexOf(x) + 1];
+    if (sig && sig.tipo === "video" && sig.toma.proxy) cargarEn(otro, sig);
+  } else {
+    for (const v of [va, vb]) { v.hidden = true; if (!v.paused) v.pause(); }
+    if (x && x.tipo === "foto" && x.foto.id) {
+      const src = url(`vistas/${x.foto.id}.jpg`);
+      if (img.dataset.src !== src) { img.dataset.src = src; img.src = src; }
+      const g = x.foto.giro || 0, zoom = 1 + 0.008 * (t - x.ini);
+      img.style.transform = `rotate(${g}deg) scale(${(g % 180 ? 9 / 16 : 1) * zoom})`;
+      img.hidden = false;
+    } else img.hidden = true;
+  }
+  pintarMusicaLinea(t, x, vozActiva);
+  const s = x ? x.seg : null;
+  $("#lin-tiempo").textContent = `${mmss(t)} / ${mmss(L.total)}`;
+  $("#lin-actual").textContent = x ? `${s.titulo || s.id} · ${x.tipo === "foto" ? x.foto.archivo : x.toma.archivo
+    + (x.toma.ancla === "apertura" ? " · apertura sin música" : "")}` : "";
+  moverCabezalLinea(t);
+  $("#lin-play").textContent = L.jugando ? "❚❚ Pausa" : "▶ Reproducir";
+  if (L.jugando) L.raf = requestAnimationFrame(pintarLinea);
+}
+
+function pintarMusicaLinea(t, x, voz) {
+  const a = $("#lin-audio"), s = x ? x.seg : null, m = s && s.musica;
+  const tm = s ? t - s.inicio_s - s.apertura_s : -1;
+  if (!m || !m.audio || tm < 0 || tm > m.duracion_s) { if (!a.paused) a.pause(); return; }
+  const src = url(m.audio);
+  if (a.dataset.src !== src) { a.dataset.src = src; a.src = src; }
+  const desde = m.desde_s + tm;
+  if (a.readyState >= 1 && Math.abs(a.currentTime - desde) > DERIVA_MAX) a.currentTime = desde;
+  const fundido = Math.min(1, tm / FUNDIDO_ENTRADA, (m.duracion_s - tm) / FUNDIDO_SALIDA);
+  a.volume = limitar(Math.min(1, Math.pow(10, (m.ganancia_db || 0) / 20)) * Math.max(fundido, 0) * (voz ? DUCK : 1), 0, 1);
+  if (L.jugando && a.paused) a.play().catch(() => {});
+  if (!L.jugando && !a.paused) a.pause();
+}
+
+function reproducirLinea() {
+  if (!L.total) return;
+  if (L.t >= L.total - 0.05) L.t = 0;
+  L.jugando = true; L.t0 = L.t; L.reloj0 = performance.now();
+  cancelAnimationFrame(L.raf);
+  L.raf = requestAnimationFrame(pintarLinea);
+}
+
+function pausarLinea() {
+  if (!L.jugando) return;
+  L.t = tiempoLinea(); L.jugando = false;
+  cancelAnimationFrame(L.raf);
+  for (const v of videosLinea()) v.pause();
+  $("#lin-audio").pause();
+  pintarLinea();
+}
+
+function pararLinea() { if (L.jugando) pausarLinea(); }
+
+function buscarLinea(t) {
+  t = limitar(t, 0, L.total || 0);
+  if (L.jugando) { L.t0 = t; L.reloj0 = performance.now(); } else L.t = t;
+  pintarLinea();
+}
+
+document.addEventListener("keydown", ev => {
+  if (st.pestana !== "linea" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const el = ev.target;
+  if (el instanceof HTMLElement && (el.isContentEditable || el.matches("input:not([type=checkbox]), textarea, select"))) return;
+  if (ev.key === " ") L.jugando ? pausarLinea() : reproducirLinea();
+  else if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") buscarLinea(tiempoLinea() + (ev.key === "ArrowLeft" ? -5 : 5));
+  else return;
+  ev.preventDefault(); ev.stopPropagation();
+}, true);
 
 // =================================================================================================================
 // Música
@@ -1811,6 +2363,35 @@ async function iniciar() {
   $("#fra-guardar").addEventListener("click", guardarFrases);
   // Fotos
   $("#fot-guardar").addEventListener("click", guardarFotos);
+  // Línea de tiempo
+  $("#lin-play").addEventListener("click", () => (L.jugando ? pausarLinea() : reproducirLinea()));
+  $("#lin-recargar").addEventListener("click", () => cargarLinea(st.seg.todos, st.seqNav));
+  const sc = $("#tl-scroll");
+  sc.addEventListener("pointerdown", ev => {
+    if (ev.button !== 0 || !L.total) return;
+    if (ev.target === sc) return;                      // la barra de desplazamiento
+    L.arrastrando = true; sc.setPointerCapture(ev.pointerId); scrubLinea(ev);
+  });
+  sc.addEventListener("pointermove", ev => { if (L.arrastrando) scrubLinea(ev); });
+  sc.addEventListener("pointerup", () => { L.arrastrando = false; });
+  sc.addEventListener("pointercancel", () => { L.arrastrando = false; });
+  sc.addEventListener("wheel", ev => {
+    if (!(ev.ctrlKey || ev.metaKey) || !L.total) return;
+    ev.preventDefault();
+    const r = sc.getBoundingClientRect();
+    fijarZoom(L.pps * (ev.deltaY < 0 ? 1.25 : 0.8), ev.clientX - r.left);
+  }, { passive: false });
+  const centro = () => x_(tiempoLinea()) - sc.scrollLeft;
+  $("#tl-mas").addEventListener("click", () => fijarZoom(L.pps * 1.6, centro()));
+  $("#tl-menos").addEventListener("click", () => fijarZoom(L.pps / 1.6, centro()));
+  $("#tl-ajustar").addEventListener("click", () => { L.ajustado = true; fijarZoom(0); });
+  window.addEventListener("resize", () => { if (st.pestana === "linea" && L.total) pintarPista(); });
+  $("#zoom-cerrar").addEventListener("click", cerrarZoom);
+  $("#zoom-izq").addEventListener("click", () => girar(P.zoom, -90));
+  $("#zoom-der").addEventListener("click", () => girar(P.zoom, 90));
+  $("#zoom-ant").addEventListener("click", () => pasarZoom(-1));
+  $("#zoom-sig").addEventListener("click", () => pasarZoom(1));
+  $("#zoom-foto").addEventListener("click", ev => { if (ev.target === ev.currentTarget || ev.target.classList.contains("zoom-cuerpo")) cerrarZoom(); });
   $("#fot-cpf").addEventListener("change", ev => {
     const v = Math.round(ev.target.valueAsNumber);
     if (!Number.isFinite(v) || v < 1) { ev.target.value = P.cpf; return; }

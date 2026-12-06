@@ -19,6 +19,7 @@ proxies/
 hojas/
 previas/
 audio/
+vistas/
 .cache/
 """
 

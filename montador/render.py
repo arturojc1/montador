@@ -2,7 +2,7 @@
 
 Generaliza `render_bloque` de Suiza '26: realce de cara y corrección de luz opcionales por toma, voces con la
 música bajada 14 dB, fundidos de la canción de 0,4 s (entrada) y 3,0 s (salida, que acaba en el total) y
-limitador a −2 dBFS con latency=1. También lleva lo común a los demás renders (fotos, unión): fps, tamaños,
+sonoridad EBU R128 por canción y por voz (−16 LUFS) y limitador a −3 dBFS con latency=1. También lleva lo común a los demás renders (fotos, unión): fps, tamaños,
 codificación, escapado de filtros, pico real y duración.
 
 Las rutas solo van como argumentos de `-i` (nunca dentro de un filtro), así que espacios, tildes y apóstrofos
@@ -18,13 +18,22 @@ DUCK_DB = -14.0
 RAMPA_S = 0.15
 FUNDIDO_ENTRADA_S = 0.4
 FUNDIDO_SALIDA_S = 3.0      # acaba en `total`: la canción se apaga dentro de su segmento
-LIMITE_PICO = 0.79          # −2 dBFS; con margen para que el AAC no pase de −1 dBTP
+LIMITE_PICO = 0.708         # −3 dBFS; con margen para que los picos entre muestras y el AAC no pasen de −1 dBTP
+ATAQUE_MS = 1               # ataque del limitador (con 5 ms se escapaban transitorios: +1,3 dBTP en Picos v1)
+# Sonoridad (EBU R128): cada tramo de canción y cada voz se lleva a su objetivo, para que ningún segmento suene más
+# fuerte que otro ni ninguna voz se pierda. Las ganancias se limitan para no subir ruido ni aplastar nada.
+OBJETIVO_MUSICA_LUFS = -16.0
+OBJETIVO_VOZ_LUFS = -16.0
+GANANCIA_MUSICA_DB = (-12.0, 12.0)
+GANANCIA_VOZ_DB = (-6.0, 15.0)
 ALTOS = (540, 1080)
 # Codificación de los segmentos y de la unión según el alto (los tests la abrevian con mock.patch.dict).
 CODIFICACION = {540: ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"],
                 1080: ["-c:v", "libx264", "-preset", "medium", "-crf", "18"]}
 AUDIO = ["-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
-VERSION_RENDER = 1          # súbela si cambia el render: invalida las huellas de los segmentos
+INTERMEDIA_CRF = {540: "16", 1080: "10"}   # tomas sueltas antes de unirlas: casi sin pérdida
+VERSION_RENDER = 3         # súbela si cambia el render: invalida las huellas de los segmentos (3: sin difuminado)
+HORIZONTAL_MIN = 1.2       # w/h desde el que una toma no 16:9 se recorta para llenar el cuadro (4:3 = 1,33)
 
 
 def tamano(alto):
@@ -77,10 +86,58 @@ def pico_real_db(ruta):
     return float("-inf") if v in ("-inf", "") else float(v)
 
 
+_SONORIDAD = {}
+
+
+def sonoridad_lufs(ruta, inicio_s, dur_s):
+    """Sonoridad integrada (LUFS, EBU R128) del audio de `ruta` entre inicio_s e inicio_s + dur_s; None si no hay
+    audio o es silencio. Se guarda en memoria por (ruta, tamaño, mtime, inicio, duración)."""
+    try:
+        st = os.stat(ruta)
+    except OSError:
+        return None
+    clave = (ruta, st.st_size, st.st_mtime_ns, round(inicio_s, 3), round(dur_s, 3))
+    if clave not in _SONORIDAD:
+        err = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-ss", f"{max(inicio_s, 0):.3f}",
+                              "-t", f"{max(dur_s, 0.1):.3f}", "-i", ruta, "-vn", "-af", "ebur128", "-f", "null", "-"],
+                             capture_output=True, text=True, stdin=subprocess.DEVNULL).stderr
+        valor = None
+        resumen = err.split("Summary:")[-1] if "Summary:" in err else ""
+        for ln in resumen.splitlines():
+            ln = ln.strip()
+            if ln.startswith("I:"):
+                try:
+                    valor = float(ln.split()[1])
+                except (IndexError, ValueError):
+                    valor = None
+                break
+        _SONORIDAD[clave] = valor if valor is not None and valor > -70 else None
+    return _SONORIDAD[clave]
+
+
+def ganancia_db(lufs, objetivo, limites):
+    """dB que llevan `lufs` a `objetivo`, dentro de `limites`; 0 si no se pudo medir."""
+    if lufs is None:
+        return 0.0
+    return round(min(max(objetivo - lufs, limites[0]), limites[1]), 2)
+
+
+def ganancia_musica(tramo, total):
+    ruta = tramo.get("ruta")
+    return ganancia_db(sonoridad_lufs(ruta, tramo["inicio_s"], total) if ruta else None, OBJETIVO_MUSICA_LUFS,
+                       GANANCIA_MUSICA_DB)
+
+
 def temporal_junto(salida):
     """Ruta temporal junto a `salida` (mismo sistema de ficheros: os.replace / os.link exclusivo)."""
     base, ext = os.path.splitext(salida)
     return base + ".en_curso" + ext
+
+
+def tiene_audio(ruta):
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of",
+                          "csv=p=0", ruta], capture_output=True, text=True).stdout
+    return bool(out.strip())
 
 
 def dimensiones(ruta):
@@ -157,15 +214,18 @@ def _cadena_video(i, w, h, frames, W, H, luz=False, realce=None):
         if luz:
             f += "," + LUZ
         cad = f"[{i}:v]{f},format=yuv420p[{fin}]"
-    else:
-        # vertical u otra proporción: primer plano ajustado sobre fondo difuminado
-        fg = f"scale={W}:{H}:force_original_aspect_ratio=decrease:flags=lanczos,setsar=1"
+    elif w / h >= HORIZONTAL_MIN:
+        # horizontal en otra proporción (4:3 de la GoPro, 3:2): llena el cuadro recortando arriba y abajo
+        f += f",scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,crop={W}:{H},setsar=1"
         if luz:
-            fg += "," + LUZ
-        cad = (f"[{i}:v]{f},split[s{i}a][s{i}b];"
-               f"[s{i}a]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
-               f"boxblur={max(2, round(20 * W / 1920))},setsar=1[bg{i}];[s{i}b]{fg}[fg{i}];"
-               f"[bg{i}][fg{i}]overlay=(W-w)/2:(H-h)/2,format=yuv420p[{fin}]")
+            f += "," + LUZ
+        cad = f"[{i}:v]{f},format=yuv420p[{fin}]"
+    else:
+        # vertical o casi cuadrado: entero, con bandas negras a los lados (sin fondo difuminado)
+        f += f",scale={W}:{H}:force_original_aspect_ratio=decrease:flags=lanczos,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
+        if luz:
+            f += "," + LUZ
+        cad = f"[{i}:v]{f},format=yuv420p[{fin}]"
     return cad + (";" + _realce(i, realce, W, H) if realce else "")
 
 
@@ -177,9 +237,11 @@ def _ganancia_duck(rangos):
                     for a, b in rangos)
 
 
-def cadena_musica(idx, total, rangos_voz=()):
-    """[idx:a] -> [mus]: la canción del tramo con sus fundidos (y el ducking de las voces)."""
-    mus = (f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,apad,atrim=duration={total:.3f},"
+def cadena_musica(idx, total, rangos_voz=(), ganancia=0.0):
+    """[idx:a] -> [mus]: la canción del tramo a su sonoridad (`ganancia` dB), con sus fundidos (y el ducking de las
+    voces)."""
+    mus = (f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,volume={ganancia:.2f}dB,apad,"
+           f"atrim=duration={total:.3f},"
            f"afade=t=in:st=0:d={FUNDIDO_ENTRADA_S},"
            f"afade=t=out:st={max(total - FUNDIDO_SALIDA_S, 0):.3f}:d={min(FUNDIDO_SALIDA_S, total):.3f}")
     if rangos_voz:
@@ -189,7 +251,7 @@ def cadena_musica(idx, total, rangos_voz=()):
 
 def limitador(total):
     return (f"atrim=duration={total:.3f},"
-            f"alimiter=limit={LIMITE_PICO}:level=0:attack=5:release=50:latency=1[aout]")
+            f"alimiter=limit={LIMITE_PICO}:level=0:attack={ATAQUE_MS}:release=50:latency=1[aout]")
 
 
 def entrada_musica(tramo, total, que):
@@ -240,32 +302,82 @@ def segmento_clips(p, seg, edl, tramo, salida, alto=540):
     if not edl:
         raise ValueError(f"{que}: no tiene tomas")
     W, H = tamano(alto)
-    total = tramo["fin_s"] - tramo["inicio_s"]
-    n_total = frames_total(tramo)
-    inicios = inicios_frames(edl, tramo)
+    # con apertura (la primera toma, antes de la música) el segmento dura apertura + tramo y la canción entra detrás
+    ap = edl[0] if edl[0].get("ancla") == "apertura" else None
+    ap_f = round((ap["salida_s"] - ap["entrada_s"]) * FPS) if ap else 0
+    ap_s = ap_f / FPS
+    total_mus = tramo["fin_s"] - tramo["inicio_s"]
+    n_total = frames_total(tramo) + ap_f
+    total = n_total / FPS if ap else total_mus
+    inicios = [round(c["t_segmento_s"] * FPS) for c in edl] + [n_total]
+    for i, c in enumerate(edl):
+        if inicios[i + 1] - inicios[i] <= 0:
+            raise ValueError(f"{que}: la toma {i + 1} ({c.get('archivo')}) no ocupa ningún fotograma")
+        if not os.path.isfile(c["ruta"]):
+            raise ValueError(f"{que}: no encuentro el vídeo {c['ruta']}")
+    os.makedirs(os.path.dirname(os.path.abspath(salida)), exist_ok=True)
+    tomas_dir = tempfile.mkdtemp(prefix=".tomas_", dir=os.path.dirname(os.path.abspath(salida)))
+    try:
+        _segmento_clips(seg, edl, tramo, salida, alto, que, W, H, total, n_total, inicios, tomas_dir,
+                        total_mus, ap_s)
+    finally:
+        for f in os.listdir(tomas_dir):
+            os.unlink(os.path.join(tomas_dir, f))
+        os.rmdir(tomas_dir)
+
+
+def _toma_intermedia(i, c, frames, W, H, alto, destino, que):
+    """Renderiza la toma `c` sola (un único decodificador del original) a W×H, 25 fps y `frames` fotogramas, con
+    su luz y su realce, en `destino`. Así el grafo del segmento no abre todos los originales a la vez: con
+    originales grandes (5K HEVC de GoPro) decenas de decodificadores simultáneos agotan la memoria."""
+    ruta = c["ruta"]
+    w, h = dimensiones(ruta)
+    cad = _cadena_video(0, w, h, frames, W, H, c.get("corregir_luz"), c.get("realce_cara"))
+    ffmpeg(["-ss", f"{c['entrada_s']:.3f}", "-t", f"{frames / FPS + 0.5:.3f}", "-i", ruta,
+            "-filter_complex", cad, "-map", "[v0]", "-an", "-r", str(FPS),
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", INTERMEDIA_CRF[alto], "-pix_fmt", "yuv420p",
+            "-frames:v", str(frames), destino], f"{que}, toma {i + 1} ({c.get('archivo')})")
+
+
+def _segmento_clips(seg, edl, tramo, salida, alto, que, W, H, total, n_total, inicios, tomas_dir, total_mus,
+                    ap_s=0.0):
     cmd, partes, etiquetas = [], [], []
     for i, c in enumerate(edl):
         frames = inicios[i + 1] - inicios[i]
-        if frames <= 0:
-            raise ValueError(f"{que}: la toma {i + 1} ({c.get('archivo')}) no ocupa ningún fotograma")
-        ruta = c["ruta"]
-        if not os.path.isfile(ruta):
-            raise ValueError(f"{que}: no encuentro el vídeo {ruta}")
-        w, h = dimensiones(ruta)
-        cmd += ["-ss", f"{c['entrada_s']:.3f}", "-t", f"{frames / FPS + 0.5:.3f}", "-i", ruta]
-        partes.append(_cadena_video(i, w, h, frames, W, H, c.get("corregir_luz"), c.get("realce_cara")))
+        inter = os.path.join(tomas_dir, f"{i:03d}.mp4")
+        _toma_intermedia(i, c, frames, W, H, alto, inter, que)
+        cmd += ["-i", inter]
+        partes.append(_cadena_video(i, W, H, frames, W, H))
         etiquetas.append(f"[v{i}]")
     n = len(edl)
     partes.append("".join(etiquetas) + f"concat=n={n}:v=1:a=0,format=yuv420p[vout]")
-    cmd += entrada_musica(tramo, total, que)
+    cmd += entrada_musica(tramo, total_mus, que)
     rangos = rangos_voz(edl)
-    partes.append(cadena_musica(n, total, [(a, b) for a, b, _ in rangos]))
+    # el ducking va en tiempo de la canción (que empieza tras la apertura, si la hay)
+    partes.append(cadena_musica(n, total_mus, [(a - ap_s, b - ap_s) for a, b, _ in rangos],
+                                ganancia_musica(tramo, total_mus)))
     mezcla = ["[mus]"]
+    extra = 0
+    if ap_s:
+        ms = int(round(ap_s * 1000))
+        partes.append(f"[mus]adelay={ms}|{ms},apad,atrim=duration={total:.3f}[musd]")
+        mezcla = ["[musd]"]
+        ap = edl[0]
+        if tiene_audio(ap["ruta"]):
+            # el sonido de la apertura, entero y a la sonoridad de las voces, con fundidos cortos
+            extra = 1
+            cmd += ["-ss", f"{ap['entrada_s']:.3f}", "-t", f"{ap_s:.3f}", "-i", ap["ruta"]]
+            g = ganancia_db(sonoridad_lufs(ap["ruta"], ap["entrada_s"], ap_s), OBJETIVO_VOZ_LUFS, GANANCIA_VOZ_DB)
+            partes.append(f"[{n + 1}:a]aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f}dB,"
+                          f"afade=t=in:st=0:d=0.1,afade=t=out:st={max(ap_s - 0.4, 0):.3f}:d=0.4,"
+                          f"apad,atrim=duration={total:.3f}[apert]")
+            mezcla.append("[apert]")
     for k, (a, b, c) in enumerate(rangos):
-        idx = n + 1 + k
+        idx = n + 1 + extra + k
         cmd += ["-ss", f"{c['voz_inicio_s']:.3f}", "-t", f"{b - a:.3f}", "-i", c["ruta"]]
         ms = int(round(a * 1000))
-        partes.append(f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,"
+        g = ganancia_db(sonoridad_lufs(c["ruta"], c["voz_inicio_s"], b - a), OBJETIVO_VOZ_LUFS, GANANCIA_VOZ_DB)
+        partes.append(f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f}dB,"
                       f"afade=t=in:st=0:d=0.05,afade=t=out:st={max(b - a - 0.05, 0):.3f}:d=0.05,"
                       f"adelay={ms}|{ms}[voz{k}]")
         mezcla.append(f"[voz{k}]")

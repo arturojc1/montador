@@ -71,6 +71,47 @@ class TestCuadrar(unittest.TestCase):
 
 
 class TestComponer(unittest.TestCase):
+    def test_apertura_va_antes_de_la_musica(self):
+        trozos = [trozo("A.MP4", 0.0, 4.0), trozo("B.MP4", 0.0, 4.0), trozo("C.MP4", 10.0, 23.3, ancla="apertura")]
+        self.assertEqual(validar(trozos, tramo()), [])
+        r = componer(trozos, tramo(None), CAT, [])
+        self.assertEqual(r["apertura_s"], 13.28)                                  # fotogramas enteros a 25 fps
+        ap = r["tomas"][0]
+        self.assertEqual((ap["archivo"], ap["ancla"], ap["t_segmento_s"], ap["salida_s"]), ("C.MP4", "apertura", 0.0, 23.28))
+        self.assertEqual([t["archivo"] for t in r["tomas"][1:]], ["B.MP4", "A.MP4"])
+        self.assertEqual(r["tomas"][1]["t_segmento_s"], 13.28)                    # la música empieza al acabar
+        self.assertTrue(validar(trozos + [trozo("D.MP4", 0.0, 5.0, ancla="apertura")], tramo()))   # solo una
+        self.assertTrue(validar([trozo("A.MP4", 0.0, 0.5, ancla="apertura")], tramo()))           # demasiado corta
+
+    def test_tras_coloca_fuera_de_su_hora(self):
+        # horas: B 09:00, A 10:00, C 11:00, D 12:00. D va tras B; C abre el segmento
+        trozos = [trozo("A.MP4", 0.0, 4.0), trozo("B.MP4", 0.0, 4.0), trozo("C.MP4", 0.0, 4.0),
+                  dict(trozo("D.MP4", 0.0, 4.0), tras={"archivo": "B.MP4", "entrada_s": 0.2})]
+        r = componer(trozos, tramo(None), CAT, [])
+        self.assertEqual([t["archivo"] for t in r["tomas"]], ["B.MP4", "D.MP4", "A.MP4", "C.MP4"])
+        trozos[2]["tras"] = "inicio"
+        r = componer(trozos, tramo(None), CAT, [])
+        self.assertEqual([t["archivo"] for t in r["tomas"]], ["C.MP4", "B.MP4", "D.MP4", "A.MP4"])
+        self.assertEqual(validar(trozos, tramo()), [])
+
+    def test_tras_en_cadena_y_destino_que_no_esta(self):
+        trozos = [trozo("A.MP4", 0.0, 4.0), trozo("B.MP4", 0.0, 4.0),
+                  dict(trozo("C.MP4", 0.0, 4.0), tras={"archivo": "D.MP4", "entrada_s": 0.0}),
+                  dict(trozo("D.MP4", 0.0, 4.0), tras="inicio")]
+        r = componer(trozos, tramo(None), CAT, [])
+        self.assertEqual([t["archivo"] for t in r["tomas"]], ["D.MP4", "C.MP4", "B.MP4", "A.MP4"])
+        trozos[3]["estado"] = "descartado"                 # C iba tras D: vuelve a su hora y avisa
+        r = componer(trozos, tramo(None), CAT, [])
+        self.assertEqual([t["archivo"] for t in r["tomas"]], ["B.MP4", "A.MP4", "C.MP4"])
+        self.assertTrue(any("ya no está elegido" in a for a in r["avisos"]), r["avisos"])
+
+    def test_tras_ciclo_no_cuelga_y_no_valido_es_error(self):
+        trozos = [dict(trozo("A.MP4", 0.0, 4.0), tras={"archivo": "B.MP4", "entrada_s": 0.0}),
+                  dict(trozo("B.MP4", 0.0, 4.0), tras={"archivo": "A.MP4", "entrada_s": 0.0})]
+        self.assertEqual(len(componer(trozos, tramo(None), CAT, [])["tomas"]), 2)
+        for malo in ("final", {"archivo": "A.MP4"}, {"archivo": "../A", "entrada_s": 0}, 3):
+            self.assertTrue(validar([dict(trozo("A.MP4", 0.0, 4.0), tras=malo)], tramo()), malo)
+
     def test_orden_por_fecha_y_entrada(self):
         trozos = [trozo("A.MP4", 6.0, 10.0), trozo("A.MP4", 0.0, 4.0), trozo("B.MP4", 0.0, 4.0)]
         r = componer(trozos, tramo(None), CAT, [])
@@ -175,34 +216,31 @@ class TestValidar(unittest.TestCase):
             self.assertTrue(any("ancla" in e and "elegido" in e for e in errores), (estado, errores))
         self.assertEqual(validar([trozo("A.MP4", 0.0, 4.0, ancla="final")], tramo()), [])
 
-    def test_voz_que_corta_la_frase_es_error(self):
+    def test_voz_que_corta_la_frase_no_es_error(self):
         voces = [{"archivo": "A.MP4", "inicio_s": 5.0, "fin_s": 7.0}]
-        errores = validar([trozo("A.MP4", 5.0, 9.0, voz=True)], tramo(), voces)
-        self.assertTrue(any("frase" in e for e in errores), errores)
+        self.assertEqual(validar([trozo("A.MP4", 5.0, 9.0, voz=True)], tramo(), voces), [])
         self.assertEqual(validar([trozo("A.MP4", 4.0, 9.0, voz=True)], tramo(), voces), [])
 
-    def test_voz_cuadrada_que_corta_la_frase_es_error(self):
+    def test_voz_cuadrada_que_corta_la_frase_se_limita_a_la_toma(self):
         voces = [{"archivo": "A.MP4", "inicio_s": 5.0, "fin_s": 8.0}]
         t = trozo("A.MP4", 5.0 - LEAD_VOZ, 8.0 + COLA_VOZ, voz=True)
         self.assertEqual(cuadrar(t, tramo())["compases"], 1)
-        errores = validar([t], tramo(), voces)
-        self.assertTrue(any("frase" in e for e in errores), errores)
-        with self.assertRaises(ValueError) as e:
-            componer([t], tramo(None), CAT, voces)
-        self.assertIn("trozo 1 (A.MP4", str(e.exception))
-        self.assertIn("frase", str(e.exception))
+        self.assertEqual(validar([t], tramo(), voces), [])
+        toma = componer([t], tramo(None), CAT, voces)["tomas"][0]
+        self.assertGreaterEqual(toma["voz_inicio_s"], toma["entrada_s"])
+        self.assertLessEqual(toma["voz_fin_s"], toma["salida_s"])
 
     def test_voz_de_otro_segmento_no_cuenta(self):
         voces = [{"segmento": "otro", "archivo": "A.MP4", "inicio_s": 5.0, "fin_s": 7.0}]
-        self.assertEqual(validar([trozo("A.MP4", 5.0, 9.0, voz=True)], tramo(), voces), [])
+        t = trozo("A.MP4", 4.0, 9.0, voz=True)
+        self.assertNotIn("voz_inicio_s", componer([t], tramo(None), CAT, voces)["tomas"][0])
         voces[0]["segmento"] = "s1"
-        self.assertTrue(validar([trozo("A.MP4", 5.0, 9.0, voz=True)], tramo(), voces))
+        self.assertEqual(componer([t], tramo(None), CAT, voces)["tomas"][0]["voz_texto"], "")
 
-    def test_voz_con_dos_frases_las_comprueba_todas(self):
+    def test_voz_con_dos_frases_que_corta_no_es_error(self):
         voces = [{"archivo": "A.MP4", "inicio_s": 1.0, "fin_s": 2.0},
                  {"archivo": "A.MP4", "inicio_s": 7.0, "fin_s": 9.5}]
-        errores = validar([trozo("A.MP4", 0.5, 9.0, voz=True)], tramo(), voces)
-        self.assertTrue(any("frase" in e for e in errores), errores)
+        self.assertEqual(validar([trozo("A.MP4", 0.5, 9.0, voz=True)], tramo(), voces), [])
         self.assertEqual(validar([trozo("A.MP4", 0.5, 10.5, voz=True)], tramo(), voces), [])
 
     def test_descartado_repetido_no_bloquea(self):

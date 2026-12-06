@@ -164,6 +164,24 @@ class TestMontaje(unittest.TestCase):
         self.assertLessEqual(s["pico_db"], -1.0)
         self.assertLessEqual(self.r1["segmentos"]["fotos"]["pico_db"], -1.0)
 
+    def test_segmento_con_apertura_sin_musica(self):
+        x = self.preparado("dia1")
+        t0 = x["edl"]["tomas"][0]
+        ap = {"archivo": t0["archivo"], "ruta": t0["ruta"], "entrada_s": 0.0, "salida_s": 3.0, "t_segmento_s": 0.0,
+              "voz": True, "ancla": "apertura", "compases": 0}
+        tomas = [ap] + [dict(t, t_segmento_s=t["t_segmento_s"] + 3.0) for t in x["edl"]["tomas"]]
+        salida = os.path.join(self.tmp, "apertura", "dia1.mp4")
+        render.segmento_clips(self.d, x["seg"], tomas, x["tramo"], salida, 540)
+        self.assertAlmostEqual(dur_video(salida), 11.0, delta=1 / render.FPS + 1e-6)   # 3 s de apertura + 8 s
+        self.assertLessEqual(render.pico_real_db(salida), -1.0)
+
+    def test_sin_fondo_difuminado(self):
+        self.assertNotIn("boxblur", render._cadena_video(0, 1440, 1080, 10, 960, 540))         # 4:3: recorta
+        self.assertIn("crop=960:540", render._cadena_video(0, 1440, 1080, 10, 960, 540))
+        vertical = render._cadena_video(0, 1080, 1920, 10, 960, 540)
+        self.assertNotIn("boxblur", vertical)
+        self.assertIn("pad=960:540", vertical)                                                     # bandas negras
+
     def test_fotos_plan_cambia_en_el_compas(self):
         x = self.preparado("fotos")
         fs = x["edl"]["fotos"]
@@ -405,6 +423,18 @@ class TestMontaje(unittest.TestCase):
             f.write("<mlt><nada")
         with self.assertRaises(RuntimeError):
             mlt.validar(roto)
+
+    def test_sonoridad_y_ganancia(self):
+        cancion = self.fx["cancion"]
+        l = render.sonoridad_lufs(cancion, 0.0, 5.0)
+        self.assertIsNotNone(l)
+        g = render.ganancia_db(l, render.OBJETIVO_MUSICA_LUFS, render.GANANCIA_MUSICA_DB)
+        self.assertAlmostEqual(l + g, render.OBJETIVO_MUSICA_LUFS, delta=0.05) if \
+            render.GANANCIA_MUSICA_DB[0] <= render.OBJETIVO_MUSICA_LUFS - l <= render.GANANCIA_MUSICA_DB[1] else None
+        self.assertEqual(render.ganancia_db(None, -16, (-6, 6)), 0.0)
+        self.assertEqual(render.ganancia_db(-40.0, -16, (-6, 15)), 15.0)        # no sube más del tope
+        self.assertEqual(render.ganancia_db(-2.0, -16, (-12, 12)), -12.0)
+        self.assertIn("volume=-3.00dB", render.cadena_musica(0, 10.0, ganancia=-3.0))
 
     # --- rutas raras -----------------------------------------------------------------------------------------------
 

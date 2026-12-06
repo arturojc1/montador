@@ -15,6 +15,7 @@
       <button type="button" role="tab" data-pestana="frases">Frases</button>
       <button type="button" role="tab" data-pestana="fotos">Fotos</button>
       <button type="button" role="tab" data-pestana="musica">Música</button>
+      <button type="button" role="tab" data-pestana="linea">Línea de tiempo</button>
     </nav>
     <label class="seg-sel">Segmento
       <select id="segmento"></select>
@@ -22,6 +23,50 @@
   </div>
   <ul id="errores-globales" class="mensajes errores"></ul>
 </header>
+
+<!-- ============================================================ Línea de tiempo -->
+<section id="p-linea" class="panel" role="tabpanel" hidden>
+  <div class="barra">
+    <div class="fila">
+      <div id="lin-info" class="info-bloque"></div>
+      <div class="acciones"><button id="lin-recargar" type="button" title="Vuelve a leer lo guardado en las demás pestañas">Recargar</button></div>
+    </div>
+    <ul id="lin-errores" class="mensajes errores"></ul>
+  </div>
+  <div class="lin-cuerpo">
+    <div class="lin-pantalla">
+      <video id="lin-va" playsinline preload="auto" muted hidden></video>
+      <video id="lin-vb" playsinline preload="auto" muted hidden></video>
+      <img id="lin-foto" alt="" hidden>
+    </div>
+    <audio id="lin-audio" preload="auto"></audio>
+    <div class="lin-controles">
+      <button id="lin-play" type="button" class="primario">▶ Reproducir</button>
+      <span id="lin-tiempo" class="lin-tiempo">0:00 / 0:00</span>
+      <span id="lin-actual" class="lin-actual"></span>
+      <span class="nota">Espacio: reproducir o parar · ← →: 5 s · clic o arrastrar en la línea: mover el cabezal · Ctrl + rueda: zoom</span>
+    </div>
+    <div class="tl">
+      <div class="tl-herramientas">
+        <button id="tl-menos" type="button" title="Alejar (Ctrl + rueda)">−</button>
+        <span id="tl-zoom" class="tl-zoom">Todo</span>
+        <button id="tl-mas" type="button" title="Acercar (Ctrl + rueda)">+</button>
+        <button id="tl-ajustar" type="button" title="Ver todo el montaje">Ajustar</button>
+        <label class="casilla"><input type="checkbox" id="tl-seguir" checked> Seguir el cabezal</label>
+      </div>
+      <div class="tl-cuerpo">
+        <div class="tl-nombres">
+          <div class="tl-n-regla"></div>
+          <div class="tl-n">Segmentos</div>
+          <div class="tl-n tl-n-video">V1 · Vídeo</div>
+          <div class="tl-n">A1 · Voces</div>
+          <div class="tl-n tl-n-musica">A2 · Música</div>
+        </div>
+        <div id="tl-scroll" class="tl-scroll"><div id="tl-lienzo" class="tl-lienzo"></div></div>
+      </div>
+    </div>
+  </div>
+</section>
 
 <!-- ============================================================ Escenas -->
 <section id="p-escenas" class="panel" role="tabpanel" hidden>
@@ -40,7 +85,10 @@
       <div id="estado-vista" class="estado-vista"></div>
       <div id="esc-estado-guardado" class="estado-guardado"></div>
     </div>
-    <ul id="esc-avisos" class="mensajes avisos"></ul>
+    <details id="esc-avisos-caja" class="avisos-caja" hidden>
+      <summary></summary>
+      <ul id="esc-avisos" class="mensajes avisos"></ul>
+    </details>
     <ul id="esc-errores" class="mensajes errores"></ul>
   </div>
 
@@ -159,6 +207,21 @@
 </section>
 
 <!-- ============================================================ plantillas -->
+<div id="zoom-foto" class="zoom-foto" hidden role="dialog" aria-modal="true" aria-labelledby="zoom-titulo">
+  <div class="zoom-barra">
+    <span id="zoom-titulo" class="zoom-titulo"></span>
+    <button id="zoom-izq" type="button" title="Girar 90° a la izquierda">⟲</button>
+    <button id="zoom-der" type="button" title="Girar 90° a la derecha">⟳</button>
+    <button id="zoom-cerrar" type="button" title="Cerrar (Esc)">✕</button>
+  </div>
+  <div class="zoom-cuerpo">
+    <button id="zoom-ant" type="button" class="zoom-paso" title="Anterior (←)">◀</button>
+    <div class="zoom-marco"><img id="zoom-img" alt=""></div>
+    <button id="zoom-sig" type="button" class="zoom-paso" title="Siguiente (→)">▶</button>
+  </div>
+  <p id="zoom-desc" class="zoom-desc"></p>
+</div>
+
 <template id="tpl-trozo">
   <article class="trozo">
     <div class="col-video">
@@ -213,10 +276,15 @@
           <button type="button" data-ancla="">Ninguna</button>
           <button type="button" data-ancla="estribillo">Estribillo</button>
           <button type="button" data-ancla="final">Final</button>
+          <button type="button" data-ancla="apertura" title="Abre el segmento antes de la música, entero y con su sonido; la canción empieza al acabar">Apertura (sin música)</button>
         </div>
         <label class="casilla"><input type="checkbox" class="voz"> Con voz</label>
+        <label class="orden"><span class="etq">Orden</span> <select></select></label>
         <span class="largo"></span>
       </div>
+      <label class="comentario"><span class="etq">Comentario</span>
+        <textarea rows="1" maxlength="2000" placeholder="Nota sobre este fragmento (no cambia el montaje)"></textarea>
+      </label>
       <p class="resultado"></p>
       <ul class="mensajes errores trozo-errores"></ul>
       <ul class="mensajes avisos trozo-avisos"></ul>

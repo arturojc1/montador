@@ -10,6 +10,8 @@ API (todo JSON, UTF-8; los errores son {"errores": [mensaje, ...]}):
   GET  /                              estudio_web/index.html (/static/<f>: el resto de esa carpeta)
   GET  /proxies/<f>.mp4, /audio/<f>.mp3   200, o 206/416 con Range (Accept-Ranges: bytes)
   GET  /hojas/<f>.jpg                 hoja de contacto
+  GET  /vistas/<id>.jpg               copia de una foto del catálogo a 1600 px como mucho (para verla en grande; se
+                                      hace la primera vez en vistas/ y se rehace si cambia el original)
   GET  /api/proyecto                  {titulo, segmentos: [{id, tipo, titulo, cancion, auto, tramo, duracion_s,
                                       guardado}]}
   GET  /api/segmento/<id>             escenas de un segmento clips (trozos con los campos de pantalla, tramo, voces)
@@ -19,6 +21,8 @@ API (todo JSON, UTF-8; los errores son {"errores": [mensaje, ...]}):
   GET  /api/frases?segmento=<id>      las frases del segmento con su estado y si están elegidas
   GET  /api/fotos/<id>                {fotos, final, compases_por_foto, candidatas, tramo...}
   POST /api/fotos/<id>                {fotos, final, compases_por_foto} -> 200 {avisos} | 400 {errores}
+  GET  /api/linea                     el montaje con lo guardado, para previsualizarlo sin render (tomas con su proxy,
+                                      música de cada segmento, fotos)
   GET  /api/musica                    {canciones (energía reducida a ~400 puntos), segmentos (estudio/musica.json)}
   POST /api/musica/ajustar            {cancion, estribillo_s} -> 200 {cancion} | 400 {errores}
   POST /api/musica/<id_segmento>      {cancion, inicio_s, fin_s} -> 200 {segmento, cancion, inicio_s, fin_s, ...}
@@ -28,6 +32,7 @@ import json
 import math
 import os
 import re
+import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -45,6 +50,15 @@ TIPOS = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=u
          ".mp3": "audio/mpeg"}
 # carpeta del proyecto -> extensión que se sirve y si admite Range
 CARPETAS = {"proxies": (".mp4", True), "audio": (".mp3", True), "hojas": (".jpg", False)}
+
+
+def _dimensiones_catalogo(e):
+    """(ancho, alto) de la entrada según su `resolucion` («5120x3840») y su rotación, o (None, None)."""
+    m = re.fullmatch(r"(\d+)x(\d+)", str(e.get("resolucion") or ""))
+    if not m:
+        return None, None
+    w, h = int(m.group(1)), int(m.group(2))
+    return (h, w) if abs(int(e.get("rotacion") or 0)) % 180 == 90 else (w, h)
 
 
 class ErrorApi(Exception):
@@ -71,10 +85,12 @@ def _num(x):
 
 
 def _limpiar(trozos):
-    """Quita los campos de pantalla: solo quedan los de elecciones.CAMPOS (los que falten los señala validar)."""
+    """Quita los campos de pantalla: solo quedan los de elecciones.CAMPOS y OPCIONALES (los que falten los señala
+    validar)."""
     if not isinstance(trozos, list):
         return trozos
-    return [{k: t[k] for k in elecciones.CAMPOS if k in t} if isinstance(t, dict) else t for t in trozos]
+    campos = elecciones.CAMPOS + elecciones.OPCIONALES
+    return [{k: t[k] for k in campos if k in t} if isinstance(t, dict) else t for t in trozos]
 
 
 def reducir_energia(energia, maximo=MAX_PUNTOS_ENERGIA):
@@ -96,6 +112,7 @@ class Estudio(ThreadingHTTPServer):
         self.d = os.path.abspath(d)
         self.dir_pagina = dir_pagina
         self.cerrojo = threading.Lock()      # las escrituras (leer, cambiar y guardar) van de una en una
+        self.cerrojo_vistas = threading.Lock()   # las copias grandes de las fotos, de una en una
 
     # --- datos del proyecto (se leen en cada petición: el CLI puede haberlos cambiado) ---
     def _proyecto(self):
@@ -429,6 +446,107 @@ class Estudio(ThreadingHTTPServer):
         except ValueError as x:
             return [str(x)]
 
+    # --- línea de tiempo (previsualización sin render) ---
+    def api_linea(self):
+        """El montaje tal como saldría con lo guardado, para reproducirlo en la página con los proxies, la copia
+        ligera de cada canción y las vistas de las fotos, sin renderizar nada:
+        {titulo, segmentos: [{id, tipo, titulo, inicio_s (en la línea), duracion_s, apertura_s, musica: {audio,
+        desde_s, duracion_s, ganancia_db}, tomas | fotos, errores}]}. Un segmento que no se puede montar va con sus
+        errores y sin tomas (no para la línea)."""
+        from . import render
+        p = self._proyecto()
+        entradas = catalogo.cargar(self.d)
+        idx = elecciones.indice(entradas)
+        canciones = musica.cargar(self.d)
+        vs = elecciones.voces_del_proyecto(self.d)
+        celdas = self._celdas()
+        res, t = [], 0.0
+        for seg in p.get("segmentos", ()):
+            sid = seg.get("id")
+            x = {"id": sid, "tipo": seg.get("tipo"), "titulo": seg.get("titulo", ""), "inicio_s": round(t, 3),
+                 "duracion_s": 0.0, "apertura_s": 0.0, "musica": None, "tomas": [], "fotos": [], "errores": []}
+            tramo, error = self._tramo(sid, p, canciones)
+            if tramo is None:
+                x["errores"].append(error or "sin tramo de música")
+                res.append(x)
+                continue
+            total = tramo["fin_s"] - tramo["inicio_s"]
+            try:
+                e = musica.buscar(canciones, tramo["cancion"])
+            except ValueError:
+                e = None
+            a, b = tramo["inicio_s"], tramo["fin_s"]
+            x["musica"] = {"cancion": tramo["cancion"], "audio": self._audio(e), "desde_s": a,
+                           "duracion_s": round(total, 3), "ganancia_db": render.ganancia_musica(tramo, total),
+                           # para dibujar la pista: la onda y los compases del tramo, en s desde su inicio
+                           "energia": [{"t": round(p_["t"] - a, 3), "rms": p_["rms"]}
+                                       for p_ in reducir_energia([q for q in (e or {}).get("energia") or ()
+                                                                  if a <= q.get("t", -1) <= b], 600)],
+                           "compases": [round(c_ - a, 3) for c_ in (musica.compases(e) if e and e.get("pulsos") else [])
+                                        if a <= c_ <= b]}
+            try:
+                if seg.get("tipo") == "clips":
+                    trozos = self._leer_estudio(sid, "clips") or []
+                    r = elecciones.componer(trozos, tramo, entradas, vs)
+                    x["apertura_s"] = r.get("apertura_s", 0.0)
+                    for tm in r["tomas"]:
+                        c = idx.get(tm["archivo"]) or {}
+                        w, h = _dimensiones_catalogo(c)
+                        x["tomas"].append(dict(tm, proxy=elecciones._proxy(self.d, c), aspecto=(w / h if w and h else None),
+                                               hoja=self._hoja(c), duracion_clip_s=c.get("duracion_s"),
+                                               descripcion=c.get("descripcion", "")))
+                    if r["falta_s"] or r["sobra_s"]:
+                        x["errores"].append(("falta" if r["falta_s"] else "sobra") +
+                                            f" material: {round(r['falta_s'] or r['sobra_s'], 1)} s")
+                else:
+                    datos = self._leer_estudio(sid, "fotos") or {}
+                    pl = mod_fotos.plan(dict(datos, compases_por_foto=datos.get("compases_por_foto") or 2),
+                                        tramo, entradas)
+                    for f in pl["fotos"]:
+                        c = idx.get(f["archivo"]) or {}
+                        cel = celdas.get(c.get("ruta"))
+                        x["fotos"].append({"archivo": f["archivo"], "id": c.get("id"), "t_segmento_s": f["t_segmento_s"],
+                                           "dur_s": f["dur_s"], "giro": f.get("giro", 0),
+                                           "descripcion": c.get("descripcion", ""),
+                                           "hoja": cel["hoja"] if cel else None,
+                                           "celda": ({k: cel[k] for k in ("col", "fila", "cols", "filas")} if cel else None)})
+            except ValueError as err:
+                x["errores"].append(str(err))
+            x["duracion_s"] = round(total + x["apertura_s"], 3)
+            t += x["duracion_s"]
+            res.append(x)
+        return {"titulo": p.get("titulo", ""), "duracion_s": round(t, 3), "segmentos": res}
+
+    VISTA_LADO = 1600
+
+    def vista_foto(self, fid):
+        """Nombre en vistas/ de la copia grande de la foto `fid` (id del catálogo); la hace si falta o si el original
+        es más reciente. Nunca sirve el original: solo esta copia reducida (con la orientación EXIF aplicada)."""
+        e = next((x for x in catalogo.cargar(self.d) if x.get("id") == fid), None)
+        if e is None or e.get("tipo") != "foto" or not e.get("ruta") or not os.path.isfile(e["ruta"]):
+            raise NoEncontrado("no encontrado")
+        if not re.fullmatch(r"[\w.\-]+", fid):
+            raise NoEncontrado("no encontrado")
+        carpeta = os.path.join(self.d, "vistas")
+        nombre = fid + ".jpg"
+        destino = os.path.join(carpeta, nombre)
+        with self.cerrojo_vistas:
+            if not (os.path.isfile(destino) and os.path.getmtime(destino) >= os.path.getmtime(e["ruta"])):
+                os.makedirs(carpeta, exist_ok=True)
+                tmp = destino + ".en_curso.jpg"
+                lado = self.VISTA_LADO
+                r = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-y", "-i", e["ruta"],
+                                    "-frames:v", "1", "-vf",
+                                    f"scale='min({lado},iw)':'min({lado},ih)':force_original_aspect_ratio=decrease,"
+                                    "format=yuvj420p", "-q:v", "3", "-update", "1", tmp],
+                                   capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                if r.returncode != 0 or not os.path.isfile(tmp):
+                    if os.path.exists(tmp):
+                        os.unlink(tmp)
+                    raise ErrorApi("no se pudo preparar la foto en grande", 500)
+                os.replace(tmp, destino)
+        return nombre
+
     def api_fotos(self, sid):
         p = self._proyecto()
         seg = self._segmento(sid, "fotos", p)
@@ -439,7 +557,7 @@ class Estudio(ThreadingHTTPServer):
         datos = datos or {}
         eleccion = {"fotos": list(datos.get("fotos") or []), "final": datos.get("final"),
                     "compases_por_foto": datos.get("compases_por_foto") or seg.get("compases_por_foto")
-                    or propuesta.COMPASES_POR_FOTO}
+                    or propuesta.COMPASES_POR_FOTO, "giros": dict(datos.get("giros") or {})}
         celdas = self._celdas()
         material = propuesta.material(seg, entradas, "foto")
         candidatas = [dict(self._ficha(e, idx, celdas), en_material=True) for e in material]
@@ -462,7 +580,7 @@ class Estudio(ThreadingHTTPServer):
     def guardar_fotos(self, sid, cuerpo):
         p = self._proyecto()
         self._segmento(sid, "fotos", p)
-        datos = {k: cuerpo.get(k) for k in ("fotos", "final", "compases_por_foto")}
+        datos = {k: cuerpo.get(k) for k in ("fotos", "final", "compases_por_foto", "giros")}
         errores = elecciones.validar_fotos(datos)
         entradas = catalogo.cargar(self.d)
         if not errores:
@@ -645,6 +763,9 @@ class Manejador(BaseHTTPRequestHandler):
                 if not p[1].lower().endswith(ext):
                     return self._error(404, "no encontrado")
                 return self._archivo(os.path.join(self.server.d, p[0]), [p[1]], rango=rango)
+            if p[0] == "vistas" and len(p) == 2 and p[1].lower().endswith(".jpg"):
+                nombre = self.server.vista_foto(p[1][:-4])
+                return self._archivo(os.path.join(self.server.d, "vistas"), [nombre])
             if p[0] == "api":
                 return self._api_get(p[1:])
             self._error(404, "no encontrado")
@@ -659,6 +780,8 @@ class Manejador(BaseHTTPRequestHandler):
             return self._json(200, srv.api_proyecto())
         if p == ["musica"]:
             return self._json(200, srv.api_musica())
+        if p == ["linea"]:
+            return self._json(200, srv.api_linea())
         if p == ["frases"]:
             q = parse_qs(urlsplit(self.path).query)
             sid = (q.get("segmento") or [None])[0]

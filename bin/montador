@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# Lanzador del montador. Usa el Python de MONTADOR_PYTHON (por defecto, el venv de Suiza '26).
+# Lanzador del montador. Usa el Python de MONTADOR_PYTHON; por defecto, el venv de la caja (.venv) y, si no
+# existe, el de Suiza '26.
 # Con -I Python ignora PYTHONPATH, así que la raíz de la caja se añade a sys.path a mano.
 set -euo pipefail
 RAIZ="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 PY_SUIZA="/home/arturojc/Vídeos/Suiza '26/Montaje/.venv/bin/python"
-PY="${MONTADOR_PYTHON:-$PY_SUIZA}"
+PY_PROPIO="$RAIZ/.venv/bin/python"     # el venv de la caja (Python del sistema + numpy y faster-whisper)
+if [ -x "$PY_PROPIO" ]; then PY_DEF="$PY_PROPIO"; else PY_DEF="$PY_SUIZA"; fi
+PY="${MONTADOR_PYTHON:-$PY_DEF}"
 exec "$PY" -I -c 'import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); runpy.run_module("montador", run_name="__main__", alter_sys=True)' "$RAIZ" "$@"
