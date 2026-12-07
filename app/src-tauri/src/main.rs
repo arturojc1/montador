@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use montador_app::ajustes::{self, Ajustes};
+use montador_app::claude::{Claude, Emisor};
 use montador_app::proyecto::{self, Vigilancia};
 use montador_app::puente::{Cambio, Puente};
 use montador_app::{medios, navegacion};
@@ -49,7 +50,8 @@ struct Pendiente {
 
 /// Estado de la app: ajustes, medios, motor, vigilancia y la acción que espera respuesta de la página.
 struct Estado {
-    ajustes: Mutex<Ajustes>,
+    /// Compartidos con `Claude` (que guarda en ellos la conversación de cada proyecto).
+    ajustes: Arc<Mutex<Ajustes>>,
     medios: Arc<medios::Proyecto>,
     puente: Arc<Puente>,
     vigilancia: Mutex<Option<Vigilancia>>,
@@ -483,6 +485,50 @@ fn ejecutar(app: &AppHandle, accion: Accion) {
     }
 }
 
+// --- encargos a Claude ---------------------------------------------------------------------------------------------
+
+/// Los eventos del encargo (`claude-texto`, `claude-accion`, `claude-fin`) van a la página.
+fn emisor(app: &AppHandle) -> Emisor {
+    let app = app.clone();
+    Arc::new(move |nombre: &str, carga: Value| {
+        if let Err(e) = app.emit(nombre, carga) {
+            eprintln!("[claude] {nombre}: {e}");
+        }
+    })
+}
+
+/// Enviar: lanza el encargo (vuelve enseguida; lo demás llega por eventos). Error si ya hay uno en curso.
+#[tauri::command]
+fn claude_enviar(texto: String, contexto: Value, app: AppHandle, claude: State<'_, Arc<Claude>>) -> Result<(), String> {
+    claude.enviar(emisor(&app), texto, contexto)
+}
+
+/// Parar: mata el encargo en curso (en otro hilo: espera a que acabe). Llega `claude-fin`.
+#[tauri::command]
+fn claude_parar(claude: State<'_, Arc<Claude>>) {
+    let c = claude.inner().clone();
+    std::thread::spawn(move || c.parar());
+}
+
+/// Nueva conversación para el proyecto abierto.
+#[tauri::command]
+fn claude_nueva(claude: State<'_, Arc<Claude>>) {
+    claude.nueva();
+}
+
+/// Deshacer el último lote. Con `{"errores", "necesita_forzar": true}` la página pregunta y repite con `forzar`.
+#[tauri::command]
+async fn claude_deshacer(forzar: bool, claude: State<'_, Arc<Claude>>) -> Result<Value, String> {
+    let c = claude.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || c.deshacer(forzar)).await.map_err(|e| format!("error interno: {e}"))?
+}
+
+/// El historial del panel del proyecto abierto.
+#[tauri::command]
+fn claude_historial(claude: State<'_, Arc<Claude>>) -> Value {
+    claude.historial()
+}
+
 // --- órdenes de la página ------------------------------------------------------------------------------------------
 
 /// Lo que la página pide con `invoke("api", {op, args})`; devuelve `{estado, cuerpo}` (nunca un error de Tauri).
@@ -536,6 +582,9 @@ fn main() {
     let al_arrancar = std::env::var_os("MONTADOR_PROYECTO").map(PathBuf::from);
 
     let puente = Arc::new(Puente::new(montador));
+    let ajustes = Arc::new(Mutex::new(ajustes));
+    // Se para al cambiar de proyecto o de montador y al salir (`Puente::cambiar` y `Puente::cerrar`).
+    let claude = Claude::new(puente.clone(), ajustes.clone(), ajustes::ruta());
     let medios_proyecto = Arc::new(medios::Proyecto::new(None));
     let p = puente.clone();
     let pedir_vista: medios::PedirVista = Arc::new(move |fid: &str| {
@@ -550,7 +599,7 @@ fn main() {
     let base = format!("window.__MONTADOR_MEDIOS__ = {:?};", servidor.base);
 
     let estado_app_ = Arc::new(Estado {
-        ajustes: Mutex::new(ajustes),
+        ajustes,
         medios: medios_proyecto.clone(),
         puente: puente.clone(),
         vigilancia: Mutex::new(None),
@@ -579,7 +628,20 @@ fn main() {
         .manage(medios_proyecto)
         .manage(puente.clone())
         .manage(estado_app_)
-        .invoke_handler(tauri::generate_handler![api, estado_app, fijar_zoom, abrir_proyecto, abrir_reciente, cambios_respuesta])
+        .manage(claude)
+        .invoke_handler(tauri::generate_handler![
+            api,
+            estado_app,
+            fijar_zoom,
+            abrir_proyecto,
+            abrir_reciente,
+            cambios_respuesta,
+            claude_enviar,
+            claude_parar,
+            claude_nueva,
+            claude_deshacer,
+            claude_historial
+        ])
         .on_menu_event(|app, ev| al_menu(app, ev.id().as_ref()))
         .on_window_event(|w, ev| {
             if let WindowEvent::CloseRequested { api, .. } = ev {
@@ -621,7 +683,7 @@ fn main() {
         .expect("no se pudo arrancar Montador");
     app.run(move |app, evento| {
         if let RunEvent::Exit = evento {
-            // Cerrar stdin del motor y darle 2 s antes de matarlo.
+            // Parar el encargo a Claude si lo hay; cerrar stdin del motor y darle 2 s antes de matarlo.
             estado(app).puente.cerrar();
         }
     });

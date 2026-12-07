@@ -1,7 +1,8 @@
 //! Núcleo de la app: medios del proyecto (servidor local), puente con el motor Python, navegación permitida,
-//! ajustes y el proyecto abierto.
+//! ajustes, el proyecto abierto y los encargos a Claude.
 
 pub mod ajustes;
+pub mod claude;
 pub mod medios;
 pub mod motor;
 pub mod navegacion;

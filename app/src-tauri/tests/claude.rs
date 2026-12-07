@@ -1,0 +1,438 @@
+//! El Claude de la app con un `claude` falso (tests/claude_falso.py): la línea de órdenes exacta, la lectura del
+//! stream-json, el tope de acciones, uno a la vez, la sesión que ya no existe, el binario que falta, Parar y el
+//! cambio de proyecto.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use montador_app::ajustes::Ajustes;
+use montador_app::claude::{self, Claude, Emisor, Evento, Lector, Sesion};
+use montador_app::puente::{Cambio, Puente};
+use serde_json::{json, Value};
+
+const FALSO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/claude_falso.py");
+
+struct Banco {
+    d: PathBuf,
+    claude: Arc<Claude>,
+    puente: Arc<Puente>,
+    ajustes: Arc<Mutex<Ajustes>>,
+    eventos: Arc<Mutex<Vec<(String, Value)>>>,
+}
+
+/// Una carpeta con dos proyectos (A y B), un montador y el `claude` falso enlazado con `opciones`.
+fn banco(nombre: &str, opciones: &str, pasos: u32) -> Banco {
+    let d = std::env::temp_dir().join(format!("montador-claude-{}-{nombre}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    for p in ["A/montaje", "B/montaje", "montador/bin", "falso"] {
+        fs::create_dir_all(d.join(p)).unwrap();
+    }
+    let d = d.canonicalize().unwrap();
+    for p in ["A/montaje", "B/montaje"] {
+        fs::write(d.join(p).join("proyecto.json"), "{}").unwrap();
+    }
+    fs::write(d.join("falso/opciones"), opciones).unwrap();
+    std::os::unix::fs::symlink(FALSO, d.join("falso/claude")).unwrap();
+    std::os::unix::fs::symlink(FALSO, d.join("montador/bin/montador")).unwrap();
+    let ajustes = Arc::new(Mutex::new(Ajustes { claude: d.join("falso/claude"), pasos_claude: pasos, ..Ajustes::default() }));
+    let puente = Arc::new(Puente::new(d.join("montador")));
+    puente.cambiar(Cambio::Proyecto(d.join("A/montaje")));
+    let claude = Claude::new(puente.clone(), ajustes.clone(), d.join("ajustes.json"));
+    Banco { d, claude, puente, ajustes, eventos: Default::default() }
+}
+
+impl Banco {
+    fn emisor(&self) -> Emisor {
+        let ev = self.eventos.clone();
+        Arc::new(move |nombre: &str, carga: Value| ev.lock().unwrap().push((nombre.to_string(), carga)))
+    }
+
+    fn enviar(&self, texto: &str) -> Result<(), String> {
+        self.claude.enviar(self.emisor(), texto.to_string(), json!({"seleccion": []}))
+    }
+
+    /// Espera al `n`-ésimo `claude-fin` (como mucho 10 s) y lo devuelve.
+    fn fin(&self, n: usize) -> Value {
+        let hasta = Instant::now() + Duration::from_secs(10);
+        loop {
+            let fines: Vec<Value> =
+                self.eventos.lock().unwrap().iter().filter(|(e, _)| e == "claude-fin").map(|(_, c)| c.clone()).collect();
+            if fines.len() >= n {
+                return fines[n - 1].clone();
+            }
+            assert!(Instant::now() < hasta, "no llega claude-fin: {:?}", self.eventos.lock().unwrap());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn de(&self, nombre: &str) -> Vec<Value> {
+        self.eventos.lock().unwrap().iter().filter(|(e, _)| e == nombre).map(|(_, c)| c.clone()).collect()
+    }
+
+    fn llamadas(&self) -> Vec<Value> {
+        fs::read_to_string(self.d.join("falso/llamadas"))
+            .unwrap_or_default()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    /// Espera a que el falso haya arrancado `n` veces.
+    fn esperar_llamadas(&self, n: usize) -> Vec<Value> {
+        let hasta = Instant::now() + Duration::from_secs(10);
+        loop {
+            let l = self.llamadas();
+            if l.len() >= n {
+                return l;
+            }
+            assert!(Instant::now() < hasta, "el falso no arranca");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+fn vivo(pid: i64) -> bool {
+    // un proceso zombi ya ha terminado
+    fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| !s.split(' ').nth(2).is_some_and(|e| e == "Z"))
+}
+
+fn esperar_muerto(pid: i64) {
+    let hasta = Instant::now() + Duration::from_secs(5);
+    while vivo(pid) {
+        assert!(Instant::now() < hasta, "el proceso {pid} sigue vivo");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn argumentos_exactos_nueva_y_resume() {
+    let m = Path::new("/opt/montador");
+    let comun = |sesion: [&str; 2]| -> Vec<String> {
+        let mut v = vec![
+            "-p", "--model", "sonnet", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+            "--append-system-prompt-file", "/opt/montador/montador/claude/linea.md",
+            "--permission-mode", "dontAsk", "--tools", "Bash",
+            "--allowedTools", "Bash(montador linea:*)", "Bash(montador trozo:*)", "Bash(montador segmento:*)",
+            "Bash(montador deshacer:*)",
+            "--strict-mcp-config", "--setting-sources", "project", "--disable-slash-commands",
+            "--system-prompt-snapshot", "off",
+        ];
+        v.extend(sesion);
+        v.into_iter().map(String::from).collect()
+    };
+    let u = "0b8f6a52-4c1e-4c7a-9d3e-2f1a0b9c8d7e";
+    assert_eq!(claude::argumentos(m, &Sesion { uuid: u.into(), nueva: true }), comun(["--session-id", u]));
+    assert_eq!(claude::argumentos(m, &Sesion { uuid: u.into(), nueva: false }), comun(["--resume", u]));
+    let a = claude::argumentos(m, &Sesion { uuid: u.into(), nueva: true });
+    assert!(!a.iter().any(|x| x == "--bare" || x.contains("dangerously") || x == "bypassPermissions"));
+}
+
+#[test]
+fn entorno_con_el_bin_del_montador_delante_y_el_lote() {
+    let e = claude::entorno(Path::new("/opt/montador"), "claude-1");
+    let v = |k: &str| e.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    assert!(v("PATH").unwrap().starts_with("/opt/montador/bin:"));
+    assert_eq!(v("MONTADOR_LOTE").as_deref(), Some("claude-1"));
+    assert_eq!(v("MONTADOR_PYTHON"), std::env::var("MONTADOR_PYTHON").ok());
+}
+
+#[test]
+fn uuid_nuevo_es_un_v4() {
+    let u = claude::uuid_nuevo();
+    assert_eq!(u.len(), 36);
+    assert_eq!(&u[14..15], "4");
+    assert!(matches!(&u[19..20], "8" | "9" | "a" | "b"));
+    assert_ne!(u, claude::uuid_nuevo());
+}
+
+fn grabar(modo: &str) -> Vec<String> {
+    let d = std::env::temp_dir().join(format!("montador-claude-{}-grabar-{modo}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    let out = Command::new("python3")
+        .arg(FALSO)
+        .args(["--modo", modo, "-p", "--session-id", "u-1"])
+        .current_dir(&d)
+        .env("MONTADOR_LOTE", "lote-grabado")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let _ = fs::remove_dir_all(&d);
+    String::from_utf8(out.stdout).unwrap().lines().map(String::from).collect()
+}
+
+#[test]
+fn leer_linea_texto_accion_fin() {
+    // texto: los trozos (text_delta) una vez; el mensaje completo no lo repite
+    let mut l = Lector::default();
+    let ev: Vec<Evento> = grabar("texto").iter().flat_map(|x| l.leer_linea(x)).collect();
+    assert_eq!(
+        ev,
+        vec![
+            Evento::Texto("Hola: ".into()),
+            Evento::Texto("no hay nada ".into()),
+            Evento::Texto("seleccionado.".into()),
+            Evento::Fin { ok: true, ediciones: false, mensaje: None },
+        ]
+    );
+    assert_eq!(l.coste, Some(0.0123));
+    assert_eq!(l.pasos, 0);
+
+    // acciones: la orden y las primeras 300 letras del resultado
+    let mut l = Lector::default();
+    let ev: Vec<Evento> = grabar("acciones").iter().flat_map(|x| l.leer_linea(x)).collect();
+    let Evento::Accion { orden, resultado } = &ev[0] else { panic!("{ev:?}") };
+    assert_eq!(orden, "montador trozo duracion dia1/GX011147.MP4@11.9 2 --json");
+    assert_eq!(resultado.chars().count(), 300);
+    assert!(resultado.starts_with("{\"ref\": \"dia1/GX011147.MP4@11.9\""));
+    assert_eq!(l.pasos, 1);
+    assert!(matches!(ev.last(), Some(Evento::Fin { ok: true, .. })));
+
+    // un mensaje sin text_delta (sin --include-partial-messages) sí da el texto
+    let mut l = Lector::default();
+    let t = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Hola"}]}}"#;
+    assert_eq!(l.leer_linea(t), vec![Evento::Texto("Hola".into())]);
+
+    // lo desconocido o roto se ignora
+    let mut l = Lector::default();
+    assert!(l.leer_linea("no es json").is_empty());
+    assert!(l.leer_linea(r#"{"type":"system","subtype":"init"}"#).is_empty());
+    assert!(l.leer_linea(r#"{"type":"rate_limit_event"}"#).is_empty());
+    // result con error: Fin con el mensaje
+    let r = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["No conversation found with session ID: x"]}"#;
+    assert_eq!(
+        l.leer_linea(r),
+        vec![Evento::Fin { ok: false, ediciones: false, mensaje: Some("No conversation found with session ID: x".into()) }]
+    );
+    assert!(l.sin_sesion);
+}
+
+#[test]
+fn encargo_completo_mensaje_lote_ediciones_e_historial() {
+    let b = banco("completo", "--modo acciones", 25);
+    b.enviar("acorta esto a 2 s").unwrap();
+    let fin = b.fin(1);
+    assert_eq!(fin["ok"], json!(true));
+    assert_eq!(fin["ediciones"], json!(true));
+    assert_eq!(fin["coste"], json!(0.0123));
+    let ll = b.llamadas();
+    assert_eq!(ll.len(), 1);
+    assert_eq!(ll[0]["stdin"], json!("<seleccion>{\"seleccion\":[]}</seleccion>\nEncargo: acorta esto a 2 s"));
+    assert_eq!(ll[0]["cwd"], json!(b.d.join("A/montaje")));
+    let lote = ll[0]["lote"].as_str().unwrap().to_string();
+    assert_eq!(fin["lote"], json!(lote));
+    let args: Vec<String> = serde_json::from_value(ll[0]["args"].clone()).unwrap();
+    assert_eq!(args[args.len() - 2], "--session-id");
+    // la sesión queda en los ajustes (y guardada)
+    let uuid = b.ajustes.lock().unwrap().sesiones_claude[&b.d.join("A/montaje").to_string_lossy().into_owned()].clone();
+    assert_eq!(args[args.len() - 1], uuid);
+    let guardados: Value = serde_json::from_slice(&fs::read(b.d.join("ajustes.json")).unwrap()).unwrap();
+    assert_eq!(guardados["sesiones_claude"][b.d.join("A/montaje").to_string_lossy().as_ref()], json!(uuid));
+    assert_eq!(b.de("claude-accion").len(), 1);
+    assert!(!b.de("claude-texto").is_empty());
+    // historial: el encargo y la respuesta, con sus acciones
+    let h = b.claude.historial();
+    let h = h.as_array().unwrap();
+    assert_eq!(h.len(), 2);
+    assert_eq!(h[0]["rol"], json!("arturo"));
+    assert_eq!(h[0]["texto"], json!("acorta esto a 2 s"));
+    assert_eq!(h[1]["rol"], json!("claude"));
+    assert_eq!(h[1]["texto"], json!("Listo: el trozo dura ahora 2 s."));
+    assert_eq!(h[1]["acciones"].as_array().unwrap().len(), 1);
+    assert!(h[1]["fecha"].as_str().unwrap().len() >= 19);
+    assert!(b.d.join("A/montaje/.cache/claude/historial.json").is_file());
+    // el segundo encargo reanuda la misma conversación
+    b.enviar("ahora un poco más corto").unwrap();
+    b.fin(2);
+    let args: Vec<String> = serde_json::from_value(b.llamadas()[1]["args"].clone()).unwrap();
+    assert_eq!(args[args.len() - 2..], ["--resume".to_string(), uuid.clone()]);
+    // «Nueva conversación»: otro uuid y --session-id
+    b.claude.nueva();
+    b.enviar("otra cosa").unwrap();
+    b.fin(3);
+    let args: Vec<String> = serde_json::from_value(b.llamadas()[2]["args"].clone()).unwrap();
+    assert_eq!(args[args.len() - 2], "--session-id");
+    assert_ne!(args[args.len() - 1], uuid);
+}
+
+#[test]
+fn tope_de_pasos_corta() {
+    let b = banco("tope", "--modo bucle", 3);
+    b.enviar("haz algo").unwrap();
+    let fin = b.fin(1);
+    assert_eq!(fin["ok"], json!(false));
+    assert!(fin["mensaje"].as_str().unwrap().contains("tope"), "{fin}");
+    // como mucho las 3 acciones permitidas llegan a la página
+    assert!(b.de("claude-accion").len() <= 3);
+    let pid = b.llamadas()[0]["pid"].as_i64().unwrap();
+    esperar_muerto(pid);
+    // y se puede volver a enviar
+    assert!(b.claude.en_curso().is_none());
+}
+
+#[test]
+fn uno_a_la_vez() {
+    let b = banco("uno", "--modo lento", 25);
+    b.enviar("primero").unwrap();
+    assert_eq!(b.enviar("segundo"), Err("ya hay un encargo en curso".to_string()));
+    b.esperar_llamadas(1);
+    assert_eq!(b.enviar("tercero"), Err("ya hay un encargo en curso".to_string()));
+    b.claude.parar();
+    b.fin(1);
+    assert_eq!(b.llamadas().len(), 1);
+    // acabado el primero, se puede otro
+    b.enviar("cuarto").unwrap();
+    b.esperar_llamadas(2);
+    b.claude.parar();
+}
+
+#[test]
+fn resume_inexistente_reintenta_nueva() {
+    let b = banco("resume", "--modo texto", 25);
+    let clave = b.d.join("A/montaje").to_string_lossy().into_owned();
+    // una conversación guardada que el `claude` ya no tiene
+    b.ajustes.lock().unwrap().sesiones_claude.insert(clave.clone(), "11111111-2222-4333-8444-555555555555".into());
+    b.enviar("hola").unwrap();
+    let fin = b.fin(1);
+    assert_eq!(fin["ok"], json!(true), "{fin}");
+    assert_eq!(b.de("claude-fin").len(), 1);
+    let ll = b.llamadas();
+    assert_eq!(ll.len(), 2);
+    let a0: Vec<String> = serde_json::from_value(ll[0]["args"].clone()).unwrap();
+    let a1: Vec<String> = serde_json::from_value(ll[1]["args"].clone()).unwrap();
+    assert_eq!(a0[a0.len() - 2..], ["--resume".to_string(), "11111111-2222-4333-8444-555555555555".to_string()]);
+    assert_eq!(a1[a1.len() - 2], "--session-id");
+    let nuevo = b.ajustes.lock().unwrap().sesiones_claude[&clave].clone();
+    assert_eq!(a1[a1.len() - 1], nuevo);
+    assert_ne!(nuevo, "11111111-2222-4333-8444-555555555555");
+    assert_eq!(ll[0]["stdin"], ll[1]["stdin"]);
+    let textos = b.de("claude-texto");
+    assert_eq!(textos[0]["texto"], json!("(empiezo una conversación nueva: la anterior ya no existe)"));
+
+    // si la nueva también falla (error-sesion falla todo --resume, pero no --session-id) no hay bucle: un solo
+    // reintento
+    let b = banco("resume2", "--modo error-sesion", 25);
+    b.ajustes.lock().unwrap().sesiones_claude.insert(clave_de(&b), "u-viejo".into());
+    b.enviar("hola").unwrap();
+    assert_eq!(b.fin(1)["ok"], json!(true));
+    assert_eq!(b.llamadas().len(), 2);
+}
+
+fn clave_de(b: &Banco) -> String {
+    b.d.join("A/montaje").to_string_lossy().into_owned()
+}
+
+#[test]
+fn sin_binario_mensaje_claro() {
+    let b = banco("sin", "--modo texto", 25);
+    let ruta = b.d.join("no-esta/claude");
+    b.ajustes.lock().unwrap().claude = ruta.clone();
+    b.enviar("hola").unwrap();
+    let fin = b.fin(1);
+    assert_eq!(fin["ok"], json!(false));
+    assert_eq!(fin["mensaje"], json!(format!("no encuentro claude en {}; ajústalo en Preferencias", ruta.display())));
+    assert!(b.claude.en_curso().is_none());
+}
+
+#[test]
+fn parar_mata_el_proceso() {
+    let b = banco("parar", "--modo lento", 25);
+    b.enviar("tarda").unwrap();
+    let pid = b.esperar_llamadas(1)[0]["pid"].as_i64().unwrap();
+    assert!(vivo(pid));
+    let t = Instant::now();
+    b.claude.parar();
+    assert!(t.elapsed() < Duration::from_secs(5));
+    esperar_muerto(pid);
+    let fin = b.fin(1);
+    assert_eq!(fin["ok"], json!(false));
+    assert!(b.claude.en_curso().is_none());
+    // parar sin encargo no hace nada
+    b.claude.parar();
+}
+
+#[test]
+fn cambiar_de_proyecto_para_el_encargo() {
+    let b = banco("cambiar", "--modo lento", 25);
+    b.enviar("tarda").unwrap();
+    let pid = b.esperar_llamadas(1)[0]["pid"].as_i64().unwrap();
+    b.puente.cambiar(Cambio::Proyecto(b.d.join("B/montaje")));
+    // al volver de cambiar el encargo ya está parado: no puede escribir en B
+    assert!(!vivo(pid));
+    assert!(b.claude.en_curso().is_none());
+    assert_eq!(b.fin(1)["ok"], json!(false));
+    // el historial es el de A
+    assert!(b.d.join("A/montaje/.cache/claude/historial.json").is_file());
+    assert!(!b.d.join("B/montaje/.cache").exists());
+    // y al salir también
+    b.enviar("otro").unwrap();
+    let pid = b.esperar_llamadas(2)[1]["pid"].as_i64().unwrap();
+    assert_eq!(b.llamadas()[1]["cwd"], json!(b.d.join("B/montaje")));
+    b.puente.cerrar();
+    assert!(!vivo(pid));
+}
+
+#[test]
+fn deshacer_avisa_si_pisa_y_deja_la_nota_para_el_siguiente_encargo() {
+    let b = banco("deshacer", "--modo acciones", 25);
+    b.enviar("acorta esto").unwrap();
+    let lote = b.fin(1)["lote"].as_str().unwrap().to_string();
+    // alguien cambió el fichero después: no se deshace sin forzar
+    fs::write(b.d.join("A/montaje/pisado"), "").unwrap();
+    let r = b.claude.deshacer(false).unwrap();
+    assert!(r["errores"][0].as_str().unwrap().contains("usa forzar"), "{r}");
+    assert_eq!(r["necesita_forzar"], json!(true));
+    assert!(b.d.join("A/montaje/.cache/deshacer").join(&lote).is_dir());
+    let r = b.claude.deshacer(true).unwrap();
+    assert_eq!(r["lote"], json!(lote));
+    assert!(!b.d.join("A/montaje/.cache/deshacer").join(&lote).exists());
+    // la nota va delante del siguiente encargo (y solo de ese)
+    b.enviar("y ahora?").unwrap();
+    b.fin(2);
+    b.enviar("otra").unwrap();
+    b.fin(3);
+    let ll = b.llamadas();
+    let nota = format!("Nota: se deshizo el lote {lote} (acorta esto)\n<seleccion>");
+    assert!(ll[1]["stdin"].as_str().unwrap().starts_with(&nota), "{}", ll[1]["stdin"]);
+    assert!(ll[2]["stdin"].as_str().unwrap().starts_with("<seleccion>"));
+    // nada que deshacer (los encargos de después también editaron: se quitan sus lotes): errores, sin forzar
+    fs::remove_dir_all(b.d.join("A/montaje/.cache/deshacer")).unwrap();
+    let r = b.claude.deshacer(false).unwrap();
+    assert_eq!(r["errores"][0], json!("no hay nada que deshacer"));
+    assert_eq!(r["necesita_forzar"], json!(false));
+    // historial: la nota de deshacer queda anotada
+    let h = b.claude.historial();
+    assert!(h.as_array().unwrap().iter().any(|e| e["rol"] == json!("app") && e["texto"].as_str().unwrap().contains(&lote)));
+}
+
+/// Prueba a mano con el `claude` de verdad (gasta de la suscripción: solo cuando se pide).
+/// `MONTADOR_PRUEBA_PROYECTO=<montaje/ de una COPIA> MONTADOR_PRUEBA_ENCARGO=… MONTADOR_TRAZA_CLAUDE=1
+///  cargo test --test claude claude_de_verdad -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn claude_de_verdad() {
+    let proyecto = PathBuf::from(std::env::var("MONTADOR_PRUEBA_PROYECTO").unwrap());
+    let encargo = std::env::var("MONTADOR_PRUEBA_ENCARGO").unwrap();
+    let montador = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    let ajustes = Arc::new(Mutex::new(Ajustes { pasos_claude: 5, ..Ajustes::default() }));
+    let puente = Arc::new(Puente::new(montador));
+    puente.cambiar(Cambio::Proyecto(proyecto.clone()));
+    let c = Claude::new(puente, ajustes, proyecto.join("../ajustes-prueba.json"));
+    let fin = Arc::new(Mutex::new(None));
+    let f2 = fin.clone();
+    let emisor: Emisor = Arc::new(move |n: &str, v: Value| {
+        println!("{n} {v}");
+        if n == "claude-fin" {
+            *f2.lock().unwrap() = Some(v);
+        }
+    });
+    c.enviar(emisor, encargo, json!({"proyecto": {"ruta": proyecto}, "seleccion": [], "cabezal_s": 0})).unwrap();
+    let hasta = Instant::now() + Duration::from_secs(180);
+    while fin.lock().unwrap().is_none() {
+        assert!(Instant::now() < hasta, "sin claude-fin");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
