@@ -1605,7 +1605,7 @@ async function guardarFotos() {
 // =================================================================================================================
 
 const L = { datos: null, items: [], total: 0, t: 0, jugando: false, t0: 0, reloj0: 0, raf: 0, cargado: new Map(),
-            audioSeg: null, seqCarga: 0 };
+            audioSeg: null, seqCarga: 0, seleccion: new Set(), ancla: null };
 const DUCK = Math.pow(10, -14 / 20);   // la música baja 14 dB bajo las voces (como el render)
 const FUNDIDO_ENTRADA = 0.4, FUNDIDO_SALIDA = 3.0, DERIVA_MAX = 0.3;
 
@@ -1632,7 +1632,10 @@ async function cargarLinea(sid, nav) {
   $("#lin-info").textContent = `${d.titulo} · ${seg(L.total)} · `
     + d.segmentos.map(s => `${s.titulo || s.id} ${seg(s.duracion_s)}${s.musica ? ` («${s.musica.cancion}»)` : ""}`).join(" · ")
     + " · con lo guardado en el estudio; los cambios sin guardar no salen";
+  for (const k of [...L.seleccion]) if (!L.items.some(x => x.clave === k)) L.seleccion.delete(k);
+  if (L.ancla && !L.seleccion.has(L.ancla)) L.ancla = null;
   pintarPista();
+  pintarSeleccion();
   pintarListaSegmentos();
   const s = d.segmentos.find(x => x.id === sid);
   buscarLinea(s && sid !== d.segmentos[0].id ? s.inicio_s : Math.min(L.t, L.total));
@@ -1803,6 +1806,7 @@ function pintarPista() {
         + (ap ? "\nApertura: antes de la música, con su sonido" : "") + (tm.ancla === "final" ? "\nAncla: final" : "")
         + (tm.descripcion ? `\n${tm.descripcion}` : ""));
       tiraVideo(b, x, ancho);
+      if (L.seleccion.has(x.clave)) b.classList.add("sel");
       const marcas = (ap ? "♪̸ " : "") + (tm.ancla === "final" ? "⚑ " : "");
       etiqueta(b, marcas + tm.archivo.replace(/\.[^.]+$/, ""), seg(x.fin - x.ini, 1));
       b.dataset.clave = x.clave;
@@ -1827,6 +1831,7 @@ function pintarPista() {
         b.append(tira);
       }
       etiqueta(b, f.archivo.split("/").pop().replace(/\.[^.]+$/, ""), seg(x.fin - x.ini, 1));
+      if (L.seleccion.has(x.clave)) b.classList.add("sel");
       b.dataset.clave = x.clave;
       pVid.append(b);
     }
@@ -2015,11 +2020,228 @@ function escribiendoEn(el) {
 document.addEventListener("keydown", ev => {
   if (st.pestana !== "linea" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
   if (escribiendoEn(ev.target)) return;
+  if (ev.key === "Escape") { limpiarSeleccion(); return; }
   if (ev.key === " ") L.jugando ? pausarLinea() : reproducirLinea();
   else if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") buscarLinea(tiempoLinea() + (ev.key === "ArrowLeft" ? -5 : 5));
   else return;
   ev.preventDefault(); ev.stopPropagation();
 }, true);
+
+// --- selección de fragmentos en la línea ----------------------------------------------------------------------------
+
+/** Clic selecciona solo ese bloque; `aditivo` (Ctrl) lo añade o lo quita; `rango` (Mayús) va desde el último elegido. */
+function seleccionar(clave, { aditivo = false, rango = false } = {}) {
+  const claves = L.items.map(x => x.clave);
+  if (!claves.includes(clave)) return;
+  if (rango && L.ancla && claves.includes(L.ancla)) {
+    const a = claves.indexOf(L.ancla), b = claves.indexOf(clave);
+    if (!aditivo) L.seleccion.clear();
+    for (const k of claves.slice(Math.min(a, b), Math.max(a, b) + 1)) L.seleccion.add(k);
+  } else if (aditivo) {
+    if (L.seleccion.has(clave)) L.seleccion.delete(clave); else L.seleccion.add(clave);
+    L.ancla = clave;
+  } else {
+    L.seleccion.clear(); L.seleccion.add(clave);
+    L.ancla = clave;
+  }
+  pintarSeleccion();
+}
+
+function limpiarSeleccion() {
+  L.seleccion.clear(); L.ancla = null;
+  pintarSeleccion();
+}
+
+/** Marca `.sel` en los bloques elegidos y reescribe el resumen del panel. */
+function pintarSeleccion() {
+  for (const b of $$(".tl-clip")) b.classList.toggle("sel", L.seleccion.has(b.dataset.clave));
+  pintarResumenClaude();
+}
+
+function itemsSeleccionados() { return L.items.filter(x => L.seleccion.has(x.clave)); }
+
+/** Lo que Claude necesita saber de la selección: cada fragmento con su ref (`<sid>/<archivo>@<entrada del trozo>`,
+ * la misma que `edicion.ref_de`; la entrada del trozo, no la de la toma recortada y centrada). */
+function contextoSeleccion() {
+  const fragmentos = itemsSeleccionados().map(x => {
+    const base = { sid: x.seg.id, duracion_linea_s: r3(x.fin - x.ini), inicio_linea_s: r3(x.ini), fin_linea_s: r3(x.fin) };
+    if (x.tipo === "foto") {
+      return { sid: base.sid, archivo: x.foto.archivo, ...base, descripcion: x.foto.descripcion || "", tipo: "foto" };
+    }
+    const tm = x.toma, entrada = tm.trozo_entrada_s != null ? tm.trozo_entrada_s : tm.entrada_s;
+    return { ref: `${x.seg.id}/${tm.archivo}@${Number(entrada).toFixed(1)}`, sid: base.sid, archivo: tm.archivo,
+             entrada_s: tm.entrada_s, salida_s: tm.salida_s, ...base, voz: !!tm.voz, ancla: tm.ancla || null,
+             tras: tm.tras || null, descripcion: tm.descripcion || "", tipo: "video" };
+  });
+  return { proyecto: { titulo: st.proyecto ? st.proyecto.titulo : null }, cabezal_s: r3(tiempoLinea()),
+           deshecho: CL.deshecho, fragmentos };
+}
+function r3(x) { return Math.round(x * 1000) / 1000; }
+
+// --- panel de Claude (solo en la app) -----------------------------------------------------------------------------------
+
+const CL = { enCurso: false, deshecho: null, burbuja: null, instalado: false };
+
+function pintarResumenClaude() {
+  const el = $("#claude-resumen");
+  if (!el) return;
+  const xs = itemsSeleccionados();
+  if (!xs.length) { el.textContent = "Sin selección: el encargo vale para todo el montaje"; return; }
+  const dias = [...new Set(xs.map(x => x.seg.titulo || x.seg.id))];
+  el.textContent = `${plural(xs.length, "fragmento", "fragmentos")} · ${dias.join(", ")} · ${seg(xs.reduce((a, x) => a + x.fin - x.ini, 0))}`;
+}
+
+function pintarEstadoClaude() {
+  $("#claude-enviar").disabled = CL.enCurso;
+  $("#claude-parar").disabled = !CL.enCurso;
+  $("#claude-deshacer").disabled = CL.enCurso;
+  $("#claude-nueva").disabled = CL.enCurso;
+}
+
+function mensajeClaude(rol, texto) {
+  const m = document.createElement("div"), t = document.createElement("div");
+  m.className = `claude-msg ${rol}`; t.className = "claude-texto"; t.textContent = texto || "";
+  m.append(t);
+  $("#claude-hist").append(m);
+  avanzarHistorial();
+  return { m, t };
+}
+function avanzarHistorial() { const h = $("#claude-hist"); h.scrollTop = h.scrollHeight; }
+
+function accionClaude(m, a) {
+  const li = document.createElement("div");
+  li.className = "claude-accion"; li.textContent = typeof a.orden === "string" ? a.orden : JSON.stringify(a.orden);
+  if (a.resultado) li.title = typeof a.resultado === "string" ? a.resultado : JSON.stringify(a.resultado);
+  m.append(li);
+}
+
+function pintarHistorialClaude(h) {
+  $("#claude-hist").textContent = "";
+  for (const e of h || []) {
+    const { m, t } = mensajeClaude(e.rol === "arturo" ? "arturo" : e.rol === "app" ? "app" : "claude", e.texto);
+    for (const a of e.acciones || []) accionClaude(m, a);
+    if (e.rol === "claude" && e.ok === false) {
+      const er = document.createElement("div"); er.className = "claude-error"; er.textContent = e.mensaje || "El encargo no terminó bien";
+      m.append(er);
+    }
+    void t;
+  }
+}
+
+/** Antes de lanzar un encargo, lo sin guardar de las pestañas se guarda o se descarta (Claude edita lo guardado). */
+async function resolverCambiosAntesDeEnviar() {
+  const sucias = PESTANAS.filter(sucia);
+  if (!sucias.length) return true;
+  const nombres = sucias.map(p => NOMBRE_PESTANA[p]).join(", ");
+  if (confirm(`Hay cambios sin guardar en ${nombres}. Claude trabaja con lo guardado: ¿guardarlos antes de enviar?`)) {
+    try { await guardarActual(); } catch (e) { /* el error ya se ve en la pestaña */ }
+    return !PESTANAS.some(sucia);
+  }
+  if (!confirm(`¿Descartar los cambios sin guardar de ${nombres} y enviar?`)) return false;
+  for (const p of sucias) descartarCambios(p);
+  pintarPestanas();
+  return true;
+}
+
+async function enviarClaude() {
+  if (CL.enCurso) return;
+  const caja = $("#claude-texto"), texto = String(caja.value || "").trim();
+  if (!texto) return;
+  if (!(await resolverCambiosAntesDeEnviar())) return;
+  const contexto = contextoSeleccion();
+  CL.enCurso = true; pintarEstadoClaude();
+  try {
+    await window.__TAURI__.core.invoke("claude_enviar", { texto, contexto });
+  } catch (e) {
+    CL.enCurso = false; pintarEstadoClaude();
+    const { m } = mensajeClaude("app", String(e));
+    m.classList.add("error");
+    return;
+  }
+  caja.value = "";
+  CL.deshecho = null;
+  mensajeClaude("arturo", texto);
+  CL.burbuja = mensajeClaude("claude", "");
+  CL.burbuja.m.classList.add("pensando");
+  $("#claude-estado").textContent = "Claude está trabajando…";
+}
+
+function claudeTexto(p) {
+  if (!CL.burbuja) { CL.burbuja = mensajeClaude("claude", ""); }
+  CL.burbuja.t.textContent += (p && p.texto) || "";
+  avanzarHistorial();
+}
+
+function claudeAccion(p) {
+  if (!CL.burbuja) CL.burbuja = mensajeClaude("claude", "");
+  accionClaude(CL.burbuja.m, p || {});
+  avanzarHistorial();
+}
+
+function claudeFin(p) {
+  p = p || {};
+  CL.enCurso = false;
+  if (CL.burbuja) {
+    CL.burbuja.m.classList.remove("pensando");
+    if (p.ok === false) {
+      const er = document.createElement("div"); er.className = "claude-error"; er.textContent = p.mensaje || "El encargo no terminó bien";
+      CL.burbuja.m.append(er);
+    }
+  }
+  CL.burbuja = null;
+  $("#claude-estado").textContent = typeof p.coste === "number" ? `Coste: ${p.coste.toFixed(3).replace(".", ",")} US$` : "";
+  pintarEstadoClaude();
+  if (p.ediciones) cargarLinea(st.seg.todos, st.seqNav);
+}
+
+async function deshacerClaude() {
+  if (CL.enCurso) return;
+  const invocar = forzar => window.__TAURI__.core.invoke("claude_deshacer", { forzar });
+  try {
+    let r = await invocar(false);
+    if (r && r.necesita_forzar) {
+      if (!confirm(`${(r.errores || []).join("\n")}\n\nSi sigues, se pisan esos cambios. ¿Deshacer igualmente?`)) return;
+      r = await invocar(true);
+    }
+    if (r && r.errores && !r.lote) { mensajeClaude("app", r.errores.join("\n")).m.classList.add("error"); return; }
+    CL.deshecho = r && r.lote ? { lote: r.lote, ficheros: r.ficheros || [] } : null;
+    mensajeClaude("app", `Se deshizo el lote ${r && r.lote ? r.lote : ""}`.trim());
+    await cargarLinea(st.seg.todos, st.seqNav);
+  } catch (e) {
+    mensajeClaude("app", String(e)).m.classList.add("error");
+  }
+}
+
+async function nuevaConversacionClaude() {
+  if (CL.enCurso) return;
+  try { await window.__TAURI__.core.invoke("claude_nueva"); } catch (e) { mensajeClaude("app", String(e)); return; }
+  $("#claude-hist").textContent = "";
+  CL.deshecho = null; CL.burbuja = null;
+  $("#claude-estado").textContent = "";
+}
+
+/** Muestra el panel (solo en la app), engancha sus botones y los eventos de Rust y carga el historial. */
+async function instalarPanelClaude() {
+  $("#claude-panel").hidden = !EN_APP;
+  if (!EN_APP || CL.instalado) return;
+  CL.instalado = true;
+  $("#claude-enviar").addEventListener("click", enviarClaude);
+  $("#claude-parar").addEventListener("click", () => window.__TAURI__.core.invoke("claude_parar"));
+  $("#claude-deshacer").addEventListener("click", deshacerClaude);
+  $("#claude-nueva").addEventListener("click", nuevaConversacionClaude);
+  $("#claude-texto").addEventListener("keydown", ev => {
+    if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); enviarClaude(); }
+  });
+  const ev = window.__TAURI__.event;
+  if (ev && typeof ev.listen === "function") {
+    ev.listen("claude-texto", e => claudeTexto(e.payload));
+    ev.listen("claude-accion", e => claudeAccion(e.payload));
+    ev.listen("claude-fin", e => claudeFin(e.payload));
+  }
+  pintarEstadoClaude();
+  pintarResumenClaude();
+  try { pintarHistorialClaude(await window.__TAURI__.core.invoke("claude_historial")); } catch (e) { /* sin historial */ }
+}
 
 // =================================================================================================================
 // Zoom de toda la interfaz (solo en la app; en el navegador manda el zoom del propio navegador)
@@ -2614,6 +2836,8 @@ async function iniciar() {
   sc.addEventListener("pointerdown", ev => {
     if (ev.button !== 0 || !L.total) return;
     if (ev.target === sc) return;                      // la barra de desplazamiento
+    const clip = ev.target && typeof ev.target.closest === "function" ? ev.target.closest(".tl-clip") : null;
+    if (clip && clip.dataset.clave) seleccionar(clip.dataset.clave, { aditivo: ev.ctrlKey || ev.metaKey, rango: ev.shiftKey });
     L.arrastrando = true; sc.setPointerCapture(ev.pointerId); scrubLinea(ev);
   });
   sc.addEventListener("pointermove", ev => { if (L.arrastrando) scrubLinea(ev); });
@@ -2666,6 +2890,7 @@ async function iniciar() {
     }
   });
 
+  instalarPanelClaude();
   if (EN_APP) {
     $("#inicio-abrir").addEventListener("click", () => window.__TAURI__.core.invoke("abrir_proyecto"));
     $("#aviso-fuera-recargar").addEventListener("click", recargarDatos);

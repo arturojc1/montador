@@ -104,6 +104,25 @@ try {
       </div>
     </div>
   </div>
+  <aside id="claude-panel" class="claude-panel" aria-label="Claude" hidden>
+    <div class="claude-cab">
+      <b>Claude</b>
+      <span id="claude-resumen" class="claude-resumen"></span>
+      <span class="claude-botones">
+        <button id="claude-deshacer" type="button" title="Deshace el último encargo de Claude">Deshacer</button>
+        <button id="claude-nueva" type="button" title="Empieza una conversación nueva">Nueva conversación</button>
+      </span>
+    </div>
+    <div id="claude-hist" class="claude-hist" aria-live="polite"></div>
+    <div class="claude-entrada">
+      <textarea id="claude-texto" rows="2" placeholder="Pídele algo sobre los fragmentos elegidos… (Ctrl+Intro envía)"></textarea>
+      <div class="claude-acciones">
+        <button id="claude-enviar" type="button" class="primario">Enviar</button>
+        <button id="claude-parar" type="button" disabled>Parar</button>
+        <span id="claude-estado" class="nota"></span>
+      </div>
+    </div>
+  </aside>
 </section>
 
 <!-- ============================================================ Escenas -->
