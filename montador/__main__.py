@@ -1,10 +1,11 @@
 """CLI del montador: `montador <subcomando> ...`."""
 import argparse
+import json
 import os
 import subprocess
 import sys
 
-from . import catalogo, estudio, montaje, musica, propuesta, proyecto, rpc, voces
+from . import catalogo, edicion, estudio, montaje, musica, propuesta, proyecto, rpc, voces
 
 
 def cmd_nuevo(args):
@@ -164,6 +165,104 @@ def cmd_estudio(args):
     estudio.servir(d, args.puerto)
 
 
+# --- edición (las órdenes que usa Claude dentro de la app: no renderizan nada) ---------------------------------
+
+def _salida(args, datos, texto):
+    """Con --json, un objeto JSON en stdout; sin él, el texto breve en español."""
+    if args.json:
+        print(json.dumps(datos, ensure_ascii=False))
+    else:
+        print(texto)
+
+
+def _s(x):
+    return "—" if x is None else f"{x:.2f} s"
+
+
+def _texto_edicion(r):
+    lineas = [f"Lote {r['lote']}: {len(r['cambios'])} trozo(s) cambiado(s)."]
+    for c in r["cambios"]:
+        lineas.append(f"  {c['ref_antes']}" + (f" -> {c['ref']}" if c["ref"] != c["ref_antes"] else ""))
+        for campo, v in c["campos"].items():
+            lineas.append(f"    {campo}: {v['antes']} -> {v['despues']}")
+    lineas += [f"AVISO: {a}" for a in r["avisos"]]
+    return "\n".join(lineas)
+
+
+def _editar(args, funcion):
+    r = funcion(_dir_proyecto(args))
+    _salida(args, r, _texto_edicion(r))
+
+
+def cmd_linea(args):
+    r = edicion.resumen_linea(_dir_proyecto(args))
+    lineas = [f"{r['titulo']} ({_s(r['duracion_s'])})"]
+    for s in r["segmentos"]:
+        lineas.append(f"{s['id']} [{s['tipo']}] {s.get('titulo') or ''} desde {_s(s['inicio_s'])}, {_s(s['duracion_s'])}")
+        lineas += [f"  ! {e}" for e in s.get("errores") or ()]
+        for t in s.get("tomas", ()):
+            lineas.append(f"  {t['ref']}  {_s(t['salida_s'] - t['entrada_s'])}"
+                          + ("  con voz" if t["voz"] else "") + (f"  ancla {t['ancla']}" if t.get("ancla") else ""))
+        for f in s.get("fotos", ()):
+            lineas.append(f"  foto {f['archivo']}  {_s(f['dur_s'])}")
+    _salida(args, r, "\n".join(lineas))
+
+
+def cmd_trozo_ver(args):
+    r = edicion.ver_trozos(_dir_proyecto(args), args.refs)
+    lineas = []
+    for t in r:
+        lineas.append(f"{t['ref']}  {_s(t['entrada_s'])}-{_s(t['salida_s'])}  {t['estado']}"
+                      + ("  con voz" if t.get("voz") else "") + (f"  ancla {t['ancla']}" if t.get("ancla") else ""))
+        if t.get("descripcion"):
+            lineas.append(f"  {t['descripcion']}")
+    _salida(args, {"trozos": r}, "\n".join(lineas))
+
+
+def cmd_trozo_ajustar(args):
+    _editar(args, lambda d: edicion.ajustar(d, args.refs, entrada=args.entrada, salida=args.salida,
+                                            duracion=args.duracion, anclar=args.anclar))
+
+
+def cmd_trozo_voz(args):
+    *refs, v = args.refs_y_valor
+    _editar(args, lambda d: edicion.fijar_voz(d, refs, v == "on"))
+
+
+def cmd_trozo_estado(args):
+    *refs, v = args.refs_y_valor
+    _editar(args, lambda d: edicion.fijar_estado(d, refs, v))
+
+
+def cmd_trozo_mover(args):
+    _editar(args, lambda d: edicion.mover(d, args.refs, tras=args.tras, inicio=args.inicio,
+                                          en_su_hora=args.en_su_hora))
+
+
+def cmd_trozo_ancla(args):
+    _editar(args, lambda d: edicion.fijar_ancla(d, args.ref, args.ancla))
+
+
+def cmd_trozo_comentario(args):
+    _editar(args, lambda d: edicion.fijar_comentario(d, args.ref, args.texto))
+
+
+def cmd_segmento_comprobar(args):
+    r = edicion.comprobar(_dir_proyecto(args), args.sid)
+    lineas = [f"{args.sid}: falta {_s(r['falta_s'])}, sobra {_s(r['sobra_s'])}"]
+    lineas += [f"  AVISO: {a}" for a in r["avisos"]] + [f"  ERROR: {e}" for e in r["errores"]]
+    lineas += [f"  {t['ref']}  {_s(t['salida_s'] - t['entrada_s'])}" for t in r["tomas"]]
+    _salida(args, r, "\n".join(lineas))
+
+
+def cmd_deshacer(args):
+    r = edicion.deshacer(_dir_proyecto(args), lote=args.lote, forzar=args.forzar)
+    texto = f"Deshecho el lote {r['lote']}: {len(r['ficheros'])} fichero(s) restaurados."
+    if r.get("pisados"):
+        texto += "\nPisados (cambiados después): " + ", ".join(r["pisados"])
+    _salida(args, r, texto)
+
+
 def construir_parser():
     ap = argparse.ArgumentParser(prog="montador", description="Montajes de vídeo a partir de carpetas de material.")
     sub = ap.add_subparsers(dest="comando", required=True, metavar="comando")
@@ -229,6 +328,60 @@ def construir_parser():
     p.add_argument("--confirmado", action="store_true",
                    help="el autor ha visto la versión en baja y ha dado el visto bueno al render en alta")
     p.set_defaults(func=cmd_final)
+
+    # Edición. Los nombres de estos cuatro comandos son los que la app permite a Claude: no añadir aquí nada que renderice.
+    def comun(q):
+        q.add_argument("--proyecto", help="carpeta del proyecto (montaje/); por defecto, la actual")
+        q.add_argument("--json", action="store_true", help="un objeto JSON por stdout")
+        return q
+
+    p = comun(sub.add_parser("linea", help="resumen del montaje: segmentos y tomas con su ref"))
+    p.set_defaults(func=cmd_linea)
+
+    p = sub.add_parser("trozo", help="ver y editar trozos por ref (<sid>/<archivo>@<entrada>)")
+    st = p.add_subparsers(dest="accion", required=True, metavar="accion")
+    q = comun(st.add_parser("ver", help="detalle de uno o varios trozos"))
+    q.add_argument("refs", nargs="+", metavar="REF")
+    q.set_defaults(func=cmd_trozo_ver)
+    q = comun(st.add_parser("ajustar", help="cambia el rango (--entrada/--salida) o la duración"))
+    q.add_argument("refs", nargs="+", metavar="REF")
+    q.add_argument("--entrada", type=float, metavar="S")
+    q.add_argument("--salida", type=float, metavar="S")
+    q.add_argument("--duracion", type=float, metavar="S")
+    q.add_argument("--anclar", choices=edicion.ANCLAJES, default="inicio", help="qué se mantiene con --duracion")
+    q.set_defaults(func=cmd_trozo_ajustar)
+    q = comun(st.add_parser("voz", help="activa o quita «con voz»"))
+    q.add_argument("refs_y_valor", nargs="+", metavar="REF… on|off")
+    q.set_defaults(func=cmd_trozo_voz)
+    q = comun(st.add_parser("estado", help="elegido, descartado o propuesto"))
+    q.add_argument("refs_y_valor", nargs="+", metavar="REF… estado")
+    q.set_defaults(func=cmd_trozo_estado)
+    q = comun(st.add_parser("mover", help="cambia el orden"))
+    q.add_argument("refs", nargs="+", metavar="REF")
+    g = q.add_mutually_exclusive_group(required=True)
+    g.add_argument("--tras", metavar="REF", help="colócalo(s) tras este trozo")
+    g.add_argument("--inicio", action="store_true", help="al principio del segmento")
+    g.add_argument("--en-su-hora", action="store_true", help="vuelve al orden por hora de rodaje")
+    q.set_defaults(func=cmd_trozo_mover)
+    q = comun(st.add_parser("ancla", help="pone o quita un ancla"))
+    q.add_argument("ref", metavar="REF")
+    q.add_argument("ancla", choices=["final", "estribillo", "apertura", "ninguna"])
+    q.set_defaults(func=cmd_trozo_ancla)
+    q = comun(st.add_parser("comentario", help="cambia el comentario"))
+    q.add_argument("ref", metavar="REF")
+    q.add_argument("texto")
+    q.set_defaults(func=cmd_trozo_comentario)
+
+    p = sub.add_parser("segmento", help="comprobar un segmento sin guardar nada")
+    st = p.add_subparsers(dest="accion", required=True, metavar="accion")
+    q = comun(st.add_parser("comprobar", help="falta o sobra material, avisos y tomas"))
+    q.add_argument("sid", metavar="SID")
+    q.set_defaults(func=cmd_segmento_comprobar)
+
+    p = comun(sub.add_parser("deshacer", help="restaura la instantánea del último lote (o de --lote)"))
+    p.add_argument("--lote", help="id del lote; por defecto, el último")
+    p.add_argument("--forzar", action="store_true", help="aunque alguien haya cambiado los ficheros después")
+    p.set_defaults(func=cmd_deshacer)
     return ap
 
 
@@ -239,6 +392,13 @@ def main(argv=None):
     except (FileExistsError, FileNotFoundError, NotADirectoryError, ValueError, RuntimeError) as e:
         print(f"montador: error: {e}", file=sys.stderr)
         return 1
+    except edicion.ErrorEdicion as e:
+        if getattr(args, "json", False):
+            print(json.dumps({"errores": e.errores}, ensure_ascii=False))
+        else:
+            for linea in e.errores:
+                print(linea, file=sys.stderr)
+        return 2
     except subprocess.CalledProcessError as e:
         detalle = (e.stderr or b"").decode(errors="replace") if isinstance(e.stderr, bytes) else (e.stderr or "")
         ultima = (detalle.strip().splitlines() or [""])[-1]
