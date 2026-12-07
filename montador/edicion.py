@@ -1,0 +1,432 @@
+"""Núcleo de edición por referencias: cambia los trozos de estudio/<sid>.json (ajustar, voz, estado, orden, ancla,
+comentario) sin pasar por el estudio, con las mismas validaciones (todo se guarda por `Api.llamar("guardar")`), y
+agrupa lo escrito en lotes que `deshacer` revierte.
+
+Una ref señala un trozo: `<sid>/<archivo>@<entrada_s con 1 decimal>` (`archivo` puede llevar «/»: el sid es lo anterior
+a la primera «/» y la entrada lo posterior a la última «@»). Se resuelve al trozo del mismo archivo con la entrada más
+cercana, a menos de TOLERANCIA_S; si caben dos, es ambigua.
+
+Cada edición devuelve {"lote", "cambios": [{"ref_antes", "ref", "campos": {campo: {"antes", "despues"}}}], "avisos"}.
+Si algo no vale, ErrorEdicion (con `errores`) y no se escribe nada. Lo que cambia la entrada de un trozo, o lo descarta,
+reescribe en el mismo guardado los `tras` de los demás que apuntaban a él.
+
+Lotes: las escrituras con el mismo id de lote (`$MONTADOR_LOTE`, o uno nuevo por llamada) comparten una copia de los
+ficheros tal como estaban antes de la primera, en .cache/deshacer/<lote>/ (con lote.json: hash de antes y de después
+de cada fichero). `deshacer` los devuelve a ese estado; si alguien los tocó después, avisa (y con `forzar` los pisa).
+Se guardan los MAX_LOTES últimos.
+"""
+import hashlib
+import json
+import os
+import secrets
+import shutil
+import tempfile
+import time
+
+from . import catalogo as cat
+from . import elecciones
+from .api import Api
+
+TOLERANCIA_S = 0.6       # s: lo que puede errar la entrada de una ref (llevan 1 decimal)
+EXACTA_S = 0.05          # s: una entrada a menos de esto de la ref gana a las demás
+MAX_LOTES = 20
+DIR_DESHACER = os.path.join(".cache", "deshacer")
+LOTE_JSON = "lote.json"
+ANCLAJES = ("inicio", "centro", "fin")
+
+
+class ErrorEdicion(Exception):
+    def __init__(self, errores):
+        self.errores = [errores] if isinstance(errores, str) else list(errores)
+        super().__init__("; ".join(self.errores))
+
+
+# --- refs ----------------------------------------------------------------------------------------------------------
+
+def ref_de(sid, trozo):
+    return f"{sid}/{trozo['archivo']}@{float(trozo['entrada_s']):.1f}"
+
+
+def _partir(ref):
+    if not isinstance(ref, str) or "/" not in ref or "@" not in ref.split("/", 1)[1]:
+        raise ErrorEdicion(f"ref no válida: {ref!r} (formato <sid>/<archivo>@<entrada_s>)")
+    sid, resto = ref.split("/", 1)
+    archivo, _, t = resto.rpartition("@")
+    try:
+        entrada = float(t)
+    except ValueError:
+        raise ErrorEdicion(f"ref no válida: {ref!r} (la entrada no es un número)") from None
+    if not sid or not archivo:
+        raise ErrorEdicion(f"ref no válida: {ref!r}")
+    return sid, archivo, entrada
+
+
+def _trozos(d, sid):
+    try:
+        trozos = elecciones.cargar(d, sid)
+    except (ValueError, OSError) as x:
+        raise ErrorEdicion(str(x)) from None
+    if trozos is None:
+        raise ErrorEdicion(f"no hay estudio/{sid}.json")
+    return trozos
+
+
+def _buscar(trozos, ref, sid, archivo, entrada):
+    cerca = [i for i, t in enumerate(trozos)
+             if t.get("archivo") == archivo and abs(t["entrada_s"] - entrada) <= TOLERANCIA_S + 1e-9]
+    if not cerca:
+        raise ErrorEdicion(f"{ref}: no hay ningún trozo de {archivo} con entrada cerca de {entrada:.1f} s en {sid}")
+    if len(cerca) > 1:
+        exactas = [i for i in cerca if abs(trozos[i]["entrada_s"] - entrada) <= EXACTA_S]
+        if len(exactas) == 1:
+            return exactas[0]
+        raise ErrorEdicion(f"{ref}: ref ambigua, la cumplen {len(cerca)} trozos (entradas "
+                           + ", ".join(f"{trozos[i]['entrada_s']:.1f}" for i in cerca) + ")")
+    return cerca[0]
+
+
+def resolver_ref(d, ref):
+    """-> (sid, índice del trozo en estudio/<sid>.json)."""
+    sid, archivo, entrada = _partir(ref)
+    return sid, _buscar(_trozos(d, sid), ref, sid, archivo, entrada)
+
+
+# --- lotes y deshacer ----------------------------------------------------------------------------------------------
+
+def lote_actual():
+    return os.environ.get("MONTADOR_LOTE") or (time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(2))
+
+
+def _hash(ruta):
+    try:
+        with open(ruta, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except FileNotFoundError:
+        return None
+
+
+def _dir_lote(d, lote):
+    if (not isinstance(lote, str) or not lote or lote.startswith(".") or "/" in lote or "\\" in lote
+            or "\0" in lote):
+        raise ErrorEdicion(f"id de lote no válido: {lote!r}")
+    return os.path.join(d, DIR_DESHACER, lote)
+
+
+def _leer_lote(carpeta):
+    try:
+        with open(os.path.join(carpeta, LOTE_JSON), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def _lotes(d):
+    """[(creado_ns, nombre)] de los lotes guardados, del más viejo al más nuevo."""
+    base = os.path.join(d, DIR_DESHACER)
+    res = []
+    if os.path.isdir(base):
+        for n in os.listdir(base):
+            datos = _leer_lote(os.path.join(base, n))
+            if datos is not None:
+                res.append((datos.get("creado_ns", 0), n))
+    return sorted(res)
+
+
+def _instantanea(d, lote, ficheros):
+    """Antes de escribir `ficheros` (rutas relativas a `d`): copia los que el lote aún no tiene. Idempotente."""
+    carpeta = _dir_lote(d, lote)
+    datos = _leer_lote(carpeta)
+    if datos is None:
+        datos = {"creado_ns": time.time_ns(), "ficheros": {}}
+        viejos = _lotes(d)
+        for _, n in viejos[:max(0, len(viejos) - MAX_LOTES + 1)]:
+            shutil.rmtree(os.path.join(d, DIR_DESHACER, n), ignore_errors=True)
+    for rel in ficheros:
+        if rel in datos["ficheros"]:
+            continue
+        h = _hash(os.path.join(d, rel))
+        if h is not None:
+            destino = os.path.join(carpeta, "ficheros", rel)
+            os.makedirs(os.path.dirname(destino), exist_ok=True)
+            shutil.copy2(os.path.join(d, rel), destino)
+        datos["ficheros"][rel] = {"antes": h, "despues": h}
+    elecciones._escribir_json(os.path.join(carpeta, LOTE_JSON), datos)
+
+
+def _anotar_despues(d, lote, ficheros):
+    """Tras escribir `ficheros`: anota su hash en el lote."""
+    carpeta = _dir_lote(d, lote)
+    datos = _leer_lote(carpeta)
+    for rel in ficheros:
+        datos["ficheros"][rel]["despues"] = _hash(os.path.join(d, rel))
+    elecciones._escribir_json(os.path.join(carpeta, LOTE_JSON), datos)
+
+
+def deshacer(d, lote=None, forzar=False):
+    """Devuelve los ficheros del lote (el último si no se dice) a como estaban antes. -> {"lote", "ficheros",
+    "pisados"}; `pisados` son los que alguien había cambiado después de la edición (ErrorEdicion si no hay forzar)."""
+    if lote is None:
+        todos = _lotes(d)
+        if not todos:
+            raise ErrorEdicion("no hay nada que deshacer")
+        lote = todos[-1][1]
+    carpeta = _dir_lote(d, lote)
+    datos = _leer_lote(carpeta)
+    if datos is None:
+        raise ErrorEdicion(f"no existe el lote {lote}")
+    pisados = [rel for rel, h in datos["ficheros"].items() if _hash(os.path.join(d, rel)) != h["despues"]]
+    if pisados and not forzar:
+        raise ErrorEdicion([f"{rel}: ha cambiado desde la edición; deshacer lo pisaría (usa forzar)"
+                            for rel in pisados])
+    for rel, h in datos["ficheros"].items():
+        destino = os.path.join(d, rel)
+        if h["antes"] is None:
+            if os.path.exists(destino):
+                os.unlink(destino)
+            continue
+        os.makedirs(os.path.dirname(destino), exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".deshacer.", suffix=".tmp", dir=os.path.dirname(destino))
+        os.close(fd)
+        try:
+            shutil.copyfile(os.path.join(carpeta, "ficheros", rel), tmp)
+            os.replace(tmp, destino)
+        except BaseException:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            raise
+    shutil.rmtree(carpeta, ignore_errors=True)
+    return {"lote": lote, "ficheros": sorted(datos["ficheros"]), "pisados": sorted(pisados)}
+
+
+# --- edición -------------------------------------------------------------------------------------------------------
+
+def _rel(sid):
+    return os.path.join(elecciones.DIR_ESTUDIO, f"{sid}.json")
+
+
+def _vista(api, sid, trozos):
+    estado, cuerpo = api.llamar("vista", {"sid": sid, "trozos": trozos})
+    if estado != 200:
+        raise ErrorEdicion(cuerpo.get("errores") or [f"error {estado}"])
+    if cuerpo.get("errores"):
+        raise ErrorEdicion(cuerpo["errores"])
+    return cuerpo
+
+
+def _editar(d, refs, mutar):
+    """Resuelve `refs`, aplica `mutar(k, trozo, ctx, avisos)` (devuelve {campo: nuevo valor} o None) al k-ésimo,
+    reescribe los `tras` que apuntaban a trozos cambiados y guarda todo (o nada). `ctx` = [(sid, índice, trozo)] de las refs."""
+    if not refs:
+        raise ErrorEdicion("no se ha dado ninguna ref")
+    api = Api(d)
+    antes, datos, ctx = {}, {}, []
+    for ref in refs:
+        sid, archivo, entrada = _partir(ref)
+        if sid not in datos:
+            antes[sid] = _trozos(d, sid)
+            datos[sid] = json.loads(json.dumps(antes[sid]))
+        n = _buscar(datos[sid], ref, sid, archivo, entrada)
+        ctx.append((sid, n, datos[sid][n]))
+    # a qué trozo apunta cada `tras` (en el estado de antes)
+    destinos = {}
+    for sid, ts in antes.items():
+        for i, t in enumerate(ts):
+            tr = t.get("tras")
+            if isinstance(tr, dict):
+                mismos = [j for j, o in enumerate(ts) if o["archivo"] == tr["archivo"] and j != i]
+                if mismos:
+                    destinos[(sid, i)] = min(mismos, key=lambda j: abs(ts[j]["entrada_s"] - tr["entrada_s"]))
+    avisos, cambios = [], {}
+    for k, (sid, i, _) in enumerate(ctx):
+        t = datos[sid][i]
+        nuevos = mutar(k, t, ctx, avisos) or {}
+        for campo, v in nuevos.items():
+            if v is None and campo in ("tras", "comentario"):
+                t.pop(campo, None)
+            else:
+                t[campo] = v
+    for (sid, i), j in destinos.items():
+        a, n = antes[sid][j], datos[sid][j]
+        tr = datos[sid][i].get("tras")
+        if tr != antes[sid][i].get("tras"):
+            continue            # este `tras` ya lo ha cambiado la propia edición
+        if n["estado"] == "descartado" and a["estado"] != "descartado":
+            datos[sid][i].pop("tras", None)
+            avisos.append(f"{ref_de(sid, antes[sid][i])}: iba tras {ref_de(sid, a)}, que se ha descartado; "
+                          f"se quita el «tras» y va en su hora")
+        elif n["entrada_s"] != a["entrada_s"]:
+            datos[sid][i]["tras"] = {"archivo": n["archivo"], "entrada_s": n["entrada_s"]}
+    resultado = []
+    for sid in datos:
+        for i, (a, n) in enumerate(zip(antes[sid], datos[sid])):
+            campos = {c: {"antes": a.get(c), "despues": n.get(c)}
+                      for c in sorted(set(a) | set(n)) if a.get(c) != n.get(c)}
+            if campos:
+                resultado.append({"ref_antes": ref_de(sid, a), "ref": ref_de(sid, n), "campos": campos})
+                cambios[sid] = True
+    lote = lote_actual()
+    if not cambios:
+        return {"lote": lote, "cambios": [], "avisos": avisos}
+    for sid in cambios:
+        previos = set(_vista(api, sid, antes[sid]).get("avisos", ()))
+        avisos += [x for x in _vista(api, sid, datos[sid]).get("avisos", ()) if x not in previos]
+    ficheros = [_rel(sid) for sid in cambios]
+    _instantanea(d, lote, ficheros)
+    for sid in cambios:
+        estado, cuerpo = api.llamar("guardar", {"sid": sid, "trozos": datos[sid]})
+        if estado != 200:
+            raise ErrorEdicion(cuerpo.get("errores") or [f"error {estado}"])
+        _anotar_despues(d, lote, [_rel(sid)])
+    return {"lote": lote, "cambios": resultado, "avisos": avisos}
+
+
+def _num(x, nombre):
+    if not isinstance(x, (int, float)) or isinstance(x, bool) or x != x or x in (float("inf"), float("-inf")):
+        raise ErrorEdicion(f"{nombre} no es un número: {x!r}")
+    return float(x)
+
+
+def ajustar(d, refs, entrada=None, salida=None, duracion=None, anclar="inicio"):
+    """Cambia entrada, salida o duración (con `anclar`: "inicio" deja la entrada, "fin" la salida, "centro" el
+    punto medio) de los trozos; se recorta a [0, duración del clip]."""
+    if entrada is None and salida is None and duracion is None:
+        raise ErrorEdicion("hay que dar entrada, salida o duracion")
+    if anclar not in ANCLAJES:
+        raise ErrorEdicion(f"anclar debe ser {', '.join(ANCLAJES)}")
+    for v, n in ((entrada, "entrada"), (salida, "salida"), (duracion, "duracion")):
+        if v is not None:
+            _num(v, n)
+    if duracion is not None and duracion <= 0:
+        raise ErrorEdicion("la duración debe ser positiva")
+    idx = elecciones.indice(cat.cargar(d))
+
+    def mutar(k, t, ctx, avisos):
+        antes_t = dict(t)
+        e = float(entrada) if entrada is not None else t["entrada_s"]
+        s = float(salida) if salida is not None else t["salida_s"]
+        if duracion is not None:
+            if anclar == "inicio":
+                s = e + duracion
+            elif anclar == "fin":
+                e = s - duracion
+            else:
+                m = (e + s) / 2
+                e, s = m - duracion / 2, m + duracion / 2
+        nombre = ref_de(ctx[k][0], antes_t)
+        total = (idx.get(t["archivo"]) or {}).get("duracion_s")
+        antes = (e, s)
+        e = max(0.0, e)
+        if total:
+            s = min(s, float(total))
+            e = min(e, float(total))
+        if (e, s) != antes:
+            avisos.append(f"{nombre}: recortado al clip (0–{total if total else '?'} s)")
+        if s <= e:
+            raise ErrorEdicion(f"{nombre}: la salida ({s:g}) debe ser mayor que la entrada ({e:g})")
+        return {"entrada_s": round(e, 3), "salida_s": round(s, 3)}
+
+    return _editar(d, refs, mutar)
+
+
+def fijar_voz(d, refs, on):
+    return _editar(d, refs, lambda k, t, c, a: {"voz": bool(on)})
+
+
+def fijar_estado(d, refs, estado):
+    if estado not in elecciones.ESTADOS:
+        raise ErrorEdicion(f"estado no válido: {estado!r} ({', '.join(elecciones.ESTADOS)})")
+    return _editar(d, refs, lambda k, t, c, a: {"estado": estado, "ancla": None} if estado == "descartado"
+                   else {"estado": estado})
+
+
+def mover(d, refs, tras=None, inicio=False, en_su_hora=False):
+    """Pone los trozos, encadenados en el orden dado, tras `tras` (una ref), al principio (`inicio`) o en su hora."""
+    if sum(bool(x) for x in (tras, inicio, en_su_hora)) != 1:
+        raise ErrorEdicion("mover: da exactamente una de tras, inicio o en_su_hora")
+    destino = None
+    if tras:
+        sid_t, archivo_t, entrada_t = _partir(tras)
+        trozos_t = _trozos(d, sid_t)
+        j = _buscar(trozos_t, tras, sid_t, archivo_t, entrada_t)
+        destino = (sid_t, j)
+        for r in refs:
+            if _partir(r)[0] != sid_t:
+                raise ErrorEdicion(f"{r}: no está en el segmento {sid_t} de {tras}")
+        if any(resolver_ref(d, r) == destino for r in refs):
+            raise ErrorEdicion(f"{tras}: no puede ir tras sí mismo")
+        destino_t = trozos_t[j]
+
+    def mutar(k, t, ctx, avisos):
+        if en_su_hora:
+            return {"tras": None}
+        if k > 0:
+            ant = ctx[k - 1][2]
+            nuevo = {"archivo": ant["archivo"], "entrada_s": ant["entrada_s"]}
+        elif inicio:
+            nuevo = "inicio"
+        else:
+            nuevo = {"archivo": destino_t["archivo"], "entrada_s": destino_t["entrada_s"]}
+        if t.get("ancla"):
+            avisos.append(f"{ref_de(ctx[k][0], t)}: está anclado ({t['ancla']}); el «tras» no se aplica")
+        return {"tras": nuevo}
+
+    return _editar(d, refs, mutar)
+
+
+def fijar_ancla(d, ref, ancla):
+    ancla = None if ancla in (None, "ninguna") else ancla
+    if ancla not in elecciones.ANCLAS:
+        raise ErrorEdicion(f"ancla no válida: {ancla!r} (ninguna, estribillo, final, apertura)")
+    return _editar(d, [ref], lambda k, t, c, a: {"ancla": ancla})
+
+
+def fijar_comentario(d, ref, texto):
+    texto = (texto or "").strip()
+    return _editar(d, [ref], lambda k, t, c, a: {"comentario": texto or None})
+
+
+# --- consulta ------------------------------------------------------------------------------------------------------
+
+def _ref_toma(sid, tm):
+    return ref_de(sid, {"archivo": tm["archivo"], "entrada_s": tm.get("trozo_entrada_s", tm["entrada_s"])})
+
+
+def resumen_linea(d):
+    """La línea de tiempo en pequeño: por segmento, su sitio y sus tomas con la ref del trozo de cada una."""
+    estado, cuerpo = Api(d).llamar("linea", {})
+    if estado != 200:
+        raise ErrorEdicion(cuerpo.get("errores") or [f"error {estado}"])
+    segmentos = []
+    for s in cuerpo["segmentos"]:
+        x = {k: s.get(k) for k in ("id", "tipo", "titulo", "inicio_s", "duracion_s", "apertura_s", "errores")}
+        if s.get("tipo") == "clips":
+            x["tomas"] = [{"ref": _ref_toma(s["id"], tm), "archivo": tm["archivo"], "t_segmento_s": tm["t_segmento_s"],
+                           "entrada_s": tm["entrada_s"], "salida_s": tm["salida_s"], "voz": tm["voz"],
+                           "ancla": tm.get("ancla")} for tm in s.get("tomas", ())]
+        else:
+            x["fotos"] = [{"archivo": f["archivo"], "t_segmento_s": f["t_segmento_s"], "dur_s": f["dur_s"]}
+                          for f in s.get("fotos", ())]
+        segmentos.append(x)
+    return {"titulo": cuerpo.get("titulo", ""), "duracion_s": cuerpo.get("duracion_s"), "segmentos": segmentos}
+
+
+def ver_trozos(d, refs):
+    """Cada trozo con su ref y lo que dice el catálogo de su clip."""
+    idx = elecciones.indice(cat.cargar(d))
+    res = []
+    for ref in refs:
+        sid, i = resolver_ref(d, ref)
+        t = _trozos(d, sid)[i]
+        c = idx.get(t["archivo"]) or {}
+        res.append(dict(t, ref=ref_de(sid, t), sid=sid, duracion_clip_s=c.get("duracion_s"),
+                        descripcion=c.get("descripcion", "")))
+    return res
+
+
+def comprobar(d, sid):
+    """Lo guardado del segmento, compuesto: falta_s, sobra_s, avisos, errores y tomas."""
+    api = Api(d)
+    v = _vista(api, sid, _trozos(d, sid))
+    tomas = [dict(tm, ref=_ref_toma(sid, tm)) for tm in v.get("tomas", ())]
+    return {"falta_s": v["falta_s"], "sobra_s": v["sobra_s"], "avisos": v["avisos"], "errores": v["errores"],
+            "tomas": tomas}
