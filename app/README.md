@@ -57,6 +57,28 @@ Para desarrollo, `MONTADOR_PROYECTO` abre esa carpeta `montaje/` al arrancar (ma
 `MONTADOR_RAIZ` manda sobre la carpeta del montador de Preferencias, sin guardarla (por defecto, la de los
 ajustes). `bin/montador` elige el Python (`MONTADOR_PYTHON`, si no `.venv/bin/python` de su carpeta).
 
+## Panel de Claude
+
+El panel de Claude deja pedir cambios en lenguaje normal: se seleccionan tomas en la línea, se escribe el encargo
+(«acórtalas a 2 s», «quítales el sonido», «pon esta después de la tienda») y Claude lo **aplica directamente**,
+sin pedir confirmación; la línea se recarga con el resultado. Si no gusta, el botón **Deshacer** vuelve al estado
+anterior al encargo.
+
+- **Aislamiento.** La app lanza el `claude` instalado (Sonnet) con permisos cerrados: solo puede ejecutar
+  `montador linea`, `montador trozo`, `montador segmento` y `montador deshacer`. Sin MCP, sin plugins y sin skills;
+  no puede renderizar, borrar ni leer nada fuera de eso.
+- **Sesión de Claude, nunca claves de API.** Usa el inicio de sesión de tu cuenta de Claude. Las variables de
+  entorno con claves (`ANTHROPIC_API_KEY` y similares) se quitan del entorno del proceso hijo, así que nunca se
+  factura por API.
+- **Tope de pasos.** Cada encargo puede hacer 25 acciones (llamadas a herramientas) como máximo; al superarlo, la
+  app corta el proceso. Se cambia en Archivo › Pasos de Claude por encargo (10, 25, 50, 100 o 200) y se guarda en
+  `~/.config/montador/ajustes.json` (`pasos_claude`).
+- **Binario.** Por defecto, el `claude` del `PATH` o `~/.local/bin/claude`; se cambia en Archivo › Binario de
+  Claude… (`claude` en los ajustes).
+- **Primera vez.** Hace falta iniciar sesión una vez en una terminal: `claude auth login`. Sin sesión, el panel
+  avisa de que Claude no ha iniciado sesión.
+- La conversación de cada proyecto se recuerda (`sesiones_claude` en los ajustes).
+
 ## Motor: `src/motor.rs`
 
 - La primera llamada a `invoke("api", {op, args})` lanza `<montador>/bin/montador rpc --proyecto <montaje>` y
