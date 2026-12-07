@@ -140,6 +140,24 @@ fn entorno_con_el_bin_del_montador_delante_y_el_lote() {
 }
 
 #[test]
+fn el_hijo_no_hereda_claves_de_api() {
+    assert!(claude::ENTORNO_QUITADO.contains(&"ANTHROPIC_API_KEY"));
+    assert!(claude::ENTORNO_QUITADO.contains(&"ANTHROPIC_AUTH_TOKEN"));
+    std::env::set_var("ANTHROPIC_API_KEY", "sk-prueba");
+    std::env::set_var("ANTHROPIC_AUTH_TOKEN", "tok-prueba");
+    let b = banco("sinclaves", "--modo texto", 25);
+    b.enviar("hola").unwrap();
+    b.fin(1);
+    std::env::remove_var("ANTHROPIC_API_KEY");
+    std::env::remove_var("ANTHROPIC_AUTH_TOKEN");
+    let ll = b.llamadas();
+    assert_eq!(ll.len(), 1);
+    for k in claude::ENTORNO_QUITADO {
+        assert!(ll[0]["env_api"][k].is_null(), "{k} llegó al hijo");
+    }
+}
+
+#[test]
 fn uuid_nuevo_es_un_v4() {
     let u = claude::uuid_nuevo();
     assert_eq!(u.len(), 36);

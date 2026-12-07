@@ -68,6 +68,11 @@ pub fn argumentos(montador: &Path, sesion: &Sesion) -> Vec<String> {
     a
 }
 
+/// Variables del entorno del padre que el `claude` de la app NO debe heredar: con ellas `claude -p` facturaría a la
+/// API (o a Bedrock/Vertex) en vez de usar la suscripción.
+pub const ENTORNO_QUITADO: [&str; 4] =
+    ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"];
+
 /// Lo que se añade al entorno de `claude`: `PATH` con `<montador>/bin` delante (así `montador` es el del montador
 /// configurado), `MONTADOR_LOTE` y `MONTADOR_PYTHON` si la app lo tiene.
 pub fn entorno(montador: &Path, lote: &str) -> Vec<(String, String)> {
@@ -437,7 +442,11 @@ impl Claude {
         if ej.parado.load(Ordering::SeqCst) {
             return Salida::Fin { ok: false, mensaje: Some("parado".into()) };
         }
-        let hijo = Command::new(bin)
+        let mut orden = Command::new(bin);
+        for k in ENTORNO_QUITADO {
+            orden.env_remove(k);
+        }
+        let hijo = orden
             .args(argumentos(montador, sesion))
             .current_dir(montaje)
             .envs(entorno(montador, &ej.lote))

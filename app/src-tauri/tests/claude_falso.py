@@ -69,7 +69,8 @@ entrada = sys.stdin.read()
 sid = a.session_id or a.resume or str(uuid.uuid4())
 with open(os.path.join(carpeta, "llamadas"), "a") as f:
     f.write(json.dumps({"args": sys.argv[1:], "stdin": entrada, "cwd": os.getcwd(),
-                        "lote": os.environ.get("MONTADOR_LOTE"), "pid": os.getpid()}) + "\n")
+                        "lote": os.environ.get("MONTADOR_LOTE"),
+                        "env_api": {k: os.environ.get(k) for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")}, "pid": os.getpid()}) + "\n")
 
 
 def sale(d):
