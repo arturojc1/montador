@@ -51,6 +51,16 @@ class TestCliEdicion(te.Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.leer("estudio/s1.json")["trozos"][0]["estado"], "descartado")
 
+    def test_voz_valor_invalido_o_sin_refs(self):
+        antes = self.bytes_s1()
+        for args in (("maybe",), ("ON",), ()):
+            r = self.run_cli("trozo", "voz", REF, *args, "--json") if args else self.run_cli("trozo", "voz", "on", "--json")
+            self.assertEqual(r.returncode, 2, (args, r.stderr))
+            self.assertTrue(json.loads(r.stdout)["errores"])
+        r = self.run_cli("trozo", "voz", REF, "--json")  # un solo argumento: la ref sería el valor
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(self.bytes_s1(), antes)
+
     def test_error_codigo_2(self):
         antes = self.bytes_s1()
         r = self.run_cli("trozo", "ajustar", "s1/NoExiste.MP4@3", "--salida", "5", "--json")

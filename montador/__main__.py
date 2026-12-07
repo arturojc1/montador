@@ -224,13 +224,22 @@ def cmd_trozo_ajustar(args):
                                             duracion=args.duracion, anclar=args.anclar))
 
 
-def cmd_trozo_voz(args):
+def _refs_y_valor(args, validos):
     *refs, v = args.refs_y_valor
+    if not refs:
+        raise edicion.ErrorEdicion("falta al menos una REF antes del valor")
+    if v not in validos:
+        raise edicion.ErrorEdicion(f"valor no válido «{v}»: use " + " o ".join(validos))
+    return refs, v
+
+
+def cmd_trozo_voz(args):
+    refs, v = _refs_y_valor(args, ("on", "off"))
     _editar(args, lambda d: edicion.fijar_voz(d, refs, v == "on"))
 
 
 def cmd_trozo_estado(args):
-    *refs, v = args.refs_y_valor
+    refs, v = _refs_y_valor(args, ("elegido", "descartado", "propuesto"))
     _editar(args, lambda d: edicion.fijar_estado(d, refs, v))
 
 
