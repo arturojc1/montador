@@ -163,7 +163,7 @@ Al pulsar **Enviar** (o Ctrl+Intro):
 Un trozo se nombra como **`<sid>/<archivo>@<entrada>`**, por ejemplo `dia1/GX011147.MP4@11.9`.
 
 - **La ref se resuelve** buscando, en `estudio/<sid>.json`, el trozo de ese archivo cuya `entrada_s` esté más cerca, con 0,6 s de tolerancia, igual que `tras`.
-- **Si no hay coincidencia**, o hay dos dentro de la tolerancia, el CLI da un error claro.
+- **Si no hay coincidencia**, o hay dos dentro de la tolerancia, el CLI da un error claro. Excepción: si una de ellas está a 0,05 s o menos de la ref, gana esa *(decisión de Claude en la ejecución: las refs que genera la app son exactas)*.
 - **Tras cada edición** el CLI devuelve la ref nueva, porque si cambia la entrada, cambia la ref.
 - **Los `tras` que apuntan a un trozo editado se reescriben en el mismo guardado** *(decisión de Claude)*: si un cambio mueve su entrada o lo descarta, el CLI actualiza, o quita con aviso si se descartó, los `tras` de los demás trozos que apuntaban a él. Así nada cambia de sitio en silencio.
 - **De bloque a ref** *(decisión de Claude)*: el motor añade a cada toma de `componer` y de `api_linea` la entrada original del trozo del que sale (`trozo_entrada_s`). La página construye la ref con ella, no con la entrada recortada de la toma. Es un campo añadido a la salida; los ficheros en disco no cambian.
