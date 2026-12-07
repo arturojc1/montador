@@ -9,6 +9,26 @@ use serde::{Deserialize, Serialize};
 /// Cuántos proyectos recientes se recuerdan.
 pub const MAX_RECIENTES: usize = 10;
 pub const TEMAS: [&str; 3] = ["sistema", "claro", "oscuro"];
+pub const ZOOM_MIN: f64 = 0.6;
+pub const ZOOM_MAX: f64 = 2.0;
+pub const ZOOM_PASO: f64 = 0.1;
+
+/// Deja `z` entre `ZOOM_MIN` y `ZOOM_MAX`, con 2 decimales; lo que no es un número da 1.0.
+pub fn limitar_zoom(z: f64) -> f64 {
+    if !z.is_finite() {
+        return 1.0;
+    }
+    ((z.clamp(ZOOM_MIN, ZOOM_MAX)) * 100.0).round() / 100.0
+}
+
+/// El zoom un paso (10 %) más cerca (`dir` > 0), más lejos (`dir` < 0) o el 100 % (`dir` == 0).
+pub fn paso_zoom(actual: f64, dir: i32) -> f64 {
+    match dir {
+        0 => 1.0,
+        d => limitar_zoom(actual + ZOOM_PASO * f64::from(d.signum())),
+    }
+}
+
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -19,12 +39,14 @@ pub struct Ajustes {
     pub recientes: Vec<PathBuf>,
     /// «sistema», «claro» u «oscuro».
     pub tema: String,
+    /// Zoom de toda la interfaz (1.0 = 100 %), entre `ZOOM_MIN` y `ZOOM_MAX`.
+    pub zoom: f64,
 }
 
 impl Default for Ajustes {
     fn default() -> Self {
         let casa = dirs::home_dir().unwrap_or_default();
-        Ajustes { montador: casa.join("Vídeos").join("montador"), recientes: Vec::new(), tema: "sistema".into() }
+        Ajustes { montador: casa.join("Vídeos").join("montador"), recientes: Vec::new(), tema: "sistema".into(), zoom: 1.0 }
     }
 }
 
@@ -45,6 +67,9 @@ pub fn cargar_de(ruta: &Path) -> Ajustes {
     let mut a: Ajustes = fs::read(ruta).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     if !TEMAS.contains(&a.tema.as_str()) {
         a.tema = "sistema".into();
+    }
+    if !a.zoom.is_finite() || !(ZOOM_MIN..=ZOOM_MAX).contains(&a.zoom) {
+        a.zoom = 1.0;
     }
     a.recientes.truncate(MAX_RECIENTES);
     a
@@ -134,7 +159,7 @@ mod tests {
     fn guardar_y_cargar_ida_y_vuelta_sin_restos() {
         let d = carpeta("ida");
         let f = d.join("sub").join("ajustes.json");
-        let a = Ajustes { montador: "/m".into(), recientes: vec!["/a".into(), "/b".into()], tema: "oscuro".into() };
+        let a = Ajustes { montador: "/m".into(), recientes: vec!["/a".into(), "/b".into()], tema: "oscuro".into(), zoom: 1.3 };
         guardar_en(&f, &a).unwrap();
         assert_eq!(cargar_de(&f), a);
         let restos: Vec<_> = fs::read_dir(f.parent().unwrap()).unwrap().flatten().map(|e| e.file_name()).collect();
@@ -152,5 +177,42 @@ mod tests {
         assert_eq!(a.recientes, vec![PathBuf::from("/x")]);
         assert_eq!(a.montador, Ajustes::default().montador);
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn zoom_por_defecto_1_y_fuera_de_rango_o_roto_vuelve_a_1() {
+        let d = carpeta("zoom");
+        let f = d.join("ajustes.json");
+        assert_eq!(Ajustes::default().zoom, 1.0);
+        fs::write(&f, r#"{"tema": "claro"}"#).unwrap();
+        assert_eq!(cargar_de(&f).zoom, 1.0);
+        fs::write(&f, r#"{"zoom": 1.5}"#).unwrap();
+        assert_eq!(cargar_de(&f).zoom, 1.5);
+        for malo in ["0.1", "5", "-1", "0", r#""grande""#] {
+            fs::write(&f, format!(r#"{{"zoom": {malo}, "tema": "oscuro"}}"#)).unwrap();
+            let a = cargar_de(&f);
+            // un valor roto no tira los demás ajustes: solo el zoom vuelve a 1.0 (o todo, si el tipo no cuadra)
+            assert_eq!(a.zoom, 1.0, "{malo}");
+        }
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn limitar_y_pasar_el_zoom() {
+        assert_eq!(limitar_zoom(0.1), 0.6);
+        assert_eq!(limitar_zoom(9.0), 2.0);
+        assert_eq!(limitar_zoom(f64::NAN), 1.0);
+        assert_eq!(limitar_zoom(1.234), 1.23);
+        assert_eq!(paso_zoom(1.0, 1), 1.1);
+        assert_eq!(paso_zoom(1.1, 1), 1.2);
+        assert_eq!(paso_zoom(1.0, -1), 0.9);
+        assert_eq!(paso_zoom(2.0, 1), 2.0);
+        assert_eq!(paso_zoom(0.6, -1), 0.6);
+        assert_eq!(paso_zoom(1.7, 0), 1.0);
+        let mut z = 1.0;
+        for _ in 0..30 {
+            z = paso_zoom(z, 1);
+        }
+        assert_eq!(z, 2.0);
     }
 }

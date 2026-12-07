@@ -359,6 +359,8 @@ const document = U();
 document.querySelector = sel => els[sel] || (els[sel] = U());
 document.addEventListener = (tipo, f) => { if (tipo === "keydown") teclas.push(f); };
 const window = U();
+const ruedas = [];
+window.addEventListener = (tipo, f) => { if (tipo === "wheel") ruedas.push(f); };
 window.__MONTADOR_MEDIOS__ = undefined;
 const ESTADO = { tema: "oscuro", generacion: 7, proyecto: conProyecto ? "/v/Picos/montaje" : null,
                  recientes: [{ ruta: "/v/Picos/montaje", nombre: "Picos" }, { ruta: "/v/Suiza/montaje", nombre: "Suiza" }] };
@@ -366,6 +368,7 @@ window.__TAURI__ = enApp ? {
   core: { invoke: async (nombre, a) => {
     invocaciones.push({ nombre, a });
     if (nombre === "estado_app") return ESTADO;
+    if (nombre === "fijar_zoom") return a.factor;
     if (nombre === "api") return { estado: 200, cuerpo: { segmentos: [], titulo: "Picos" } };
     return null;
   } },
@@ -424,6 +427,36 @@ const esperar = () => new Promise(r => setImmediate(r));
     res["ctrl2_" + destino] = run(`st.pestana`);
   }
 
+  // zoom de toda la interfaz: Ctrl+rueda fuera de la línea de tiempo, Ctrl+0, Ctrl+= y nada al escribir
+  let desde = invocaciones.length;
+  const zooms = () => invocaciones.slice(desde).filter(i => i.nombre === "fijar_zoom").map(i => i.a.factor);
+  const rueda = (dy, dentro) => { const e = { ctrlKey: true, metaKey: false, deltaY: dy, prevenido: false,
+    target: { closest: sel => (dentro && sel === "#tl-scroll" ? {} : null) }, preventDefault() { this.prevenido = true; } };
+    for (const f of ruedas) f(e); return e; };
+  const tecla = (key, target) => { const e = { ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, key, target,
+    preventDefault() { this.prevenido = true; }, stopPropagation() {} }; for (const f of teclas) f(e); return e; };
+  const asentar = async () => { for (let k = 0; k < 10; k++) await esperar(); };
+  run(`ZOOM.actual = 1`);
+  const r1 = rueda(-100, false); await asentar();
+  res.zoom_rueda = zooms();
+  res.zoom_rueda_prevenida = r1.prevenido;
+  rueda(100, true); await asentar();
+  res.zoom_rueda_en_linea = zooms();
+  rueda(100, false); await asentar();
+  res.zoom_rueda_alejar = zooms();
+  tecla("0", null); await asentar();
+  res.zoom_ctrl0 = zooms();
+  tecla("+", null); await asentar();
+  tecla("-", null); tecla("-", null); await asentar();
+  res.zoom_teclas = zooms().slice(3);
+  const n0 = invocaciones.length;
+  tecla("0", new HTMLElement(true)); await asentar();
+  res.zoom_escribiendo = invocaciones.length - n0;
+  run(`ZOOM.actual = 2`); desde = invocaciones.length;
+  rueda(-100, false); await asentar();
+  res.zoom_tope = zooms();
+  run(`ZOOM.actual = 1`);
+
   // cada llamada a la API lleva la generación que dio estado_app; tras cerrarPagina() ya no se llama
   res.generaciones = invocaciones.filter(i => i.nombre === "api").map(i => i.a.generacion);
   if (enApp) {
@@ -461,6 +494,21 @@ class TestApp(unittest.TestCase):
         cls.app = _app("app", "proyecto")
         cls.inicio = _app("app", "sin")
         cls.web = _app("web", "sin")
+
+    def test_zoom_de_la_interfaz_con_ctrl_rueda_y_teclas(self):
+        a = self.app
+        self.assertEqual(a["zoom_rueda"], [1.1])
+        self.assertTrue(a["zoom_rueda_prevenida"])
+        self.assertEqual(a["zoom_rueda_en_linea"], [1.1])      # sobre #tl-scroll no se pide nada más
+        self.assertEqual(a["zoom_rueda_alejar"], [1.1, 1.0])
+        self.assertEqual(a["zoom_ctrl0"], [1.1, 1.0, 1])
+        self.assertEqual(a["zoom_teclas"], [1.1, 1.0, 0.9])
+        self.assertEqual(a["zoom_escribiendo"], 0)
+        self.assertEqual(a["zoom_tope"], [2])
+
+    def test_zoom_de_la_interfaz_no_existe_en_la_web(self):
+        self.assertEqual(self.web["zoom_rueda"], [])
+        self.assertEqual(self.web["zoom_teclas"], [])
 
     def test_hay_cambios_sin_guardar_refleja_sucia(self):
         self.assertEqual(self.app["sucia"], [True, False, True, False, False])

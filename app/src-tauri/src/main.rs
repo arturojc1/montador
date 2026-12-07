@@ -115,6 +115,10 @@ fn construir_menu(app: &AppHandle) -> tauri::Result<(Menu<tauri::Wry>, Menus)> {
     let ver = SubmenuBuilder::new(app, "Ver")
         .item(&tema.build()?)
         .separator()
+        .item(&MenuItemBuilder::with_id("zoom:1", "Acercar (Ctrl++)").build(app)?)
+        .item(&MenuItemBuilder::with_id("zoom:-1", "Alejar (Ctrl+−)").build(app)?)
+        .item(&MenuItemBuilder::with_id("zoom:0", "Tamaño real (Ctrl+0)").build(app)?)
+        .separator()
         .item(&MenuItemBuilder::with_id("recargar", "Recargar").accelerator("CmdOrCtrl+R").build(app)?)
         .item(&MenuItemBuilder::with_id("pantalla_completa", "Pantalla completa").accelerator("F11").build(app)?)
         .build()?;
@@ -164,7 +168,10 @@ fn al_menu(app: &AppHandle, id: &str) {
             }
         }
         _ => {
-            if let Some(t) = id.strip_prefix("tema:") {
+            if let Some(d) = id.strip_prefix("zoom:").and_then(|d| d.parse::<i32>().ok()) {
+                let actual = estado(app).ajustes.lock().unwrap().zoom;
+                aplicar_zoom(app, ajustes::paso_zoom(actual, d), true);
+            } else if let Some(t) = id.strip_prefix("tema:") {
                 fijar_tema(app, t);
             } else if let Some(i) = id.strip_prefix("reciente:").and_then(|i| i.parse::<usize>().ok()) {
                 let r = estado(app).ajustes.lock().unwrap().recientes.get(i).cloned();
@@ -191,6 +198,35 @@ fn fijar_tema(app: &AppHandle, tema: &str) {
     if let Some(w) = ventana(app) {
         let _ = w.eval(format!("typeof aplicarTema === 'function' && aplicarTema({})", json!(tema)));
     }
+}
+
+/// Pone el zoom de toda la interfaz (acotado), lo guarda y devuelve el aplicado. Con `avisar`, la página muestra
+/// el indicador y repinta la línea de tiempo (cuando el cambio no viene de ella).
+fn aplicar_zoom(app: &AppHandle, factor: f64, avisar: bool) -> f64 {
+    let z = ajustes::limitar_zoom(factor);
+    {
+        let est = estado(app);
+        let mut a = est.ajustes.lock().unwrap();
+        if a.zoom != z {
+            a.zoom = z;
+            guardar_ajustes(&a);
+        }
+    }
+    if let Some(w) = ventana(app) {
+        if let Err(e) = w.set_zoom(z) {
+            eprintln!("[zoom] no se pudo aplicar: {e}");
+        }
+        if avisar {
+            let _ = w.eval(format!("typeof zoomAplicado === 'function' && zoomAplicado({z})"));
+        }
+    }
+    z
+}
+
+/// El zoom que pide la página (Ctrl+rueda, Ctrl++, Ctrl+-, Ctrl+0): devuelve el aplicado.
+#[tauri::command]
+fn fijar_zoom(factor: f64, app: AppHandle) -> f64 {
+    aplicar_zoom(&app, factor, false)
 }
 
 // --- abrir proyecto y Preferencias ---------------------------------------------------------------------------------
@@ -470,6 +506,7 @@ fn estado_app(app: AppHandle) -> Value {
         .collect();
     json!({
         "tema": a.tema,
+        "zoom": a.zoom,
         "proyecto": est.puente.proyecto().map(|p| p.to_string_lossy().into_owned()),
         "generacion": est.puente.generacion(),
         "recientes": recientes,
@@ -542,7 +579,7 @@ fn main() {
         .manage(medios_proyecto)
         .manage(puente.clone())
         .manage(estado_app_)
-        .invoke_handler(tauri::generate_handler![api, estado_app, abrir_proyecto, abrir_reciente, cambios_respuesta])
+        .invoke_handler(tauri::generate_handler![api, estado_app, fijar_zoom, abrir_proyecto, abrir_reciente, cambios_respuesta])
         .on_menu_event(|app, ev| al_menu(app, ev.id().as_ref()))
         .on_window_event(|w, ev| {
             if let WindowEvent::CloseRequested { api, .. } = ev {
@@ -574,6 +611,10 @@ fn main() {
                 b = b.title(t);
             }
             b.build()?;
+            let zoom = estado(&handle).ajustes.lock().unwrap().zoom;
+            if zoom != 1.0 {
+                aplicar_zoom(&handle, zoom, false);
+            }
             Ok(())
         })
         .build(contexto)

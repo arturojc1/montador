@@ -443,3 +443,11 @@ input.corto { width: 4.5em; }
 .tl-cabezal { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--cabezal); pointer-events: none; z-index: 3; }
 .tl-mango { position: absolute; top: 0; left: -6px; width: 14px; height: 14px; background: var(--cabezal);
   clip-path: polygon(0 0, 100% 0, 100% 55%, 50% 100%, 0 55%); }
+
+/* Indicador del zoom de la interfaz (solo en la app): aparece un segundo al cambiar el zoom */
+#zoom-indicador {
+  position: fixed; right: 16px; bottom: 16px; z-index: 100; padding: 4px 10px; font-size: 12px;
+  background: var(--tarjeta); color: var(--texto); border: 1px solid var(--borde); border-radius: var(--radio);
+  opacity: 0; pointer-events: none; transition: opacity .25s;
+}
+#zoom-indicador.visible { opacity: 1; transition: none; }

@@ -2022,6 +2022,62 @@ document.addEventListener("keydown", ev => {
 }, true);
 
 // =================================================================================================================
+// Zoom de toda la interfaz (solo en la app; en el navegador manda el zoom del propio navegador)
+// =================================================================================================================
+
+const ZOOM = { actual: 1, min: 0.6, max: 2, paso: 0.1, temporizador: null };
+
+/** El zoom un paso más cerca (dir > 0), más lejos (dir < 0) o el 100 % (dir === 0); acotado y a 2 decimales. */
+function zoomSiguiente(actual, dir) {
+  if (!dir) return 1;
+  return Math.round(limitar(actual + (dir > 0 ? ZOOM.paso : -ZOOM.paso), ZOOM.min, ZOOM.max) * 100) / 100;
+}
+
+/** El cambio ya está hecho (lo llama también Rust, desde el menú Ver): indicador y repintado de la línea. */
+function zoomAplicado(z) {
+  ZOOM.actual = z;
+  let el = document.getElementById("zoom-indicador");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "zoom-indicador";
+    el.setAttribute("role", "status");
+    document.body.appendChild(el);
+  }
+  el.textContent = Math.round(z * 100) + " %";
+  el.classList.add("visible");
+  clearTimeout(ZOOM.temporizador);
+  ZOOM.temporizador = setTimeout(() => el.classList.remove("visible"), 1000);
+  // puede que el cambio de zoom no dispare «resize»: la línea se repinta por si acaso, ya con el tamaño nuevo
+  setTimeout(() => { if (st.pestana === "linea" && L.total) pintarPista(); }, 60);
+}
+
+async function pedirZoom(dir) {
+  const nuevo = zoomSiguiente(ZOOM.actual, dir);
+  ZOOM.actual = nuevo;
+  try {
+    const z = await window.__TAURI__.core.invoke("fijar_zoom", { factor: nuevo });
+    zoomAplicado(typeof z === "number" ? z : nuevo);
+  } catch (e) { console.error("zoom:", e); }
+}
+
+function instalarZoomInterfaz() {
+  // Ctrl+rueda en cualquier sitio menos en la línea de tiempo, que ya la usa para su propio zoom
+  window.addEventListener("wheel", ev => {
+    if (!(ev.ctrlKey || ev.metaKey)) return;
+    if (ev.target && typeof ev.target.closest === "function" && ev.target.closest("#tl-scroll")) return;
+    ev.preventDefault();
+    if (ev.deltaY) pedirZoom(ev.deltaY < 0 ? 1 : -1);
+  }, { passive: false, capture: true });
+  document.addEventListener("keydown", ev => {
+    if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || escribiendoEn(ev.target)) return;
+    const dir = ev.key === "=" || ev.key === "+" ? 1 : ev.key === "-" || ev.key === "_" ? -1 : ev.key === "0" ? 0 : null;
+    if (dir === null) return;
+    ev.preventDefault();
+    pedirZoom(dir);
+  });
+}
+
+// =================================================================================================================
 // Música
 // =================================================================================================================
 
@@ -2616,7 +2672,11 @@ async function iniciar() {
     escucharCambiosDeFuera();
     let estado = null;
     try { estado = await window.__TAURI__.core.invoke("estado_app"); } catch (e) { estado = null; }
-    if (estado) { aplicarTema(estado.tema); APP.generacion = estado.generacion; }   // en la app manda el tema de los ajustes
+    if (estado) {
+      aplicarTema(estado.tema); APP.generacion = estado.generacion;
+      if (typeof estado.zoom === "number") ZOOM.actual = estado.zoom;
+    }
+    instalarZoomInterfaz();   // en la app manda el tema de los ajustes
     st.recientes = (estado && estado.recientes) || [];
     if (!estado || !estado.proyecto) { mostrarInicio(); return; }
     // si el motor no arranca, el error queda en #errores-globales y se puede abrir otro proyecto o reintentar
