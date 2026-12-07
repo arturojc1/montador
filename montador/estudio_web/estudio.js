@@ -2792,26 +2792,30 @@ function mostrarInicio() {
 const PAN_DEF = { izq: 220, claude: 360, linea: null };        // linea null: la altura natural de la línea de tiempo
 const PAN_MIN = { izq: 160, visor: 320, claude: 260, linea: 140 };
 const PAN_AGARRE = 6;
-const PAN = { izq: PAN_DEF.izq, claude: PAN_DEF.claude, linea: PAN_DEF.linea };
+const PAN = { izq: PAN_DEF.izq, claude: PAN_DEF.claude, linea: PAN_DEF.linea };   // lo elegido
+const PAN_APL = { izq: PAN_DEF.izq, claude: PAN_DEF.claude };                      // lo que cabe ahora en la ventana
 
-/** Aplica los tamaños (px) respetando los mínimos, los guarda y repinta la línea. Devuelve los tamaños aplicados. */
+/** Aplica los tamaños (px) respetando los mínimos, los guarda y repinta la línea. PAN guarda lo que eligió quien usa la
+ *  app (solo con mínimos); al CSS va ese valor acortado a la ventana actual (PAN_APL), así que al ensanchar vuelve el elegido. */
 function aplicarPaneles(t, guardar = true) {
   const n = v => (typeof v === "number" && isFinite(v) ? v : null);
   let izq = n(t && t.izq) ?? PAN.izq, claude = n(t && t.claude) ?? PAN.claude;
   let linea = t && "linea" in t ? n(t.linea) : PAN.linea;
-  const ancho = Number($(".lin-d1").clientWidth) || 0;         // sin medida (página oculta), solo valen los mínimos
-  if (ancho > 0) {
-    const resto = ancho - PAN_AGARRE - PAN_MIN.visor - (EN_APP ? PAN_AGARRE : 0);
-    izq = Math.min(izq, resto - (EN_APP ? PAN_MIN.claude : 0));
-    claude = Math.min(claude, resto - Math.max(izq, PAN_MIN.izq));
-  }
   izq = Math.round(Math.max(PAN_MIN.izq, izq));
   claude = Math.round(Math.max(PAN_MIN.claude, claude));
   if (linea !== null) linea = Math.round(Math.max(PAN_MIN.linea, linea));
   PAN.izq = izq; PAN.claude = claude; PAN.linea = linea;
+  let aIzq = izq, aClaude = claude;
+  const ancho = Number($(".lin-d1").clientWidth) || 0;         // sin medida (página oculta), solo valen los mínimos
+  if (ancho > 0) {
+    const resto = ancho - PAN_AGARRE - PAN_MIN.visor - (EN_APP ? PAN_AGARRE : 0);
+    aIzq = Math.max(PAN_MIN.izq, Math.min(izq, resto - (EN_APP ? PAN_MIN.claude : 0)));
+    aClaude = Math.max(PAN_MIN.claude, Math.min(claude, resto - aIzq));
+  }
+  PAN_APL.izq = aIzq; PAN_APL.claude = aClaude;
   const raiz = $("#p-linea").style;
-  raiz.setProperty("--p-izq", izq + "px");
-  raiz.setProperty("--p-claude", claude + "px");
+  raiz.setProperty("--p-izq", aIzq + "px");
+  raiz.setProperty("--p-claude", aClaude + "px");
   if (linea === null) raiz.removeProperty("--p-linea"); else raiz.setProperty("--p-linea", linea + "px");
   if (guardar) {
     try { localStorage.setItem("estudio.paneles", JSON.stringify({ izq, claude, linea })); } catch (e) { /* sin almacenamiento */ }
@@ -2839,6 +2843,7 @@ function instalarDivisores() {
   for (const [sel, cual, eje, signo] of defs) {
     const d = $(sel);
     const actual = () => {
+      if (cual in PAN_APL) return PAN_APL[cual];
       if (PAN[cual] !== null) return PAN[cual];
       const r = $(".lin-pie").getBoundingClientRect();        // altura natural, aún sin fijar
       return Math.round(r.height) || PAN_MIN.linea;
@@ -2855,6 +2860,7 @@ function instalarDivisores() {
       if (!ini) return;
       const p = eje === "x" ? ev.clientX : ev.clientY;
       aplicarPaneles({ [cual]: ini.v + signo * (p - ini.p) }, false);
+      if (cual in PAN_APL) PAN[cual] = PAN_APL[cual];          // arrastrar más allá de lo que cabe no se acumula
     });
     const soltar = () => {
       if (!ini) return;

@@ -650,6 +650,19 @@ const sel = () => run(`[...L.seleccion].sort()`);
   oyentesEl["#div-linea dblclick"]();
   res.pan_dbl_linea = JSON.parse(JSON.stringify(run(`PAN`)));
   res.pan_dbl_linea_css = "--p-linea" in propiedades;
+  // ventana estrecha: al CSS va lo que cabe, pero lo elegido (y lo guardado) no cambia; al ensanchar vuelve
+  els[".lin-d1"] = U(); els[".lin-d1"].clientWidth = 700;
+  run(`aplicarPaneles({ izq: 300, claude: 400, linea: 200 })`);
+  res.pan_estrecho = { css: { izq: propiedades["--p-izq"], claude: propiedades["--p-claude"] }, pan: JSON.parse(JSON.stringify(run(`PAN`))),
+                       guardado: JSON.parse(almacen["estudio.paneles"]) };
+  els[".lin-d1"].clientWidth = 2000;
+  run(`aplicarPaneles({}, false)`);
+  res.pan_ancho = { izq: propiedades["--p-izq"], claude: propiedades["--p-claude"] };
+  els[".lin-d1"].clientWidth = 700;
+  run(`aplicarPaneles({ linea: 250 })`);      // tocar otra zona no guarda lo acortado
+  res.pan_otro_divisor = JSON.parse(almacen["estudio.paneles"]);
+  els[".lin-d1"].clientWidth = 0;
+  run(`aplicarPaneles({ izq: 300, claude: 400, linea: 200 })`);
   // arrastre: el divisor del panel de Claude crece hacia la izquierda
   run(`aplicarPaneles({ claude: 400 })`);
   oyentesEl["#div-claude pointerdown"]({ button: 0, clientX: 800, preventDefault() {}, pointerId: 1 });
@@ -873,6 +886,14 @@ class TestSeleccionYPanelClaude(unittest.TestCase):
         self.assertEqual(a["pan_arrastre"], 450)
         self.assertEqual(a["pan_arrastre_guardado"], 450)
         self.assertIs(a["pan_pintadas"], True)    # cada cambio repinta la línea
+
+    def test_ventana_estrecha_no_pisa_lo_elegido(self):
+        a = self.app
+        self.assertEqual(a["pan_estrecho"]["css"], {"izq": "160px", "claude": "260px"})
+        self.assertEqual(a["pan_estrecho"]["pan"], {"izq": 300, "claude": 400, "linea": 200})
+        self.assertEqual(a["pan_estrecho"]["guardado"], {"izq": 300, "claude": 400, "linea": 200})
+        self.assertEqual(a["pan_ancho"], {"izq": "300px", "claude": "400px"})
+        self.assertEqual(a["pan_otro_divisor"], {"izq": 300, "claude": 400, "linea": 250})
 
     def test_doble_clic_restablece(self):
         a = self.app
