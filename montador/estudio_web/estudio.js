@@ -2228,6 +2228,8 @@ async function nuevaConversacionClaude() {
 /** Muestra el panel (solo en la app), engancha sus botones y los eventos de Rust y carga el historial. */
 async function instalarPanelClaude() {
   $("#claude-panel").hidden = !EN_APP;
+  $("#div-claude").hidden = !EN_APP;
+  $("#p-linea").classList.toggle("con-claude", EN_APP);
   if (!EN_APP || CL.instalado) return;
   CL.instalado = true;
   $("#claude-enviar").addEventListener("click", enviarClaude);
@@ -2786,6 +2788,92 @@ function mostrarInicio() {
   $("#inicio-sin-recientes").hidden = st.recientes.length > 0;
 }
 
+// ---------------------------------------------------------------- zonas redimensionables de la Línea de tiempo
+const PAN_DEF = { izq: 220, claude: 360, linea: null };        // linea null: la altura natural de la línea de tiempo
+const PAN_MIN = { izq: 160, visor: 320, claude: 260, linea: 140 };
+const PAN_AGARRE = 6;
+const PAN = { izq: PAN_DEF.izq, claude: PAN_DEF.claude, linea: PAN_DEF.linea };
+
+/** Aplica los tamaños (px) respetando los mínimos, los guarda y repinta la línea. Devuelve los tamaños aplicados. */
+function aplicarPaneles(t, guardar = true) {
+  const n = v => (typeof v === "number" && isFinite(v) ? v : null);
+  let izq = n(t && t.izq) ?? PAN.izq, claude = n(t && t.claude) ?? PAN.claude;
+  let linea = t && "linea" in t ? n(t.linea) : PAN.linea;
+  const ancho = Number($(".lin-d1").clientWidth) || 0;         // sin medida (página oculta), solo valen los mínimos
+  if (ancho > 0) {
+    const resto = ancho - PAN_AGARRE - PAN_MIN.visor - (EN_APP ? PAN_AGARRE : 0);
+    izq = Math.min(izq, resto - (EN_APP ? PAN_MIN.claude : 0));
+    claude = Math.min(claude, resto - Math.max(izq, PAN_MIN.izq));
+  }
+  izq = Math.round(Math.max(PAN_MIN.izq, izq));
+  claude = Math.round(Math.max(PAN_MIN.claude, claude));
+  if (linea !== null) linea = Math.round(Math.max(PAN_MIN.linea, linea));
+  PAN.izq = izq; PAN.claude = claude; PAN.linea = linea;
+  const raiz = $("#p-linea").style;
+  raiz.setProperty("--p-izq", izq + "px");
+  raiz.setProperty("--p-claude", claude + "px");
+  if (linea === null) raiz.removeProperty("--p-linea"); else raiz.setProperty("--p-linea", linea + "px");
+  if (guardar) {
+    try { localStorage.setItem("estudio.paneles", JSON.stringify({ izq, claude, linea })); } catch (e) { /* sin almacenamiento */ }
+  }
+  if (st.pestana === "linea" && L.total) pintarPista();
+  return { izq, claude, linea };
+}
+
+/** Carga los tamaños guardados (si los hay) y los aplica. */
+function cargarPaneles() {
+  let t = null;
+  try { t = JSON.parse(localStorage.getItem("estudio.paneles")); } catch (e) { /* sin guardar o roto */ }
+  return aplicarPaneles(t && typeof t === "object" ? t : {}, false);
+}
+
+/** Doble clic en un divisor: esa zona vuelve a su tamaño por defecto. */
+function restablecerPanel(cual) {
+  aplicarPaneles({ [cual]: PAN_DEF[cual] });
+}
+
+/** Engancha los tres divisores: arrastre con el ratón (coordenadas del puntero, valen con cualquier zoom), flechas y doble clic. */
+function instalarDivisores() {
+  // cual: la zona que se redimensiona; signo: hacia dónde crece al mover el puntero
+  const defs = [["#div-izq", "izq", "x", 1], ["#div-claude", "claude", "x", -1], ["#div-linea", "linea", "y", -1]];
+  for (const [sel, cual, eje, signo] of defs) {
+    const d = $(sel);
+    const actual = () => {
+      if (PAN[cual] !== null) return PAN[cual];
+      const r = $(".lin-pie").getBoundingClientRect();        // altura natural, aún sin fijar
+      return Math.round(r.height) || PAN_MIN.linea;
+    };
+    let ini = null;
+    d.addEventListener("pointerdown", ev => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      ini = { p: eje === "x" ? ev.clientX : ev.clientY, v: actual() };
+      try { d.setPointerCapture(ev.pointerId); } catch (e) { /* nada */ }
+      d.classList.add("arrastrando"); document.body.classList.add("arrastrando-panel");
+    });
+    d.addEventListener("pointermove", ev => {
+      if (!ini) return;
+      const p = eje === "x" ? ev.clientX : ev.clientY;
+      aplicarPaneles({ [cual]: ini.v + signo * (p - ini.p) }, false);
+    });
+    const soltar = () => {
+      if (!ini) return;
+      ini = null;
+      d.classList.remove("arrastrando"); document.body.classList.remove("arrastrando-panel");
+      aplicarPaneles({});                                       // guarda lo que quedó
+    };
+    d.addEventListener("pointerup", soltar);
+    d.addEventListener("pointercancel", soltar);
+    d.addEventListener("dblclick", () => restablecerPanel(cual));
+    d.addEventListener("keydown", ev => {
+      const k = eje === "x" ? { ArrowLeft: -1, ArrowRight: 1 } : { ArrowUp: -1, ArrowDown: 1 };
+      if (!(ev.key in k)) return;
+      ev.preventDefault();
+      aplicarPaneles({ [cual]: actual() + signo * k[ev.key] * (ev.shiftKey ? 80 : 20) });
+    });
+  }
+}
+
 async function iniciar() {
   let guardado = null;
   try { guardado = localStorage.getItem("estudio.tema"); } catch (e) { /* sin almacenamiento */ }
@@ -2858,7 +2946,7 @@ async function iniciar() {
   $("#tl-mas").addEventListener("click", () => fijarZoom(L.pps * 1.6, centro()));
   $("#tl-menos").addEventListener("click", () => fijarZoom(L.pps / 1.6, centro()));
   $("#tl-ajustar").addEventListener("click", () => { L.ajustado = true; fijarZoom(0); });
-  window.addEventListener("resize", () => { if (st.pestana === "linea" && L.total) pintarPista(); });
+  window.addEventListener("resize", () => { if (st.pestana === "linea") aplicarPaneles({}, false); });   // reajusta a la ventana y repinta
   $("#zoom-cerrar").addEventListener("click", cerrarZoom);
   $("#zoom-izq").addEventListener("click", () => girar(P.zoom, -90));
   $("#zoom-der").addEventListener("click", () => girar(P.zoom, 90));
@@ -2895,7 +2983,9 @@ async function iniciar() {
     }
   });
 
+  instalarDivisores();
   instalarPanelClaude();
+  cargarPaneles();
   if (EN_APP) {
     $("#inicio-abrir").addEventListener("click", () => window.__TAURI__.core.invoke("abrir_proyecto"));
     $("#aviso-fuera-recargar").addEventListener("click", recargarDatos);

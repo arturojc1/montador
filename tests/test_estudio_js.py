@@ -581,6 +581,14 @@ document.createElement = () => { const e = U(); e.children = []; e.append = (...
 document.addEventListener = (tipo, f) => { if (tipo === "keydown") teclas.push(f); };
 els["#tl-scroll"] = U();
 els["#tl-scroll"].addEventListener = (tipo, f) => { (escuchas[tipo] = escuchas[tipo] || []).push(f); };
+const almacen = {};
+const localStorage = { getItem: k => (k in almacen ? almacen[k] : null), setItem: (k, v) => { almacen[k] = String(v); } };
+const propiedades = {};
+els["#p-linea"] = U(); els["#p-linea"].style = { setProperty: (k, v) => { propiedades[k] = v; }, removeProperty: k => { delete propiedades[k]; } };
+const oyentesEl = {};
+for (const id of ["#div-izq", "#div-claude", "#div-linea"]) {
+  els[id] = U(); els[id].addEventListener = (tipo, f) => { oyentesEl[id + " " + tipo] = f; };
+}
 const window = U();
 window.addEventListener = () => {};
 window.__MONTADOR_MEDIOS__ = undefined;
@@ -597,7 +605,7 @@ window.__TAURI__ = enApp ? {
 } : undefined;
 class HTMLElement { constructor(escribe) { this.escribe = escribe; } matches() { return this.escribe; } }
 const ctx = vm.createContext({
-  HTMLElement, document, window, location: { hash: "" }, fetch, URLSearchParams,
+  HTMLElement, document, window, localStorage, location: { hash: "" }, fetch, URLSearchParams,
   confirm: m => { mensajeConfirm.push(m); return respuestaConfirm(m); },
   setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, Date, Math, JSON, Promise, Map, Set, Array, Object,
   Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp,
@@ -622,6 +630,34 @@ const sel = () => run(`[...L.seleccion].sort()`);
   res.panel_oculto = els["#claude-panel"] ? els["#claude-panel"].hidden : null;
   if (!enApp) { console.log(JSON.stringify(res)); return; }
   items();
+
+  // paneles (pintarPista se sustituye por un contador: aquí no hay datos de línea)
+  run(`globalThis.__pintadas = 0; pintarPista = () => { globalThis.__pintadas++; }`);
+  res.pan_inicial = JSON.parse(JSON.stringify(run(`PAN`)));
+  res.pan_limites = run(`aplicarPaneles({ izq: 10, claude: 5, linea: 20 })`);
+  res.pan_limites_css = { ...propiedades };
+  res.pan_guardado = JSON.parse(almacen["estudio.paneles"]);
+  run(`aplicarPaneles({ izq: 300, claude: 400, linea: 200 })`);
+  res.pan_guardado2 = JSON.parse(almacen["estudio.paneles"]);
+  run(`PAN.izq = 1; PAN.claude = 1; PAN.linea = null`);
+  res.pan_cargado = run(`cargarPaneles()`);
+  res.pan_cargado_css = { ...propiedades };
+  almacen["estudio.paneles"] = "{roto"; res.pan_roto = run(`cargarPaneles()`);
+  almacen["estudio.paneles"] = JSON.stringify({ izq: 300, claude: 400, linea: 200 });
+  run(`cargarPaneles()`);
+  oyentesEl["#div-izq dblclick"]();
+  res.pan_dbl_izq = JSON.parse(JSON.stringify(run(`PAN`)));
+  oyentesEl["#div-linea dblclick"]();
+  res.pan_dbl_linea = JSON.parse(JSON.stringify(run(`PAN`)));
+  res.pan_dbl_linea_css = "--p-linea" in propiedades;
+  // arrastre: el divisor del panel de Claude crece hacia la izquierda
+  run(`aplicarPaneles({ claude: 400 })`);
+  oyentesEl["#div-claude pointerdown"]({ button: 0, clientX: 800, preventDefault() {}, pointerId: 1 });
+  oyentesEl["#div-claude pointermove"]({ clientX: 750 });
+  res.pan_arrastre = run(`PAN.claude`);
+  oyentesEl["#div-claude pointerup"]();
+  res.pan_arrastre_guardado = JSON.parse(almacen["estudio.paneles"]).claude;
+  res.pan_pintadas = run(`globalThis.__pintadas`) > 5;
 
   // selección
   run(`seleccionar("d1#0")`); res.sel_clic = sel();
@@ -820,6 +856,29 @@ class TestSeleccionYPanelClaude(unittest.TestCase):
     def test_limpia_seleccion_tras_ediciones_y_deshacer(self):
         self.assertEqual(self.app["sel_tras_deshacer"], [])
         self.assertEqual(self.app["sel_tras_fin"], [])
+
+    def test_paneles_limite(self):
+        a = self.app
+        self.assertEqual(a["pan_inicial"], {"izq": 220, "claude": 360, "linea": None})
+        self.assertEqual(a["pan_limites"], {"izq": 160, "claude": 260, "linea": 140})
+        self.assertEqual(a["pan_limites_css"], {"--p-izq": "160px", "--p-claude": "260px", "--p-linea": "140px"})
+
+    def test_paneles_se_guardan_y_cargan(self):
+        a = self.app
+        self.assertEqual(a["pan_guardado"], {"izq": 160, "claude": 260, "linea": 140})
+        self.assertEqual(a["pan_guardado2"], {"izq": 300, "claude": 400, "linea": 200})
+        self.assertEqual(a["pan_cargado"], {"izq": 300, "claude": 400, "linea": 200})
+        self.assertEqual(a["pan_cargado_css"]["--p-izq"], "300px")
+        self.assertEqual(a["pan_roto"], {"izq": 300, "claude": 400, "linea": 200})   # lo roto se ignora y quedan los actuales
+        self.assertEqual(a["pan_arrastre"], 450)
+        self.assertEqual(a["pan_arrastre_guardado"], 450)
+        self.assertIs(a["pan_pintadas"], True)    # cada cambio repinta la línea
+
+    def test_doble_clic_restablece(self):
+        a = self.app
+        self.assertEqual(a["pan_dbl_izq"], {"izq": 220, "claude": 400, "linea": 200})
+        self.assertEqual(a["pan_dbl_linea"], {"izq": 220, "claude": 400, "linea": None})
+        self.assertIs(a["pan_dbl_linea_css"], False)
 
     def test_panel_solo_en_app(self):
         self.assertIs(self.app["panel_oculto"], False)
