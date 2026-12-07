@@ -582,6 +582,8 @@ def componer(trozos, tramo, catalogo, voces):
         toma = {"archivo": c["archivo"], "entrada_s": q["entrada_c"], "salida_s": round(q["entrada_c"] + dur, 3),
                 "t_segmento_s": round(_t(tramo, k), 3), "voz": bool(c["voz"]), "ancla": c.get("ancla"),
                 "compases": m, "trozo_entrada_s": round(c["entrada_s"], 3)}
+        if c.get("tras") is not None:
+            toma["tras"] = c["tras"]
         if f:
             vs = f[1]
             # la voz nunca sale de la toma: si la toma corta la frase, se oye solo lo que cae dentro

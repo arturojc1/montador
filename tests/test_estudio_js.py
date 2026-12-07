@@ -695,6 +695,41 @@ const sel = () => run(`[...L.seleccion].sort()`);
   // …y si dice que no, no repite
   llamadas = []; respuestaConfirm = () => false; await run(`deshacerClaude()`); await pausa();
   res.deshacer_no = llamadas;
+  respuestaConfirm = () => true;
+
+  // la selección se limpia al llegar un fin con ediciones y tras un deshacer correcto
+  items(); run(`seleccionar("d1#0")`);
+  respuestas = { claude_deshacer: { lote: "L3", ficheros: [] } };
+  await run(`deshacerClaude()`); await pausa();
+  res.sel_tras_deshacer = sel();
+  items(); run(`seleccionar("d1#0")`); run(`CL.enCurso = true`);
+  oyentes["claude-fin"]({ payload: { ok: true, ediciones: true } }); await pausa();
+  res.sel_tras_fin = sel();
+
+  // carrera: claude-fin llega antes de que vuelva el invoke de claude_enviar
+  const hist = [];
+  els["#claude-hist"].append = m => { hist.push(m); };
+  const textos = () => hist.flatMap(m => m.children.map(c => c.textContent));
+  run(`CL.enCurso = false; CL.burbuja = null`);
+  respuestas = { claude_enviar: () => { oyentes["claude-fin"]({ payload: { ok: false, ediciones: false, mensaje: "no encuentro claude en x" } }); return null; } };
+  els["#claude-texto"].value = "rápido"; hist.length = 0;
+  await run(`enviarClaude()`); await pausa();
+  res.carrera = { burbuja: run(`CL.burbuja`), en_curso: run(`CL.enCurso`), error: textos().includes("no encuentro claude en x"),
+                  usuario: textos().includes("rápido") };
+
+  // doble envío durante el primer await: solo pasa uno
+  respuestas = { claude_enviar: null };
+  run(`CL.enCurso = false`);
+  const n1 = invocaciones.filter(i => i.nombre === "claude_enviar").length;
+  els["#claude-texto"].value = "uno";
+  const p1 = run(`enviarClaude()`), p2 = run(`enviarClaude()`);
+  await p1; await p2; await pausa();
+  res.doble = invocaciones.filter(i => i.nombre === "claude_enviar").length - n1;
+  // si Rust dice que ya hay uno en curso, no se rehabilita Enviar
+  run(`CL.enCurso = false; CL.burbuja = null`);
+  respuestas = { claude_enviar: () => { throw "ya hay un encargo en curso"; } };
+  els["#claude-texto"].value = "dos"; await run(`enviarClaude()`); await pausa();
+  res.rechazado_en_curso = [run(`CL.enCurso`), els["#claude-enviar"].disabled];
   console.log(JSON.stringify(res));
 })().catch(e => { console.error(e && e.stack || e); process.exit(1); });
 """
@@ -770,6 +805,21 @@ class TestSeleccionYPanelClaude(unittest.TestCase):
         self.assertEqual(a["deshacer_llamadas"], [False, True])
         self.assertEqual(a["deshacer_pregunta"], 1)
         self.assertEqual(a["deshacer_no"], [False])
+
+    def test_fin_llega_antes_que_el_invoke(self):
+        c = self.app["carrera"]
+        self.assertIsNone(c["burbuja"])
+        self.assertFalse(c["en_curso"])
+        self.assertTrue(c["error"])
+        self.assertTrue(c["usuario"])
+
+    def test_doble_envio_solo_pasa_uno(self):
+        self.assertEqual(self.app["doble"], 1)
+        self.assertEqual(self.app["rechazado_en_curso"], [True, True])
+
+    def test_limpia_seleccion_tras_ediciones_y_deshacer(self):
+        self.assertEqual(self.app["sel_tras_deshacer"], [])
+        self.assertEqual(self.app["sel_tras_fin"], [])
 
     def test_panel_solo_en_app(self):
         self.assertIs(self.app["panel_oculto"], False)

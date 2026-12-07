@@ -2147,23 +2147,26 @@ async function enviarClaude() {
   if (CL.enCurso) return;
   const caja = $("#claude-texto"), texto = String(caja.value || "").trim();
   if (!texto) return;
-  if (!(await resolverCambiosAntesDeEnviar())) return;
-  const contexto = contextoSeleccion();
-  CL.enCurso = true; pintarEstadoClaude();
+  CL.enCurso = true; pintarEstadoClaude();     // antes de cualquier await: un segundo clic no se cuela
+  let burbuja = null, usuario = null;
   try {
+    if (!(await resolverCambiosAntesDeEnviar())) { CL.enCurso = false; pintarEstadoClaude(); return; }
+    const contexto = contextoSeleccion();
+    // los mensajes, antes del invoke: los eventos de Rust pueden llegar antes de que este vuelva
+    usuario = mensajeClaude("arturo", texto);
+    burbuja = CL.burbuja = mensajeClaude("claude", "");
+    burbuja.m.classList.add("pensando");
+    CL.deshecho = null;
+    $("#claude-estado").textContent = "Claude está trabajando…";
     await window.__TAURI__.core.invoke("claude_enviar", { texto, contexto });
+    caja.value = "";
   } catch (e) {
-    CL.enCurso = false; pintarEstadoClaude();
-    const { m } = mensajeClaude("app", String(e));
-    m.classList.add("error");
-    return;
+    if (usuario) usuario.m.remove();
+    if (burbuja) { burbuja.m.remove(); if (CL.burbuja === burbuja) CL.burbuja = null; }
+    // «ya hay un encargo» lo rechaza Rust: el que corre es otro, no se toca su estado
+    if (!/en curso/.test(String(e))) { CL.enCurso = false; pintarEstadoClaude(); $("#claude-estado").textContent = ""; }
+    mensajeClaude("app", String(e)).m.classList.add("error");
   }
-  caja.value = "";
-  CL.deshecho = null;
-  mensajeClaude("arturo", texto);
-  CL.burbuja = mensajeClaude("claude", "");
-  CL.burbuja.m.classList.add("pensando");
-  $("#claude-estado").textContent = "Claude está trabajando…";
 }
 
 function claudeTexto(p) {
@@ -2188,10 +2191,11 @@ function claudeFin(p) {
       CL.burbuja.m.append(er);
     }
   }
+  else if (p.ok === false) mensajeClaude("app", p.mensaje || "El encargo no terminó bien").m.classList.add("error");
   CL.burbuja = null;
   $("#claude-estado").textContent = typeof p.coste === "number" ? `Coste: ${p.coste.toFixed(3).replace(".", ",")} US$` : "";
   pintarEstadoClaude();
-  if (p.ediciones) cargarLinea(st.seg.todos, st.seqNav);
+  if (p.ediciones) { limpiarSeleccion(); cargarLinea(st.seg.todos, st.seqNav); }   // las claves son posicionales
 }
 
 async function deshacerClaude() {
@@ -2205,6 +2209,7 @@ async function deshacerClaude() {
     }
     if (r && r.errores && !r.lote) { mensajeClaude("app", r.errores.join("\n")).m.classList.add("error"); return; }
     CL.deshecho = r && r.lote ? { lote: r.lote, ficheros: r.ficheros || [] } : null;
+    limpiarSeleccion();
     mensajeClaude("app", `Se deshizo el lote ${r && r.lote ? r.lote : ""}`.trim());
     await cargarLinea(st.seg.todos, st.seqNav);
   } catch (e) {
