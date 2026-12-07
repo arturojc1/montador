@@ -3,10 +3,12 @@ import json
 import os
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_estudio as te  # noqa: E402
 from montador import edicion, elecciones  # noqa: E402
+from montador.api import Api  # noqa: E402
 from montador.edicion import ErrorEdicion  # noqa: E402
 
 
@@ -48,6 +50,67 @@ class TestEdicion(te.Base):
         with self.assertRaises(ErrorEdicion) as c:
             edicion.resolver_ref(self.d, "s1/A.MP4@10.2")
         self.assertIn("ambigua", str(c.exception))
+
+    def test_resolver_ref_desempate_exacto(self):
+        self.poner([te.trozo("A.MP4", 10.0, 14.0), te.trozo("A.MP4", 10.4, 18.0)])
+        self.assertEqual(edicion.resolver_ref(self.d, "s1/A.MP4@10.0"), ("s1", 0))
+        self.assertEqual(edicion.resolver_ref(self.d, "s1/A.MP4@10.4"), ("s1", 1))
+        with self.assertRaises(ErrorEdicion) as c:
+            edicion.resolver_ref(self.d, "s1/A.MP4@10.2")
+        self.assertIn("ambigua", str(c.exception))
+
+    def test_resolver_ref_tolerancia_justa(self):
+        self.assertEqual(edicion.resolver_ref(self.d, "s1/A.MP4@10.6"), ("s1", 0))
+        self.assertEqual(edicion.resolver_ref(self.d, "s1/A.MP4@9.4"), ("s1", 0))
+        with self.assertRaises(ErrorEdicion):
+            edicion.resolver_ref(self.d, "s1/A.MP4@10.7")
+
+    def dos_segmentos(self):
+        te.escribir(os.path.join(self.d, "estudio", "musica.json"), {"segmentos": {
+            "s1": {"cancion": "Clics", "tramo": {"inicio_s": 100.0, "fin_s": 120.0}, "auto": True},
+            "otro": {"cancion": "Clics", "tramo": {"inicio_s": 0.0, "fin_s": 20.0}, "auto": True}}})
+        self.poner([te.trozo("A.MP4", 10.0, 18.0)], "otro")
+        return ["s1/A.MP4@10.0", "otro/A.MP4@10.0"]
+
+    def fallar(self, sid):
+        original = Api.llamar
+
+        def llamar(api, op, args):
+            if op == "guardar" and args.get("sid") == sid:
+                return 400, {"errores": ["boom"]}
+            return original(api, op, args)
+        return mock.patch.object(Api, "llamar", llamar)
+
+    def test_fallo_en_segundo_segmento_revierte(self):
+        refs = self.dos_segmentos()
+        antes = (self.bytes("s1"), self.bytes("otro"))
+        with self.fallar("otro"), self.assertRaises(ErrorEdicion) as c:
+            edicion.fijar_voz(self.d, refs, True)
+        self.assertEqual(c.exception.errores, ["boom"])
+        self.assertEqual((self.bytes("s1"), self.bytes("otro")), antes)
+        self.assertEqual(edicion._lotes(self.d), [])
+
+    def test_fallo_no_deja_lote_vacio(self):
+        self.poner([te.trozo("A.MP4", 10.0, 18.0)])
+        antes = self.bytes()
+        with self.fallar("s1"), self.assertRaises(ErrorEdicion):
+            edicion.fijar_voz(self.d, ["s1/A.MP4@10.0"], True)
+        self.assertEqual(self.bytes(), antes)
+        self.assertEqual(edicion._lotes(self.d), [])
+        with self.assertRaises(ErrorEdicion):
+            edicion.deshacer(self.d)
+
+    def test_fallo_en_lote_existente_lo_deja_como_estaba(self):
+        refs = self.dos_segmentos()
+        os.environ["MONTADOR_LOTE"] = "z"
+        edicion.fijar_voz(self.d, refs[:1], True)
+        tras_1 = self.bytes("s1")
+        lote_json = open(os.path.join(self.d, ".cache", "deshacer", "z", "lote.json"), "rb").read()
+        with self.fallar("otro"), self.assertRaises(ErrorEdicion):
+            edicion.ajustar(self.d, refs, duracion=4)
+        self.assertEqual(self.bytes("s1"), tras_1)
+        self.assertEqual(open(os.path.join(self.d, ".cache", "deshacer", "z", "lote.json"), "rb").read(), lote_json)
+        edicion.deshacer(self.d)
 
     def test_ajustar_duracion_anclas(self):
         for anclar, esperado in (("inicio", (10.0, 14.0)), ("centro", (12.0, 16.0)), ("fin", (14.0, 18.0))):

@@ -27,8 +27,9 @@ from . import catalogo as cat
 from . import elecciones
 from .api import Api
 
-TOLERANCIA_S = 0.6       # s: lo que puede errar la entrada de una ref (llevan 1 decimal)
-EXACTA_S = 0.05          # s: una entrada a menos de esto de la ref gana a las demás
+TOLERANCIA_S = 0.6       # s: lo que puede errar la entrada de una ref (llevan 1 decimal); más lejos no es esa ref
+EXACTA_S = 0.05          # s: desempate: si un solo trozo está a menos de esto de la ref, gana aunque otros estén
+                         # dentro de TOLERANCIA_S; si no, con varios dentro de la tolerancia la ref es ambigua
 MAX_LOTES = 20
 DIR_DESHACER = os.path.join(".cache", "deshacer")
 LOTE_JSON = "lote.json"
@@ -138,9 +139,6 @@ def _instantanea(d, lote, ficheros):
     datos = _leer_lote(carpeta)
     if datos is None:
         datos = {"creado_ns": time.time_ns(), "ficheros": {}}
-        viejos = _lotes(d)
-        for _, n in viejos[:max(0, len(viejos) - MAX_LOTES + 1)]:
-            shutil.rmtree(os.path.join(d, DIR_DESHACER, n), ignore_errors=True)
     for rel in ficheros:
         if rel in datos["ficheros"]:
             continue
@@ -151,6 +149,25 @@ def _instantanea(d, lote, ficheros):
             shutil.copy2(os.path.join(d, rel), destino)
         datos["ficheros"][rel] = {"antes": h, "despues": h}
     elecciones._escribir_json(os.path.join(carpeta, LOTE_JSON), datos)
+
+
+def _podar(d, conservar):
+    """Deja los MAX_LOTES lotes más nuevos (nunca borra `conservar`)."""
+    viejos = [n for _, n in _lotes(d) if n != conservar]
+    for n in viejos[:max(0, len(viejos) + 1 - MAX_LOTES)]:
+        shutil.rmtree(os.path.join(d, DIR_DESHACER, n), ignore_errors=True)
+
+
+def _escribir_atomico(destino, contenido):
+    fd, tmp = tempfile.mkstemp(prefix=".deshacer.", suffix=".tmp", dir=os.path.dirname(destino))
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(contenido)
+        os.replace(tmp, destino)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
 
 
 def _anotar_despues(d, lote, ficheros):
@@ -271,12 +288,37 @@ def _editar(d, refs, mutar):
         previos = set(_vista(api, sid, antes[sid]).get("avisos", ()))
         avisos += [x for x in _vista(api, sid, datos[sid]).get("avisos", ()) if x not in previos]
     ficheros = [_rel(sid) for sid in cambios]
+    carpeta = _dir_lote(d, lote)
+    lote_previo = _leer_lote(carpeta)
+    contenido = {}
+    for rel in ficheros:
+        with open(os.path.join(d, rel), "rb") as f:
+            contenido[rel] = f.read()
     _instantanea(d, lote, ficheros)
-    for sid in cambios:
-        estado, cuerpo = api.llamar("guardar", {"sid": sid, "trozos": datos[sid]})
-        if estado != 200:
-            raise ErrorEdicion(cuerpo.get("errores") or [f"error {estado}"])
-        _anotar_despues(d, lote, [_rel(sid)])
+    escritos = []
+    try:
+        for sid in cambios:
+            estado, cuerpo = api.llamar("guardar", {"sid": sid, "trozos": datos[sid]})
+            if estado != 200:
+                raise ErrorEdicion(cuerpo.get("errores") or [f"error {estado}"])
+            escritos.append(_rel(sid))
+            _anotar_despues(d, lote, [_rel(sid)])
+    except BaseException:
+        # todo o nada: lo ya escrito vuelve a como estaba y el lote queda como antes de esta llamada
+        for rel in escritos:
+            _escribir_atomico(os.path.join(d, rel), contenido[rel])
+        if lote_previo is None:
+            shutil.rmtree(carpeta, ignore_errors=True)
+        else:
+            for rel in ficheros:
+                if rel not in lote_previo["ficheros"]:
+                    try:
+                        os.unlink(os.path.join(carpeta, "ficheros", rel))
+                    except OSError:
+                        pass
+            elecciones._escribir_json(os.path.join(carpeta, LOTE_JSON), lote_previo)
+        raise
+    _podar(d, lote)
     return {"lote": lote, "cambios": resultado, "avisos": avisos}
 
 
