@@ -497,3 +497,22 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .claude-acciones { display: flex; gap: 8px; align-items: center; }
 
 .version-app { position: fixed; right: 8px; bottom: 3px; font-size: 11px; color: var(--suave); pointer-events: none; user-select: none; z-index: 1; }
+
+/* ---------------------------------------------------------------- compilar (solo en la app) */
+.compilar { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.compilar[hidden], .compilar-barra[hidden], .compilar-menu[hidden], .compilar-fin[hidden] { display: none; }
+.compilar + .selector-tema { margin-left: 12px; }
+.compilar-barra { width: 280px; }
+.compilar-pista { height: 6px; border-radius: 3px; background: var(--boton); overflow: hidden; }
+.compilar-relleno { height: 100%; width: 0; background: var(--elegido); transition: width .3s; }
+.compilar-texto { display: block; margin-top: 2px; font-size: 12px; white-space: nowrap; }
+.compilar-selector { position: relative; }
+.compilar-menu { position: absolute; right: 0; top: 100%; margin-top: 4px; z-index: 30; display: flex; flex-direction: column; gap: 2px;
+  min-width: 11em; padding: 4px; background: var(--papel); border: 1px solid var(--hilo-f); border-radius: var(--radio); }
+.compilar-menu button { text-align: left; border-color: transparent; background: transparent; }
+.compilar-menu button:hover { background: var(--boton); }
+.compilar-fin { margin-top: 6px; padding: 4px 8px; border-radius: var(--radio); color: var(--elegido); background: var(--elegido-fondo); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.compilar-fin.error { color: var(--error); background: var(--error-fondo); }
+.compilar-fin button { padding: 1px 8px; }
+.compilar-fin-detalle { flex-basis: 100%; margin: 0; white-space: pre-wrap; font-size: 12px; }
+.compilar-fin-detalle[hidden], .compilar-fin button[hidden] { display: none; }

@@ -6,6 +6,7 @@ import os, shutil, subprocess, sys, unittest
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 JS = os.path.join(RAIZ, "montador", "estudio_web", "estudio.js")
+JS_COMPILAR = os.path.join(RAIZ, "montador", "estudio_web", "compilar.js")
 NODE = shutil.which("node")
 
 ARNES = r"""
@@ -1396,3 +1397,219 @@ class TestCambioDeToma(unittest.TestCase):
             self.assertEqual(a["foto"]["hidden"], [True, True])
             self.assertEqual(a["foto"]["delante"], [])
             self.assertEqual(a["foto"]["pausados"], [True, True])
+
+
+ARNES_COMPILAR = r"""
+const fs = require("fs"), vm = require("vm");
+const enApp = process.argv[process.argv.length - 3] === "app";
+function U() {
+  const guardado = {};
+  return new Proxy(function () {}, {
+    get(t, k) {
+      if (k in guardado) return guardado[k];
+      if (k === Symbol.toPrimitive) return () => 0;
+      if (k === Symbol.iterator) return function* () {};
+      if (k === "then") return undefined;
+      if (k === "length") return 0;
+      return (guardado[k] = U());
+    },
+    set(t, k, v) { guardado[k] = v; return true; },
+    apply() { return U(); },
+    construct() { return U(); },
+  });
+}
+const invocaciones = [], oyentes = {}, clics = {}, mensajes = [];
+let respuestas = {}, alDia = true, respuestaConfirm = () => true;
+async function fetch() { return { status: 200, json: async () => ({ segmentos: [] }) }; }
+const els = {};
+const document = U();
+document.querySelector = sel => els[sel] || (els[sel] = U());
+document.addEventListener = () => {};
+for (const id of ["#compilar-boton", "#compilar-previa", "#compilar-final", "#compilar-cancelar", "#compilar-carpeta", "#compilar-fin-cerrar"]) {
+  els[id] = U(); els[id].addEventListener = (tipo, f) => { if (tipo === "click") clics[id] = f; };
+}
+const window = U();
+window.addEventListener = () => {};
+window.__MONTADOR_MEDIOS__ = undefined;
+window.__TAURI__ = enApp ? {
+  core: { invoke: async (nombre, a) => {
+    invocaciones.push({ nombre, a });
+    if (nombre === "estado_app") return { tema: "oscuro", generacion: 1, proyecto: "/v/P/montaje", recientes: [] };
+    if (nombre === "api") {
+      if (a.op === "previa_al_dia") return { estado: 200, cuerpo: { al_dia: alDia, previa: null } };
+      return { estado: 200, cuerpo: { segmentos: [], titulo: "Picos" } };
+    }
+    if (nombre === "claude_historial") return [];
+    if (nombre in respuestas) { const r = respuestas[nombre]; if (typeof r === "function") return r(a); return r; }
+    return null;
+  } },
+  event: { listen: async (nombre, f) => { oyentes[nombre] = f; return () => {}; } },
+} : undefined;
+class HTMLElement { constructor(escribe) { this.escribe = escribe; } matches() { return this.escribe; } }
+const ctx = vm.createContext({
+  HTMLElement, document, window, localStorage: { getItem: () => null, setItem: () => {} }, location: { hash: "" }, fetch, URLSearchParams,
+  confirm: m => { mensajes.push(m); return respuestaConfirm(m); },
+  setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, performance, Date, Math, JSON, Promise, Map, Set, Array, Object,
+  Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp,
+});
+const fuentes = process.argv[process.argv.length - 1].split("|");
+for (const f of fuentes) vm.runInContext(fs.readFileSync(f, "utf8"), ctx);
+const run = code => vm.runInContext(code, ctx);
+const esperar = () => new Promise(r => setImmediate(r));
+const pausa = async () => { for (let k = 0; k < 20; k++) await esperar(); };
+const llamadas = nombre => invocaciones.filter(i => i.nombre === nombre).map(i => i.a);
+(async () => {
+  await pausa();
+  const res = {};
+  res.hidden_inicial = els["#compilar"] ? els["#compilar"].hidden : null;
+  res.oyentes = Object.keys(oyentes).filter(k => k.startsWith("tarea-"));
+  res.invoca_tarea_en_curso = llamadas("tarea_en_curso").length;
+  if (!enApp) { console.log(JSON.stringify(res)); return; }
+  run(`st.proyecto = { titulo: "Picos" }`);
+
+  // previa: invoca compilar sin preguntar nada
+  await clics["#compilar-previa"](); await pausa();
+  res.previa = llamadas("compilar");
+  res.previa_confirm = mensajes.length;
+  res.desactivado_en_curso = els["#compilar-boton"].disabled;
+  res.cancelar_visible = els["#compilar-cancelar"].hidden === false;
+  // un segundo clic con la tarea en curso no vuelve a invocar
+  await clics["#compilar-previa"](); await pausa();
+  res.previa_doble = llamadas("compilar").length;
+
+  // progreso: segmento 2 de 4 con el 52 % del segmento -> 38 %
+  oyentes["tarea-progreso"]({ payload: { tipo: "previa", evento: { paso: "segmento", i: 2, n: 4, id: "dia2" } } });
+  res.progreso_paso = els["#compilar-texto"].textContent;
+  oyentes["tarea-progreso"]({ payload: { tipo: "previa", evento: { hecho_s: 2.08, total_s: 4 } } });
+  res.progreso = els["#compilar-texto"].textContent;
+  res.relleno = els["#compilar-relleno"].style.width;
+  res.barra_visible = els["#compilar-barra"].hidden === false;
+  oyentes["tarea-progreso"]({ payload: { tipo: "previa", evento: { paso: "unir" } } });
+  oyentes["tarea-progreso"]({ payload: { tipo: "previa", evento: { hecho_s: 1, total_s: 4 } } });
+  res.progreso_unir = els["#compilar-texto"].textContent;
+
+  // cancelar
+  await clics["#compilar-cancelar"](); await pausa();
+  res.cancelar = llamadas("cancelar_tarea").length;
+  res.cancelar_deshabilitado = els["#compilar-cancelar"].disabled;
+
+  // fin ok de la previa
+  oyentes["tarea-fin"]({ payload: { tipo: "previa", ok: true, resultado: { salida: "/v/P/montaje/previas/Picos v3 (baja).mp4" } } });
+  res.fin_texto = els["#compilar-fin-texto"].textContent;
+  res.fin_visible = els["#compilar-fin"].hidden === false;
+  res.fin_carpeta_visible = els["#compilar-carpeta"].hidden === false;
+  res.fin_boton_activo = els["#compilar-boton"].disabled === false;
+  res.fin_barra_oculta = els["#compilar-barra"].hidden;
+  await clics["#compilar-carpeta"](); await pausa();
+  res.abrir_carpeta = llamadas("abrir_carpeta");
+
+  // final: confirmación (con al_dia false añade el aviso); si dice que no, no se invoca
+  mensajes.length = 0; respuestaConfirm = () => false; alDia = false;
+  await clics["#compilar-final"](); await pausa();
+  res.final_no = { invoca: llamadas("compilar").length, texto: mensajes[0] };
+  mensajes.length = 0; alDia = true;
+  await clics["#compilar-final"](); await pausa();
+  res.final_al_dia = { invoca: llamadas("compilar").length, texto: mensajes[0] };
+  respuestaConfirm = () => true;
+  await clics["#compilar-final"](); await pausa();
+  res.final_si = llamadas("compilar");
+  oyentes["tarea-fin"]({ payload: { tipo: "final", ok: true, resultado: { rutas: { final: "/v/Montajes/Picos/Picos v3.mp4", previa: "x", movil: "y", mlt: "z" } } } });
+  res.fin_final = els["#compilar-fin-texto"].textContent;
+  await clics["#compilar-carpeta"](); await pausa();
+  res.abrir_carpeta_final = llamadas("abrir_carpeta").pop();
+
+  // fin con error e incompleta
+  respuestas = {};
+  await clics["#compilar-previa"](); await pausa();
+  oyentes["tarea-fin"]({ payload: { tipo: "final", ok: false, error: "pico real +0.4 dBTP", incompleta: "AVISO: a medias\nEscritas:\n  - vídeo final 1080p: /v/Montajes/Picos/Picos v4.mp4" } });
+  res.error_texto = els["#compilar-fin-texto"].textContent;
+  res.error_detalle = els["#compilar-fin-detalle"].textContent;
+  res.error_carpeta = run(`COMP.carpeta`);
+  res.error_clase = els["#compilar-fin"].classList;
+  oyentes["tarea-fin"]({ payload: { tipo: "previa", ok: false, error: "cancelado" } });
+  res.cancelado_texto = els["#compilar-fin-texto"].textContent;
+
+  // rechazo de Rust («ya hay una tarea en curso»): se vuelve al reposo con el mensaje
+  respuestas = { compilar: () => { throw "ya hay una tarea en curso"; } };
+  await clics["#compilar-previa"](); await pausa();
+  res.rechazo_texto = els["#compilar-fin-texto"].textContent;
+  res.rechazo_activo = els["#compilar-boton"].disabled === false;
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+def _compilar(modo):
+    import json
+    r = subprocess.run([NODE, "-e", ARNES_COMPILAR, "--", modo, "x", JS + "|" + JS_COMPILAR], capture_output=True, text=True,
+                       timeout=60, stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestCompilar(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _compilar("app")
+        cls.web = _compilar("web")
+
+    def test_oculto_en_web(self):
+        self.assertNotEqual(self.web["hidden_inicial"], False)
+        self.assertEqual(self.web["oyentes"], [])
+        self.assertEqual(self.web["invoca_tarea_en_curso"], 0)
+        self.assertEqual(self.app["hidden_inicial"], False)
+        self.assertEqual(sorted(self.app["oyentes"]), ["tarea-fin", "tarea-progreso"])
+        self.assertEqual(self.app["invoca_tarea_en_curso"], 1)
+
+    def test_previa_invoca_compilar(self):
+        self.assertEqual(self.app["previa"], [{"tipo": "previa"}])
+        self.assertEqual(self.app["previa_confirm"], 0)
+
+    def test_final_pide_confirmacion(self):
+        a = self.app
+        base = "Vas a renderizar la versión final (1080p, móvil y Shotcut) en Montajes/Picos/."
+        self.assertEqual(a["final_no"]["invoca"], 1)               # solo la previa de antes
+        self.assertIn(base, a["final_no"]["texto"])
+        self.assertIn("No has visto una previa con los últimos cambios.", a["final_no"]["texto"])
+        self.assertIn(base, a["final_al_dia"]["texto"])
+        self.assertNotIn("No has visto una previa", a["final_al_dia"]["texto"])
+        self.assertEqual(a["final_al_dia"]["invoca"], 1)
+        self.assertEqual(a["final_si"], [{"tipo": "previa"}, {"tipo": "final"}])
+
+    def test_progreso_pinta_barra(self):
+        a = self.app
+        self.assertEqual(a["progreso_paso"], "Compilando: segmento 2 de 4 · 25 %")
+        self.assertEqual(a["progreso"], "Compilando: segmento 2 de 4 · 38 %")
+        self.assertEqual(a["relleno"], "38%")
+        self.assertTrue(a["barra_visible"])
+        self.assertEqual(a["progreso_unir"], "Compilando: uniendo · 25 %")
+
+    def test_fin_ok_muestra_abrir_carpeta(self):
+        a = self.app
+        self.assertEqual(a["fin_texto"], "Previa lista: Picos v3 (baja).mp4")
+        self.assertTrue(a["fin_visible"] and a["fin_carpeta_visible"] and a["fin_boton_activo"])
+        self.assertTrue(a["fin_barra_oculta"])
+        self.assertEqual(a["abrir_carpeta"], [{"ruta": "/v/P/montaje/previas"}])
+        self.assertEqual(a["fin_final"], "Versión final lista: Picos v3.mp4")
+        self.assertEqual(a["abrir_carpeta_final"], {"ruta": "/v/Montajes/Picos"})
+
+    def test_fin_error_muestra_mensaje_e_incompleta(self):
+        a = self.app
+        self.assertEqual(a["error_texto"], "No se pudo compilar: pico real +0.4 dBTP")
+        self.assertIn("AVISO: a medias", a["error_detalle"])
+        self.assertEqual(a["error_carpeta"], "/v/Montajes/Picos")
+        self.assertEqual(a["cancelado_texto"], "Compilación cancelada")
+
+    def test_cancelar(self):
+        self.assertEqual(self.app["cancelar"], 1)
+        self.assertTrue(self.app["cancelar_deshabilitado"])
+
+    def test_boton_desactivado_en_curso(self):
+        a = self.app
+        self.assertTrue(a["desactivado_en_curso"])
+        self.assertTrue(a["cancelar_visible"])
+        self.assertEqual(a["previa_doble"], 1)
+        self.assertEqual(a["rechazo_texto"], "No se pudo compilar: ya hay una tarea en curso")
+        self.assertTrue(a["rechazo_activo"])

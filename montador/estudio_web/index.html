@@ -28,6 +28,20 @@ try {
     <label class="seg-sel">Segmento
       <select id="segmento"></select>
     </label>
+    <div id="compilar" class="compilar" hidden>
+      <div id="compilar-barra" class="compilar-barra" role="progressbar" hidden>
+        <div class="compilar-pista"><div id="compilar-relleno" class="compilar-relleno"></div></div>
+        <span id="compilar-texto" class="compilar-texto"></span>
+      </div>
+      <button id="compilar-cancelar" type="button" hidden>Cancelar</button>
+      <div class="compilar-selector">
+        <button id="compilar-boton" type="button" aria-haspopup="true">Compilar ▾</button>
+        <div id="compilar-menu" class="compilar-menu" hidden>
+          <button id="compilar-previa" type="button">Previa (540p)</button>
+          <button id="compilar-final" type="button">Final…</button>
+        </div>
+      </div>
+    </div>
     <label id="tema-etq" class="selector-tema">Tema
       <select id="tema">
         <option value="sistema">Sistema</option>
@@ -35,6 +49,12 @@ try {
         <option value="oscuro">Oscuro</option>
       </select>
     </label>
+  </div>
+  <div id="compilar-fin" class="compilar-fin" role="status" hidden>
+    <span id="compilar-fin-texto"></span>
+    <button id="compilar-carpeta" type="button" hidden>Abrir carpeta</button>
+    <button id="compilar-fin-cerrar" type="button" aria-label="Cerrar">×</button>
+    <pre id="compilar-fin-detalle" class="compilar-fin-detalle" hidden></pre>
   </div>
   <ul id="errores-globales" class="mensajes errores"></ul>
   <div id="aviso-fuera" class="aviso-fuera" role="status" hidden>
@@ -407,5 +427,6 @@ try {
 <div id="version-app" class="version-app" hidden></div>
 
 <script src="estudio.js"></script>
+<script src="compilar.js"></script>
 </body>
 </html>
