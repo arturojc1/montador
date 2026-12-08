@@ -206,6 +206,32 @@ class TestEditar(te.Base):
         self.assertEqual(estado, 200, r)
         self.assertIs(self.trozos()[1]["voz"], True)
 
+    def test_api_ignora_montador_lote(self):
+        os.environ["MONTADOR_LOTE"] = "heredado"
+        lotes = []
+        for estado in ("descartado", "elegido"):
+            s, r = self.a.llamar("editar", {"accion": "estado", "refs": ["s1/A.MP4@10.0"], "estado": estado})
+            self.assertEqual(s, 200, r)
+            lotes.append(r["lote"])
+        self.assertNotEqual(lotes[0], lotes[1])
+        self.assertNotIn("heredado", lotes)
+        self.assertEqual(self.lotes(), sorted(lotes))
+        s, r = self.a.llamar("guardar", {"sid": "s1", "trozos": [te.trozo("A.MP4", 12.0, 20.0)]})
+        self.assertEqual(s, 200, r)
+        self.assertNotIn("heredado", self.lotes())
+
+    def test_foto_estado_exige_booleano(self):
+        te.escribir(self.fichero("fotos"), {"segmento": "fotos", "fotos": ["F1.jpg"], "final": "F1.jpg",
+                                            "compases_por_foto": 2})
+        for malo in ("false", "true", 0, 1, None):
+            s, r = self.a.llamar("editar", {"accion": "foto_estado", "sid": "fotos", "archivo": "F1.jpg",
+                                            "elegida": malo})
+            self.assertEqual(s, 400, malo)
+        self.assertEqual(self.leer("estudio/fotos.json")["fotos"], ["F1.jpg"])
+        s, r = self.a.llamar("editar", {"accion": "foto_estado", "sid": "fotos", "archivo": "F1.jpg",
+                                        "elegida": False})
+        self.assertEqual(s, 200, r)
+
     def test_editar_concurrente_conserva_ambos_cambios(self):
         import threading
         os.environ["MONTADOR_LOTE"] = "conc"

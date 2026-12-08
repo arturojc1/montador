@@ -15,6 +15,8 @@ ficheros tal como estaban antes de la primera, en .cache/deshacer/<lote>/ (con l
 de cada fichero). `deshacer` los devuelve a ese estado; si alguien los tocó después, avisa (y con `forzar` los pisa).
 Se guardan los MAX_LOTES últimos.
 """
+import contextlib
+import contextvars
 import hashlib
 import json
 import os
@@ -30,7 +32,7 @@ from .api import Api, ErrorApi
 TOLERANCIA_S = 0.6       # s: lo que puede errar la entrada de una ref (llevan 1 decimal); más lejos no es esa ref
 EXACTA_S = 0.05          # s: desempate: si un solo trozo está a menos de esto de la ref, gana aunque otros estén
                          # dentro de TOLERANCIA_S; si no, con varios dentro de la tolerancia la ref es ambigua
-MAX_LOTES = 20
+MAX_LOTES = 200          # con el autoguardado cada cambio es un lote (~10 KB cada uno, ≤ 150 KB por fichero)
 DIR_DESHACER = os.path.join(".cache", "deshacer")
 LOTE_JSON = "lote.json"
 ANCLAJES = ("inicio", "centro", "fin")
@@ -94,8 +96,22 @@ def resolver_ref(d, ref):
 
 # --- lotes y deshacer ----------------------------------------------------------------------------------------------
 
+_sin_env = contextvars.ContextVar("montador_lote_sin_env", default=False)
+
+
+@contextlib.contextmanager
+def lote_propio():
+    """Dentro, `lote_actual` ignora $MONTADOR_LOTE y da un id nuevo cada vez: lo usa la API (autoguardado y `editar`),
+    para que un entorno heredado no junte toda la sesión en un solo lote. Solo la CLI respeta la variable."""
+    t = _sin_env.set(True)
+    try:
+        yield
+    finally:
+        _sin_env.reset(t)
+
+
 def lote_actual():
-    return os.environ.get("MONTADOR_LOTE") or (time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(2))
+    return (None if _sin_env.get() else os.environ.get("MONTADOR_LOTE")) or (time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(2))
 
 
 def _hash(ruta):

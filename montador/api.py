@@ -300,7 +300,8 @@ class Api:
         if not self.lotes:
             return fn()
         from . import edicion
-        return edicion.con_lote(self.d, ficheros, fn)
+        with edicion.lote_propio():
+            return edicion.con_lote(self.d, ficheros, fn)
 
     def guardar_segmento(self, sid, trozos):
         """-> (estado HTTP, cuerpo)."""
@@ -674,7 +675,7 @@ class Api:
             return 400, {"errores": ["«refs» debe ser una lista de refs"]}
         ref = refs[0] if len(refs) == 1 else None
         try:
-            with self.cerrojo:      # edicion usa su propia Api (otro cerrojo): sin reentrada
+            with self.cerrojo, edicion.lote_propio():   # edicion usa su propia Api (otro cerrojo): sin reentrada
                 return self._editar_bajo_cerrojo(edicion, accion, refs, ref, a)
         except edicion.ErrorEdicion as x:
             return 400, {"errores": x.errores}
@@ -713,7 +714,9 @@ class Api:
         if accion == "fotos_compases":
             return edicion.fotos_compases(self.d, sid, a.get("n"))
         if accion == "foto_estado":
-            return edicion.foto_estado(self.d, sid, archivo, bool(a.get("elegida")))
+            if not isinstance(a.get("elegida"), bool):
+                raise edicion.ErrorEdicion("«elegida» debe ser true o false")
+            return edicion.foto_estado(self.d, sid, archivo, a["elegida"])
         if accion == "foto_giro":
             return edicion.foto_girar(self.d, sid, archivo, a.get("grados"))
         return edicion.foto_final(self.d, sid, archivo)

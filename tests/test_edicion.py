@@ -216,14 +216,28 @@ class TestEdicion(te.Base):
         self.assertEqual(r["pisados"], ["estudio/s1.json"])
         self.assertEqual(self.bytes(), inicial)
 
-    def test_max_lotes(self):
-        for k in range(edicion.MAX_LOTES + 1):
-            os.environ["MONTADOR_LOTE"] = f"l{k:02d}"
+    def _lotes_hasta(self, n):
+        for k in range(n):
+            os.environ["MONTADOR_LOTE"] = f"l{k:03d}"
             edicion.fijar_voz(self.d, ["s1/A.MP4@10.0"], k % 2 == 0)
-        nombres = {n for _, n in edicion._lotes(self.d)}
+        return {x for _, x in edicion._lotes(self.d)}
+
+    def test_max_lotes(self):
+        self.assertEqual(edicion.MAX_LOTES, 200)
+        nombres = self._lotes_hasta(21)
+        self.assertEqual(len(nombres), 21)      # el 21.º no echa al 1.º
+        self.assertIn("l000", nombres)
+
+    def test_poda_solo_pasados_max_lotes(self):
+        nombres = self._lotes_hasta(edicion.MAX_LOTES)
         self.assertEqual(len(nombres), edicion.MAX_LOTES)
-        self.assertNotIn("l00", nombres)
-        self.assertIn("l20", nombres)
+        self.assertIn("l000", nombres)
+        os.environ["MONTADOR_LOTE"] = "extra"
+        edicion.fijar_voz(self.d, ["s1/A.MP4@10.0"], True)      # la última dejó voz=False: esta sí cambia
+        nombres = {x for _, x in edicion._lotes(self.d)}
+        self.assertEqual(len(nombres), edicion.MAX_LOTES)
+        self.assertNotIn("l000", nombres)
+        self.assertIn("extra", nombres)
 
     def test_lote_nuevo_por_llamada(self):
         a = edicion.fijar_voz(self.d, ["s1/A.MP4@10.0"], True)["lote"]
