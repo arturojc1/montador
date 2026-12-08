@@ -146,7 +146,7 @@ input[type=number] { width: 6.5em; font-variant-numeric: tabular-nums; }
 .balance.falta, .balance.sobra { color: var(--aviso); background: var(--aviso-fondo); }
 .balance.mal { color: var(--error); background: var(--error-fondo); }
 .estado-vista, .estado-guardado { color: var(--suave); }
-.estado-guardado.sucio { color: var(--propuesto); font-weight: 600; }
+.estado-guardado.error { color: var(--frase-texto); font-weight: 600; }
 .mensajes { list-style: none; margin: 6px 0 0; padding: 0; max-height: 7.5em; overflow: auto; }
 .mensajes:empty { display: none; }
 .mensajes li { padding: 2px 8px; border-radius: var(--radio); margin-top: 2px; }
@@ -292,7 +292,8 @@ input.corto { width: 4.5em; }
 .insignia.fuerte { border-color: var(--elegido); color: var(--elegido); }
 .insignia.aviso { border-color: var(--propuesto); color: var(--propuesto); }
 .estado-fila { color: var(--suave); }
-.estado-fila.sucio { color: var(--propuesto); font-weight: 600; }
+.estado-fila.sucio { color: var(--suave); }
+.estado-fila.sucio.error { color: var(--frase-texto); font-weight: 600; }
 
 /* ---------------------------------------------------------------- fotos */
 .titulo-rejilla { font-size: 15px; margin: 8px 0 0; }

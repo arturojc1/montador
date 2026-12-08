@@ -727,19 +727,21 @@ const sel = () => run(`[...L.seleccion].sort()`);
   await pausa();
   res.fin_sin_ediciones = invocaciones.filter(i => i.nombre === "api").length - antes2;
 
-  // enviar con cambios sin guardar: pregunta
+  // enviar con un guardado en vuelo: espera a que acabe y no pregunta nada
   items();
-  run(`st.fot.sucio = true`);
-  mensajeConfirm = []; respuestaConfirm = () => false;
+  let acabar;
+  run(`AUTO.fotos = { timer: null, pendiente: false, enVuelo: null }`);
+  run(`AUTO.fotos.enVuelo = new Promise(r => { globalThis.__acabar = r; })`);
+  mensajeConfirm = [];
   const n0 = invocaciones.filter(i => i.nombre === "claude_enviar").length;
-  els["#claude-texto"].value = "cambia"; await run(`enviarClaude()`); await pausa();
-  res.cambios_preguntas = mensajeConfirm.length;
-  res.cambios_cancelado = invocaciones.filter(i => i.nombre === "claude_enviar").length - n0;
-  res.cambios_sigue_sucio = run(`st.fot.sucio`);
-  // dice «no» a guardar y «sí» a descartar
-  let k = 0; respuestaConfirm = () => k++ === 1; mensajeConfirm = [];
-  await run(`enviarClaude()`); await pausa();
-  res.cambios_descartar = [mensajeConfirm.length, invocaciones.filter(i => i.nombre === "claude_enviar").length - n0, run(`st.fot.sucio`)];
+  els["#claude-texto"].value = "cambia";
+  const envio = run(`enviarClaude()`);
+  await pausa();
+  res.espera_antes = invocaciones.filter(i => i.nombre === "claude_enviar").length - n0;
+  run(`AUTO.fotos.enVuelo = null; globalThis.__acabar()`);
+  await envio; await pausa();
+  res.espera_despues = invocaciones.filter(i => i.nombre === "claude_enviar").length - n0;
+  res.espera_preguntas = mensajeConfirm.length;
   respuestaConfirm = () => true;
   oyentes["claude-fin"] && oyentes["claude-fin"]({ payload: { ok: true, ediciones: false } }); await pausa();
 
@@ -807,8 +809,8 @@ const sel = () => run(`[...L.seleccion].sort()`);
   items(); run(`seleccionar("d1#0")`); run(`seleccionar("d1#1", { aditivo: true })`);
   res.recargar_antes = sel();
   const rec = run(`recargarDatos()`);
-  res.recargar_despues = sel();
   try { await rec; } catch (e) { /* el DOM de mentira */ }
+  res.recargar_despues = sel();      // recargar espera antes a los guardados en vuelo
   console.log(JSON.stringify(res));
 })().catch(e => { console.error(e && e.stack || e); process.exit(1); });
 """
@@ -860,12 +862,11 @@ class TestSeleccionYPanelClaude(unittest.TestCase):
         self.assertEqual((f["archivo"], f["sid"], f["duracion_linea_s"]), ("fotos/F.jpg", "d1", 2.9))
         self.assertEqual(self.app["resumen"], "3 fragmentos · Día 1 · 7,9 s")
 
-    def test_enviar_pregunta_si_hay_cambios(self):
+    def test_enviar_a_claude_espera_guardados(self):
         a = self.app
         self.assertEqual(a["confirm_sin_cambios"], 0)
-        self.assertEqual((a["cambios_preguntas"], a["cambios_cancelado"], a["cambios_sigue_sucio"]), (2, 0, True))   # guardar? no; descartar? no: no se envía
-        # «no» a guardar y «sí» a descartar: se descarta y se envía
-        self.assertEqual(a["cambios_descartar"], [2, 1, False])
+        # con un guardado en vuelo no se envía hasta que acaba, y nunca se pregunta nada
+        self.assertEqual((a["espera_antes"], a["espera_despues"], a["espera_preguntas"]), (0, 1, 0))
 
     def test_enviar_desactivado_en_curso(self):
         a = self.app
@@ -948,6 +949,197 @@ class TestSeleccionYPanelClaude(unittest.TestCase):
     def test_panel_solo_en_app(self):
         self.assertIs(self.app["panel_oculto"], False)
         self.assertIs(self.web["panel_oculto"], True)
+
+
+ARNES_AUTO = r"""
+const fs = require("fs"), vm = require("vm");
+function U() {
+  const guardado = {};
+  return new Proxy(function () {}, {
+    get(t, k) {
+      if (k in guardado) return guardado[k];
+      if (k === Symbol.toPrimitive) return () => 0;
+      if (k === Symbol.iterator) return function* () {};
+      if (k === "then") return undefined;
+      if (k === "length") return 0;
+      return (guardado[k] = U());
+    },
+    set(t, k, v) { guardado[k] = v; return true; },
+    apply() { return U(); },
+    construct() { return U(); },
+  });
+}
+const pendientes = [], peticiones = [];
+function fetch(ruta, op) {
+  peticiones.push(ruta);
+  return new Promise(res => pendientes.push({ ruta, op, responder: (d, status = 200) => res({ status, json: async () => d }) }));
+}
+let reloj = 0, sigId = 1; const temporizadores = new Map();
+const setTimeout_ = (f, ms) => { const id = sigId++; temporizadores.set(id, { f, en: reloj + ms }); return id; };
+const clearTimeout_ = id => { temporizadores.delete(id); };
+const avanzar = async ms => {
+  reloj += ms;
+  for (const [id, t] of [...temporizadores]) if (t.en <= reloj) { temporizadores.delete(id); t.f(); }
+  for (let k = 0; k < 20; k++) await esperar();
+};
+const document = U(), elementos = {};
+document.querySelector = sel => elementos[sel] || (elementos[sel] = U());
+const ctx = vm.createContext({
+  document, window: U(), location: { hash: "" }, fetch, confirm: () => true,
+  setTimeout: setTimeout_, clearTimeout: clearTimeout_, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, performance, Date, Math, JSON, Promise, Map, Set, Array, Object,
+  Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp,
+});
+ctx.window.__TAURI__ = undefined;
+vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
+const run = code => vm.runInContext(code, ctx);
+const esperar = () => new Promise(r => setImmediate(r));
+async function responder(trozo, d, status) {
+  for (let i = 0; i < 50 && !pendientes.some(p => p.ruta.includes(trozo)); i++) await esperar();
+  const i = pendientes.findIndex(p => p.ruta.includes(trozo));
+  if (i < 0) throw new Error("sin petición a " + trozo);
+  pendientes.splice(i, 1)[0].responder(d, status);
+  for (let k = 0; k < 20; k++) await esperar();
+}
+const cuantas = trozo => peticiones.filter(r => r.includes(trozo)).length;
+const res = {};
+(async () => {
+  for (let k = 0; k < 20; k++) await esperar();
+  pendientes.length = 0; peticiones.length = 0; temporizadores.clear();
+  const prep = () => run(`E.sid = "s1"; E.datos = {}; E.trozos = []; E.guardando = false; E.sucio = false;
+                          AUTO.escenas = undefined;`);
+
+  // clic: al momento
+  prep();
+  run(`tocado(true)`);
+  res.clic_al_momento = cuantas("/api/segmento/s1");
+  res.clic_texto = run(`$("#esc-estado-guardado").textContent`);
+  await responder("/api/segmento/s1", { trozos: [] });
+  res.clic_acabado = run(`[E.sucio, $("#esc-estado-guardado").textContent]`);
+  await avanzar(1000);
+  pendientes.length = 0;
+
+  // escribir: una sola vez a los 400 ms del último cambio
+  peticiones.length = 0; prep();
+  run(`tocado()`); await avanzar(300);
+  run(`tocado()`); await avanzar(300);
+  run(`tocado()`); await avanzar(300);
+  res.escribir_antes = cuantas("/api/segmento/s1");
+  await avanzar(150);
+  res.escribir_despues = cuantas("/api/segmento/s1");
+  await responder("/api/segmento/s1", { trozos: [] });
+  pendientes.length = 0;
+
+  // uno en vuelo y uno pendiente
+  peticiones.length = 0; prep();
+  run(`tocado(true)`);
+  run(`tocado(true)`); run(`tocado(true)`);
+  res.vuelo_durante = cuantas("/api/segmento/s1");
+  await responder("/api/segmento/s1", { trozos: [] });
+  res.vuelo_tras_primero = cuantas("/api/segmento/s1");
+  res.vuelo_sucio_mientras = run(`E.sucio`);
+  await responder("/api/segmento/s1", { trozos: [] });
+  res.vuelo_final = [cuantas("/api/segmento/s1"), run(`E.sucio`)];
+  pendientes.length = 0;
+
+  // rechazo: «No guardado», el cambio se queda y el siguiente lo reintenta
+  peticiones.length = 0; prep();
+  run(`tocado(true)`);
+  await responder("/api/segmento/s1", { errores: ["trozo 1: no cabe"] }, 400);
+  res.rechazo = run(`[E.sucio, $("#esc-estado-guardado").textContent]`);
+  run(`tocado(true)`);
+  res.reintenta = cuantas("/api/segmento/s1");
+  await responder("/api/segmento/s1", { trozos: [] });
+  res.reintentado = run(`[E.sucio, $("#esc-estado-guardado").textContent]`);
+
+  // fotos: un clic guarda al momento; el campo de compases, a los 400 ms
+  peticiones.length = 0; pendientes.length = 0;
+  run(`P.sid = "f1"; P.datos = { candidatas: [] }; P.porNombre = new Map(); P.fotos = ["a.jpg"]; P.final = "a.jpg"; P.cpf = 2;
+       P.guardando = false; AUTO.fotos = undefined;`);
+  peticiones.length = 0;
+  run(`tocadoFotos()`);
+  res.fotos_clic = cuantas("/api/fotos/f1");
+  await responder("/api/fotos/f1", { avisos: [] });
+  peticiones.length = 0;
+  run(`tocadoFotos(false)`); await avanzar(100);
+  res.fotos_campo_antes = cuantas("/api/fotos/f1");
+  await avanzar(400);
+  res.fotos_campo_despues = cuantas("/api/fotos/f1");
+  await responder("/api/fotos/f1", { avisos: [] });
+
+  // música: soltar el recorte guarda al momento
+  peticiones.length = 0; pendientes.length = 0;
+  run(`M.sid = "s1"; M.cancion = "C"; M.ini = 0; M.fin = 4; M.guardando = false; AUTO.musica = undefined;
+       M.datos = { segmentos: {}, canciones: [{ cancion: "C", compases: [0, 2, 4, 6, 8] }] };`);
+  run(`programarGuardado("musica", true)`);
+  res.musica_suelta = cuantas("/api/musica/s1");
+  await responder("/api/musica/s1", { cancion: "C", inicio_s: 0, fin_s: 4, avisos: [] });
+  pendientes.length = 0;
+
+  // frases: un paso guarda al momento; escribir, a los 400 ms
+  peticiones.length = 0; pendientes.length = 0;
+  run(`globalThis.f = { id: "fr1", inicio_s: 1, fin_s: 2, _ini: 1, _fin: 2, _lead: 0.25, _cola: 0.25, duracion_clip_s: 10,
+                        _sucia: false, _el: document, estado: "propuesta" };
+       F.frases = [f]; F.guardando = new Set(); AUTO.frases = undefined;`);
+  run(`limiteFrase(f, "inicio_s", 1.5, true)`);
+  res.frase_paso = cuantas("/api/frases/fr1");
+  await responder("/api/frases/fr1", { frase: { estado: "propuesta", inicio_s: 1.5, fin_s: 2 } });
+  peticiones.length = 0;
+  run(`limiteFrase(f, "fin_s", 2.5)`); await avanzar(100);
+  res.frase_campo_antes = cuantas("/api/frases/fr1");
+  await avanzar(400);
+  res.frase_campo_despues = cuantas("/api/frases/fr1");
+  await responder("/api/frases/fr1", { frase: { estado: "propuesta", inicio_s: 1.5, fin_s: 2.5 } });
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestGuardadoAutomatico(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        r = subprocess.run([NODE, "-e", ARNES_AUTO, "--", JS], capture_output=True, text=True, timeout=60,
+                           stdin=subprocess.DEVNULL)
+        if r.returncode != 0:
+            raise AssertionError(r.stderr)
+        import json
+        cls.res = json.loads(r.stdout.strip().splitlines()[-1])
+
+    def test_clic_guarda_al_momento(self):
+        self.assertEqual(self.res["clic_al_momento"], 1)
+        self.assertEqual(self.res["clic_texto"], "Guardando…")
+        self.assertEqual(self.res["clic_acabado"], [False, "Guardado"])
+        self.assertEqual(self.res["fotos_clic"], 1)
+        self.assertEqual(self.res["musica_suelta"], 1)
+        self.assertEqual(self.res["frase_paso"], 1)
+
+    def test_escribir_guarda_a_los_400ms_una_vez(self):
+        self.assertEqual((self.res["escribir_antes"], self.res["escribir_despues"]), (0, 1))
+        self.assertEqual((self.res["fotos_campo_antes"], self.res["fotos_campo_despues"]), (0, 1))
+        self.assertEqual((self.res["frase_campo_antes"], self.res["frase_campo_despues"]), (0, 1))
+
+    def test_un_guardado_en_vuelo_y_uno_pendiente(self):
+        self.assertEqual(self.res["vuelo_durante"], 1)            # tres cambios, un solo envío en vuelo
+        self.assertEqual(self.res["vuelo_tras_primero"], 2)       # el pendiente sale al acabar el primero
+        self.assertIs(self.res["vuelo_sucio_mientras"], True)
+        self.assertEqual(self.res["vuelo_final"], [2, False])
+
+    def test_rechazo_muestra_no_guardado_y_reintenta(self):
+        self.assertEqual(self.res["rechazo"][0], True)
+        self.assertTrue(self.res["rechazo"][1].startswith("No guardado: "))
+        self.assertEqual(self.res["reintenta"], 2)
+        self.assertEqual(self.res["reintentado"], [False, "Guardado"])
+
+    def test_sin_botones_guardar(self):
+        base = os.path.join(RAIZ, "montador", "estudio_web")
+        with open(os.path.join(base, "index.html"), encoding="utf-8") as fh: html = fh.read()
+        with open(JS, encoding="utf-8") as fh: js = fh.read()
+        for ident in ("esc-guardar", "fra-guardar", "fot-guardar", "mus-guardar", "guardar-frase"):
+            self.assertNotIn(ident, html)
+            self.assertNotIn(ident, js)
+        self.assertNotIn("Guardar límites", html)
+        self.assertNotIn("Guardar tramo", html)
+        self.assertNotIn("resolverCambiosAntesDeEnviar", js)
 
 
 if __name__ == "__main__":

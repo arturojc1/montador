@@ -89,8 +89,8 @@ La lista de trozos de vídeo del segmento. Cada trozo tiene una barra para elegi
 
 ### Frases
 Las frases dichas en los vídeos, con su puntuación. Puedes escucharlas, **elegirlas** o **descartarlas**, ajustar
-dónde empiezan y acaban (y «Guardar límites»), y con **«Llevar a escena»** añadir el trozo de vídeo con esa frase a
-Escenas. En el montaje, la música baja mientras suena la frase para que se entienda. Después hay que guardar en Escenas.
+dónde empiezan y acaban, y con **«Llevar a escena»** añadir el trozo de vídeo con esa frase a
+Escenas. En el montaje, la música baja mientras suena la frase para que se entienda.
 
 ### Fotos
 Para los segmentos de fotos. Arriba están las **elegidas**, en orden (arrástralas o usa ◀ ▶ para cambiarlo); abajo,
@@ -105,9 +105,10 @@ Con **Mayúsculas + clic** marcas dónde empieza el estribillo (vale para todos 
 Si sale el aviso **«Revisar»**, el ritmo detectado es dudoso: escúchalo con el metrónomo y díselo a Claude.
 
 ### Guardar
-Cada pestaña tiene su botón **Guardar** (también vale **Ctrl+S**). Una pestaña con cambios sin guardar lleva un «•»;
-si te vas de ella sin guardar, te pregunta antes y, si aceptas, esos cambios se pierden. Lo guardado es lo que se usa
-para el montaje en baja.
+Todo se guarda solo: los clics, al momento; lo que escribes, 400 ms después del último cambio, y un recorte
+arrastrado, al soltarlo. Cada pestaña dice «Guardado», «Guardando…» o «No guardado: motivo». Si un guardado se
+rechaza, el cambio se queda en pantalla y se reintenta con el siguiente. Cada guardado se puede deshacer con
+«Deshacer» o Ctrl+Z. Lo guardado es lo que se usa para el montaje en baja.
 
 ### Avisos y errores
 - **Avisos:** no impiden montar, pero conviene mirarlos, por ejemplo «sobra material» o «la foto de

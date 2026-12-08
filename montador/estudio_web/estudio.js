@@ -207,6 +207,50 @@ function sucia(p) {
   return false;
 }
 
+// --- guardado automático ---------------------------------------------------------------------------------------------
+// Cada pestaña tiene un temporizador (solo se reinicia con cada cambio) y a lo sumo un guardado en vuelo; si llega otro
+// cambio con uno en vuelo, se guarda al acabar. Un guardado rechazado deja el cambio en pantalla y se reintenta con el
+// siguiente cambio.
+const RETARDO_GUARDADO = 400;
+const AUTO = {};
+const GUARDAR_DE = {};          // pestaña -> función que guarda (se rellena más abajo, con las funciones ya definidas)
+
+function autoDe(p) { return AUTO[p] || (AUTO[p] = { timer: null, enVuelo: null, pendiente: false }); }
+
+/** Guarda `pestana` a los 400 ms del último cambio, o ya mismo si `inmediato` (clics, soltar un recorte). */
+function programarGuardado(pestana, inmediato = false) {
+  const a = autoDe(pestana);
+  clearTimeout(a.timer); a.timer = null;
+  if (inmediato) ejecutarGuardado(pestana);
+  else a.timer = setTimeout(() => { a.timer = null; ejecutarGuardado(pestana); }, RETARDO_GUARDADO);
+}
+
+function ejecutarGuardado(pestana) {
+  const a = autoDe(pestana), guardar = GUARDAR_DE[pestana];
+  if (!guardar) return;
+  if (a.enVuelo) { a.pendiente = true; return; }
+  let pr;
+  try { pr = Promise.resolve(guardar()); } catch (e) { pr = Promise.resolve(); }
+  a.enVuelo = pr.catch(() => {}).then(() => {
+    a.enVuelo = null;
+    if (a.pendiente) { a.pendiente = false; ejecutarGuardado(pestana); }
+  });
+}
+
+/** Guarda ya lo que espera el temporizador y espera a que acaben los guardados en vuelo (también los pendientes). */
+async function vaciarGuardados(pestana) {
+  const a = AUTO[pestana];
+  if (!a) return;
+  if (a.timer) programarGuardado(pestana, true);
+  while (a.enVuelo) await a.enVuelo;
+}
+
+/** El texto de estado de una pestaña; en rojo-oro (--frase-texto) si es «No guardado: …». */
+function textoEstado(el, texto) {
+  el.textContent = texto;
+  el.classList.toggle("error", texto.startsWith("No guardado"));
+}
+
 function pintarPestanas() {
   for (const b of $$(".pestanas button")) {
     const p = b.dataset.pestana;
@@ -250,14 +294,17 @@ async function cargarProyecto() {
   return true;
 }
 
-/** ¿Se puede dejar la pestaña actual (o su segmento)? Si tiene cambios sin guardar, lo pregunta. */
-function puedeDejar(que) {
+/** ¿Se puede dejar la pestaña actual (o su segmento)? Primero acaba de guardar; solo si un guardado fue rechazado
+ * y el cambio sigue en pantalla, lo pregunta. */
+async function puedeDejar(que) {
+  if (st.pestana) await vaciarGuardados(st.pestana);
   if (!st.pestana || !sucia(st.pestana)) return true;
   return confirm(`Hay cambios sin guardar en ${NOMBRE_PESTANA[st.pestana]}. ¿${que} y perderlos?`);
 }
 
 /** Olvida los cambios sin guardar de la pestaña `p` (al dejarla: se recarga del servidor al volver). */
 function descartarCambios(p) {
+  if (AUTO[p]) { clearTimeout(AUTO[p].timer); AUTO[p].timer = null; AUTO[p].pendiente = false; }
   if (p === "escenas") { st.esc.sucio = false; clearTimeout(st.esc.timerVista); st.esc.seqVista++; }
   if (p === "frases") for (const f of st.fra.frases) f._sucia = false;
   if (p === "fotos") st.fot.sucio = false;
@@ -273,7 +320,8 @@ async function irA(p, sid, { preguntar = true, alCargar } = {}) {
     $("#claude-estado").textContent = AVISO_ENCARGO;
     return false;
   }
-  if (preguntar && p !== st.pestana && !puedeDejar(`Cambiar a ${NOMBRE_PESTANA[p]}`)) return false;
+  if (preguntar && p !== st.pestana && !(await puedeDejar(`Cambiar a ${NOMBRE_PESTANA[p]}`))) return false;
+  if (st.pestana) await vaciarGuardados(st.pestana);
   const nav = ++st.seqNav;
   desactivar();
   pararLinea();
@@ -589,7 +637,8 @@ function crearTarjeta(tz) {
   com.addEventListener("input", () => {
     tz.comentario = com.value;
     E.ediciones++;
-    marcarGuardado("Cambios sin guardar", true);
+    marcarGuardado("Guardando…", true);
+    programarGuardado("escenas");
   });
 
   // barra de tiempo: franjas de las frases (lo que el trozo debe cubrir, con lead y cola)
@@ -622,7 +671,7 @@ function crearTarjeta(tz) {
   for (const inp of $$("input[data-campo]", el)) {
     inp.addEventListener("change", () => {
       const v = inp.valueAsNumber;
-      if (Number.isFinite(v)) ajustar(tz, inp.dataset.campo, v); else pintar(tz);
+      if (Number.isFinite(v)) ajustar(tz, inp.dataset.campo, v, true, false); else pintar(tz);
     });
   }
   for (const b of $$("[data-aqui]", el)) {
@@ -684,10 +733,10 @@ function aplicarFiltro(solo) {
 function cambiar(tz, cambios) {
   Object.assign(tz, cambios);
   pintar(tz);
-  tocado();
+  tocado(true);
 }
 
-function ajustar(tz, campo, valor, mover = true) {
+function ajustar(tz, campo, valor, mover = true, inmediato = true) {
   valor = redondear(limitar(valor, 0, tz.duracion_clip_s || Infinity));
   tz[campo] = valor;
   pintar(tz);
@@ -695,7 +744,7 @@ function ajustar(tz, campo, valor, mover = true) {
     // enseña el cambio: el principio del rango, o el último segundo y medio antes del fin
     st.activo.video.currentTime = campo === "entrada_s" ? tz.entrada_s : Math.max(tz.entrada_s, tz.salida_s - 1.5);
   }
-  tocado();
+  tocado(inmediato);
 }
 
 /** Como mucho un trozo con cada ancla: al ponerla en uno se quita de los demás. */
@@ -711,20 +760,18 @@ function fijarAncla(tz, ancla) {
 // Contadores de ediciones (E/P/M.ediciones y f._ediciones): un guardado anota el valor al empezar y, al volver la
 // respuesta, solo marca como guardado si no se ha tocado nada mientras tanto (si no, sigue «sin guardar» y no pisa
 // los valores locales más nuevos con los de la respuesta).
-const CAMBIOS_NUEVOS = "pero hay cambios más nuevos sin guardar";
 
-function tocado() {
+function tocado(inmediato = false) {
   E.ediciones++;
-  marcarGuardado("Cambios sin guardar", true);
+  marcarGuardado("Guardando…", true);
+  programarGuardado("escenas", inmediato);
   clearTimeout(E.timerVista);
   E.timerVista = setTimeout(pedirVista, RETARDO_VISTA);
 }
 
 function marcarGuardado(texto, sucio) {
   E.sucio = sucio;
-  const e = $("#esc-estado-guardado");
-  e.textContent = texto;
-  e.classList.toggle("sucio", sucio);
+  textoEstado($("#esc-estado-guardado"), texto);
   pintarPestanas();
 }
 
@@ -847,31 +894,31 @@ function listaDesplegable(caja, mensajes) {
 }
 
 async function guardarEscenas() {
-  if (E.sid === null || E.guardando) return;            // también Ctrl+S con un guardado en curso
-  const boton = $("#esc-guardar"), sid = E.sid, ed = E.ediciones;
-  E.guardando = true; boton.disabled = true;
+  if (E.sid === null || E.guardando) return;
+  const sid = E.sid, ed = E.ediciones;
+  E.guardando = true;
   try {
     const { status, d } = await pedir("POST", `/api/segmento/${encodeURIComponent(sid)}`, { trozos: paraServidor() });
     if (sid !== E.sid) return;
     if (status === 200) {
-      if (E.ediciones === ed) marcarGuardado(`Guardado a las ${ahora()}`, false);
-      else marcarGuardado(`Guardado a las ${ahora()}, ${CAMBIOS_NUEVOS}`, true);
+      if (E.ediciones === ed) marcarGuardado("Guardado", false);
+      else marcarGuardado("Guardando…", true);                 // lo tocado mientras tanto sale en el siguiente guardado
       E.datos.guardado = true;
       const s = st.proyecto && st.proyecto.segmentos.find(x => x.id === sid);
       if (s) s.guardado = true;
       pintarInfoEscenas();
       pedirVista();
     } else {
-      marcarGuardado("No se ha guardado: corrige los errores", true);
+      marcarGuardado("No guardado: corrige los errores marcados", true);
       E.seqVista++;                                       // que una vista en curso no tape los errores
       repartirMensajes(errores(d, status), []);
       const primero = E.trozos.find(t => t._el && t._el.classList.contains("con-error"));
       if (primero) primero._el.scrollIntoView({ behavior: "smooth", block: "center" });
     }
   } catch (e) {
-    marcarGuardado("No se ha guardado: sin conexión con el servidor", true);
+    marcarGuardado("No guardado: sin conexión con el servidor", true);
   } finally {
-    E.guardando = false; boton.disabled = false;
+    E.guardando = false;
   }
 }
 
@@ -963,7 +1010,7 @@ function anadirAqui() {
   ordenar();
   pintarListaEscenas();
   tz._el.scrollIntoView({ behavior: "smooth", block: "center" });
-  tocado();
+  tocado(true);
 }
 
 function nuevoTrozo(c, ent, sal, { voz, origen }) {
@@ -1066,7 +1113,7 @@ function crearTarjetaFrase(f, i) {
   $(".escuchar", el).addEventListener("click", () => escucharFrase(f));
   for (const b of $$("[data-estado]", el)) b.addEventListener("click", () => estadoFrase(f, b.dataset.estado));
   for (const b of $$("[data-paso]", el)) {
-    b.addEventListener("click", () => limiteFrase(f, b.dataset.lado, (b.dataset.lado === "inicio_s" ? f._ini : f._fin) + Number(b.dataset.paso)));
+    b.addEventListener("click", () => limiteFrase(f, b.dataset.lado, (b.dataset.lado === "inicio_s" ? f._ini : f._fin) + Number(b.dataset.paso), true));
   }
   for (const inp of $$("input[data-campo]", el)) {
     inp.addEventListener("change", () => {
@@ -1075,9 +1122,8 @@ function crearTarjetaFrase(f, i) {
     });
   }
   $(".automaticos", el).addEventListener("click", () => {
-    f._ini = f.inicio_auto_s; f._fin = f.fin_auto_s; tocadaFrase(f);
+    f._ini = f.inicio_auto_s; f._fin = f.fin_auto_s; tocadaFrase(f, true);
   });
-  $(".guardar-frase", el).addEventListener("click", () => guardarFrase(f));
   $(".llevar", el).addEventListener("click", () => llevarAEscena(f));
   return el;
 }
@@ -1117,10 +1163,10 @@ function pintarFrase(f) {
   const auto = f._ini !== f.inicio_auto_s || f._fin !== f.fin_auto_s;
   $(".automaticos", el).disabled = !auto;
   $(".automaticos", el).title = `Vuelve a ${num(f.inicio_auto_s, 2)}–${num(f.fin_auto_s, 2)} s`;
-  $(".guardar-frase", el).disabled = !f._sucia || F.guardando.has(f);
   const ef = $(".estado-fila", el);
   ef.classList.toggle("sucio", f._sucia);
-  if (f._sucia) ef.textContent = "Límites sin guardar";
+  ef.classList.toggle("error", !!(f._sucia && f._error));
+  if (f._sucia) ef.textContent = f._error ? `No guardado: ${f._error}` : "Guardando…";
   else if (!F.guardando.has(f) && !ef.dataset.fijo) ef.textContent = "";
   const llevar = $(".llevar", el);
   llevar.disabled = f.estado === "descartada";
@@ -1150,28 +1196,28 @@ function escucharFrase(f, desde) {
   a.frase = f;
 }
 
-function limiteFrase(f, campo, valor) {
+function limiteFrase(f, campo, valor, inmediato = false) {
   valor = redondear(limitar(valor, 0, f.duracion_clip_s || Infinity));
   if (campo === "inicio_s") f._ini = valor; else f._fin = valor;
   if (st.activo && st.activo.frase === f) {
     st.activo.video.currentTime = campo === "inicio_s" ? Math.max(0, f._ini - f._lead) : Math.max(f._ini, f._fin - 1.5);
   }
-  tocadaFrase(f);
+  tocadaFrase(f, inmediato);
 }
 
-function tocadaFrase(f) {
+function tocadaFrase(f, inmediato = false) {
   f._ediciones = (f._ediciones || 0) + 1;
   f._sucia = f._ini !== f.inicio_s || f._fin !== f.fin_s;
   delete f._el.querySelector(".estado-fila").dataset.fijo;
   pintarFrase(f);
   marcarFrasesGuardadas();
+  if (f._sucia) programarGuardado("frases", inmediato);
 }
 
 function marcarFrasesGuardadas(texto) {
-  const n = F.frases.filter(f => f._sucia).length, e = $("#fra-estado-guardado");
-  e.textContent = n ? `${plural(n, "frase", "frases")} con límites sin guardar` : (texto || "");
-  e.classList.toggle("sucio", n > 0);
-  $("#fra-guardar").disabled = n === 0;
+  const sucias = F.frases.filter(f => f._sucia), e = $("#fra-estado-guardado");
+  const fallida = sucias.find(f => f._error);
+  textoEstado(e, !sucias.length ? (texto || "") : fallida ? `No guardado: ${fallida._error}` : "Guardando…");
   pintarPestanas();
 }
 
@@ -1189,7 +1235,8 @@ async function enviarFrase(f, cuerpo) {
   try {
     const { status, d } = await pedir("POST", `/api/frases/${encodeURIComponent(f.id)}`, cuerpo);
     if (!F.frases.includes(f)) return false;          // se recargó la lista mientras tanto
-    if (status !== 200) { mensajeFrase(f, errores(d, status)); return false; }
+    if (status !== 200) { const es = errores(d, status); f._error = es.join("; "); mensajeFrase(f, es); return false; }
+    f._error = null;
     const r = d.frase;
     f.estado = r.estado || "propuesta";
     const tocadaEntretanto = (f._ediciones || 0) !== ed;
@@ -1202,10 +1249,11 @@ async function enviarFrase(f, cuerpo) {
       f.ajustada = true;
       f._sucia = f._ini !== f.inicio_s || f._fin !== f.fin_s;
     }
-    mensajeFrase(f, [], f._sucia ? `Guardado a las ${ahora()}, ${CAMBIOS_NUEVOS}` : `Guardado a las ${ahora()}`);
+    mensajeFrase(f, [], f._sucia ? "Guardando…" : "Guardado");
     return true;
   } catch (e) {
-    mensajeFrase(f, ["sin conexión con el servidor"]);
+    f._error = "sin conexión con el servidor";
+    mensajeFrase(f, [f._error]);
     return false;
   } finally {
     F.guardando.delete(f);
@@ -1222,23 +1270,21 @@ function estadoFrase(f, estado) {
 
 function guardarFrase(f) {
   if (!f._sucia) return Promise.resolve(true);
-  if (!(f._fin > f._ini)) { mensajeFrase(f, ["el fin tiene que ir después del inicio"]); return Promise.resolve(false); }
+  if (!(f._fin > f._ini)) {
+    f._error = "el fin tiene que ir después del inicio";
+    mensajeFrase(f, [f._error]); pintarFrase(f); marcarFrasesGuardadas();
+    return Promise.resolve(false);
+  }
   return enviarFrase(f, { inicio_s: f._ini, fin_s: f._fin });
 }
 
 async function guardarFrases() {
-  const boton = $("#fra-guardar");
-  if (boton.dataset.ocupado || !F.frases.some(f => f._sucia)) return;
-  boton.dataset.ocupado = "1"; boton.disabled = true;
-  try {
-    let fallos = 0;
-    for (const f of F.frases.filter(x => x._sucia)) if (!(await guardarFrase(f))) fallos++;
-    marcarFrasesGuardadas(fallos ? "" : `Guardado a las ${ahora()}`);
-    lista($("#fra-errores"), fallos ? [`${plural(fallos, "frase no se ha guardado", "frases no se han guardado")}: mira los mensajes en rojo`] : []);
-  } finally {
-    delete boton.dataset.ocupado;
-    marcarFrasesGuardadas($("#fra-estado-guardado").textContent);
-  }
+  const sucias = F.frases.filter(f => f._sucia);
+  if (!sucias.length) return;
+  let fallos = 0;
+  for (const f of sucias) if (!(await guardarFrase(f))) fallos++;
+  marcarFrasesGuardadas(fallos ? "" : "Guardado");
+  lista($("#fra-errores"), []);
 }
 
 /** Trozo de voz que cubre la frase (y las que solape) con los compases justos, como propuesta._rango_voz.
@@ -1267,8 +1313,9 @@ function rangoVoz(f, d) {
 /** Crea en el segmento un trozo con voz que cubre la frase y lo muestra en Escenas (sin guardar: el contador dice
  * cómo queda y se guarda allí). Si ya hay uno, solo lo muestra. */
 async function llevarAEscena(f) {
-  if (f._sucia && !(await guardarFrase(f))) return;   // los límites retocados, antes
-  if (!puedeDejar("Ir a Escenas")) return;
+  await vaciarGuardados("frases");                    // los límites retocados, antes
+  if (f._sucia && !(await guardarFrase(f))) return;
+  if (!(await puedeDejar("Ir a Escenas"))) return;
   const sid = F.sid;
   await irA("escenas", sid, {
     preguntar: false,
@@ -1286,8 +1333,7 @@ async function llevarAEscena(f) {
         E.trozos.push(tz);
         ordenar();
         pintarListaEscenas();
-        tocado();
-        marcarGuardado("Trozo de la frase añadido: guarda para conservarlo", true);
+        tocado(true);
       }
       tz._el.classList.add("resaltado");                 // resalta un momento la tarjeta
       setTimeout(() => tz._el && tz._el.classList.remove("resaltado"), 2000);
@@ -1340,15 +1386,15 @@ function fijarFinal() {
 
 function marcarFotos(texto, sucio) {
   P.sucio = sucio;
-  const e = $("#fot-estado-guardado");
-  e.textContent = texto; e.classList.toggle("sucio", sucio);
+  textoEstado($("#fot-estado-guardado"), texto);
   pintarPestanas();
 }
 
-function tocadoFotos() {
+function tocadoFotos(inmediato = true) {
   P.ediciones++;
   fijarFinal();
-  marcarFotos("Cambios sin guardar", true);
+  marcarFotos("Guardando…", true);
+  programarGuardado("fotos", inmediato);
   lista($("#fot-errores"), []);
   pintarFotos();
 }
@@ -1589,25 +1635,26 @@ function pintarFotos() {
 
 async function guardarFotos() {
   if (P.sid === null || P.guardando) return;
-  const sid = P.sid, boton = $("#fot-guardar"), ed = P.ediciones;
-  P.guardando = true; boton.disabled = true;
+  const sid = P.sid, ed = P.ediciones;
+  P.guardando = true;
   try {
     const giros = Object.fromEntries(Object.entries(P.giros || {}).filter(([, g]) => g));
     const cuerpo = { fotos: P.fotos.slice(), final: P.fotos.length ? P.final : null, compases_por_foto: P.cpf, giros };
     const { status, d } = await pedir("POST", `/api/fotos/${encodeURIComponent(sid)}`, cuerpo);
     if (sid !== P.sid) return;
     if (status === 200) {
-      if (P.ediciones === ed) marcarFotos(`Guardado a las ${ahora()}`, false);
-      else marcarFotos(`Guardado a las ${ahora()}, ${CAMBIOS_NUEVOS}`, true);
+      if (P.ediciones === ed) marcarFotos("Guardado", false);
+      else marcarFotos("Guardando…", true);
       lista($("#fot-errores"), []); lista($("#fot-avisos"), d.avisos || []);
     } else {
-      marcarFotos("No se ha guardado: corrige los errores", true);
-      lista($("#fot-errores"), errores(d, status));
+      const es = errores(d, status);
+      marcarFotos(`No guardado: ${es[0] || "corrige los errores"}`, true);
+      lista($("#fot-errores"), es);
     }
   } catch (e) {
-    marcarFotos("No se ha guardado: sin conexión con el servidor", true);
+    marcarFotos("No guardado: sin conexión con el servidor", true);
   } finally {
-    P.guardando = false; boton.disabled = false;
+    P.guardando = false;
   }
 }
 
@@ -2227,19 +2274,9 @@ function pintarHistorialClaude(h) {
   }
 }
 
-/** Antes de lanzar un encargo, lo sin guardar de las pestañas se guarda o se descarta (Claude edita lo guardado). */
-async function resolverCambiosAntesDeEnviar() {
-  const sucias = PESTANAS.filter(sucia);
-  if (!sucias.length) return true;
-  const nombres = sucias.map(p => NOMBRE_PESTANA[p]).join(", ");
-  if (confirm(`Hay cambios sin guardar en ${nombres}. Claude trabaja con lo guardado: ¿guardarlos antes de enviar?`)) {
-    try { await guardarActual(); } catch (e) { /* el error ya se ve en la pestaña */ }
-    return !PESTANAS.some(sucia);
-  }
-  if (!confirm(`¿Descartar los cambios sin guardar de ${nombres} y enviar?`)) return false;
-  for (const p of sucias) descartarCambios(p);
-  pintarPestanas();
-  return true;
+/** Antes de lanzar un encargo solo se espera a los guardados en curso (Claude edita lo guardado). */
+async function esperarGuardados() {
+  await Promise.all(PESTANAS.map(vaciarGuardados));
 }
 
 async function enviarClaude() {
@@ -2249,7 +2286,7 @@ async function enviarClaude() {
   CL.enCurso = true; pintarEstadoClaude();     // antes de cualquier await: un segundo clic no se cuela
   let burbuja = null, usuario = null;
   try {
-    if (!(await resolverCambiosAntesDeEnviar())) { CL.enCurso = false; pintarEstadoClaude(); return; }
+    await esperarGuardados();
     const contexto = contextoSeleccion();
     // los mensajes, antes del invoke: los eventos de Rust pueden llegar antes de que este vuelva
     usuario = mensajeClaude("arturo", texto);
@@ -2486,8 +2523,7 @@ function pintarSelectorCanciones() {
 
 function marcarMusica(texto, sucio) {
   M.sucio = sucio;
-  const e = $("#mus-estado-guardado");
-  e.textContent = texto; e.classList.toggle("sucio", sucio);
+  textoEstado($("#mus-estado-guardado"), texto);
   pintarPestanas();
 }
 
@@ -2524,7 +2560,6 @@ function pintarMusica() {
   $("#mus-escuchar").disabled = !(hayTr && c.audio);
   $("#mus-metronomo").disabled = !(hayTr && c.audio && c.pulsos.length);
   $("#mus-parar").disabled = !(st.activo && st.activo.musica);
-  $("#mus-guardar").disabled = !(hayTr && M.sid !== null) || M.guardando;
   $("#mus-sin-estribillo").disabled = !(c && c.estribillo_s != null);
   dibujarOnda();
 }
@@ -2659,9 +2694,10 @@ function instalarOnda() {
     if (g.movido) {
       desactivar();
       M.ediciones++;
-      marcarMusica("Tramo sin guardar", true);
+      marcarMusica("Guardando…", true);
       lista($("#mus-avisos"), []);
       pintarMusica();
+      programarGuardado("musica", true);                // al soltar el recorte
     } else if (st.activo && st.activo.musica && st.activo.saltar) {
       st.activo.saltar(g.t0);                           // clic durante la escucha: salta ahí (dentro del tramo)
     }
@@ -2688,9 +2724,10 @@ function cambiarCancion(nombre) {
     M.ini = tr ? tr.ini : null; M.fin = tr ? tr.fin : null;
   } else { M.ini = null; M.fin = null; }
   M.ediciones++;
-  marcarMusica("Canción y tramo sin guardar", true);
+  marcarMusica("Guardando…", true);
   lista($("#mus-avisos"), []);
   pintarMusica();
+  programarGuardado("musica", true);
 }
 
 async function marcarEstribillo(t, quitar = false) {
@@ -2720,7 +2757,7 @@ async function guardarMusica() {
   const c = cancionActual();
   if (M.sid === null || M.guardando || !c || M.ini == null || M.fin == null) return;
   const sid = M.sid, ed = M.ediciones;
-  M.guardando = true; $("#mus-guardar").disabled = true;
+  M.guardando = true;
   try {
     const { status, d } = await pedir("POST", `/api/musica/${encodeURIComponent(sid)}`,
       { cancion: c.cancion, inicio_s: redondear(M.ini), fin_s: redondear(M.fin) });
@@ -2729,19 +2766,20 @@ async function guardarMusica() {
       M.datos.segmentos[sid] = { cancion: d.cancion, tramo: { inicio_s: d.inicio_s, fin_s: d.fin_s }, auto: false };
       if (M.ediciones === ed) {
         M.ini = d.inicio_s; M.fin = d.fin_s; M.auto = false;
-        marcarMusica(`Guardado a las ${ahora()}`, false);
+        marcarMusica("Guardado", false);
       } else {
-        marcarMusica(`Guardado a las ${ahora()}, ${CAMBIOS_NUEVOS}`, true);   // lo tocado después se queda
+        marcarMusica("Guardando…", true);               // lo tocado después sale en el siguiente guardado
       }
       lista($("#mus-errores"), []);
       lista($("#mus-avisos"), (d.avisos || []).map(a => `Con lo elegido del segmento: ${a}`));
       if (await cargarProyecto()) pintarSelectorSegmentos();
     } else {
-      marcarMusica("No se ha guardado: corrige los errores", true);
-      lista($("#mus-errores"), errores(d, status));
+      const es = errores(d, status);
+      marcarMusica(`No guardado: ${es[0] || "corrige los errores"}`, true);
+      lista($("#mus-errores"), es);
     }
   } catch (e) {
-    marcarMusica("No se ha guardado: sin conexión con el servidor", true);
+    marcarMusica("No guardado: sin conexión con el servidor", true);
   } finally {
     M.guardando = false;
     pintarMusica();
@@ -2841,13 +2879,13 @@ async function escucharTramo(conMetronomo, desde) {
 // =================================================================================================================
 
 /** Guarda la pestaña activa; la promesa acaba cuando acaba el guardado (salga bien o no). */
-function guardarActual() {
-  if (st.pestana === "escenas") return guardarEscenas();
-  if (st.pestana === "frases") return guardarFrases();
-  if (st.pestana === "fotos") return guardarFotos();
-  if (st.pestana === "musica") return guardarMusica();
-  return Promise.resolve();
+async function guardarActual() {
+  const p = st.pestana;
+  if (!GUARDAR_DE[p]) return;
+  programarGuardado(p, true);
+  await vaciarGuardados(p);
 }
+Object.assign(GUARDAR_DE, { escenas: guardarEscenas, frases: guardarFrases, fotos: guardarFotos, musica: guardarMusica });
 
 // --- app de escritorio: cierre, cambios de fuera y pantalla de inicio -----------------------------------------------
 
@@ -2872,7 +2910,7 @@ function escucharCambiosDeFuera() {
 
 /** «Recargar» de la barra: vuelve a leer los datos de la pestaña activa (preguntando si hay cambios sin guardar). */
 async function recargarDatos() {
-  if (!st.pestana || !puedeDejar("Recargar")) return;
+  if (!st.pestana || !(await puedeDejar("Recargar"))) return;
   descartarCambios(st.pestana);
   limpiarSeleccion();                       // las claves de la selección son posicionales: tras recargar ya no valen
   $("#aviso-fuera").hidden = true;
@@ -3017,15 +3055,14 @@ async function iniciar() {
   for (const b of $$(".pestanas button")) {
     b.addEventListener("click", () => { if (b.dataset.pestana !== st.pestana) irA(b.dataset.pestana); });
   }
-  $("#segmento").addEventListener("change", ev => {
-    const sid = ev.target.value;
-    if (!puedeDejar("Cambiar de segmento")) { ev.target.value = st.seg[clase(st.pestana)]; return; }
+  $("#segmento").addEventListener("change", async ev => {
+    const sid = ev.target.value, previo = st.seg[clase(st.pestana)];
+    if (!(await puedeDejar("Cambiar de segmento"))) { ev.target.value = previo; return; }
     descartarCambios(st.pestana);
     st.seg[clase(st.pestana)] = sid;
     irA(st.pestana, sid, { preguntar: false });
   });
   // Escenas
-  $("#esc-guardar").addEventListener("click", guardarEscenas);
   $("#anadir").addEventListener("click", abrirAnadir);
   $("#anadir-cerrar").addEventListener("click", cerrarAnadir);
   $("#anadir-video").addEventListener("change", elegirVideoAnadir);
@@ -3034,9 +3071,7 @@ async function iniciar() {
     if (st.activo && st.activo.cont === $("#anadir-reproductor")) st.activo.video.currentTime = $("#anadir-pos").valueAsNumber || 0;
   });
   // Frases
-  $("#fra-guardar").addEventListener("click", guardarFrases);
   // Fotos
-  $("#fot-guardar").addEventListener("click", guardarFotos);
   // Línea de tiempo
   $("#lin-play").addEventListener("click", () => (L.jugando ? pausarLinea() : reproducirLinea()));
   $("#lin-atras").addEventListener("click", () => buscarLinea(tiempoLinea() - 5));
@@ -3074,7 +3109,7 @@ async function iniciar() {
     const v = Math.round(ev.target.valueAsNumber);
     if (!Number.isFinite(v) || v < 1) { ev.target.value = P.cpf; return; }
     P.cpf = v; ev.target.value = v;
-    tocadoFotos();
+    tocadoFotos(false);
   });
   // Música
   instalarOnda();
@@ -3082,7 +3117,6 @@ async function iniciar() {
   $("#mus-escuchar").addEventListener("click", () => escucharTramo(false));
   $("#mus-metronomo").addEventListener("click", () => escucharTramo(true));
   $("#mus-parar").addEventListener("click", () => { M.seqAudio++; desactivar(); $("#mus-estado-audio").textContent = ""; });
-  $("#mus-guardar").addEventListener("click", guardarMusica);
   $("#mus-sin-estribillo").addEventListener("click", () => marcarEstribillo(null, true));
 
   // en la app pregunta Rust (con «Guardar / Descartar / Cancelar») antes de cerrar o de recargar la página
