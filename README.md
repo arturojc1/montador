@@ -1,0 +1,76 @@
+# Montador
+
+Montajes de vídeo de viajes y recuerdos a partir de carpetas de material: vídeos, fotos y canciones. El montador
+cataloga el material, propone un montaje ajustado al compás de la música y lo renderiza con ffmpeg. Tú decides
+el contenido (escenas, frases, fotos y música) en el **estudio** o en la **app de escritorio**.
+
+Los originales nunca se tocan. Todo lo que se genera va a una carpeta `montaje/` dentro de la carpeta del viaje.
+
+## Qué hay aquí
+
+| Carpeta | Qué es |
+|---|---|
+| `montador/` | El motor en Python: catálogo, análisis de música, propuesta, render y la edición por órdenes |
+| `montador/estudio_web/` | La interfaz (HTML, CSS y JS sin dependencias), compartida por el estudio web y la app |
+| `montador/claude/linea.md` | Las instrucciones del Claude de la app |
+| `app/` | La app de escritorio para Ubuntu (Tauri 2, Rust): ver [`app/README.md`](app/README.md) |
+| `bin/montador` | El lanzador de la línea de órdenes |
+| `docs/` | La [guía de uso](docs/GUIA.md), y los diseños y planes de cada parte |
+| `tests/` | Tests de Python y de la interfaz (con Node) |
+
+## Requisitos
+
+- Linux (probado en Ubuntu), **Python 3.12 o posterior** y **ffmpeg** (con `ffprobe`).
+- Un entorno virtual en `.venv/` con `numpy` y, para transcribir las voces, `faster-whisper`:
+
+  ```sh
+  python3 -m venv .venv
+  .venv/bin/pip install numpy faster-whisper
+  ```
+
+  `bin/montador` usa ese `.venv`. Con `MONTADOR_PYTHON` se le puede indicar otro Python.
+- Para la app de escritorio: Rust, `tauri-cli` 2 y las librerías de WebKitGTK y GStreamer (ver
+  [`app/README.md`](app/README.md)).
+- Para el panel de Claude de la app: el CLI `claude` con la sesión iniciada (`claude auth login`).
+
+## Cómo se usa
+
+Lo normal es pedírselo a Claude con la skill `montaje-video`: él lanza las órdenes y tú decides en el estudio. La
+[guía](docs/GUIA.md) explica el proceso paso a paso. A mano, las órdenes se lanzan desde la carpeta `montaje/` del
+proyecto (o con `--proyecto`):
+
+| Paso | Orden |
+|---|---|
+| Crear el proyecto | `bin/montador nuevo "<Título>" <carpetas de material>… --destino <carpeta del viaje> --musica <carpeta>` |
+| Catalogar | `bin/montador catalogar` (o `--sin-voces`, sin transcribir) |
+| Analizar la música | `bin/montador musica analizar` |
+| Propuesta automática | `bin/montador proponer` |
+| Estudio web | `bin/montador estudio` (abre un servidor en `127.0.0.1`) |
+| Versión en baja | `bin/montador montar --baja` (540p, en `previas/`) |
+| Versión final | `bin/montador final --confirmado` (1080p, 540p, móvil y `.mlt` de Shotcut) |
+
+`bin/montador --help` lista todas, también las de edición (`linea`, `trozo`, `segmento` y `deshacer`), que son las
+que usa el Claude de la app.
+
+## App de escritorio
+
+`app/` es una app de escritorio con la misma interfaz que el estudio web, más:
+
+- una línea de tiempo con zonas redimensionables, para ver el montaje y reproducirlo sin renderizar;
+- un **panel de Claude**: seleccionas trozos en la línea de tiempo y le pides cambios («acórtalas», «quítales el
+  sonido», «pon esta después de la tienda»). Claude (Sonnet) los aplica con las órdenes del montador, aislado de
+  todo lo demás, y cada encargo se puede deshacer;
+- la misma conversación en una terminal, con las mismas restricciones.
+
+Va con tu suscripción de Claude: nunca usa claves de API. Cómo compilarla, instalarla y cómo funciona el
+aislamiento está en [`app/README.md`](app/README.md).
+
+## Tests
+
+```sh
+.venv/bin/python -m unittest discover -s tests     # Python y la interfaz (los de la interfaz piden node)
+cd app/src-tauri && cargo test                     # la app
+```
+
+Fallos conocidos que no son de este código: `test_montaje.test_rutas_con_apostrofo` y dos errores de
+`test_voces` que dependen del entorno.
