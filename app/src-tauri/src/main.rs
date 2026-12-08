@@ -612,8 +612,14 @@ fn emisor(app: &AppHandle) -> Emisor {
 
 /// Enviar: lanza el encargo (vuelve enseguida; lo demás llega por eventos). Error si ya hay uno en curso.
 #[tauri::command]
-fn claude_enviar(texto: String, contexto: Value, app: AppHandle, claude: State<'_, Arc<Claude>>) -> Result<(), String> {
-    claude.enviar(emisor(&app), texto, contexto)
+fn claude_enviar(
+    texto: String,
+    contexto: Value,
+    fichas: Option<Value>,
+    app: AppHandle,
+    claude: State<'_, Arc<Claude>>,
+) -> Result<(), String> {
+    claude.enviar(emisor(&app), texto, contexto, fichas.unwrap_or(Value::Null))
 }
 
 /// Parar: mata el encargo en curso (en otro hilo: espera a que acabe). Llega `claude-fin`.

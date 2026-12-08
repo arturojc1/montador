@@ -1705,10 +1705,11 @@ function tiempoLinea() { return L.jugando ? L.t0 + (performance.now() - L.reloj0
 async function cargarLinea(sid, nav) {
   const seq = ++L.seqCarga;
   lista($("#lin-errores"), []);
-  $("#lin-info").textContent = "Cargando el montaje…";
+  estadoLinea("Cargando el montaje…");
   const { status, d } = await pedirSeguro("GET", "/api/linea");
   if (seq !== L.seqCarga || !vigente(nav)) return;
-  if (status !== 200) { $("#lin-info").textContent = ""; lista($("#lin-errores"), errores(d, status)); return; }
+  if (status !== 200) { estadoLinea(errores(d, status).join(" · "), true); return; }
+  estadoLinea("");
   L.datos = d; L.total = d.duracion_s; L.items = [];
   for (const s of d.segmentos) {
     const fin = s.inicio_s + s.duracion_s;
@@ -1720,9 +1721,6 @@ async function cargarLinea(sid, nav) {
   }
   const errs = d.segmentos.flatMap(s => s.errores.map(e => `${s.titulo || s.id}: ${e}`));
   lista($("#lin-errores"), errs);
-  $("#lin-info").textContent = `${d.titulo} · ${seg(L.total)} · `
-    + d.segmentos.map(s => `${s.titulo || s.id} ${seg(s.duracion_s)}${s.musica ? ` («${s.musica.cancion}»)` : ""}`).join(" · ")
-    + " · con lo guardado en el estudio; los cambios sin guardar no salen";
   for (const k of [...L.seleccion]) if (!L.items.some(x => x.clave === k)) L.seleccion.delete(k);
   if (L.ancla && !L.seleccion.has(L.ancla)) L.ancla = null;
   pintarPista();
@@ -1730,6 +1728,13 @@ async function cargarLinea(sid, nav) {
   pintarListaSegmentos();
   const s = d.segmentos.find(x => x.id === sid);
   buscarLinea(s && sid !== d.segmentos[0].id ? s.inicio_s : Math.min(L.t, L.total));
+}
+
+/** La barra de estado de la pestaña Línea: «Cargando el montaje…» y los errores de carga (antes iban en el resumen). */
+function estadoLinea(texto, error = false) {
+  const el = $("#lin-estado");
+  el.textContent = texto;
+  el.classList.toggle("error", error);
 }
 
 /** La lista de segmentos de la columna izquierda: nombre, canción y duración; un clic lleva el cabezal al principio. */
@@ -1888,6 +1893,7 @@ function pintarPista() {
     }
   });
 
+  const nums = numerosSeleccion();
   for (const x of L.items) {
     const ancho = x_(x.fin) - x_(x.ini);
     if (x.tipo === "video") {
@@ -1897,7 +1903,8 @@ function pintarPista() {
         + (ap ? "\nApertura: antes de la música, con su sonido" : "") + (tm.ancla === "final" ? "\nAncla: final" : "")
         + (tm.descripcion ? `\n${tm.descripcion}` : ""));
       tiraVideo(b, x, ancho);
-      if (L.seleccion.has(x.clave)) b.classList.add("sel");
+      b.dataset.clave = x.clave;
+      marcarSel(b, nums);
       const marcas = (ap ? "♪̸ " : "") + (tm.ancla === "final" ? "⚑ " : "");
       etiqueta(b, marcas + tm.archivo.replace(/\.[^.]+$/, ""), seg(x.fin - x.ini, 1));
       b.dataset.clave = x.clave;
@@ -1922,8 +1929,8 @@ function pintarPista() {
         b.append(tira);
       }
       etiqueta(b, f.archivo.split("/").pop().replace(/\.[^.]+$/, ""), seg(x.fin - x.ini, 1));
-      if (L.seleccion.has(x.clave)) b.classList.add("sel");
       b.dataset.clave = x.clave;
+      marcarSel(b, nums);
       pVid.append(b);
     }
   }
@@ -2203,6 +2210,22 @@ document.addEventListener("keydown", ev => {
   ev.preventDefault(); ev.stopPropagation();
 }, true);
 
+/** Deshace el último lote (el que sea: de la línea, de otra pestaña o de Claude) y recarga la línea. La barra de la
+ * línea tendrá su botón «Deshacer»; hasta entonces, Ctrl+Z. */
+async function deshacerLinea() {
+  if (CL.enCurso) return;
+  const { status, d } = await pedirSeguro("POST", "/api/deshacer", {});
+  if (status !== 200) { estadoLinea(`No se pudo deshacer: ${errores(d, status).join(" · ")}`, true); return; }
+  limpiarSeleccion();                                  // las claves son posicionales
+  await cargarLinea(st.seg.todos, st.seqNav);
+}
+document.addEventListener("keydown", ev => {
+  if (st.pestana !== "linea" || !(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.shiftKey) return;
+  if (String(ev.key).toLowerCase() !== "z" || escribiendoEn(ev.target)) return;
+  ev.preventDefault();
+  deshacerLinea();
+});
+
 // --- selección de fragmentos en la línea ----------------------------------------------------------------------------
 
 /** Clic selecciona solo ese bloque; `aditivo` (Ctrl) lo añade o lo quita; `rango` (Mayús) va desde el último elegido. */
@@ -2228,13 +2251,83 @@ function limpiarSeleccion() {
   pintarSeleccion();
 }
 
-/** Marca `.sel` en los bloques elegidos y reescribe el resumen del panel. */
+/** Clave -> número (desde 1) de cada fragmento elegido, en el orden de la línea: el mismo de las fichas. */
+function numerosSeleccion() { return new Map(itemsSeleccionados().map((x, i) => [x.clave, i + 1])); }
+
+/** Marca `.sel` y el número (`--n`, que el CSS pinta como insignia) de un bloque de la línea. */
+function marcarSel(b, nums) {
+  const n = nums.get(b.dataset.clave);
+  b.classList.toggle("sel", !!n);
+  if (n) b.style.setProperty("--n", n); else b.style.removeProperty("--n");
+}
+
+/** Repinta los bloques elegidos (marca y número) y la franja «Claude verá:». */
 function pintarSeleccion() {
-  for (const b of $$(".tl-clip")) b.classList.toggle("sel", L.seleccion.has(b.dataset.clave));
-  pintarResumenClaude();
+  const nums = numerosSeleccion();
+  for (const b of $$(".tl-clip")) marcarSel(b, nums);
+  pintarFichas();
 }
 
 function itemsSeleccionados() { return L.items.filter(x => L.seleccion.has(x.clave)); }
+
+// --- el contexto, a la vista: las fichas de «Claude verá:» -------------------------------------------------------------
+
+/** Minutos:segundos (redondeado) de un instante dentro del clip. */
+function mss(t) { const s = Math.round(t); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }
+
+/** La ref de un fragmento: `<sid>/<archivo>@<entrada del trozo>` para un clip (la de `edicion.ref_de`; la entrada del
+ * trozo, no la de la toma recortada y centrada) y `<sid>/<archivo>` para una foto. */
+function refDe(x) {
+  if (x.tipo === "foto") return `${x.seg.id}/${x.foto.archivo}`;
+  const tm = x.toma, entrada = tm.trozo_entrada_s != null ? tm.trozo_entrada_s : tm.entrada_s;
+  return `${x.seg.id}/${tm.archivo}@${Number(entrada).toFixed(1)}`;
+}
+
+/** Una ficha por fragmento elegido: {n, clave, ref, texto}, p. ej. «1 · Día 1 · GX011193 0:12–0:15». */
+function fichasSeleccion() {
+  return itemsSeleccionados().map((x, i) => {
+    const archivo = x.tipo === "foto" ? x.foto.archivo : x.toma.archivo;
+    const nombre = archivo.split("/").pop().replace(/\.[^.]+$/, "");
+    const tramo = x.tipo === "foto" ? "" : ` ${mss(x.toma.entrada_s)}–${mss(x.toma.salida_s)}`;
+    return { n: i + 1, clave: x.clave, ref: refDe(x), texto: `${i + 1} · ${x.seg.titulo || x.seg.id} · ${nombre}${tramo}` };
+  });
+}
+
+function quitarFicha(clave) {
+  L.seleccion.delete(clave);
+  if (L.ancla === clave) L.ancla = null;
+  if (L.resalta === clave) L.resalta = null;
+  pintarSeleccion();
+}
+
+/** Resalta a la vez la ficha y el clip de `clave` (o ninguno, con null): el ratón sobre uno marca el otro. */
+function resaltar(clave) {
+  L.resalta = clave;
+  for (const b of $$(".tl-clip")) b.classList.toggle("resalta", clave != null && b.dataset.clave === clave);
+  for (const f of $$(".ficha")) f.classList.toggle("resalta", clave != null && f.dataset.clave === clave);
+}
+
+/** Reescribe la franja «Claude verá:»: una ficha por fragmento, o «Ningún fragmento…» si no hay selección. */
+function pintarFichas() {
+  const caja = $("#claude-fichas"), vacio = $("#claude-vacio"), todos = $("#claude-quitar-todos");
+  const fs = fichasSeleccion();
+  caja.textContent = "";
+  for (const f of fs) {
+    const el = document.createElement("span"), txt = document.createElement("span"), x = document.createElement("button");
+    el.className = "ficha"; el.dataset.clave = f.clave;
+    txt.textContent = f.texto;
+    x.className = "ficha-x"; x.type = "button"; x.textContent = "×"; x.title = "Quitar de la selección";
+    x.addEventListener("click", () => quitarFicha(f.clave));
+    el.addEventListener("mouseenter", () => resaltar(f.clave));
+    el.addEventListener("mouseleave", () => resaltar(null));
+    el.append(txt, x);
+    caja.append(el);
+  }
+  vacio.textContent = "Ningún fragmento: Claude verá todo el montaje";
+  vacio.hidden = fs.length > 0;
+  todos.hidden = !fs.length;
+  if (L.resalta != null) resaltar(fs.some(f => f.clave === L.resalta) ? L.resalta : null);
+}
 
 /** Lo que Claude necesita saber de la selección: cada fragmento con su ref (`<sid>/<archivo>@<entrada del trozo>`,
  * la misma que `edicion.ref_de`; la entrada del trozo, no la de la toma recortada y centrada). */
@@ -2244,8 +2337,8 @@ function contextoSeleccion() {
     if (x.tipo === "foto") {
       return { sid: base.sid, archivo: x.foto.archivo, ...base, descripcion: x.foto.descripcion || "", tipo: "foto" };
     }
-    const tm = x.toma, entrada = tm.trozo_entrada_s != null ? tm.trozo_entrada_s : tm.entrada_s;
-    return { ref: `${x.seg.id}/${tm.archivo}@${Number(entrada).toFixed(1)}`, sid: base.sid, archivo: tm.archivo,
+    const tm = x.toma;
+    return { ref: refDe(x), sid: base.sid, archivo: tm.archivo,
              entrada_s: tm.entrada_s, salida_s: tm.salida_s, ...base, voz: !!tm.voz, ancla: tm.ancla || null,
              tras: tm.tras || null, descripcion: tm.descripcion || "", tipo: "video" };
   });
@@ -2258,27 +2351,23 @@ function r3(x) { return Math.round(x * 1000) / 1000; }
 
 const CL = { enCurso: false, deshecho: null, burbuja: null, instalado: false };
 
-function pintarResumenClaude() {
-  const el = $("#claude-resumen");
-  if (!el) return;
-  const xs = itemsSeleccionados();
-  if (!xs.length) { el.textContent = "Sin selección: el encargo vale para todo el montaje"; return; }
-  const dias = [...new Set(xs.map(x => x.seg.titulo || x.seg.id))];
-  el.textContent = `${plural(xs.length, "fragmento", "fragmentos")} · ${dias.join(", ")} · ${seg(xs.reduce((a, x) => a + x.fin - x.ini, 0))}`;
-}
-
 function pintarEstadoClaude() {
   $("#claude-enviar").disabled = CL.enCurso;
   $("#claude-parar").disabled = !CL.enCurso;
-  $("#claude-deshacer").disabled = CL.enCurso;
   $("#claude-nueva").disabled = CL.enCurso;
   $("#claude-terminal").disabled = CL.enCurso;
 }
 
-function mensajeClaude(rol, texto) {
+function mensajeClaude(rol, texto, fichas) {
   const m = document.createElement("div"), t = document.createElement("div");
   m.className = `claude-msg ${rol}`; t.className = "claude-texto"; t.textContent = texto || "";
   m.append(t);
+  if (fichas && fichas.length) {          // el contexto que llevó este encargo
+    const f = document.createElement("div");
+    f.className = "claude-fichas";
+    f.textContent = `con ${plural(fichas.length, "fragmento", "fragmentos")}: ${fichas.map(x => x.texto).join("; ")}`;
+    m.append(f);
+  }
   $("#claude-hist").append(m);
   avanzarHistorial();
   return { m, t };
@@ -2295,7 +2384,8 @@ function accionClaude(m, a) {
 function pintarHistorialClaude(h) {
   $("#claude-hist").textContent = "";
   for (const e of h || []) {
-    const { m, t } = mensajeClaude(e.rol === "arturo" ? "arturo" : e.rol === "app" ? "app" : "claude", e.texto);
+    const { m, t } = mensajeClaude(e.rol === "arturo" ? "arturo" : e.rol === "app" ? "app" : "claude", e.texto,
+                                 e.rol === "arturo" ? e.fichas : null);
     for (const a of e.acciones || []) accionClaude(m, a);
     if (e.rol === "claude" && e.ok === false) {
       const er = document.createElement("div"); er.className = "claude-error"; er.textContent = e.mensaje || "El encargo no terminó bien";
@@ -2319,13 +2409,14 @@ async function enviarClaude() {
   try {
     await esperarGuardados();
     const contexto = contextoSeleccion();
+    const fichas = fichasSeleccion().map(({ n, ref, texto }) => ({ n, ref, texto }));
     // los mensajes, antes del invoke: los eventos de Rust pueden llegar antes de que este vuelva
-    usuario = mensajeClaude("arturo", texto);
+    usuario = mensajeClaude("arturo", texto, fichas);
     burbuja = CL.burbuja = mensajeClaude("claude", "");
     burbuja.m.classList.add("pensando");
     CL.deshecho = null;
     $("#claude-estado").textContent = "Claude está trabajando…";
-    await window.__TAURI__.core.invoke("claude_enviar", { texto, contexto });
+    await window.__TAURI__.core.invoke("claude_enviar", { texto, contexto, fichas });
     caja.value = "";
   } catch (e) {
     if (usuario) usuario.m.remove();
@@ -2411,9 +2502,16 @@ async function instalarPanelClaude() {
   CL.instalado = true;
   $("#claude-enviar").addEventListener("click", enviarClaude);
   $("#claude-parar").addEventListener("click", () => window.__TAURI__.core.invoke("claude_parar"));
-  $("#claude-deshacer").addEventListener("click", deshacerClaude);
-  $("#claude-nueva").addEventListener("click", nuevaConversacionClaude);
-  $("#claude-terminal").addEventListener("click", terminalClaude);
+  $("#claude-quitar-todos").addEventListener("click", limpiarSeleccion);
+  // el menú «⋯»: Nueva conversación y Terminal
+  const menu = $("#claude-menu");
+  $("#claude-mas").addEventListener("click", () => { menu.hidden = !menu.hidden; });
+  $("#claude-nueva").addEventListener("click", () => { menu.hidden = true; nuevaConversacionClaude(); });
+  $("#claude-terminal").addEventListener("click", () => { menu.hidden = true; terminalClaude(); });
+  document.addEventListener("click", e => {
+    if (!(e.target && typeof e.target.closest === "function" && e.target.closest(".claude-mas-caja"))) menu.hidden = true;
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") menu.hidden = true; });
   $("#claude-texto").addEventListener("keydown", ev => {
     if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); enviarClaude(); }
   });
@@ -2424,7 +2522,7 @@ async function instalarPanelClaude() {
     ev.listen("claude-fin", e => claudeFin(e.payload));
   }
   pintarEstadoClaude();
-  pintarResumenClaude();
+  pintarFichas();
   try { pintarHistorialClaude(await window.__TAURI__.core.invoke("claude_historial")); } catch (e) { /* sin historial */ }
 }
 
@@ -3116,6 +3214,10 @@ async function iniciar() {
     if (clip && clip.dataset.clave) seleccionar(clip.dataset.clave, { aditivo: ev.ctrlKey || ev.metaKey, rango: ev.shiftKey });
     L.arrastrando = true; sc.setPointerCapture(ev.pointerId); scrubLinea(ev);
   });
+  // el ratón sobre un clip elegido resalta su ficha (y al revés, desde la ficha)
+  const clipDe = ev => (ev.target && typeof ev.target.closest === "function" ? ev.target.closest(".tl-clip") : null);
+  sc.addEventListener("mouseover", ev => { const c = clipDe(ev); if (c && L.seleccion.has(c.dataset.clave)) resaltar(c.dataset.clave); });
+  sc.addEventListener("mouseout", ev => { if (clipDe(ev)) resaltar(null); });
   sc.addEventListener("pointermove", ev => { if (L.arrastrando) scrubLinea(ev); });
   sc.addEventListener("pointerup", () => { L.arrastrando = false; });
   sc.addEventListener("pointercancel", () => { L.arrastrando = false; });

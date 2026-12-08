@@ -76,7 +76,7 @@ try {
 <section id="p-linea" class="panel" role="tabpanel" hidden>
   <div class="barra">
     <div class="fila">
-      <div id="lin-info" class="info-bloque"></div>
+      <div id="lin-estado" class="info-bloque" role="status"></div>
       <div class="acciones"><button id="lin-recargar" type="button" title="Vuelve a leer lo guardado en las demás pestañas">Recargar</button></div>
     </div>
     <ul id="lin-errores" class="mensajes errores"></ul>
@@ -105,21 +105,25 @@ try {
     </div>
     <div id="div-claude" class="divisor v" role="separator" aria-orientation="vertical" tabindex="0" hidden title="Arrastra para cambiar el ancho; doble clic para restablecer"></div>
     <aside id="claude-panel" class="claude-panel" aria-label="Claude" hidden>
-      <div class="claude-cab">
-        <b>Claude</b>
-        <span id="claude-resumen" class="claude-resumen"></span>
-        <span class="claude-botones">
-          <button id="claude-deshacer" type="button" title="Deshace el último encargo de Claude">Deshacer</button>
-          <button id="claude-nueva" type="button" title="Empieza una conversación nueva">Nueva conversación</button>
-          <button id="claude-terminal" type="button" title="Abre esta conversación en una terminal, con las mismas restricciones">Terminal</button>
-        </span>
-      </div>
       <div id="claude-hist" class="claude-hist" aria-live="polite"></div>
       <div class="claude-entrada">
+        <div id="claude-contexto" class="claude-contexto">
+          <span class="claude-vera">Claude verá:</span>
+          <span id="claude-fichas" class="claude-fichas-lista"></span>
+          <span id="claude-vacio" class="claude-vacio"></span>
+          <button id="claude-quitar-todos" type="button" class="claude-quitar-todos" hidden title="Quita todos los fragmentos de la selección">Quitar todos</button>
+        </div>
         <textarea id="claude-texto" rows="2" placeholder="Pídele algo sobre los fragmentos elegidos… (Ctrl+Intro envía)"></textarea>
         <div class="claude-acciones">
           <button id="claude-enviar" type="button" class="primario">Enviar</button>
           <button id="claude-parar" type="button" disabled>Parar</button>
+          <span class="claude-mas-caja">
+            <button id="claude-mas" type="button" class="claude-mas" title="Más" aria-haspopup="true">⋯</button>
+            <div id="claude-menu" class="claude-menu" hidden>
+              <button id="claude-nueva" type="button" title="Empieza una conversación nueva">Nueva conversación</button>
+              <button id="claude-terminal" type="button" title="Abre esta conversación en una terminal, con las mismas restricciones">Terminal</button>
+            </div>
+          </span>
           <span id="claude-estado" class="nota"></span>
         </div>
       </div>

@@ -482,7 +482,7 @@ impl Claude {
     }
 
     /// Lanza un encargo; vuelve enseguida y lo demás llega por `emitir`. Uno a la vez.
-    pub fn enviar(self: &Arc<Self>, emitir: Emisor, texto: String, contexto: Value) -> Result<(), String> {
+    pub fn enviar(self: &Arc<Self>, emitir: Emisor, texto: String, contexto: Value, fichas: Value) -> Result<(), String> {
         let montaje = self.puente.proyecto().ok_or("no hay ningún proyecto abierto")?;
         let ej = {
             let mut en_curso = self.en_curso.lock().unwrap();
@@ -501,7 +501,7 @@ impl Claude {
         };
         let notas = self.notas.lock().unwrap().remove(&montaje).unwrap_or_default();
         let msg = mensaje(&texto, &contexto, &notas);
-        self.anotar(&montaje, json!({"rol": "arturo", "texto": texto, "acciones": [], "fecha": fecha()}));
+        self.anotar(&montaje, entrada_usuario(&texto, &fichas));
         let yo = self.clone();
         std::thread::spawn(move || {
             let propia = Propia::new(&yo.puente.escrituras);
@@ -798,6 +798,12 @@ impl Claude {
     }
 }
 
+/// La entrada de Arturo en el historial: el texto y las fichas (el contexto visible) que llevaba el encargo.
+fn entrada_usuario(texto: &str, fichas: &Value) -> Value {
+    let fichas = if fichas.is_array() { fichas.clone() } else { json!([]) };
+    json!({"rol": "arturo", "texto": texto, "acciones": [], "fichas": fichas, "fecha": fecha()})
+}
+
 fn ahora() -> (i64, u32) {
     let d = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     (d.as_secs() as i64, d.subsec_millis())
@@ -845,6 +851,17 @@ mod tests {
         assert_eq!(civil(11_016), (2000, 2, 29));
         assert!(id_lote().starts_with("claude-"));
         assert_eq!(fecha().len(), 20);
+    }
+
+    #[test]
+    fn entrada_de_usuario_guarda_sus_fichas() {
+        let f = json!([{"n": 1, "ref": "d1/A.mp4@10.0", "texto": "1 · Día 1 · A 0:12–0:15"}]);
+        let e = entrada_usuario("acorta", &f);
+        assert_eq!((e["rol"].as_str(), e["texto"].as_str()), (Some("arturo"), Some("acorta")));
+        assert_eq!(e["fichas"], f);
+        // sin fichas (o con algo que no es una lista) queda una lista vacía: el historial viejo y el nuevo se leen igual
+        assert_eq!(entrada_usuario("x", &Value::Null)["fichas"], json!([]));
+        assert_eq!(entrada_usuario("x", &json!({"a": 1}))["fichas"], json!([]));
     }
 
     #[test]

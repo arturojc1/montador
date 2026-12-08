@@ -51,7 +51,7 @@ impl Banco {
     }
 
     fn enviar(&self, texto: &str) -> Result<(), String> {
-        self.claude.enviar(self.emisor(), texto.to_string(), json!({"seleccion": []}))
+        self.claude.enviar(self.emisor(), texto.to_string(), json!({"seleccion": []}), json!([]))
     }
 
     /// Espera al `n`-ésimo `claude-fin` (como mucho 10 s) y lo devuelve.
@@ -594,7 +594,7 @@ fn claude_de_verdad() {
             *f2.lock().unwrap() = Some(v);
         }
     });
-    c.enviar(emisor, encargo, contexto).unwrap();
+    c.enviar(emisor, encargo, contexto, json!([])).unwrap();
     let hasta = Instant::now() + Duration::from_secs(180);
     while fin.lock().unwrap().is_none() {
         assert!(Instant::now() < hasta, "sin claude-fin");

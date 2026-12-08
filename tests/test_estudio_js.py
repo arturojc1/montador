@@ -699,7 +699,6 @@ const sel = () => run(`[...L.seleccion].sort()`);
   // contexto
   run(`seleccionar("d1#0")`); run(`seleccionar("d1#1", { aditivo: true })`); run(`seleccionar("d1#2", { aditivo: true })`);
   res.ctx = JSON.parse(JSON.stringify(run(`contextoSeleccion()`)));
-  res.resumen = els["#claude-resumen"].textContent;
 
   // enviar: sin cambios sin guardar, en curso y fin
   els["#claude-texto"].value = "acorta estos";
@@ -861,7 +860,6 @@ class TestSeleccionYPanelClaude(unittest.TestCase):
         self.assertEqual(f["tipo"], "foto")
         self.assertNotIn("ref", f)
         self.assertEqual((f["archivo"], f["sid"], f["duracion_linea_s"]), ("fotos/F.jpg", "d1", 2.9))
-        self.assertEqual(self.app["resumen"], "3 fragmentos · Día 1 · 7,9 s")
 
     def test_enviar_a_claude_espera_guardados(self):
         a = self.app
@@ -950,6 +948,302 @@ class TestSeleccionYPanelClaude(unittest.TestCase):
     def test_panel_solo_en_app(self):
         self.assertIs(self.app["panel_oculto"], False)
         self.assertIs(self.web["panel_oculto"], True)
+
+
+ARNES_CONTEXTO = r"""
+const fs = require("fs"), vm = require("vm");
+function U() {
+  const guardado = {};
+  return new Proxy(function () {}, {
+    get(t, k) {
+      if (k in guardado) return guardado[k];
+      if (k === Symbol.toPrimitive) return () => 0;
+      if (k === Symbol.iterator) return function* () {};
+      if (k === "then") return undefined;
+      if (k === "length") return 0;
+      return (guardado[k] = U());
+    },
+    set(t, k, v) { guardado[k] = v; return true; },
+    apply() { return U(); },
+    construct() { return U(); },
+  });
+}
+// Un DOM mínimo de verdad para lo que prueba este arnés (fichas, mensajes, bloques de la línea).
+class El {
+  constructor() {
+    this.children = []; this.dataset = {}; this.oy = {}; this.hidden = false; this._t = ""; this.className = ""; this.disabled = false;
+    const cl = new Set(); this.cl = cl;
+    this.classList = { add: c => cl.add(c), remove: c => cl.delete(c), contains: c => cl.has(c),
+                       toggle: (c, f) => { if (f === undefined ? !cl.has(c) : f) cl.add(c); else cl.delete(c); } };
+    this.props = {};
+    this.style = { setProperty: (k, v) => { this.props[k] = v; }, removeProperty: k => { delete this.props[k]; } };
+  }
+  set textContent(v) { this._t = String(v); this.children = []; }
+  get textContent() { return this._t + this.children.map(c => c.textContent).join(""); }
+  append(...c) { this.children.push(...c); }
+  addEventListener(t, f) { this.oy[t] = f; }
+  setAttribute() {}
+  tiene(c) { return this.className.split(" ").includes(c) || this.cl.has(c); }
+  remove() {}
+}
+const reales = ["#claude-fichas", "#claude-vacio", "#claude-quitar-todos", "#claude-hist", "#lin-estado", "#claude-mas", "#claude-menu",
+                "#claude-nueva", "#claude-terminal", "#claude-enviar", "#claude-parar", "#claude-estado"];
+const els = {}, accedidos = new Set(), invocaciones = [], teclas = [], escuchas = {}, oyentes = {};
+for (const r of reales) els[r] = new El();
+els["#claude-menu"].hidden = true;
+let respuestas = {};
+async function fetch() { return { status: 200, json: async () => ({ segmentos: [] }) }; }
+const document = U();
+document.querySelector = sel => { accedidos.add(sel); return els[sel] || (els[sel] = U()); };
+let bloques = [];
+document.querySelectorAll = sel => (sel === ".tl-clip" ? bloques : sel === ".ficha" ? els["#claude-fichas"].children : []);
+document.createElement = () => new El();
+document.addEventListener = (tipo, f) => { if (tipo === "keydown") teclas.push(f); };
+els["#tl-scroll"] = U();
+els["#tl-scroll"].addEventListener = (tipo, f) => { (escuchas[tipo] = escuchas[tipo] || []).push(f); };
+const window = U();
+window.addEventListener = () => {};
+window.__MONTADOR_MEDIOS__ = undefined;
+window.__TAURI__ = {
+  core: { invoke: async (nombre, a) => {
+    invocaciones.push({ nombre, a });
+    if (nombre in respuestas) { const r = respuestas[nombre]; return typeof r === "function" ? r(a) : r; }
+    if (nombre === "estado_app") return { tema: "oscuro", generacion: 1, proyecto: "/v/P/montaje", recientes: [] };
+    if (nombre === "api") return { estado: 200, cuerpo: { segmentos: [], titulo: "Picos" } };
+    if (nombre === "claude_historial") return [];
+    return null;
+  } },
+  event: { listen: async (nombre, f) => { oyentes[nombre] = f; return () => {}; } },
+};
+class HTMLElement { constructor(escribe) { this.escribe = escribe; } matches() { return this.escribe; } }
+const ctx = vm.createContext({
+  HTMLElement, document, window, localStorage: { getItem: () => null, setItem: () => {} }, location: { hash: "" }, fetch, URLSearchParams,
+  confirm: () => true, setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console,
+  performance, Date, Math, JSON, Promise, Map, Set, Array, Object, Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp,
+});
+vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
+const run = code => vm.runInContext(code, ctx);
+const esperar = () => new Promise(r => setImmediate(r));
+const pausa = async () => { for (let k = 0; k < 20; k++) await esperar(); };
+const items = () => run(`L.items = [
+  { clave: "d1#0", tipo: "video", seg: { id: "d1", titulo: "Día 1" }, ini: 0, fin: 2.5,
+    toma: { archivo: "GX011193.MP4", entrada_s: 12.3, salida_s: 14.8, trozo_entrada_s: 10.04, voz: true, ancla: null } },
+  { clave: "d1#1", tipo: "video", seg: { id: "d1", titulo: "Día 1" }, ini: 2.5, fin: 5,
+    toma: { archivo: "B.mp4", entrada_s: 3, salida_s: 5.5, trozo_entrada_s: 3, voz: false, ancla: null } },
+  { clave: "d1#2", tipo: "foto", seg: { id: "d1", titulo: "Día 1" }, ini: 5, fin: 7.9, foto: { archivo: "fotos/F.jpg", descripcion: "cima" } },
+]; L.total = 8; st.pestana = "linea"; st.proyecto = { titulo: "Picos" };
+ L.seleccion.clear(); L.ancla = null;`);
+const tecla = (key, extra = {}) => { const ev = { key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, target: null,
+  preventDefault() {}, stopPropagation() {}, ...extra }; for (const f of teclas) f(ev); };
+const sel = () => run(`[...L.seleccion].sort()`);
+const fichas = () => els["#claude-fichas"].children;
+const textos = () => fichas().map(f => f.children[0].textContent);
+(async () => {
+  for (let k = 0; k < 40; k++) await esperar();
+  const res = {};
+  items();
+  bloques = ["d1#0", "d1#1", "d1#2"].map(c => { const b = new El(); b.dataset.clave = c; return b; });
+
+  // sin selección
+  run(`pintarSeleccion()`);
+  res.vacio = { texto: els["#claude-vacio"].textContent, oculto: els["#claude-vacio"].hidden, fichas: fichas().length,
+                quitar_oculto: els["#claude-quitar-todos"].hidden };
+
+  // fichas numeradas en el orden de la línea, aunque se elijan al revés
+  run(`seleccionar("d1#2")`); run(`seleccionar("d1#0", { aditivo: true })`);
+  res.fichas = textos();
+  res.fichas_vacio_oculto = els["#claude-vacio"].hidden;
+  res.quitar_visible = els["#claude-quitar-todos"].hidden;
+  res.numeros_linea = bloques.map(b => b.props["--n"]);
+  run(`seleccionar("d1#1", { aditivo: true })`);
+  res.fichas3 = textos();
+  res.numeros_linea3 = bloques.map(b => b.props["--n"]);
+  res.sel_clase = bloques.map(b => b.cl.has("sel"));
+
+  // quitar una ficha
+  fichas()[1].children[1].oy.click();
+  res.tras_quitar = sel();
+  res.fichas_tras_quitar = textos();
+  res.numeros_tras_quitar = bloques.map(b => b.props["--n"]);
+
+  // quitar todos
+  els["#claude-quitar-todos"].oy.click();
+  res.tras_todos = sel();
+  res.vacio_tras_todos = [els["#claude-vacio"].hidden, fichas().length, bloques.map(b => b.props["--n"])];
+
+  // hover: ficha -> clip, clip -> ficha
+  run(`seleccionar("d1#0")`); run(`seleccionar("d1#1", { aditivo: true })`);
+  fichas()[1].oy.mouseenter();
+  res.hover_ficha = bloques.map(b => b.cl.has("resalta"));
+  fichas()[1].oy.mouseleave();
+  res.hover_ficha_fuera = bloques.map(b => b.cl.has("resalta"));
+  const blq = bloques[0];
+  for (const f of escuchas.mouseover) f({ target: { closest: s => (s === ".tl-clip" ? blq : null) } });
+  res.hover_clip = fichas().map(f => f.cl.has("resalta"));
+  for (const f of escuchas.mouseout) f({ target: { closest: s => (s === ".tl-clip" ? blq : null) } });
+  res.hover_clip_fuera = fichas().map(f => f.cl.has("resalta"));
+
+  // el mensaje enviado muestra sus fichas, y las fichas viajan a Rust
+  run(`limpiarSeleccion()`); run(`seleccionar("d1#0")`); run(`seleccionar("d1#2", { aditivo: true })`);
+  els["#claude-texto"].value = "acorta";
+  els["#claude-hist"].textContent = "";
+  await run(`enviarClaude()`); await pausa();
+  const env = invocaciones.filter(i => i.nombre === "claude_enviar").pop();
+  res.enviar_fichas = env.a.fichas;
+  const usuario = els["#claude-hist"].children[0];
+  res.msg_usuario = usuario.children.map(c => [c.className, c.textContent]);
+  oyentes["claude-fin"]({ payload: { ok: true, ediciones: false } }); await pausa();
+  // sin selección: no lleva fichas ni muestra nada
+  run(`limpiarSeleccion()`);
+  els["#claude-texto"].value = "todo"; els["#claude-hist"].textContent = "";
+  await run(`enviarClaude()`); await pausa();
+  const env2 = invocaciones.filter(i => i.nombre === "claude_enviar").pop();
+  res.enviar_sin = [env2.a.fichas, els["#claude-hist"].children[0].children.length];
+  oyentes["claude-fin"]({ payload: { ok: true, ediciones: false } }); await pausa();
+  // el historial guardado también las muestra
+  run(`pintarHistorialClaude([{ rol: "arturo", texto: "hola", fichas: [{ n: 1, ref: "d1/A@1.0", texto: "1 · Día 1 · A 0:12–0:15" }, { n: 2, ref: "x", texto: "2 · Día 1 · F" }] },
+                              { rol: "arturo", texto: "viejo" }])`);
+  res.historial = els["#claude-hist"].children.map(m => m.children.map(c => c.textContent));
+
+  // menú «⋯»
+  res.menu_inicial = els["#claude-menu"].hidden;
+  els["#claude-mas"].oy.click();
+  res.menu_abierto = els["#claude-menu"].hidden;
+  tecla("Escape");
+  res.menu_escape = els["#claude-menu"].hidden;
+
+  // Ctrl+Z en la línea
+  invocaciones.length = 0;
+  items(); run(`seleccionar("d1#0")`);
+  tecla("z", { ctrlKey: true }); await pausa();
+  res.ctrl_z = invocaciones.filter(i => i.nombre === "api").map(i => i.a.op);
+  res.ctrl_z_sel = sel();
+  invocaciones.length = 0;
+  tecla("z", { ctrlKey: true, target: new HTMLElement(true) }); await pausa();
+  res.ctrl_z_campo = invocaciones.length;
+  run(`st.pestana = "escenas"`);
+  tecla("z", { ctrlKey: true }); await pausa();
+  res.ctrl_z_otra_pestana = invocaciones.length;
+  run(`st.pestana = "linea"`);
+
+  // sin #lin-info: carga y error en la barra de estado
+  accedidos.clear();
+  let resolver;
+  respuestas = { api: () => new Promise(r => { resolver = r; }) };
+  const carga = run(`cargarLinea("todos", st.seqNav)`);
+  await pausa();
+  res.cargando = els["#lin-estado"].textContent;
+  resolver({ estado: 500, cuerpo: { errores: ["no se pudo montar"] } });
+  await carga; await pausa();
+  res.error_estado = els["#lin-estado"].textContent;
+  res.tocó_lin_info = accedidos.has("#lin-info");
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+def _contexto():
+    import json
+    r = subprocess.run([NODE, "-e", ARNES_CONTEXTO, "--", "app", JS], capture_output=True, text=True, timeout=60,
+                       stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+WEB = os.path.join(RAIZ, "montador", "estudio_web")
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestContextoVisible(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.r = _contexto()
+        with open(os.path.join(WEB, "index.html"), encoding="utf-8") as f:
+            cls.html = f.read()
+        with open(os.path.join(WEB, "estudio.css"), encoding="utf-8") as f:
+            cls.css = f.read()
+
+    def test_sin_seleccion_dice_todo_el_montaje(self):
+        v = self.r["vacio"]
+        self.assertEqual(v["texto"], "Ningún fragmento: Claude verá todo el montaje")
+        self.assertIs(v["oculto"], False)
+        self.assertEqual(v["fichas"], 0)
+        self.assertIs(v["quitar_oculto"], True)
+        self.assertIn("Claude verá:", self.html)
+
+    def test_fichas_numeradas_en_orden(self):
+        r = self.r
+        # elegidas al revés (foto y luego el primer clip), salen en el orden de la línea
+        self.assertEqual(r["fichas"], ["1 · Día 1 · GX011193 0:12–0:15", "2 · Día 1 · F"])
+        self.assertIs(r["fichas_vacio_oculto"], True)
+        self.assertIs(r["quitar_visible"], False)
+        # la línea numera con el mismo orden
+        self.assertEqual(r["numeros_linea"], [1, None, 2])
+        self.assertEqual(r["fichas3"], ["1 · Día 1 · GX011193 0:12–0:15", "2 · Día 1 · B 0:03–0:06", "3 · Día 1 · F"])
+        self.assertEqual(r["numeros_linea3"], [1, 2, 3])
+        self.assertEqual(r["sel_clase"], [True, True, True])
+
+    def test_quitar_ficha_quita_de_la_seleccion(self):
+        r = self.r
+        self.assertEqual(r["tras_quitar"], ["d1#0", "d1#2"])
+        self.assertEqual(r["fichas_tras_quitar"], ["1 · Día 1 · GX011193 0:12–0:15", "2 · Día 1 · F"])
+        self.assertEqual(r["numeros_tras_quitar"], [1, None, 2])
+
+    def test_quitar_todos(self):
+        r = self.r
+        self.assertEqual(r["tras_todos"], [])
+        self.assertEqual(r["vacio_tras_todos"], [False, 0, [None, None, None]])
+
+    def test_hover_ficha_resalta_clip(self):
+        r = self.r
+        self.assertEqual(r["hover_ficha"], [False, True, False])
+        self.assertEqual(r["hover_ficha_fuera"], [False, False, False])
+        self.assertEqual(r["hover_clip"], [True, False])        # y al revés: el clip resalta su ficha
+        self.assertEqual(r["hover_clip_fuera"], [False, False])
+
+    def test_mensaje_enviado_muestra_sus_fichas(self):
+        r = self.r
+        esperadas = [{"n": 1, "ref": "d1/GX011193.MP4@10.0", "texto": "1 · Día 1 · GX011193 0:12–0:15"},
+                     {"n": 2, "ref": "d1/fotos/F.jpg", "texto": "2 · Día 1 · F"}]
+        self.assertEqual(r["enviar_fichas"], esperadas)
+        self.assertEqual(r["msg_usuario"], [["claude-texto", "acorta"],
+                                            ["claude-fichas", "con 2 fragmentos: 1 · Día 1 · GX011193 0:12–0:15; 2 · Día 1 · F"]])
+        self.assertEqual(r["enviar_sin"], [[], 1])
+        self.assertEqual(r["historial"], [["hola", "con 2 fragmentos: 1 · Día 1 · A 0:12–0:15; 2 · Día 1 · F"], ["viejo"]])
+
+    def test_sin_cabecera_y_menu_mas(self):
+        import re
+        self.assertNotIn("claude-cab", self.html)
+        self.assertNotIn("claude-cab", self.css)
+        self.assertNotIn('id="claude-deshacer"', self.html)
+        m = re.search(r'<div id="claude-menu"[^>]*>(.*?)</div>', self.html, re.S)
+        self.assertIsNotNone(m)
+        self.assertIn('id="claude-nueva"', m.group(1)); self.assertIn("Nueva conversación", m.group(1))
+        self.assertIn('id="claude-terminal"', m.group(1)); self.assertIn("Terminal", m.group(1))
+        self.assertLess(self.html.index('id="claude-enviar"'), self.html.index('id="claude-mas"'))   # junto a Enviar
+        r = self.r
+        self.assertEqual((r["menu_inicial"], r["menu_abierto"], r["menu_escape"]), (True, False, True))
+
+    def test_letra_mas_pequena(self):
+        import re
+        m = re.search(r'#claude-panel\s*\{[^}]*\}', self.css)
+        self.assertIsNotNone(m)
+        self.assertIn("font-size: max(11px, 0.87em)", m.group(0))
+
+    def test_sin_linea_de_resumen(self):
+        r = self.r
+        self.assertNotIn("lin-info", self.html)
+        self.assertEqual(r["cargando"], "Cargando el montaje…")
+        self.assertIn("no se pudo montar", r["error_estado"])
+        self.assertIs(r["tocó_lin_info"], False)
+
+    def test_ctrl_z_deshace_en_la_linea(self):
+        r = self.r
+        self.assertEqual(r["ctrl_z"], ["deshacer", "linea"])
+        self.assertEqual(r["ctrl_z_sel"], [])
+        self.assertEqual(r["ctrl_z_campo"], 0)
+        self.assertEqual(r["ctrl_z_otra_pestana"], 0)
 
 
 ARNES_AUTO = r"""
