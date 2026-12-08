@@ -113,6 +113,9 @@ function rutaAOp(metodo, ruta, cuerpo) {
     if (get && area === "proyecto") return { op: "proyecto", args: {} };
     if (get && area === "musica") return { op: "musica", args: {} };
     if (get && area === "linea") return { op: "linea", args: {} };
+    if (get && area === "previa") return { op: "previa_al_dia", args: {} };
+    if (post && area === "editar") return { op: "editar", args: c };
+    if (post && area === "deshacer") return { op: "deshacer", args: c };
     if (get && area === "frases") {
       const segmento = new URLSearchParams(consulta).get("segmento");
       return segmento == null ? null : { op: "frases", args: { segmento } };

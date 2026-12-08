@@ -17,7 +17,7 @@ use crate::proyecto::Escrituras;
 /// Lo que recibe una llamada de una página de otra generación.
 pub const PROYECTO_CAMBIADO: &str = "el proyecto ha cambiado: recarga";
 /// Operaciones del motor que escriben en el proyecto: lo que cambie mientras no es «de fuera».
-pub const OPS_QUE_ESCRIBEN: [&str; 5] = ["guardar", "guardar_fotos", "frase", "tramo", "ajustar"];
+pub const OPS_QUE_ESCRIBEN: [&str; 7] = ["guardar", "guardar_fotos", "frase", "tramo", "ajustar", "editar", "deshacer"];
 
 pub enum Cambio {
     Proyecto(PathBuf),

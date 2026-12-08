@@ -650,6 +650,63 @@ class Api:
                 return 400, {"errores": [str(x)]}
         return 200, {"cancion": self._cancion_web(e)}
 
+    # --- edición directa por refs (montador/edicion.py) ---
+    def editar(self, a):
+        """{accion, refs, ...} -> 200 {lote, cambios, avisos} | 400 {errores}. «ajustar» ya es la música, de ahí `accion`."""
+        from . import edicion       # edicion importa Api: aquí para evitar el import circular
+        accion, refs = a.get("accion"), a.get("refs")
+        if not isinstance(refs, list) or not all(isinstance(r, str) for r in refs):
+            return 400, {"errores": ["«refs» debe ser una lista de refs"]}
+        ref = refs[0] if len(refs) == 1 else None
+        try:
+            if accion == "ajustar":
+                r = edicion.ajustar(self.d, refs, entrada=a.get("entrada"), salida=a.get("salida"),
+                                    duracion=a.get("duracion"), anclar=a.get("anclar", "inicio"))
+            elif accion == "mover":
+                r = edicion.mover(self.d, refs, tras=a.get("tras"), inicio=bool(a.get("inicio")),
+                                  en_su_hora=bool(a.get("en_su_hora")))
+            elif accion == "voz":
+                r = edicion.fijar_voz(self.d, refs, a.get("on"))
+            elif accion == "estado":
+                r = edicion.fijar_estado(self.d, refs, a.get("estado"))
+            elif accion in ("ancla", "comentario"):
+                if ref is None:
+                    return 400, {"errores": [f"{accion}: da exactamente una ref"]}
+                r = (edicion.fijar_ancla(self.d, ref, a.get("ancla")) if accion == "ancla"
+                     else edicion.fijar_comentario(self.d, ref, a.get("texto")))
+            else:
+                return 400, {"errores": [f"acción de edición desconocida: {accion!r}"]}
+        except edicion.ErrorEdicion as x:
+            return 400, {"errores": x.errores}
+        return 200, r
+
+    def deshacer(self, a):
+        """{lote?, forzar?} -> 200 {lote, ficheros, pisados} | 400 {errores} | 409 {errores, necesita_forzar}."""
+        from . import edicion
+        try:
+            return 200, edicion.deshacer(self.d, lote=a.get("lote"), forzar=bool(a.get("forzar")))
+        except edicion.ErrorEdicion as x:
+            if any("usa forzar" in e for e in x.errores):
+                return 409, {"errores": x.errores, "necesita_forzar": True}
+            return 400, {"errores": x.errores}
+
+    def previa_al_dia(self):
+        """{al_dia, previa}: la previa más reciente de previas/ (vídeos sueltos, sin subcarpetas) es más nueva que lo
+        último que se tocó en estudio/*.json y proyecto.json."""
+        def mtimes(carpeta, ext):
+            try:
+                return [(os.path.getmtime(os.path.join(carpeta, f)), f) for f in os.listdir(carpeta)
+                        if f.lower().endswith(ext) and os.path.isfile(os.path.join(carpeta, f))]
+            except OSError:
+                return []
+        previas = mtimes(os.path.join(self.d, "previas"), ".mp4")
+        if not previas:
+            return {"al_dia": False, "previa": None}
+        t_previa, nombre = max(previas)
+        fuentes = [t for t, _ in mtimes(os.path.join(self.d, "estudio"), ".json")]
+        fuentes += [t for t, f in mtimes(self.d, ".json") if f == "proyecto.json"]
+        return {"al_dia": all(t <= t_previa for t in fuentes), "previa": nombre}
+
     # --- despacho único (HTTP y rpc) ---
     def comprobar_segmento(self, op, sid):
         """Existe el segmento `sid` y su tipo es el que pide la operación (ErrorApi si no)."""
@@ -701,4 +758,10 @@ class Api:
             return self.ajustar_musica(a["cuerpo"])
         if op == "tramo":
             return self.elegir_tramo(a["sid"], a["cuerpo"])
+        if op == "editar":
+            return self.editar(a)
+        if op == "deshacer":
+            return self.deshacer(a)
+        if op == "previa_al_dia":
+            return 200, self.previa_al_dia()
         return 404, {"errores": [f"operación desconocida: {op}"]}

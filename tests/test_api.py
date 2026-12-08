@@ -80,3 +80,91 @@ class TestApi(te.Base):
         self.assertEqual(self.pedir("GET", "/vistas/F1.jpg")[0].status, 200)
         for malo in ("A", "NO", "F2"):
             self.assertEqual(self.a.llamar("vista_foto", {"fid": malo})[0], 404, malo)
+
+
+class TestEditar(te.Base):
+    def setUp(self):
+        super().setUp()
+        self.a = Api(self.d)
+        self.antes_env = os.environ.pop("MONTADOR_LOTE", None)
+        self.addCleanup(self._env)
+        te.escribir(self.fichero(), {"segmento": "s1", "trozos": [
+            te.trozo("A.MP4", 10.0, 18.0), te.trozo("A.MP4", 30.0, 36.0)]})
+
+    def _env(self):
+        os.environ.pop("MONTADOR_LOTE", None)
+        if self.antes_env is not None:
+            os.environ["MONTADOR_LOTE"] = self.antes_env
+
+    def trozos(self):
+        return self.leer("estudio/s1.json")["trozos"]
+
+    def lotes(self):
+        d = os.path.join(self.d, ".cache", "deshacer")
+        return sorted(os.listdir(d)) if os.path.isdir(d) else []
+
+    def test_ajustar_devuelve_ref_nueva(self):
+        estado, r = self.a.llamar("editar", {"accion": "ajustar", "refs": ["s1/A.MP4@10.0"], "duracion": 4,
+                                             "anclar": "fin"})
+        self.assertEqual(estado, 200, r)
+        self.assertEqual(r["cambios"][0]["ref_antes"], "s1/A.MP4@10.0")
+        self.assertEqual(r["cambios"][0]["ref"], "s1/A.MP4@14.0")
+        self.assertIn("lote", r)
+        self.assertEqual(self.trozos()[0]["entrada_s"], 14.0)
+
+    def test_error_de_compases_es_400_sin_lote(self):
+        estado, r = self.a.llamar("editar", {"accion": "ajustar", "refs": ["s1/A.MP4@10.0"], "salida": 5})
+        self.assertEqual(estado, 400)
+        self.assertTrue(r["errores"])
+        self.assertEqual(self.lotes(), [])
+
+    def test_mover_y_voz(self):
+        estado, r = self.a.llamar("editar", {"accion": "mover", "refs": ["s1/A.MP4@10.0"], "tras": "s1/A.MP4@30.0"})
+        self.assertEqual(estado, 200, r)
+        self.assertEqual(self.trozos()[0]["tras"], {"archivo": "A.MP4", "entrada_s": 30.0})
+        estado, r = self.a.llamar("editar", {"accion": "voz", "refs": ["s1/A.MP4@30.0"], "on": True})
+        self.assertEqual(estado, 200, r)
+        self.assertIs(self.trozos()[1]["voz"], True)
+
+    def test_accion_desconocida_400(self):
+        estado, r = self.a.llamar("editar", {"accion": "volar", "refs": ["s1/A.MP4@10.0"]})
+        self.assertEqual(estado, 400)
+        self.assertIn("volar", r["errores"][0])
+        estado, r = self.a.llamar("editar", {"refs": ["s1/A.MP4@10.0"]})
+        self.assertEqual(estado, 400)
+
+    def test_deshacer_y_409_si_pisado(self):
+        antes = self.trozos()
+        estado, r = self.a.llamar("editar", {"accion": "estado", "refs": ["s1/A.MP4@10.0"], "estado": "descartado"})
+        self.assertEqual(estado, 200, r)
+        lote = r["lote"]
+        te.escribir(self.fichero(), {"segmento": "s1", "trozos": [te.trozo("A.MP4", 10.0, 17.0)]})
+        estado, r = self.a.llamar("deshacer", {})
+        self.assertEqual(estado, 409)
+        self.assertIs(r["necesita_forzar"], True)
+        self.assertTrue(r["errores"])
+        estado, r = self.a.llamar("deshacer", {"lote": lote, "forzar": True})
+        self.assertEqual(estado, 200, r)
+        self.assertEqual(r["lote"], lote)
+        self.assertEqual(self.trozos(), antes)
+
+    def test_deshacer_sin_nada_es_400(self):
+        estado, r = self.a.llamar("deshacer", {})
+        self.assertEqual(estado, 400)
+        self.assertNotIn("necesita_forzar", r)
+
+    def test_previa_al_dia(self):
+        self.assertEqual(self.a.llamar("previa_al_dia", {}), (200, {"al_dia": False, "previa": None}))
+        previas = os.path.join(self.d, "previas")
+        os.makedirs(previas, exist_ok=True)
+        p = os.path.join(previas, "T v1 (baja).mp4")
+        with open(p, "wb") as f:
+            f.write(b"x")
+        t = os.path.getmtime(self.fichero()) + 10
+        os.utime(p, (t, t))
+        estado, r = self.a.llamar("previa_al_dia", {})
+        self.assertEqual((estado, r["al_dia"], r["previa"]), (200, True, "T v1 (baja).mp4"))
+        x = os.path.join(self.d, "estudio", "x.json")
+        te.escribir(x, {})
+        os.utime(x, (t + 10, t + 10))
+        self.assertEqual(self.a.llamar("previa_al_dia", {})[1]["al_dia"], False)

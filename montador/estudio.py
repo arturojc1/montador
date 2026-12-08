@@ -23,6 +23,11 @@ API (todo JSON, UTF-8; los errores son {"errores": [mensaje, ...]}):
   POST /api/fotos/<id>                {fotos, final, compases_por_foto} -> 200 {avisos} | 400 {errores}
   GET  /api/linea                     el montaje con lo guardado, para previsualizarlo sin render (tomas con su proxy,
                                       música de cada segmento, fotos)
+  POST /api/editar                    {accion: ajustar|mover|voz|estado|ancla|comentario, refs, ...} ->
+                                      200 {lote, cambios: [{ref_antes, ref, campos}], avisos} | 400 {errores}
+  POST /api/deshacer                  {lote?, forzar?} -> 200 {lote, ficheros, pisados} | 400 {errores} |
+                                      409 {errores, necesita_forzar: true}
+  GET  /api/previa                    {al_dia, previa}: la previa más reciente es más nueva que estudio/ y proyecto.json
   GET  /api/musica                    {canciones (energía reducida a ~400 puntos), segmentos (estudio/musica.json)}
   POST /api/musica/ajustar            {cancion, estribillo_s} -> 200 {cancion} | 400 {errores}
   POST /api/musica/<id_segmento>      {cancion, inicio_s, fin_s} -> 200 {segmento, cancion, inicio_s, fin_s, ...}
@@ -161,6 +166,8 @@ class Manejador(BaseHTTPRequestHandler):
         llamar = self.server.api.llamar
         if p in (["proyecto"], ["musica"], ["linea"]):
             return self._json(*llamar(p[0], {}))
+        if p == ["previa"]:
+            return self._json(*llamar("previa_al_dia", {}))
         if p == ["frases"]:
             q = parse_qs(urlsplit(self.path).query)
             sid = (q.get("segmento") or [None])[0]
@@ -183,6 +190,8 @@ class Manejador(BaseHTTPRequestHandler):
             return "fotos", q[1]
         if len(q) == 2 and q[0] == "frases":
             return "frase", q[1]
+        if q in (["editar"], ["deshacer"]):
+            return q[0], None
         if q == ["musica", "ajustar"]:
             return "ajustar", None
         if len(q) == 2 and q[0] == "musica":
@@ -218,7 +227,9 @@ class Manejador(BaseHTTPRequestHandler):
                 d = None
             if not isinstance(d, dict):
                 return self._error(400, "el cuerpo debe ser un objeto JSON")
-            if accion in ("guardar", "vista"):
+            if accion in ("editar", "deshacer"):
+                args = d
+            elif accion in ("guardar", "vista"):
                 args = {"sid": sid, "trozos": d["trozos"]} if "trozos" in d else {"sid": sid}
             else:
                 args = {"fid" if accion == "frase" else "sid": sid, "cuerpo": d}

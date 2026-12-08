@@ -185,6 +185,9 @@ const esperar = () => new Promise(r => setImmediate(r));
     rutaAOp("GET", "/vistas/f1.jpg"),
     rutaAOp("GET", "/api/nada"),
     rutaAOp("DELETE", "/api/proyecto"),
+    rutaAOp("POST", "/api/editar", { accion: "voz", refs: ["a"], on: true }),
+    rutaAOp("POST", "/api/deshacer", { forzar: true }),
+    rutaAOp("GET", "/api/previa"),
   ]`);
   res.pedir = await run(`pedir("GET", "/api/proyecto")`);
   res.pedir404 = await run(`pedir("GET", "/api/nada")`);
@@ -223,6 +226,12 @@ class TestTransporte(unittest.TestCase):
         self.assertEqual(r[7], {"op": "vista_foto", "args": {"fid": "f1"}})
         self.assertIsNone(r[8])
         self.assertIsNone(r[9])
+
+    def test_rutaAOp_editar_deshacer_previa(self):
+        r = self.app["ruta"]
+        self.assertEqual(r[10], {"op": "editar", "args": {"accion": "voz", "refs": ["a"], "on": True}})
+        self.assertEqual(r[11], {"op": "deshacer", "args": {"forzar": True}})
+        self.assertEqual(r[12], {"op": "previa_al_dia", "args": {}})
 
     def test_app_usa_invoke(self):
         self.assertIs(self.app["en_app"], True)
