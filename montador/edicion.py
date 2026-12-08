@@ -243,6 +243,8 @@ def _editar(d, refs, mutar):
             antes[sid] = _trozos(d, sid)
             datos[sid] = json.loads(json.dumps(antes[sid]))
         n = _buscar(datos[sid], ref, sid, archivo, entrada)
+        if any(sid == s2 and n == n2 for s2, n2, _ in ctx):
+            raise ErrorEdicion(f"la ref {ref} está repetida (apunta al mismo trozo que otra de la lista)")
         ctx.append((sid, n, datos[sid][n]))
     # a qué trozo apunta cada `tras` (en el estado de antes)
     destinos = {}

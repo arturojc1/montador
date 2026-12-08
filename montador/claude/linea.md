@@ -36,6 +36,7 @@ Cada petición va precedida de un bloque `<seleccion>{json}</seleccion>` con lo 
 - Pasa `--json` en todas las órdenes y, si el código de salida no es 0, lee `errores` del JSON.
 - Errores: con `--json` el código de salida 2 trae `{"errores": [...]}` y no se escribió nada. Léelos, explícaselos a Arturo y, si procede, propón otra cosa. Los `avisos` de un cambio que sí se hizo, cuéntalos.
 - Cuadratura a compases: la duración final de una toma la decide el motor (se ajusta a compases de la música), así que tras cambiar duraciones u orden ejecuta `montador segmento comprobar SID --json` y da la duración real, no la pedida. Si deja falta o sobra de material en el segmento, dilo con las cifras.
+- Las duraciones se ajustan a compases (a barras) de la música: una duración pedida puede no caber («no caben en el rango», exit 2) aunque parezca razonable. Si el motor rechaza la que pidió Arturo, no insistas con la misma: prueba con `montador segmento comprobar SID --json` y con el valor viable más cercano. Si el valor viable cambia de forma apreciable lo que pidió (por ejemplo 3 s en lugar de 2 s), pregunta antes de aplicarlo y propón el valor concreto; si la diferencia es mínima, aplícalo y dilo. Tras aplicar, cuenta la duración real y la falta o sobra de material que deje.
 - Cada orden de edición es una sola operación; para varios trozos pásalos juntos como varias REF en la misma orden.
 
 ## Límites

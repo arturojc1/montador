@@ -122,6 +122,15 @@ class TestEdicion(te.Base):
                 self.assertEqual(r["cambios"][0]["ref_antes"], "s1/A.MP4@10.0")
                 self.assertEqual(r["cambios"][0]["ref"], f"s1/A.MP4@{esperado[0]:.1f}")
 
+    def test_refs_repetidas_se_rechazan(self):
+        antes = self.bytes()
+        for refs in (["s1/A.MP4@10.0", "s1/A.MP4@10.0"], ["s1/A.MP4@10.0", "s1/A.MP4@10.3"]):   # igual o dentro de la tolerancia
+            with self.subTest(refs=refs), self.assertRaises(ErrorEdicion) as c:
+                edicion.fijar_voz(self.d, refs, True)
+            self.assertIn("repetida", str(c.exception.errores))
+        self.assertEqual(self.bytes(), antes)
+        self.assertEqual(edicion._lotes(self.d), [])
+
     def test_ajustar_recorta_al_clip(self):
         edicion.ajustar(self.d, ["s1/A.MP4@10.0"], salida=99)
         self.assertEqual(self.trozos()[0]["salida_s"], 60.0)
