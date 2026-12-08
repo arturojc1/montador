@@ -750,17 +750,17 @@ const sel = () => run(`[...L.seleccion].sort()`);
   let llamadas = [];
   respuestas = { claude_deshacer: a => { llamadas.push(a.forzar);
     return a.forzar ? { lote: "L2", ficheros: ["x"], pisados: ["x"] } : { errores: ["x cambió: usa forzar"], necesita_forzar: true }; } };
-  await run(`deshacerClaude()`); await pausa();
+  await run(`deshacerUltimo()`); await pausa();
   res.deshacer_llamadas = llamadas; res.deshacer_pregunta = mensajeConfirm.length;
   // …y si dice que no, no repite
-  llamadas = []; respuestaConfirm = () => false; await run(`deshacerClaude()`); await pausa();
+  llamadas = []; respuestaConfirm = () => false; await run(`deshacerUltimo()`); await pausa();
   res.deshacer_no = llamadas;
   respuestaConfirm = () => true;
 
   // la selección se limpia al llegar un fin con ediciones y tras un deshacer correcto
   items(); run(`seleccionar("d1#0")`);
   respuestas = { claude_deshacer: { lote: "L3", ficheros: [] } };
-  await run(`deshacerClaude()`); await pausa();
+  await run(`deshacerUltimo()`); await pausa();
   res.sel_tras_deshacer = sel();
   items(); run(`seleccionar("d1#0")`); run(`CL.enCurso = true`);
   oyentes["claude-fin"]({ payload: { ok: true, ediciones: true } }); await pausa();
@@ -858,7 +858,8 @@ class TestSeleccionYPanelClaude(unittest.TestCase):
     def test_foto_sin_ref(self):
         f = self.app["ctx"]["fragmentos"][2]
         self.assertEqual(f["tipo"], "foto")
-        self.assertNotIn("ref", f)
+        self.assertEqual(f["ref"], "d1/fotos/F.jpg")      # la ref de una foto es <sid>/<archivo>, sin @
+        self.assertEqual(f["n"], 3)
         self.assertEqual((f["archivo"], f["sid"], f["duracion_linea_s"]), ("fotos/F.jpg", "d1", 2.9))
 
     def test_enviar_a_claude_espera_guardados(self):
@@ -988,15 +989,24 @@ class El {
 }
 const reales = ["#claude-fichas", "#claude-vacio", "#claude-quitar-todos", "#claude-hist", "#lin-estado", "#claude-mas", "#claude-menu",
                 "#claude-nueva", "#claude-terminal", "#claude-enviar", "#claude-parar", "#claude-estado"];
-const els = {}, accedidos = new Set(), invocaciones = [], teclas = [], escuchas = {}, oyentes = {};
+const enApp = process.argv[process.argv.length - 2] === "app";
+const els = {}, accedidos = new Set(), invocaciones = [], teclas = [], escuchas = {}, oyentes = {}, fetches = [];
 for (const r of reales) els[r] = new El();
 els["#claude-menu"].hidden = true;
-let respuestas = {};
-async function fetch() { return { status: 200, json: async () => ({ segmentos: [] }) }; }
+let respuestas = {}, respuestasFetch = [];
+async function fetch(ruta, op) {
+  fetches.push({ ruta, body: op && op.body });
+  const r = ruta.includes("deshacer") && respuestasFetch.length ? respuestasFetch.shift() : { status: 200, d: { segmentos: [] } };
+  return { status: r.status, json: async () => r.d };
+}
 const document = U();
 document.querySelector = sel => { accedidos.add(sel); return els[sel] || (els[sel] = U()); };
 let bloques = [];
-document.querySelectorAll = sel => (sel === ".tl-clip" ? bloques : sel === ".ficha" ? els["#claude-fichas"].children : []);
+document.querySelectorAll = sel => {
+  const m = /^(\.[\w-]+)(?:\[data-clave="(.*)"\])?$/.exec(sel);
+  const todos = m && m[1] === ".tl-clip" ? bloques : m && m[1] === ".ficha" ? els["#claude-fichas"].children : [];
+  return m && m[2] != null ? todos.filter(e => e.dataset.clave === m[2]) : todos;
+};
 document.createElement = () => new El();
 document.addEventListener = (tipo, f) => { if (tipo === "keydown") teclas.push(f); };
 els["#tl-scroll"] = U();
@@ -1004,7 +1014,7 @@ els["#tl-scroll"].addEventListener = (tipo, f) => { (escuchas[tipo] = escuchas[t
 const window = U();
 window.addEventListener = () => {};
 window.__MONTADOR_MEDIOS__ = undefined;
-window.__TAURI__ = {
+window.__TAURI__ = !enApp ? undefined : {
   core: { invoke: async (nombre, a) => {
     invocaciones.push({ nombre, a });
     if (nombre in respuestas) { const r = respuestas[nombre]; return typeof r === "function" ? r(a) : r; }
@@ -1043,6 +1053,18 @@ const textos = () => fichas().map(f => f.children[0].textContent);
   const res = {};
   items();
   bloques = ["d1#0", "d1#1", "d1#2"].map(c => { const b = new El(); b.dataset.clave = c; return b; });
+  if (!enApp) {
+    // en la web (sin Claude), Ctrl+Z va por /api/deshacer, con la misma pregunta si pisa cambios
+    fetches.length = 0;
+    tecla("z", { ctrlKey: true }); await pausa();
+    res.web_simple = fetches.filter(f => f.ruta.includes("deshacer")).map(f => f.ruta);
+    fetches.length = 0;
+    respuestasFetch = [{ status: 409, d: { errores: ["x ha cambiado"], necesita_forzar: true } }, { status: 200, d: { lote: "L9", ficheros: [] } }];
+    tecla("z", { ctrlKey: true }); await pausa();
+    res.web_forzar = fetches.filter(f => f.ruta.includes("deshacer")).map(f => f.body);
+    console.log(JSON.stringify(res));
+    return;
+  }
 
   // sin selección
   run(`pintarSeleccion()`);
@@ -1059,6 +1081,12 @@ const textos = () => fichas().map(f => f.children[0].textContent);
   res.fichas3 = textos();
   res.numeros_linea3 = bloques.map(b => b.props["--n"]);
   res.sel_clase = bloques.map(b => b.cl.has("sel"));
+
+  // las fichas salen del contexto que se envía
+  res.contexto_n = run(`contextoSeleccion().fragmentos.map(f => f.n)`);
+  res.contexto_refs = run(`contextoSeleccion().fragmentos.map(f => f.ref)`);
+  res.fichas_refs = run(`fichasSeleccion().map(f => f.ref)`);
+  res.fichas_ns = run(`fichasSeleccion().map(f => f.n)`);
 
   // quitar una ficha
   fichas()[1].children[1].oy.click();
@@ -1082,6 +1110,18 @@ const textos = () => fichas().map(f => f.children[0].textContent);
   res.hover_clip = fichas().map(f => f.cl.has("resalta"));
   for (const f of escuchas.mouseout) f({ target: { closest: s => (s === ".tl-clip" ? blq : null) } });
   res.hover_clip_fuera = fichas().map(f => f.cl.has("resalta"));
+
+  // moverse entre hijos del mismo clip no barre nada
+  let barridos = 0; const qs = document.querySelectorAll;
+  document.querySelectorAll = sel => { barridos++; return qs(sel); };
+  run(`resaltar(null)`);
+  for (const f of escuchas.mouseover) f({ target: { closest: s => (s === ".tl-clip" ? blq : null) } });
+  const tras1 = barridos;
+  for (const f of escuchas.mouseover) f({ target: { closest: s => (s === ".tl-clip" ? blq : null) } });
+  for (const f of escuchas.mouseout) f({ relatedTarget: {}, target: { closest: s => (s === ".tl-clip" ? { ...blq, contains: () => true } : null) } });
+  res.hover_barridos = [tras1 > 0, barridos - tras1];
+  res.hover_sigue = run(`L.resalta`);
+  document.querySelectorAll = qs; run(`resaltar(null)`);
 
   // el mensaje enviado muestra sus fichas, y las fichas viajan a Rust
   run(`limpiarSeleccion()`); run(`seleccionar("d1#0")`); run(`seleccionar("d1#2", { aditivo: true })`);
@@ -1116,7 +1156,13 @@ const textos = () => fichas().map(f => f.children[0].textContent);
   invocaciones.length = 0;
   items(); run(`seleccionar("d1#0")`);
   tecla("z", { ctrlKey: true }); await pausa();
-  res.ctrl_z = invocaciones.filter(i => i.nombre === "api").map(i => i.a.op);
+  res.ctrl_z = invocaciones.filter(i => i.nombre === "claude_deshacer" || (i.nombre === "api" && i.a.op === "linea")).map(i => i.nombre + ":" + (i.a.op || JSON.stringify(i.a)));
+  // con pisados: pregunta y repite con forzar
+  invocaciones.length = 0;
+  respuestas = { claude_deshacer: a => (a.forzar ? { lote: "L2", ficheros: [] } : { errores: ["x cambió"], necesita_forzar: true }) };
+  tecla("z", { ctrlKey: true }); await pausa();
+  res.ctrl_z_forzar = invocaciones.filter(i => i.nombre === "claude_deshacer").map(i => i.a.forzar);
+  respuestas = {};
   res.ctrl_z_sel = sel();
   invocaciones.length = 0;
   tecla("z", { ctrlKey: true, target: new HTMLElement(true) }); await pausa();
@@ -1142,9 +1188,9 @@ const textos = () => fichas().map(f => f.children[0].textContent);
 """
 
 
-def _contexto():
+def _contexto(modo="app"):
     import json
-    r = subprocess.run([NODE, "-e", ARNES_CONTEXTO, "--", "app", JS], capture_output=True, text=True, timeout=60,
+    r = subprocess.run([NODE, "-e", ARNES_CONTEXTO, "--", modo, JS], capture_output=True, text=True, timeout=60,
                        stdin=subprocess.DEVNULL)
     if r.returncode != 0:
         raise AssertionError(r.stderr)
@@ -1159,6 +1205,7 @@ class TestContextoVisible(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.r = _contexto()
+        cls.web = _contexto("web")
         with open(os.path.join(WEB, "index.html"), encoding="utf-8") as f:
             cls.html = f.read()
         with open(os.path.join(WEB, "estudio.css"), encoding="utf-8") as f:
@@ -1238,9 +1285,24 @@ class TestContextoVisible(unittest.TestCase):
         self.assertIn("no se pudo montar", r["error_estado"])
         self.assertIs(r["tocó_lin_info"], False)
 
+    def test_ctrl_z_en_la_web_usa_la_api(self):
+        self.assertEqual(self.web["web_simple"], ["/api/deshacer"])
+        self.assertEqual(self.web["web_forzar"], ["{}", '{"forzar":true}'])
+
+    def test_fichas_salen_del_contexto_enviado(self):
+        r = self.r
+        self.assertEqual(r["contexto_n"], [1, 2, 3])
+        self.assertEqual(r["fichas_ns"], [1, 2, 3])
+        self.assertEqual(r["fichas_refs"], r["contexto_refs"])
+
+    def test_hover_dentro_del_mismo_clip_no_barre(self):
+        self.assertEqual(self.r["hover_barridos"], [True, 0])
+        self.assertEqual(self.r["hover_sigue"], "d1#0")
+
     def test_ctrl_z_deshace_en_la_linea(self):
         r = self.r
-        self.assertEqual(r["ctrl_z"], ["deshacer", "linea"])
+        self.assertEqual(r["ctrl_z"], ['claude_deshacer:{"forzar":false}', "api:linea"])      # por Rust: deja la nota a Claude
+        self.assertEqual(r["ctrl_z_forzar"], [False, True])
         self.assertEqual(r["ctrl_z_sel"], [])
         self.assertEqual(r["ctrl_z_campo"], 0)
         self.assertEqual(r["ctrl_z_otra_pestana"], 0)
@@ -1953,3 +2015,5 @@ class TestCompilar(unittest.TestCase):
         self.assertEqual(a["previa_doble"], 1)
         self.assertEqual(a["rechazo_texto"], "No se pudo compilar: ya hay una tarea en curso")
         self.assertTrue(a["rechazo_activo"])
+
+

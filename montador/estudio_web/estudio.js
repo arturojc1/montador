@@ -2210,20 +2210,11 @@ document.addEventListener("keydown", ev => {
   ev.preventDefault(); ev.stopPropagation();
 }, true);
 
-/** Deshace el último lote (el que sea: de la línea, de otra pestaña o de Claude) y recarga la línea. La barra de la
- * línea tendrá su botón «Deshacer»; hasta entonces, Ctrl+Z. */
-async function deshacerLinea() {
-  if (CL.enCurso) return;
-  const { status, d } = await pedirSeguro("POST", "/api/deshacer", {});
-  if (status !== 200) { estadoLinea(`No se pudo deshacer: ${errores(d, status).join(" · ")}`, true); return; }
-  limpiarSeleccion();                                  // las claves son posicionales
-  await cargarLinea(st.seg.todos, st.seqNav);
-}
 document.addEventListener("keydown", ev => {
   if (st.pestana !== "linea" || !(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.shiftKey) return;
   if (String(ev.key).toLowerCase() !== "z" || escribiendoEn(ev.target)) return;
   ev.preventDefault();
-  deshacerLinea();
+  deshacerUltimo();
 });
 
 // --- selección de fragmentos en la línea ----------------------------------------------------------------------------
@@ -2283,13 +2274,14 @@ function refDe(x) {
   return `${x.seg.id}/${tm.archivo}@${Number(entrada).toFixed(1)}`;
 }
 
-/** Una ficha por fragmento elegido: {n, clave, ref, texto}, p. ej. «1 · Día 1 · GX011193 0:12–0:15». */
+/** Una ficha por fragmento del contexto que se envía (los mismos, en el mismo orden): {n, clave, ref, texto},
+ * p. ej. «1 · Día 1 · GX011193 0:12–0:15». */
 function fichasSeleccion() {
-  return itemsSeleccionados().map((x, i) => {
-    const archivo = x.tipo === "foto" ? x.foto.archivo : x.toma.archivo;
-    const nombre = archivo.split("/").pop().replace(/\.[^.]+$/, "");
-    const tramo = x.tipo === "foto" ? "" : ` ${mss(x.toma.entrada_s)}–${mss(x.toma.salida_s)}`;
-    return { n: i + 1, clave: x.clave, ref: refDe(x), texto: `${i + 1} · ${x.seg.titulo || x.seg.id} · ${nombre}${tramo}` };
+  const xs = itemsSeleccionados();
+  return contextoSeleccion().fragmentos.map((f, i) => {
+    const nombre = f.archivo.split("/").pop().replace(/\.[^.]+$/, "");
+    const tramo = f.tipo === "foto" ? "" : ` ${mss(f.entrada_s)}–${mss(f.salida_s)}`;
+    return { n: f.n, clave: xs[i].clave, ref: f.ref, texto: `${f.n} · ${xs[i].seg.titulo || f.sid} · ${nombre}${tramo}` };
   });
 }
 
@@ -2302,9 +2294,15 @@ function quitarFicha(clave) {
 
 /** Resalta a la vez la ficha y el clip de `clave` (o ninguno, con null): el ratón sobre uno marca el otro. */
 function resaltar(clave) {
-  L.resalta = clave;
-  for (const b of $$(".tl-clip")) b.classList.toggle("resalta", clave != null && b.dataset.clave === clave);
-  for (const f of $$(".ficha")) f.classList.toggle("resalta", clave != null && f.dataset.clave === clave);
+  if ((L.resalta ?? null) === (clave ?? null)) return;          // sin cambios: ni un solo recorrido
+  const antes = L.resalta;
+  L.resalta = clave ?? null;
+  const toca = (k, on) => {
+    if (k == null) return;
+    for (const b of $$(`.tl-clip[data-clave="${k}"]`)) b.classList.toggle("resalta", on);
+    for (const f of $$(`.ficha[data-clave="${k}"]`)) f.classList.toggle("resalta", on);
+  };
+  toca(antes, false); toca(L.resalta, true);
 }
 
 /** Reescribe la franja «Claude verá:»: una ficha por fragmento, o «Ningún fragmento…» si no hay selección. */
@@ -2326,19 +2324,22 @@ function pintarFichas() {
   vacio.textContent = "Ningún fragmento: Claude verá todo el montaje";
   vacio.hidden = fs.length > 0;
   todos.hidden = !fs.length;
-  if (L.resalta != null) resaltar(fs.some(f => f.clave === L.resalta) ? L.resalta : null);
+  if (L.resalta != null) {              // las fichas son nuevas: se marca la que sigue resaltada (o se olvida)
+    const k = L.resalta; L.resalta = null;
+    if (fs.some(f => f.clave === k)) resaltar(k);
+  }
 }
 
 /** Lo que Claude necesita saber de la selección: cada fragmento con su ref (`<sid>/<archivo>@<entrada del trozo>`,
  * la misma que `edicion.ref_de`; la entrada del trozo, no la de la toma recortada y centrada). */
 function contextoSeleccion() {
-  const fragmentos = itemsSeleccionados().map(x => {
+  const fragmentos = itemsSeleccionados().map((x, i) => {
     const base = { sid: x.seg.id, duracion_linea_s: r3(x.fin - x.ini), inicio_linea_s: r3(x.ini), fin_linea_s: r3(x.fin) };
     if (x.tipo === "foto") {
-      return { sid: base.sid, archivo: x.foto.archivo, ...base, descripcion: x.foto.descripcion || "", tipo: "foto" };
+      return { n: i + 1, ref: refDe(x), sid: base.sid, archivo: x.foto.archivo, ...base, descripcion: x.foto.descripcion || "", tipo: "foto" };
     }
     const tm = x.toma;
-    return { ref: refDe(x), sid: base.sid, archivo: tm.archivo,
+    return { n: i + 1, ref: refDe(x), sid: base.sid, archivo: tm.archivo,
              entrada_s: tm.entrada_s, salida_s: tm.salida_s, ...base, voz: !!tm.voz, ancla: tm.ancla || null,
              tras: tm.tras || null, descripcion: tm.descripcion || "", tipo: "video" };
   });
@@ -2461,22 +2462,35 @@ function claudeFin(p) {
   }
 }
 
-async function deshacerClaude() {
+/** Deshace el último lote (de la línea, de otra pestaña o de Claude) y recarga la línea. Lo usan Ctrl+Z y, más
+ * adelante, el botón «Deshacer» de la barra. En la app va por Rust (`claude_deshacer`), que deja a Claude la nota «se
+ * deshizo el lote…» y la entrada del historial; en el estudio web (sin Claude), por `/api/deshacer`. */
+async function deshacerUltimo() {
   if (CL.enCurso) return;
-  const invocar = forzar => window.__TAURI__.core.invoke("claude_deshacer", { forzar });
+  const invocar = async forzar => {
+    if (EN_APP) return window.__TAURI__.core.invoke("claude_deshacer", { forzar });
+    const { status, d } = await pedirSeguro("POST", "/api/deshacer", forzar ? { forzar: true } : {});
+    return status === 200 ? d : { ...(d || {}), errores: errores(d, status) };
+  };
+  const aviso = (txt, error) => {
+    if (EN_APP) mensajeClaude("app", txt).m.classList.toggle("error", error);
+    else estadoLinea(txt, error);
+  };
   try {
     let r = await invocar(false);
     if (r && r.necesita_forzar) {
       if (!confirm(`${(r.errores || []).join("\n")}\n\nSi sigues, se pisan esos cambios. ¿Deshacer igualmente?`)) return;
       r = await invocar(true);
     }
-    if (r && r.errores && !r.lote) { mensajeClaude("app", r.errores.join("\n")).m.classList.add("error"); return; }
-    CL.deshecho = r && r.lote ? { lote: r.lote, ficheros: r.ficheros || [] } : null;
-    limpiarSeleccion();
-    mensajeClaude("app", `Se deshizo el lote ${r && r.lote ? r.lote : ""}`.trim());
+    if (r && r.errores && !r.lote) { aviso(r.errores.join("\n"), true); return; }
+    if (EN_APP) {
+      CL.deshecho = r && r.lote ? { lote: r.lote, ficheros: r.ficheros || [] } : null;
+      aviso(`Se deshizo el lote ${r && r.lote ? r.lote : ""}`.trim(), false);
+    }
+    limpiarSeleccion();                                // las claves son posicionales
     await cargarLinea(st.seg.todos, st.seqNav);
   } catch (e) {
-    mensajeClaude("app", String(e)).m.classList.add("error");
+    aviso(String(e), true);
   }
 }
 
@@ -3217,7 +3231,12 @@ async function iniciar() {
   // el ratón sobre un clip elegido resalta su ficha (y al revés, desde la ficha)
   const clipDe = ev => (ev.target && typeof ev.target.closest === "function" ? ev.target.closest(".tl-clip") : null);
   sc.addEventListener("mouseover", ev => { const c = clipDe(ev); if (c && L.seleccion.has(c.dataset.clave)) resaltar(c.dataset.clave); });
-  sc.addEventListener("mouseout", ev => { if (clipDe(ev)) resaltar(null); });
+  sc.addEventListener("mouseout", ev => {
+    const c = clipDe(ev);
+    if (!c) return;
+    if (ev.relatedTarget && typeof c.contains === "function" && c.contains(ev.relatedTarget)) return;   // sigue dentro del clip
+    resaltar(null);
+  });
   sc.addEventListener("pointermove", ev => { if (L.arrastrando) scrubLinea(ev); });
   sc.addEventListener("pointerup", () => { L.arrastrando = false; });
   sc.addEventListener("pointercancel", () => { L.arrastrando = false; });
