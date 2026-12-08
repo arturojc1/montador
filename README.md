@@ -15,6 +15,7 @@ Los originales nunca se tocan. Todo lo que se genera va a una carpeta `montaje/`
 | `montador/claude/linea.md` | Las instrucciones del Claude de la app |
 | `app/` | La app de escritorio para Ubuntu (Tauri 2, Rust): ver [`app/README.md`](app/README.md) |
 | `bin/montador` | El lanzador de la línea de órdenes |
+| `skill/montaje-video/` | La skill de Claude que guía el proceso; se instala con `ln -s "$PWD/skill/montaje-video" ~/.claude/skills/` |
 | `docs/` | La [guía de uso](docs/GUIA.md), y los diseños y planes de cada parte |
 | `tests/` | Tests de Python y de la interfaz (con Node) |
 

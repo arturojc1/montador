@@ -6,7 +6,7 @@ Lo que hace cada parte y cómo se usa está en [README.md](README.md), la [guía
 ## Arturo y cómo trabajar
 - Todo en **español**: código (nombres, comentarios), mensajes de commit, documentación e interfaz.
 - Subagentes en **Sonnet** por defecto; Opus solo si una tarea se atasca o él lo pide.
-- Los montajes se hacen con la skill `montaje-video`. El contenido lo decide él (estructura, escenas, frases, fotos
+- Los montajes se hacen con la skill `montaje-video` (en `skill/`, enlazada desde `~/.claude/skills/`). El contenido lo decide él (estructura, escenas, frases, fotos
   y música). Nunca `final --confirmado` sin un «sí, renderiza» explícito tras ver la versión en baja.
 - Los **originales no se tocan**: ni se mueven, ni se renombran, ni se copian, ni se borran. Las pruebas con datos
   reales van sobre una **copia** del `montaje/` en el scratchpad, nunca sobre el proyecto real.
