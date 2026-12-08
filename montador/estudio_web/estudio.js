@@ -1908,6 +1908,9 @@ function pintarPista() {
       const marcas = (ap ? "♪̸ " : "") + (tm.ancla === "final" ? "⚑ " : "");
       etiqueta(b, marcas + tm.archivo.replace(/\.[^.]+$/, ""), seg(x.fin - x.ini, 1));
       b.dataset.clave = x.clave;
+      if (!ap) for (const lado of ["izq", "der"]) {            // asas de recorte (cursor ↔, 6 px)
+        const a = document.createElement("div"); a.className = `tl-asa ${lado}`; a.dataset.lado = lado; b.append(a);
+      }
       pVid.append(b);
       // voces
       if (ap) pVoz.append(Object.assign(bloque("tl-voz apertura", x.ini, x.fin, "Sonido de la apertura"), {}));
@@ -2203,7 +2206,7 @@ function escribiendoEn(el) {
 document.addEventListener("keydown", ev => {
   if (st.pestana !== "linea" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
   if (escribiendoEn(ev.target)) return;
-  if (ev.key === "Escape") { limpiarSeleccion(); return; }
+  if (ev.key === "Escape") { if (typeof edicionCancelar === "function" && edicionCancelar()) return; limpiarSeleccion(); return; }
   if (ev.key === " ") L.jugando ? pausarLinea() : reproducirLinea();
   else if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") buscarLinea(tiempoLinea() + (ev.key === "ArrowLeft" ? -5 : 5));
   else return;
@@ -3219,14 +3222,19 @@ async function iniciar() {
   $("#lin-play").addEventListener("click", () => (L.jugando ? pausarLinea() : reproducirLinea()));
   $("#lin-atras").addEventListener("click", () => buscarLinea(tiempoLinea() - 5));
   $("#lin-adelante").addEventListener("click", () => buscarLinea(tiempoLinea() + 5));
+  $("#lin-deshacer").addEventListener("click", deshacerUltimo);
   $("#lin-recargar").addEventListener("click", () => cargarLinea(st.seg.todos, st.seqNav));
   const sc = $("#tl-scroll");
   sc.addEventListener("pointerdown", ev => {
     if (ev.button !== 0 || !L.total) return;
     if (ev.target === sc) return;                      // la barra de desplazamiento
     const clip = ev.target && typeof ev.target.closest === "function" ? ev.target.closest(".tl-clip") : null;
-    if (clip && clip.dataset.clave) seleccionar(clip.dataset.clave, { aditivo: ev.ctrlKey || ev.metaKey, rango: ev.shiftKey });
-    L.arrastrando = true; sc.setPointerCapture(ev.pointerId); scrubLinea(ev);
+    const gesto = clip && typeof edicionPulsar === "function" ? edicionPulsar(ev, clip) : null;   // recortar o mover (edicion_linea.js)
+    if (clip && clip.dataset.clave && !(gesto && gesto.diferirSel))
+      seleccionar(clip.dataset.clave, gesto && gesto.borde ? {} : { aditivo: ev.ctrlKey || ev.metaKey, rango: ev.shiftKey });
+    sc.setPointerCapture(ev.pointerId);
+    if (gesto && gesto.borde) return;                  // recortar un borde no mueve el cabezal
+    L.arrastrando = true; scrubLinea(ev);
   });
   // el ratón sobre un clip elegido resalta su ficha (y al revés, desde la ficha)
   const clipDe = ev => (ev.target && typeof ev.target.closest === "function" ? ev.target.closest(".tl-clip") : null);
@@ -3237,9 +3245,12 @@ async function iniciar() {
     if (ev.relatedTarget && typeof c.contains === "function" && c.contains(ev.relatedTarget)) return;   // sigue dentro del clip
     resaltar(null);
   });
-  sc.addEventListener("pointermove", ev => { if (L.arrastrando) scrubLinea(ev); });
-  sc.addEventListener("pointerup", () => { L.arrastrando = false; });
-  sc.addEventListener("pointercancel", () => { L.arrastrando = false; });
+  sc.addEventListener("pointermove", ev => {
+    if (typeof edicionMover === "function" && edicionMover(ev)) return;
+    if (L.arrastrando) scrubLinea(ev);
+  });
+  sc.addEventListener("pointerup", ev => { if (typeof edicionSoltar === "function") edicionSoltar(ev); L.arrastrando = false; });
+  sc.addEventListener("pointercancel", () => { if (typeof edicionCancelar === "function") edicionCancelar(); L.arrastrando = false; });
   sc.addEventListener("wheel", ev => {
     if (!(ev.ctrlKey || ev.metaKey) || !L.total) return;
     ev.preventDefault();

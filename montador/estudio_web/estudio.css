@@ -537,3 +537,16 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .compilar-fin button { padding: 1px 8px; }
 .compilar-fin-detalle { flex-basis: 100%; margin: 0; white-space: pre-wrap; font-size: 12px; }
 .compilar-fin-detalle[hidden], .compilar-fin button[hidden] { display: none; }
+
+/* recortar y reordenar en la línea: asas de 6 px en los bordes de cada clip y la capa del fantasma (sin bordes de acento) */
+.tl-asa { position: absolute; top: 0; bottom: 0; width: 6px; z-index: 3; cursor: ew-resize; }
+.tl-asa.izq { left: 0; }
+.tl-asa.der { right: 0; }
+.tl-asa:hover { background: rgba(255, 255, 255, .28); }
+.tl-clip.arrastrado { opacity: .4; }
+.tl-fantasma { position: absolute; inset: 0; z-index: 5; pointer-events: none; }
+.tl-fantasma-bloque { position: absolute; top: 3px; bottom: 3px; border-radius: var(--radio);
+  background: color-mix(in srgb, var(--clip) 65%, transparent); }
+.tl-fantasma-etq { position: absolute; left: 0; bottom: 100%; margin-bottom: 2px; padding: 1px 6px; white-space: nowrap;
+  font-size: 11px; border-radius: var(--radio); background: var(--papel); color: var(--texto); }
+.tl-fantasma-hueco { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--hilo-f); display: none; }

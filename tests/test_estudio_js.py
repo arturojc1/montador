@@ -1572,6 +1572,306 @@ class TestGuardadoAutomatico(unittest.TestCase):
         self.assertNotIn("resolverCambiosAntesDeEnviar", js)
 
 
+
+JS_EDICION = os.path.join(RAIZ, "montador", "estudio_web", "edicion_linea.js")
+
+ARNES_EDICION = r"""
+const fs = require("fs"), vm = require("vm");
+function U() {
+  const guardado = {};
+  return new Proxy(function () {}, {
+    get(t, k) {
+      if (k in guardado) return guardado[k];
+      if (k === Symbol.toPrimitive) return () => 0;
+      if (k === Symbol.iterator) return function* () {};
+      if (k === "then") return undefined;
+      if (k === "length") return 0;
+      return (guardado[k] = U());
+    },
+    set(t, k, v) { guardado[k] = v; return true; },
+    apply() { return U(); },
+    construct() { return U(); },
+  });
+}
+class El {
+  constructor() {
+    this.children = []; this.dataset = {}; this.oy = {}; this.hidden = false; this._t = ""; this.className = ""; this.disabled = false;
+    const cl = new Set(); this.cl = cl;
+    this.classList = { add: c => cl.add(c), remove: c => cl.delete(c), contains: c => cl.has(c),
+                       toggle: (c, f) => { if (f === undefined ? !cl.has(c) : f) cl.add(c); else cl.delete(c); } };
+    this.props = {}; this.style = { setProperty: (k, v) => { this.props[k] = v; }, removeProperty: k => { delete this.props[k]; } };
+  }
+  set textContent(v) { this._t = String(v); this.children = []; }
+  get textContent() { return this._t + this.children.map(c => c.textContent).join(""); }
+  append(...c) { this.children.push(...c); }
+  addEventListener(t, f) { this.oy[t] = f; }
+  setAttribute() {}
+  remove() { this.quitado = true; }
+}
+const fetches = [], escuchas = {}, teclas = [], rafs = [];
+let respEditar = { status: 200, d: { lote: "L1", cambios: [] } }, datosLinea = null;
+async function fetch(ruta, op) {
+  fetches.push({ ruta, body: op && op.body ? JSON.parse(op.body) : null });
+  if (ruta.includes("/api/editar")) return { status: respEditar.status, json: async () => respEditar.d };
+  if (ruta.includes("/api/linea")) return { status: 200, json: async () => datosLinea };
+  return { status: 200, json: async () => ({ lote: "L0", ficheros: [] }) };
+}
+const els = {};
+const document = U();
+document.querySelector = sel => els[sel] || (els[sel] = U());
+document.querySelectorAll = () => [];
+document.createElement = () => new El();
+document.addEventListener = (tipo, f) => { if (tipo === "keydown") teclas.push(f); };
+for (const id of ["#lin-estado", "#lin-deshacer", ".tl-p-video"]) els[id] = new El();
+els["#tl-scroll"] = U();
+els["#tl-scroll"].addEventListener = (tipo, f) => { (escuchas[tipo] = escuchas[tipo] || []).push(f); };
+els["#tl-scroll"].getBoundingClientRect = () => ({ left: 100, top: 0 });
+els["#tl-scroll"].scrollLeft = 0;
+const window = U();
+window.addEventListener = () => {};
+window.__MONTADOR_MEDIOS__ = undefined;
+window.__TAURI__ = undefined;
+class HTMLElement { constructor(escribe) { this.escribe = escribe; } matches() { return this.escribe; } }
+const ctx = vm.createContext({
+  HTMLElement, document, window, localStorage: { getItem: () => null, setItem: () => {} }, location: { hash: "" }, fetch, URLSearchParams,
+  confirm: () => true, setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), console, performance, Date, Math, JSON, Promise,
+  Map, Set, Array, Object, Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp,
+  requestAnimationFrame: f => { rafs.push(f); return rafs.length; }, cancelAnimationFrame: () => {},
+});
+for (const f of process.argv[process.argv.length - 1].split("|")) vm.runInContext(fs.readFileSync(f, "utf8"), ctx);
+const run = code => vm.runInContext(code, ctx);
+const esperar = () => new Promise(r => setImmediate(r));
+const pausa = async () => { for (let k = 0; k < 30; k++) await esperar(); };
+const fotograma = () => { const hoy = rafs.splice(0); for (const f of hoy) f(); };
+
+// 2 segmentos de 120 bpm en 4/4: compases cada 2 s. d1: A(0-4) B(4-6) C(6-12); d2: D(12-16)
+const toma = (archivo, t, compases, extra = {}) => ({ archivo, entrada_s: 20, salida_s: 20 + compases * 2, trozo_entrada_s: 20, t_segmento_s: t,
+  compases, duracion_clip_s: 60, voz: false, ancla: null, ...extra });
+const linea = (orden, extraA = {}) => {
+  const T = { A: toma("A.mp4", 0, 2, extraA), B: toma("B.mp4", 4, 1), C: toma("C.mp4", 6, 3), D: toma("D.mp4", 0, 2) };
+  let t = 0;
+  const d1 = orden.map(k => { const c = T[k]; const x = { ...c, t_segmento_s: t }; t += c.compases * 2; return x; });
+  const mus = n => ({ cancion: "x", duracion_s: n * 2, compases: Array.from({ length: n + 1 }, (_, i) => i * 2) });
+  return { titulo: "P", duracion_s: 16, segmentos: [
+    { id: "d1", tipo: "clips", titulo: "Día 1", inicio_s: 0, duracion_s: 12, apertura_s: 0, musica: mus(6), tomas: d1, fotos: [], errores: [] },
+    { id: "d2", tipo: "clips", titulo: "Día 2", inicio_s: 12, duracion_s: 4, apertura_s: 0, musica: mus(2), tomas: [T.D], fotos: [], errores: [] }] };
+};
+const cargar = async orden => { datosLinea = linea(orden); await run(`cargarLinea(null, st.seqNav)`); await pausa(); };
+const clips = {};
+const clip = clave => clips[clave] || (clips[clave] = Object.assign(new El(), { dataset: { clave } }));
+const X = t => 100 + t * 10;
+const evt = (x, extra = {}) => ({ button: 0, pointerId: 1, clientX: x, clientY: 10, ctrlKey: false, metaKey: false, shiftKey: false, ...extra });
+const abajo = (clave, x, asa, extra = {}) => {
+  const a = asa ? Object.assign(new El(), { dataset: { lado: asa } }) : null;
+  const ev = evt(x, { target: { closest: s => (s === ".tl-clip" ? clip(clave) : s === ".tl-asa" ? a : null) }, ...extra });
+  for (const f of escuchas.pointerdown) f(ev);
+};
+const mover = (x, extra) => { for (const f of escuchas.pointermove) f(evt(x, extra)); };
+const soltar = async (x, extra) => { for (const f of escuchas.pointerup) f(evt(x, extra)); await pausa(); };
+const editar = () => fetches.filter(f => f.ruta.includes("/api/editar")).map(f => f.body);
+const lineas = () => fetches.filter(f => f.ruta.includes("/api/linea")).length;
+const sel = () => run(`[...L.seleccion].sort()`);
+(async () => {
+  for (let k = 0; k < 40; k++) await esperar();
+  const res = {};
+  run(`buscarLinea = () => {}; pintarPista = () => {}; pintarListaSegmentos = () => {}; pintarFichas = () => {};`);
+  run(`st.pestana = "linea"; st.proyecto = { titulo: "P" }; L.pps = 10;`);
+  await cargar(["A", "B", "C"]);
+  const A = "d1/A.mp4@20.0", B = "d1/B.mp4@20.0", C = "d1/C.mp4@20.0";
+
+  // --- imán y límites (funciones puras) ---
+  const item = k => run(`L.items[${k}]`);
+  res.iman_4_2 = run(`duracionImanada(L.items[0], 4.2, false)`);
+  res.iman_sin = run(`duracionImanada(L.items[0], 4.2, true)`);
+  res.iman_min = run(`duracionImanada(L.items[0], 0.1, false)`);
+  res.limites = run(`limitesRecorte(L.items[0])`);
+  run(`L.items[0].toma.duracion_clip_s = 24; L.items[0].toma.trozo_entrada_s = 20;`);
+  res.limites_fin = run(`limitesRecorte(L.items[0])`);
+  res.iman_tope = run(`duracionImanada(L.items[0], 100, false)`);
+  await cargar(["A", "B", "C"]);
+
+  // --- 50 pointermove: ni una llamada y como mucho un repintado por fotograma ---
+  fetches.length = 0; rafs.length = 0; run(`EDL.pinturas = 0`);
+  abajo("d1#0", X(4), "der");
+  for (let i = 1; i <= 50; i++) mover(X(4) + i * 0.5);
+  res.mov_llamadas = fetches.length; res.mov_rafs = rafs.length; res.mov_pinturas_antes = run(`EDL.pinturas`);
+  fotograma();
+  res.mov_pinturas = run(`EDL.pinturas`);
+  res.mov_etiqueta = els[".tl-p-video"].children[0].children[0].children[0].textContent;
+  res.mov_capa = els[".tl-p-video"].children.length;
+  // --- borde derecho: ajustar, anclar inicio ---
+  datosLinea = linea(["A", "B", "C"]);
+  respEditar = { status: 200, d: { lote: "L1", cambios: [{ ref_antes: A, ref: A }] } };
+  await soltar(X(4) + 25);
+  res.derecho = editar(); res.derecho_lineas = lineas(); res.derecho_sel = sel(); res.capa_quitada = els[".tl-p-video"].children[0].quitado === true;
+
+  // --- borde izquierdo: ajustar, anclar fin; la ref cambia y la selección la sigue ---
+  fetches.length = 0; await cargar(["A", "B", "C"]); fetches.length = 0;
+  datosLinea = linea(["A", "B", "C"], { trozo_entrada_s: 22 });
+  respEditar = { status: 200, d: { lote: "L2", cambios: [{ ref_antes: A, ref: "d1/A.mp4@22.0" }] } };
+  abajo("d1#0", X(0), "izq"); mover(X(0) + 20); fotograma(); await soltar(X(0) + 20);
+  res.izquierdo = editar(); res.izq_sel = sel(); res.izq_ref = run(`refDe(L.items[L.items.findIndex(x => L.seleccion.has(x.clave))])`);
+
+  // --- rechazo: mensaje en la barra de estado y sin recarga ---
+  await cargar(["A", "B", "C"]); fetches.length = 0;
+  respEditar = { status: 400, d: { errores: ["no caben los compases en su sitio del tramo"] } };
+  abajo("d1#2", X(12), "der"); mover(X(12) - 30); await soltar(X(12) - 30);
+  res.rechazo = { texto: els["#lin-estado"].textContent, error: els["#lin-estado"].cl.has("error"), lineas: lineas(), editar: editar().length };
+
+  // --- menos de 6 px: es un clic ---
+  fetches.length = 0; rafs.length = 0; run(`limpiarSeleccion()`);
+  abajo("d1#1", X(5)); mover(X(5) + 3); await soltar(X(5) + 3);
+  res.clic = { llamadas: fetches.filter(f => f.ruta.includes("/api/editar")).length, rafs: rafs.length, sel: sel() };
+
+  // --- mover al hueco ---
+  respEditar = { status: 200, d: { lote: "L3", cambios: [{ ref_antes: B, ref: B }] } };
+  fetches.length = 0; await cargar(["A", "B", "C"]); fetches.length = 0;
+  datosLinea = linea(["B", "A", "C"]);
+  abajo("d1#1", X(5)); mover(X(11.9)); fotograma(); await soltar(X(11.9));
+  res.mover_tras = editar();
+  fetches.length = 0; await cargar(["A", "B", "C"]); fetches.length = 0;
+  datosLinea = linea(["B", "A", "C"]);
+  abajo("d1#1", X(5)); mover(X(0.5)); await soltar(X(0.5));
+  res.mover_inicio = editar(); res.mover_sel = sel(); res.mover_sel_ref = run(`L.items.filter(x => L.seleccion.has(x.clave)).map(refDe)`);
+  // en su mismo sitio: nada
+  await cargar(["A", "B", "C"]); fetches.length = 0;
+  abajo("d1#1", X(5)); mover(X(4.5)); await soltar(X(4.5));
+  res.mover_mismo = editar();
+  // varios, en el orden de la línea aunque se eligieran al revés
+  await cargar(["A", "B", "C"]); fetches.length = 0;
+  run(`seleccionar("d1#1"); seleccionar("d1#0", { aditivo: true })`);
+  datosLinea = linea(["C", "A", "B"]);
+  abajo("d1#1", X(5)); res.varios_sel_al_pulsar = sel(); mover(X(11.9)); await soltar(X(11.9));
+  res.varios = editar();
+  // clic en uno de varios elegidos: se queda solo ese
+  await cargar(["A", "B", "C"]); fetches.length = 0;
+  run(`seleccionar("d1#1"); seleccionar("d1#0", { aditivo: true })`);
+  abajo("d1#1", X(5)); await soltar(X(5));
+  res.varios_clic = sel();
+
+  // --- fuera del segmento ---
+  await cargar(["A", "B", "C"]); fetches.length = 0;
+  abajo("d1#1", X(5)); mover(X(13)); fotograma();
+  res.hueco_fuera = run(`huecoDestino(x_(13))`);
+  res.hueco_dentro = run(`huecoDestino(x_(11.9))`);
+  res.cursor_fuera = els["#tl-scroll"].style.cursor;
+  await soltar(X(13));
+  res.fuera_editar = editar().length;
+  res.hueco_sin_arrastre = run(`huecoDestino(x_(5))`);
+  // Escape cancela
+  abajo("d1#1", X(5)); mover(X(11.9));
+  for (const f of teclas) f({ key: "Escape", ctrlKey: false, metaKey: false, altKey: false, target: null, preventDefault() {}, stopPropagation() {} });
+  await soltar(X(11.9));
+  res.escape = editar().length;
+
+  // --- deshacer: botón y Ctrl+Z (no en un campo) ---
+  fetches.length = 0;
+  els["#lin-deshacer"].oy.click(); await pausa();
+  res.boton = fetches.filter(f => f.ruta.includes("deshacer")).length;
+  fetches.length = 0;
+  const z = target => { for (const f of teclas) f({ key: "z", ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, target, preventDefault() {}, stopPropagation() {} }); };
+  z(null); await pausa();
+  res.ctrl_z = fetches.filter(f => f.ruta.includes("deshacer")).length;
+  fetches.length = 0; z(new HTMLElement(true)); await pausa();
+  res.ctrl_z_campo = fetches.filter(f => f.ruta.includes("deshacer")).length;
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+def _edicion():
+    import json
+    r = subprocess.run([NODE, "-e", ARNES_EDICION, "--", JS + "|" + JS_EDICION], capture_output=True, text=True, timeout=60,
+                       stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestEdicionLinea(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.r = _edicion()
+
+    def test_iman_a_compases(self):
+        r = self.r["iman_4_2"]
+        self.assertEqual(r["compases"], 2)
+        self.assertAlmostEqual(r["dur_s"], 4.05)                      # 4,0 + MARGEN_2C
+        self.assertAlmostEqual(self.r["iman_min"]["dur_s"], 2.05)     # nunca menos de un compás
+
+    def test_mayus_sin_iman(self):
+        r = self.r["iman_sin"]
+        self.assertIsNone(r["compases"])
+        self.assertAlmostEqual(r["dur_s"], 4.2)
+
+    def test_limites_original(self):
+        self.assertEqual(self.r["limites"], {"min_s": 2, "max_s": 40})               # 60 - 20 s de fichero por delante
+        self.assertEqual(self.r["limites_fin"], {"min_s": 2, "max_s": 4})            # 24 - 20
+        self.assertLessEqual(self.r["iman_tope"]["dur_s"], 4)
+
+    def test_soltar_borde_derecho_llama_ajustar_anclar_inicio(self):
+        self.assertEqual(self.r["derecho"], [{"accion": "ajustar", "refs": ["d1/A.mp4@20.0"], "duracion": 6.05, "anclar": "inicio"}])
+        self.assertEqual(self.r["derecho_lineas"], 1)                  # una sola recarga
+        self.assertTrue(self.r["capa_quitada"])
+
+    def test_soltar_borde_izquierdo_anclar_fin(self):
+        self.assertEqual(self.r["izquierdo"], [{"accion": "ajustar", "refs": ["d1/A.mp4@20.0"], "duracion": 2.05, "anclar": "fin"}])
+
+    def test_rechazo_vuelve_y_avisa(self):
+        r = self.r["rechazo"]
+        self.assertEqual(r["texto"], "no caben los compases en su sitio del tramo")
+        self.assertTrue(r["error"])
+        self.assertEqual((r["editar"], r["lineas"]), (1, 0))           # se intentó una vez y no se recargó
+
+    def test_pointermove_no_llama_api(self):
+        r = self.r
+        self.assertEqual(r["mov_llamadas"], 0)
+        self.assertLessEqual(r["mov_rafs"], 1)
+        self.assertEqual(r["mov_pinturas_antes"], 0)
+        self.assertEqual(r["mov_pinturas"], 1)                         # 50 movimientos, un repintado
+        self.assertEqual(r["mov_capa"], 1)
+        self.assertEqual(r["mov_etiqueta"], "3 compases · 6,0 s")
+
+    def test_arrastre_menor_6px_es_clic(self):
+        self.assertEqual(self.r["clic"], {"llamadas": 0, "rafs": 0, "sel": ["d1#1"]})
+
+    def test_mover_al_hueco(self):
+        self.assertEqual(self.r["mover_tras"], [{"accion": "mover", "refs": ["d1/B.mp4@20.0"], "tras": "d1/C.mp4@20.0"}])
+        self.assertEqual(self.r["mover_inicio"], [{"accion": "mover", "refs": ["d1/B.mp4@20.0"], "inicio": True}])
+        self.assertEqual(self.r["mover_mismo"], [])
+        self.assertEqual(self.r["mover_sel_ref"], ["d1/B.mp4@20.0"])
+        self.assertEqual(self.r["mover_sel"], ["d1#0"])                # B es ahora el primero
+
+    def test_mover_varios_en_orden(self):
+        self.assertEqual(self.r["varios_sel_al_pulsar"], ["d1#0", "d1#1"])   # pulsar uno de varios no los suelta
+        self.assertEqual(self.r["varios"], [{"accion": "mover", "refs": ["d1/A.mp4@20.0", "d1/B.mp4@20.0"], "tras": "d1/C.mp4@20.0"}])
+        self.assertEqual(self.r["varios_clic"], ["d1#1"])
+
+    def test_hueco_fuera_de_segmento_es_null(self):
+        r = self.r
+        self.assertIsNone(r["hueco_fuera"])
+        self.assertEqual(r["hueco_dentro"], {"sid": "d1", "trasRef": "d1/C.mp4@20.0", "x": 120})
+        self.assertEqual(r["cursor_fuera"], "not-allowed")
+        self.assertEqual((r["fuera_editar"], r["escape"]), (0, 0))
+        self.assertIsNone(r["hueco_sin_arrastre"])
+
+    def test_ctrl_z_deshace_salvo_en_campo(self):
+        r = self.r
+        self.assertEqual((r["boton"], r["ctrl_z"], r["ctrl_z_campo"]), (1, 1, 0))
+
+    def test_seleccion_sigue_ref_nueva_tras_recarga(self):
+        self.assertEqual(self.r["izq_sel"], ["d1#0"])
+        self.assertEqual(self.r["izq_ref"], "d1/A.mp4@22.0")
+
+    def test_html_tiene_boton_y_script(self):
+        with open(os.path.join(WEB, "index.html"), encoding="utf-8") as f:
+            h = f.read()
+        self.assertIn('id="lin-deshacer"', h)
+        self.assertIn('src="edicion_linea.js"', h)
+        self.assertNotIn("claude-deshacer", h)
+
+
 if __name__ == "__main__":
     unittest.main()
 
