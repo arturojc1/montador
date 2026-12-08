@@ -71,7 +71,7 @@ fn argumentos_de(montador: &Path, sesion: &Sesion, interactivo: bool) -> Vec<Str
         [
             "--permission-mode", "dontAsk", "--tools", "Bash",
             "--allowedTools", "Bash(montador linea:*)", "Bash(montador trozo:*)", "Bash(montador segmento:*)",
-            "Bash(montador deshacer:*)",
+            "Bash(montador deshacer:*)", "Bash(montador foto:*)",
             "--strict-mcp-config", "--setting-sources", "project", "--disable-slash-commands",
             "--system-prompt-snapshot", "off",
         ]

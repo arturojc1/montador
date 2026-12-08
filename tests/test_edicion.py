@@ -259,5 +259,95 @@ class TestEdicion(te.Base):
         self.assertNotIn("tras", r["tomas"][0])
 
 
+class TestFotos(te.Base):
+    def setUp(self):
+        super().setUp()
+        self.antes_env = os.environ.pop("MONTADOR_LOTE", None)
+        self.addCleanup(self._env)
+        te.escribir(self.fichero("fotos"), {"segmento": "fotos", "fotos": ["F1.jpg", "F2.jpg", "F3.jpg"],
+                                            "final": "F3.jpg", "compases_por_foto": 2})
+
+    def _env(self):
+        os.environ.pop("MONTADOR_LOTE", None)
+        if self.antes_env is not None:
+            os.environ["MONTADOR_LOTE"] = self.antes_env
+
+    def datos(self):
+        return self.leer("estudio/fotos.json")
+
+    def test_ordenar_y_deshacer(self):
+        antes = self.datos()
+        r = edicion.fotos_ordenar(self.d, "fotos", ["F3.jpg", "F1.jpg", "F2.jpg"])
+        self.assertEqual(set(r), {"lote", "cambios", "avisos"})
+        self.assertEqual(self.datos()["fotos"], ["F3.jpg", "F1.jpg", "F2.jpg"])
+        self.assertEqual(self.datos()["final"], "F3.jpg")
+        with self.assertRaises(ErrorEdicion):       # no es una permutación de las elegidas
+            edicion.fotos_ordenar(self.d, "fotos", ["F1.jpg", "F2.jpg"])
+        edicion.deshacer(self.d)
+        self.assertEqual(self.datos(), antes)
+
+    def test_estado_quitar_y_poner(self):
+        edicion.foto_estado(self.d, "fotos", "F3.jpg", False)
+        d = self.datos()
+        self.assertEqual((d["fotos"], d["final"]), (["F1.jpg", "F2.jpg"], "F2.jpg"))
+        edicion.foto_estado(self.d, "fotos", "F3.jpg", True)
+        self.assertEqual(self.datos()["fotos"], ["F1.jpg", "F2.jpg", "F3.jpg"])
+
+    def test_girar_acumula(self):
+        edicion.foto_girar(self.d, "fotos", "F1.jpg", 90)
+        edicion.foto_girar(self.d, "fotos", "F1.jpg", 90)
+        self.assertEqual(self.datos()["giros"], {"F1.jpg": 180})
+        edicion.foto_girar(self.d, "fotos", "F1.jpg", -90)
+        self.assertEqual(self.datos()["giros"], {"F1.jpg": 90})
+        edicion.foto_girar(self.d, "fotos", "F1.jpg", -90)
+        self.assertNotIn("giros", self.datos())
+        edicion.foto_girar(self.d, "fotos", "F2.jpg", -90)
+        self.assertEqual(self.datos()["giros"], {"F2.jpg": 270})
+        with self.assertRaises(ErrorEdicion):
+            edicion.foto_girar(self.d, "fotos", "F1.jpg", 45)
+
+    def test_final_unica(self):
+        edicion.foto_final(self.d, "fotos", "F1.jpg")
+        self.assertEqual(self.datos()["final"], "F1.jpg")
+        with self.assertRaises(ErrorEdicion):       # F3 está elegida pero probemos una no elegida
+            edicion.foto_estado(self.d, "fotos", "F3.jpg", False)
+            edicion.foto_final(self.d, "fotos", "F3.jpg")
+
+    def test_compases_minimo_1(self):
+        edicion.fotos_compases(self.d, "fotos", 1)
+        self.assertEqual(self.datos()["compases_por_foto"], 1)
+        for n in (0, -2, 1.5, True):
+            with self.assertRaises(ErrorEdicion):
+                edicion.fotos_compases(self.d, "fotos", n)
+        self.assertEqual(self.datos()["compases_por_foto"], 1)
+
+    def test_foto_inexistente_error(self):
+        antes = self.datos()
+        for f in (lambda: edicion.foto_girar(self.d, "fotos", "NO.jpg", 90),
+                  lambda: edicion.foto_estado(self.d, "fotos", "NO.jpg", True),
+                  lambda: edicion.foto_final(self.d, "fotos", "NO.jpg"),
+                  lambda: edicion.foto_girar(self.d, "fotos", "A.MP4", 90),
+                  lambda: edicion.fotos_ordenar(self.d, "fotos", ["F1.jpg", "F2.jpg", "NO.jpg"]),
+                  lambda: edicion.foto_girar(self.d, "s1", "F1.jpg", 90)):
+            with self.assertRaises(ErrorEdicion):
+                f()
+        self.assertEqual(self.datos(), antes)
+        self.assertFalse(os.path.isdir(os.path.join(self.d, ".cache", "deshacer")))
+
+    def test_con_lote_falla_no_deja_lote(self):
+        def mal():
+            with open(self.fichero("fotos"), "w") as f:
+                f.write("{}")
+            raise ValueError("x")
+        antes = open(self.fichero("fotos"), "rb").read()
+        with self.assertRaises(ValueError):
+            edicion.con_lote(self.d, ["estudio/fotos.json"], mal)
+        self.assertEqual(open(self.fichero("fotos"), "rb").read(), antes)
+        self.assertEqual(edicion._lotes(self.d), [])
+        # sin cambios reales tampoco queda lote
+        self.assertEqual(edicion.con_lote(self.d, ["estudio/fotos.json"], lambda: 7), 7)
+        self.assertEqual(edicion._lotes(self.d), [])
+
+
 if __name__ == "__main__":
     unittest.main()

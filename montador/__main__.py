@@ -204,7 +204,7 @@ def cmd_linea(args):
             lineas.append(f"  {t['ref']}  {_s(t['salida_s'] - t['entrada_s'])}"
                           + ("  con voz" if t["voz"] else "") + (f"  ancla {t['ancla']}" if t.get("ancla") else ""))
         for f in s.get("fotos", ()):
-            lineas.append(f"  foto {f['archivo']}  {_s(f['dur_s'])}")
+            lineas.append(f"  {f['ref']}  {_s(f['dur_s'])}")
     _salida(args, r, "\n".join(lineas))
 
 
@@ -262,6 +262,36 @@ def cmd_segmento_comprobar(args):
     lineas += [f"  AVISO: {a}" for a in r["avisos"]] + [f"  ERROR: {e}" for e in r["errores"]]
     lineas += [f"  {t['ref']}  {_s(t['salida_s'] - t['entrada_s'])}" for t in r["tomas"]]
     _salida(args, r, "\n".join(lineas))
+
+
+def _foto_de_ref(ref):
+    sid, _, archivo = ref.partition("/")
+    if not sid or not archivo:
+        raise edicion.ErrorEdicion(f"ref de foto no válida: {ref!r} (formato <sid>/<archivo>)")
+    return sid, archivo
+
+
+def cmd_foto_orden(args):
+    _editar(args, lambda d: edicion.fotos_ordenar(d, args.sid, args.archivos))
+
+
+def cmd_foto_estado(args):
+    sid, archivo = _foto_de_ref(args.ref)
+    _editar(args, lambda d: edicion.foto_estado(d, sid, archivo, args.estado == "elegida"))
+
+
+def cmd_foto_girar(args):
+    sid, archivo = _foto_de_ref(args.ref)
+    _editar(args, lambda d: edicion.foto_girar(d, sid, archivo, args.grados))
+
+
+def cmd_foto_final(args):
+    sid, archivo = _foto_de_ref(args.ref)
+    _editar(args, lambda d: edicion.foto_final(d, sid, archivo))
+
+
+def cmd_foto_compases(args):
+    _editar(args, lambda d: edicion.fotos_compases(d, args.sid, args.n))
 
 
 def cmd_deshacer(args):
@@ -380,6 +410,28 @@ def construir_parser():
     q.add_argument("ref", metavar="REF")
     q.add_argument("texto")
     q.set_defaults(func=cmd_trozo_comentario)
+
+    p = sub.add_parser("foto", help="editar las fotos de un segmento de fotos (ref <sid>/<archivo>)")
+    st = p.add_subparsers(dest="accion", required=True, metavar="accion")
+    q = comun(st.add_parser("orden", help="nuevo orden de las fotos elegidas (todas, una vez cada una)"))
+    q.add_argument("sid", metavar="SID")
+    q.add_argument("archivos", nargs="+", metavar="ARCHIVO")
+    q.set_defaults(func=cmd_foto_orden)
+    q = comun(st.add_parser("estado", help="elegida (al final) o quitada del montaje"))
+    q.add_argument("ref", metavar="REF")
+    q.add_argument("estado", choices=["elegida", "quitada"])
+    q.set_defaults(func=cmd_foto_estado)
+    q = comun(st.add_parser("girar", help="gira 90 (derecha) o -90 (izquierda) grados"))
+    q.add_argument("ref", metavar="REF")
+    q.add_argument("grados", type=int, choices=[-90, 90])
+    q.set_defaults(func=cmd_foto_girar)
+    q = comun(st.add_parser("final", help="la foto del cierre"))
+    q.add_argument("ref", metavar="REF")
+    q.set_defaults(func=cmd_foto_final)
+    q = comun(st.add_parser("compases", help="compases por foto de todo el segmento (≥ 1)"))
+    q.add_argument("sid", metavar="SID")
+    q.add_argument("n", type=int)
+    q.set_defaults(func=cmd_foto_compases)
 
     p = sub.add_parser("segmento", help="comprobar un segmento sin guardar nada")
     st = p.add_subparsers(dest="accion", required=True, metavar="accion")

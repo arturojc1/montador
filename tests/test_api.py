@@ -82,6 +82,86 @@ class TestApi(te.Base):
             self.assertEqual(self.a.llamar("vista_foto", {"fid": malo})[0], 404, malo)
 
 
+class TestLotesDeGuardado(te.Base):
+    def setUp(self):
+        super().setUp()
+        self.a = Api(self.d)
+        self.antes_env = os.environ.pop("MONTADOR_LOTE", None)
+        self.addCleanup(self._env)
+
+    def _env(self):
+        os.environ.pop("MONTADOR_LOTE", None)
+        if self.antes_env is not None:
+            os.environ["MONTADOR_LOTE"] = self.antes_env
+
+    def lotes(self):
+        d = os.path.join(self.d, ".cache", "deshacer")
+        return sorted(os.listdir(d)) if os.path.isdir(d) else []
+
+    def test_guardar_crea_lote_y_se_deshace(self):
+        te.escribir(self.fichero(), {"segmento": "s1", "trozos": [te.trozo("A.MP4", 10.0, 18.0)]})
+        with open(self.fichero(), "rb") as f:
+            antes = f.read()
+        s, r = self.a.llamar("guardar", {"sid": "s1", "trozos": [te.trozo("A.MP4", 12.0, 20.0)]})
+        self.assertEqual(s, 200, r)
+        self.assertEqual(len(self.lotes()), 1)
+        s, r = self.a.llamar("deshacer", {})
+        self.assertEqual(s, 200, r)
+        with open(self.fichero(), "rb") as f:
+            self.assertEqual(f.read(), antes)
+        # fotos, frase, tramo y ajustar también
+        for op, args, rel in (
+                ("guardar_fotos", {"sid": "fotos", "cuerpo": {"fotos": ["F1.jpg"], "final": "F1.jpg",
+                                                              "compases_por_foto": 2}}, "estudio/fotos.json"),
+                ("frase", {"fid": "A@11", "cuerpo": {"estado": "elegida"}}, "frases.json"),
+                ("tramo", {"sid": "s1", "cuerpo": {"cancion": "Clics", "inicio_s": 0.0, "fin_s": 20.0}},
+                 "estudio/musica.json"),
+                ("ajustar", {"cuerpo": {"cancion": "Clics", "estribillo_s": None}}, "musica.json")):
+            ruta = os.path.join(self.d, rel)
+            previo = open(ruta, "rb").read() if os.path.exists(ruta) else None
+            s, r = self.a.llamar(op, args)
+            self.assertEqual(s, 200, (op, r))
+            n = len(self.lotes())
+            self.assertEqual(n, 1, op)
+            self.assertEqual(self.a.llamar("deshacer", {})[0], 200, op)
+            self.assertEqual(open(ruta, "rb").read() if os.path.exists(ruta) else None, previo, op)
+
+    def test_guardar_rechazado_sin_lote(self):
+        s, r = self.a.llamar("guardar_fotos", {"sid": "fotos", "cuerpo": {"fotos": ["F1.jpg"], "final": "F2.jpg",
+                                                                          "compases_por_foto": 2}})
+        self.assertEqual(s, 400)
+        s, r = self.a.llamar("guardar", {"sid": "s1", "trozos": [te.trozo("A.MP4", 10.0, 11.0)]})
+        self.assertEqual(s, 400)
+        self.assertEqual(self.lotes(), [])
+
+    def test_editar_no_duplica_el_lote(self):
+        te.escribir(self.fichero(), {"segmento": "s1", "trozos": [te.trozo("A.MP4", 10.0, 18.0)]})
+        s, r = self.a.llamar("editar", {"accion": "voz", "refs": ["s1/A.MP4@10.0"], "on": True})
+        self.assertEqual(s, 200, r)
+        self.assertEqual(self.lotes(), [r["lote"]])
+
+    def test_editar_fotos_orden(self):
+        te.escribir(self.fichero("fotos"), {"segmento": "fotos", "fotos": ["F1.jpg", "F2.jpg"], "final": "F2.jpg",
+                                            "compases_por_foto": 2})
+        s, r = self.a.llamar("editar", {"accion": "fotos_orden", "sid": "fotos", "archivos": ["F2.jpg", "F1.jpg"]})
+        self.assertEqual(s, 200, r)
+        self.assertEqual(self.leer("estudio/fotos.json")["fotos"], ["F2.jpg", "F1.jpg"])
+        self.assertEqual(self.lotes(), [r["lote"]])
+        s, r = self.a.llamar("editar", {"accion": "foto_giro", "sid": "fotos", "archivo": "F1.jpg", "grados": 90})
+        self.assertEqual((s, self.leer("estudio/fotos.json")["giros"]), (200, {"F1.jpg": 90}))
+        s, r = self.a.llamar("editar", {"accion": "foto_estado", "refs": ["fotos/F3.jpg"], "elegida": True})
+        self.assertEqual(s, 200, r)
+        s, r = self.a.llamar("editar", {"accion": "foto_final", "sid": "fotos", "archivo": "F3.jpg"})
+        self.assertEqual(s, 200, r)
+        s, r = self.a.llamar("editar", {"accion": "fotos_compases", "sid": "fotos", "n": 4})
+        self.assertEqual(s, 200, r)
+        d = self.leer("estudio/fotos.json")
+        self.assertEqual((d["fotos"], d["final"], d["compases_por_foto"]), (["F2.jpg", "F1.jpg", "F3.jpg"], "F3.jpg", 4))
+        s, r = self.a.llamar("editar", {"accion": "fotos_orden", "sid": "fotos", "archivos": ["F1.jpg"]})
+        self.assertEqual(s, 400)
+        self.assertTrue(r["errores"])
+
+
 class TestEditar(te.Base):
     def setUp(self):
         super().setUp()

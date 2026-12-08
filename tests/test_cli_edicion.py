@@ -104,6 +104,26 @@ class TestCliEdicion(te.Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.bytes_s1(), antes)
 
+    def test_foto_girar_json(self):
+        te.escribir(self.fichero("fotos"), {"segmento": "fotos", "fotos": ["F1.jpg", "F2.jpg"], "final": "F2.jpg",
+                                            "compases_por_foto": 2})
+        r = self.run_cli("foto", "girar", "fotos/F1.jpg", "90", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("lote", json.loads(r.stdout))
+        self.assertEqual(self.leer("estudio/fotos.json")["giros"], {"F1.jpg": 90})
+        r = self.run_cli("foto", "girar", "fotos/F1.jpg", "-90", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("giros", self.leer("estudio/fotos.json"))
+        r = self.run_cli("foto", "orden", "fotos", "F2.jpg", "F1.jpg", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.leer("estudio/fotos.json")["fotos"], ["F2.jpg", "F1.jpg"])
+        self.assertEqual(self.run_cli("foto", "compases", "fotos", "3", "--json").returncode, 0)
+        self.assertEqual(self.run_cli("foto", "final", "fotos/F1.jpg", "--json").returncode, 0)
+        self.assertEqual(self.run_cli("foto", "estado", "fotos/F1.jpg", "quitada", "--json").returncode, 0)
+        d = self.leer("estudio/fotos.json")
+        self.assertEqual((d["fotos"], d["final"], d["compases_por_foto"]), (["F2.jpg"], "F2.jpg", 3))
+        self.assertNotEqual(self.run_cli("foto", "girar", "fotos/F1.jpg", "45", "--json").returncode, 0)
+
     def test_render_no_existe_en_trozo(self):
         r = self.run_cli("trozo", "montar")
         self.assertNotEqual(r.returncode, 0)
@@ -116,7 +136,9 @@ class TestCliEdicion(te.Base):
             md = f.read()
         for orden in ("montador linea", "montador trozo ver", "montador trozo ajustar", "montador trozo voz",
                       "montador trozo estado", "montador trozo mover", "montador trozo ancla",
-                      "montador trozo comentario", "montador segmento comprobar", "montador deshacer"):
+                      "montador trozo comentario", "montador segmento comprobar", "montador deshacer",
+                      "montador foto orden", "montador foto estado", "montador foto girar",
+                      "montador foto final", "montador foto compases"):
             self.assertIn(orden, md)
 
 

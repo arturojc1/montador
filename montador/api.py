@@ -29,6 +29,9 @@ def _dimensiones_catalogo(e):
     return (h, w) if abs(int(e.get("rotacion") or 0)) % 180 == 90 else (w, h)
 
 
+ACCIONES_FOTOS = ("fotos_orden", "foto_estado", "foto_giro", "foto_final", "fotos_compases")
+
+
 class ErrorApi(Exception):
     """Error con su estado HTTP y un mensaje para {"errores": [...]}."""
     estado = 400
@@ -76,6 +79,7 @@ class Api:
 
     def __init__(self, d):
         self.d = os.path.abspath(d)
+        self.lotes = True                    # cada guardado deja un lote de deshacer (edicion.py lo quita: lleva el suyo)
         self.cerrojo = threading.Lock()      # las escrituras (leer, cambiar y guardar) van de una en una
         self.cerrojo_vistas = threading.Lock()   # las copias grandes de las fotos, de una en una
 
@@ -291,6 +295,13 @@ class Api:
             return dict(vacio, errores=[str(x)])
         return dict(r, errores=[])
 
+    def _con_lote(self, ficheros, fn):
+        """`fn()` con la instantánea de `ficheros` en un lote (bajo el cerrojo, que ya tiene quien llama)."""
+        if not self.lotes:
+            return fn()
+        from . import edicion
+        return edicion.con_lote(self.d, ficheros, fn)
+
     def guardar_segmento(self, sid, trozos):
         """-> (estado HTTP, cuerpo)."""
         p = self._proyecto()
@@ -306,7 +317,7 @@ class Api:
             return 400, {"errores": errores}
         with self.cerrojo:
             try:
-                elecciones.guardar(self.d, sid, trozos, tramo, vs)
+                self._con_lote([elecciones.ruta_rel(sid)], lambda: elecciones.guardar(self.d, sid, trozos, tramo, vs))
             except ValueError as x:
                 return 400, {"errores": [str(x)]}
         try:
@@ -396,7 +407,7 @@ class Api:
                 f.setdefault("fin_auto_s", f.get("fin_s"))
                 f["inicio_s"] = f[voces.INICIO_AUTOR] = ini
                 f["fin_s"] = f[voces.FIN_AUTOR] = fin
-            voces.guardar_frases(self.d, lista)
+            self._con_lote(["frases.json"], lambda: voces.guardar_frases(self.d, lista))
         return 200, {"frase": {k: f.get(k) for k in ("id", "archivo", "entrada", "texto", "estado", "inicio_s",
                                                      "fin_s", "inicio_auto_s", "fin_auto_s")}}
 
@@ -560,7 +571,7 @@ class Api:
             return 400, {"errores": errores}
         with self.cerrojo:
             try:
-                elecciones.guardar_fotos(self.d, sid, datos)
+                self._con_lote([elecciones.ruta_rel(sid)], lambda: elecciones.guardar_fotos(self.d, sid, datos))
             except ValueError as x:
                 return 400, {"errores": [str(x)]}
         tramo, error = self._tramo(sid, p)
@@ -607,7 +618,8 @@ class Api:
             me["segmentos"][sid] = {"cancion": e["cancion"],
                                     "tramo": {"inicio_s": t["inicio_s"], "fin_s": t["fin_s"]}, "auto": False}
             try:
-                elecciones.guardar_musica_estudio(self.d, me)
+                self._con_lote([os.path.join(elecciones.DIR_ESTUDIO, elecciones.MUSICA_ESTUDIO)],
+                               lambda: elecciones.guardar_musica_estudio(self.d, me))
             except ValueError as x:
                 return 400, {"errores": [str(x)]}
         tramo, error = self._tramo(sid, p, canciones)
@@ -644,8 +656,9 @@ class Api:
             return 400, {"errores": ["«estribillo_s» debe ser un número o null"]}
         with self.cerrojo:
             try:
-                e = (musica.ajustar_en_proyecto(self.d, nombre, sin_estribillo=True) if est is None
-                     else musica.ajustar_en_proyecto(self.d, nombre, estribillo=est))
+                e = self._con_lote(["musica.json"], lambda: (
+                    musica.ajustar_en_proyecto(self.d, nombre, sin_estribillo=True) if est is None
+                    else musica.ajustar_en_proyecto(self.d, nombre, estribillo=est)))
             except ValueError as x:
                 return 400, {"errores": [str(x)]}
         return 200, {"cancion": self._cancion_web(e)}
@@ -655,6 +668,8 @@ class Api:
         """{accion, refs, ...} -> 200 {lote, cambios, avisos} | 400 {errores}. «ajustar» ya es la música, de ahí `accion`."""
         from . import edicion       # edicion importa Api: aquí para evitar el import circular
         accion, refs = a.get("accion"), a.get("refs")
+        if accion in ACCIONES_FOTOS and refs is None:
+            refs = []
         if not isinstance(refs, list) or not all(isinstance(r, str) for r in refs):
             return 400, {"errores": ["«refs» debe ser una lista de refs"]}
         ref = refs[0] if len(refs) == 1 else None
@@ -680,9 +695,28 @@ class Api:
                 return 400, {"errores": [f"{accion}: da exactamente una ref"]}
             r = (edicion.fijar_ancla(self.d, ref, a.get("ancla")) if accion == "ancla"
                  else edicion.fijar_comentario(self.d, ref, a.get("texto")))
+        elif accion in ACCIONES_FOTOS:
+            r = self._editar_fotos(edicion, accion, refs, a)
         else:
             return 400, {"errores": [f"acción de edición desconocida: {accion!r}"]}
         return 200, r
+
+    def _editar_fotos(self, edicion, accion, refs, a):
+        """Las acciones de fotos nombran el segmento (`sid`) y la foto (`archivo`), o una ref `<sid>/<archivo>`."""
+        sid, archivo = a.get("sid"), a.get("archivo")
+        if len(refs) == 1 and "/" in refs[0] and (sid is None or archivo is None):
+            sid, archivo = refs[0].split("/", 1)
+        if not isinstance(sid, str) or not sid:
+            raise edicion.ErrorEdicion("falta «sid» (o una ref <sid>/<archivo>)")
+        if accion == "fotos_orden":
+            return edicion.fotos_ordenar(self.d, sid, a.get("archivos"))
+        if accion == "fotos_compases":
+            return edicion.fotos_compases(self.d, sid, a.get("n"))
+        if accion == "foto_estado":
+            return edicion.foto_estado(self.d, sid, archivo, bool(a.get("elegida")))
+        if accion == "foto_giro":
+            return edicion.foto_girar(self.d, sid, archivo, a.get("grados"))
+        return edicion.foto_final(self.d, sid, archivo)
 
     def deshacer(self, a):
         """{lote?, forzar?} -> 200 {lote, ficheros, pisados} | 400 {errores} | 409 {errores, necesita_forzar}."""

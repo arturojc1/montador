@@ -7,7 +7,7 @@ Cada petición va precedida de un bloque `<seleccion>{json}</seleccion>` con lo 
 `proyecto`, `cabezal_s` (posición del cabezal en la línea), `deshecho` (nota si deshizo un lote) y `fragmentos`: lista de `{ref, sid, archivo, entrada_s, salida_s, duracion_linea_s, inicio_linea_s, fin_linea_s, voz, ancla (marca de colocación: final, estribillo o apertura), tras (el trozo tras el que va), descripcion, tipo}`.
 - «Esto», «estos», «el de aquí» son los fragmentos de la selección; «lo de la posición actual» es lo que cubre `cabezal_s`.
 - `ref` (`<sid>/<archivo>@<entrada>`) es como se nombra un trozo. Cambia si cambia su entrada: usa siempre la `ref` nueva que devuelve cada orden.
-- Las fotos (`tipo: "foto"`, sin `ref`) todavía no se pueden editar: dilo.
+- Las fotos (`tipo: "foto"`) se nombran `<sid>/<archivo>` (p. ej. `fotos/IMG_1.jpg`) y se editan con `montador foto …`, no con `trozo`.
 - Sin selección y sin ref clara, mira `montador linea --json` o pregunta.
 
 ## Órdenes (todas con `--json`; usa el proyecto del directorio actual, o `--proyecto D`)
@@ -21,6 +21,11 @@ Cada petición va precedida de un bloque `<seleccion>{json}</seleccion>` con lo 
 - `montador trozo ancla REF final|estribillo|apertura|ninguna --json`
 - `montador trozo comentario REF "texto" --json`
 - `montador segmento comprobar SID --json`: falta o sobra material, avisos y tomas con su duración real. No guarda nada.
+- `montador foto orden SID ARCHIVO… --json`: nuevo orden de las fotos elegidas (todas, una vez cada una).
+- `montador foto estado REF elegida|quitada --json`: pone la foto (al final) o la quita del montaje.
+- `montador foto girar REF 90|-90 --json`: gira 90° a la derecha o a la izquierda, sumando al giro que ya tenga.
+- `montador foto final REF --json`: la foto del cierre (una sola; debe estar elegida).
+- `montador foto compases SID N --json`: compases por foto de todo el segmento (N ≥ 1).
 - `montador deshacer [--lote ID] [--forzar] --json`: restaura el último lote (o el indicado).
 
 ## Peticiones típicas

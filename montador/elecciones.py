@@ -77,6 +77,11 @@ def _ruta(d, segmento_id):
     return os.path.join(d, DIR_ESTUDIO, f"{validar_id(segmento_id)}.json")
 
 
+def ruta_rel(segmento_id):
+    """estudio/<id>.json relativa a la carpeta del proyecto."""
+    return os.path.join(DIR_ESTUDIO, f"{validar_id(segmento_id)}.json")
+
+
 def _escribir_json(ruta, datos):
     carpeta = os.path.dirname(ruta)
     os.makedirs(carpeta, exist_ok=True)
