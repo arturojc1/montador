@@ -2201,7 +2201,8 @@ function claudeFin(p) {
   }
   else if (p.ok === false) mensajeClaude("app", p.mensaje || "El encargo no terminó bien").m.classList.add("error");
   CL.burbuja = null;
-  $("#claude-estado").textContent = typeof p.coste === "number" ? `Coste: ${p.coste.toFixed(3).replace(".", ",")} US$` : "";
+  // Sin «coste»: con la suscripción no se cobra nada (claude da el equivalente en precio de API).
+  $("#claude-estado").textContent = "";
   pintarEstadoClaude();
   if (p.ediciones) {
     limpiarSeleccion();                                    // las claves son posicionales

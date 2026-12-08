@@ -112,7 +112,7 @@ button, select, input { font: inherit; color: inherit; }
 button {
   background: var(--boton); border: 1px solid var(--hilo-f); border-radius: var(--radio); padding: 3px 9px; cursor: pointer;
 }
-:focus-visible { outline: 2px solid var(--acento); outline-offset: 1px; }
+:focus-visible { outline: 2px solid var(--hilo-f); outline-offset: 1px; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
 button:hover:not(:disabled) { background: var(--boton-hover); }
 button:disabled { opacity: .45; cursor: default; }
