@@ -779,6 +779,27 @@ const sel = () => run(`[...L.seleccion].sort()`);
   respuestas = { claude_enviar: () => { throw "ya hay un encargo en curso"; } };
   els["#claude-texto"].value = "dos"; await run(`enviarClaude()`); await pausa();
   res.rechazado_en_curso = [run(`CL.enCurso`), els["#claude-enviar"].disabled];
+
+  // durante un encargo no se sale de la Línea
+  run(`CL.enCurso = true; st.pestana = "linea"`);
+  els["#claude-estado"].textContent = "";
+  res.bloqueo = { r: await run(`irA("escenas")`), pestana: run(`st.pestana`), aviso: els["#claude-estado"].textContent };
+  // red de seguridad: un fin con ediciones fuera de la Línea enseña la barra «cambiado fuera»
+  els["#aviso-fuera"] = U(); els["#aviso-fuera"].hidden = true;
+  run(`st.pestana = "escenas"; CL.enCurso = true`);
+  oyentes["claude-fin"]({ payload: { ok: true, ediciones: true } }); await pausa();
+  res.fin_fuera = els["#aviso-fuera"].hidden;
+  els["#aviso-fuera"].hidden = true;
+  run(`st.pestana = "escenas"; CL.enCurso = true`);
+  oyentes["claude-fin"]({ payload: { ok: true, ediciones: false } }); await pausa();
+  res.fin_fuera_sin_ediciones = els["#aviso-fuera"].hidden;
+  // «Recargar» limpia la selección
+  run(`st.pestana = "linea"; CL.enCurso = false`);
+  items(); run(`seleccionar("d1#0")`); run(`seleccionar("d1#1", { aditivo: true })`);
+  res.recargar_antes = sel();
+  const rec = run(`recargarDatos()`);
+  res.recargar_despues = sel();
+  try { await rec; } catch (e) { /* el DOM de mentira */ }
   console.log(JSON.stringify(res));
 })().catch(e => { console.error(e && e.stack || e); process.exit(1); });
 """
@@ -869,6 +890,20 @@ class TestSeleccionYPanelClaude(unittest.TestCase):
     def test_limpia_seleccion_tras_ediciones_y_deshacer(self):
         self.assertEqual(self.app["sel_tras_deshacer"], [])
         self.assertEqual(self.app["sel_tras_fin"], [])
+
+    def test_no_se_sale_de_la_linea_durante_un_encargo(self):
+        b = self.app["bloqueo"]
+        self.assertIs(b["r"], False)
+        self.assertEqual(b["pestana"], "linea")
+        self.assertIn("Espera a que acabe el encargo de Claude", b["aviso"])
+
+    def test_fin_con_ediciones_fuera_de_la_linea_avisa(self):
+        self.assertIs(self.app["fin_fuera"], False)                   # la barra se ve
+        self.assertIs(self.app["fin_fuera_sin_ediciones"], True)      # sin ediciones, no
+
+    def test_recargar_limpia_la_seleccion(self):
+        self.assertEqual(self.app["recargar_antes"], ["d1#0", "d1#1"])
+        self.assertEqual(self.app["recargar_despues"], [])
 
     def test_paneles_limite(self):
         a = self.app

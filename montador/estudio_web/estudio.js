@@ -13,6 +13,7 @@ const EPS = 0.005;
 const MARGEN_2C = 0.05;      // s de holgura al dimensionar n compases (como elecciones.MARGEN_2C)
 const LEAD_VOZ = 0.25, COLA_VOZ = 0.25;
 const PESTANAS = ["escenas", "frases", "fotos", "musica", "linea"];
+const AVISO_ENCARGO = "Espera a que acabe el encargo de Claude para cambiar de pestaña";
 const NOMBRE_PESTANA = { escenas: "Escenas", frases: "Frases", fotos: "Fotos", musica: "Música", linea: "Línea de tiempo" };
 
 const $ = (sel, raiz = document) => raiz.querySelector(sel);
@@ -262,6 +263,12 @@ function descartarCambios(p) {
 /** Va a la pestaña `p` y al segmento `sid` (o al último elegido de esa clase). Recarga sus datos del servidor:
  * las demás pestañas pueden haberlos cambiado (p. ej. el tramo de música cambia el contador de Escenas). */
 async function irA(p, sid, { preguntar = true, alCargar } = {}) {
+  // Con un encargo de Claude en marcha no se sale de la Línea: guardar en otra pestaña un segmento que Claude está
+  // editando pisaría su cambio sin avisar (y la guarda de «cambiado fuera» calla durante el encargo).
+  if (CL.enCurso && st.pestana === "linea" && p !== "linea") {
+    $("#claude-estado").textContent = AVISO_ENCARGO;
+    return false;
+  }
   if (preguntar && p !== st.pestana && !puedeDejar(`Cambiar a ${NOMBRE_PESTANA[p]}`)) return false;
   const nav = ++st.seqNav;
   desactivar();
@@ -2196,7 +2203,11 @@ function claudeFin(p) {
   CL.burbuja = null;
   $("#claude-estado").textContent = typeof p.coste === "number" ? `Coste: ${p.coste.toFixed(3).replace(".", ",")} US$` : "";
   pintarEstadoClaude();
-  if (p.ediciones) { limpiarSeleccion(); cargarLinea(st.seg.todos, st.seqNav); }   // las claves son posicionales
+  if (p.ediciones) {
+    limpiarSeleccion();                                    // las claves son posicionales
+    if (st.pestana === "linea") cargarLinea(st.seg.todos, st.seqNav);
+    else $("#aviso-fuera").hidden = false;                 // red de seguridad: los datos de otra pestaña pueden estar viejos
+  }
 }
 
 async function deshacerClaude() {
@@ -2771,6 +2782,7 @@ function escucharCambiosDeFuera() {
 async function recargarDatos() {
   if (!st.pestana || !puedeDejar("Recargar")) return;
   descartarCambios(st.pestana);
+  limpiarSeleccion();                       // las claves de la selección son posicionales: tras recargar ya no valen
   $("#aviso-fuera").hidden = true;
   await irA(st.pestana, st.seg[clase(st.pestana)], { preguntar: false });
 }
