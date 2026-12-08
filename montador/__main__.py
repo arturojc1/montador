@@ -2,10 +2,11 @@
 import argparse
 import json
 import os
+import signal
 import subprocess
 import sys
 
-from . import catalogo, edicion, estudio, montaje, musica, propuesta, proyecto, rpc, voces
+from . import catalogo, edicion, estudio, montaje, musica, propuesta, proxies, proyecto, rpc, voces
 
 
 def cmd_nuevo(args):
@@ -128,11 +129,37 @@ def _lineas_segmentos(d, segmentos):
             print(f"    AVISO: {a}")
 
 
+def _evento(obj):
+    print(json.dumps(obj, ensure_ascii=False), flush=True)
+
+
+def _con_progreso(args, tarea):
+    """Con --progreso: una línea JSON por evento en stdout y, al final, {"resultado": …} o {"error": …} (salida 1).
+    SIGTERM cancela: se corta el ffmpeg en curso y se da el error «cancelado»."""
+    def cancelar(*_):
+        raise KeyboardInterrupt
+    anterior = signal.signal(signal.SIGTERM, cancelar)
+    try:
+        _evento({"resultado": tarea(_evento)})
+        return 0
+    except (KeyboardInterrupt, Exception) as e:
+        msg = "cancelado" if isinstance(e, KeyboardInterrupt) else str(e)
+        linea = {"error": msg}
+        if getattr(e, "incompleta", None):
+            linea["incompleta"] = e.incompleta
+        _evento(linea)
+        return 1
+    finally:
+        signal.signal(signal.SIGTERM, anterior)
+
+
 def cmd_montar(args):
     if not args.baja:
         raise ValueError("montar solo hace la versión en baja: usa «montador montar --baja» "
                          "(la final es «montador final --confirmado»)")
     d = _dir_proyecto(args)
+    if args.progreso:
+        return _con_progreso(args, lambda ev: montaje.montar(d, baja=True, progreso=ev))
     print("Segmentos (540p):", flush=True)
     r = montaje.montar(d, baja=True)
     _lineas_segmentos(d, r["segmentos"])
@@ -144,6 +171,8 @@ def cmd_final(args):
         raise ValueError("la versión final solo se renderiza con --confirmado, "
                          "después de revisar la versión en baja (montador montar --baja)")
     d = _dir_proyecto(args)
+    if args.progreso:
+        return _con_progreso(args, lambda ev: montaje.final(d, confirmado=True, progreso=ev))
     print("Segmentos (1080p) y unión; puede tardar…", flush=True)
     r = montaje.final(d, confirmado=True)
     _lineas_segmentos(d, r["segmentos"])
@@ -154,6 +183,18 @@ def cmd_final(args):
         print("El .mlt se ha validado con melt.")
     else:
         print("AVISO: no está el melt de Shotcut (/snap/shotcut/current): el .mlt no se ha validado.")
+
+
+def cmd_proxies(args):
+    if not args.ligeros:
+        raise ValueError("de momento solo hay «montador proxies --ligeros»")
+    d = _dir_proyecto(args)
+    if args.progreso:
+        return _con_progreso(args, lambda ev: proxies.ligeros(d, progreso=ev))
+    r = proxies.ligeros(d)
+    print(f"Proxies ligeros: {r['hechos']} hechos, {r['saltados']} al día.")
+    for f in r["fallos"]:
+        print(f"  FALLO: {f}")
 
 
 def cmd_rpc(args):
@@ -371,6 +412,7 @@ def construir_parser():
     p = sub.add_parser("montar", help="versión en baja (540p) en previas/: segmentos, hojas y montaje «vN (baja)»")
     p.add_argument("--proyecto", help="carpeta del proyecto (montaje/); por defecto, la actual")
     p.add_argument("--baja", action="store_true", help="obligatorio: solo se monta en baja (la final es «final»)")
+    p.add_argument("--progreso", action="store_true", help="una línea JSON por evento en stdout y, al final, el resultado")
     p.set_defaults(func=cmd_montar)
 
     p = sub.add_parser("final", help="versión final en Montajes/<título>/ (1080p, 540p, móvil y .mlt); "
@@ -378,7 +420,14 @@ def construir_parser():
     p.add_argument("--proyecto", help="carpeta del proyecto (montaje/); por defecto, la actual")
     p.add_argument("--confirmado", action="store_true",
                    help="el autor ha visto la versión en baja y ha dado el visto bueno al render en alta")
+    p.add_argument("--progreso", action="store_true", help="una línea JSON por evento en stdout y, al final, el resultado")
     p.set_defaults(func=cmd_final)
+
+    p = sub.add_parser("proxies", help="proxies ligeros de 240p en .cache/proxies-240/ (los que falten)")
+    p.add_argument("--proyecto", help="carpeta del proyecto (montaje/); por defecto, la actual")
+    p.add_argument("--ligeros", action="store_true", help="hace los proxies ligeros (426×240)")
+    p.add_argument("--progreso", action="store_true", help="una línea JSON por evento en stdout y, al final, el resultado")
+    p.set_defaults(func=cmd_proxies)
 
     # Edición. Los nombres de estos cuatro comandos son los que la app permite a Claude: no añadir aquí nada que renderice.
     def comun(q):
@@ -475,7 +524,7 @@ def construir_parser():
 def main(argv=None):
     args = construir_parser().parse_args(argv)
     try:
-        args.func(args)
+        return args.func(args) or 0
     except (FileExistsError, FileNotFoundError, NotADirectoryError, ValueError, RuntimeError) as e:
         print(f"montador: error: {e}", file=sys.stderr)
         return 1

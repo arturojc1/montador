@@ -15,7 +15,7 @@ import re
 import subprocess
 import threading
 
-from . import catalogo, elecciones, fotos as mod_fotos, musica, propuesta, proyecto, voces
+from . import catalogo, elecciones, fotos as mod_fotos, musica, propuesta, proxies, proyecto, voces
 
 MAX_PUNTOS_ENERGIA = 400
 
@@ -472,7 +472,7 @@ class Api:
                     for tm in r["tomas"]:
                         c = idx.get(tm["archivo"]) or {}
                         w, h = _dimensiones_catalogo(c)
-                        x["tomas"].append(dict(SONIDO_POR_DEFECTO, **tm, proxy=elecciones._proxy(self.d, c), aspecto=(w / h if w and h else None),
+                        x["tomas"].append(dict(SONIDO_POR_DEFECTO, **tm, proxy=elecciones._proxy(self.d, c), proxy_ligero=proxies.ruta_ligero(self.d, c) if c else None, aspecto=(w / h if w and h else None),
                                                hoja=self._hoja(c), duracion_clip_s=c.get("duracion_s"),
                                                descripcion=c.get("descripcion", "")))
                     if r["falta_s"] or r["sobra_s"]:

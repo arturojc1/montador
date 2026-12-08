@@ -59,14 +59,41 @@ def escapar_filtro(valor):
     return "".join(res)
 
 
-def ffmpeg(args, que="ffmpeg"):
-    """Ejecuta ffmpeg; RuntimeError con la última línea del error si falla."""
-    r = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-y", *args],
-                       capture_output=True, text=True, stdin=subprocess.DEVNULL)
-    if r.returncode != 0:
-        ultima = (r.stderr.strip().splitlines() or ["sin mensaje"])[-1]
-        raise RuntimeError(f"{que}: ffmpeg falló ({ultima})")
-    return r
+def ffmpeg(args, que="ffmpeg", progreso=None):
+    """Ejecuta ffmpeg; RuntimeError con la última línea del error si falla.
+    `progreso`: callable (hecho_s: float) -> None; si se da, se añade «-progress pipe:1 -nostats» y se le avisa con
+    el tiempo ya codificado (out_time_us)."""
+    cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-y"]
+    if progreso is None:
+        r = subprocess.run([*cmd, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        if r.returncode != 0:
+            ultima = (r.stderr.strip().splitlines() or ["sin mensaje"])[-1]
+            raise RuntimeError(f"{que}: ffmpeg falló ({ultima})")
+        return r
+    with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as err:
+        proc = subprocess.Popen([*cmd, "-progress", "pipe:1", "-nostats", *args], stdout=subprocess.PIPE,
+                                stderr=err, text=True, stdin=subprocess.DEVNULL)
+        try:
+            for linea in proc.stdout:
+                if linea.startswith("out_time_us="):
+                    try:
+                        progreso(max(int(linea.split("=", 1)[1]), 0) / 1e6)
+                    except ValueError:
+                        pass                    # «N/A» al principio
+            proc.wait()
+        finally:
+            if proc.poll() is None:             # cancelado (señal o excepción): no dejar ffmpeg huérfano
+                proc.kill()
+                proc.wait()
+        if proc.returncode != 0:
+            err.seek(0)
+            ultima = (err.read().strip().splitlines() or ["sin mensaje"])[-1]
+            raise RuntimeError(f"{que}: ffmpeg falló ({ultima})")
+    return subprocess.CompletedProcess(proc.args, 0)
+
+
+# Aviso de progreso del segmento que se está renderizando (lo pone montaje); solo lo usa `codificar`.
+PROGRESO_CODIFICAR = None
 
 
 def duracion(ruta):
@@ -302,7 +329,7 @@ def codificar(cmd, partes, salida, alto, frames, que):
         ffmpeg(cmd + ["-filter_complex_script", script, "-map", "[vout]", "-map", "[aout]",
                       "-r", str(FPS), *codificacion(alto), "-pix_fmt", "yuv420p", *AUDIO,
                       "-frames:v", str(frames), "-t", f"{frames / FPS:.3f}",
-                      "-map_chapters", "-1", "-movflags", "+faststart", tmp], que)
+                      "-map_chapters", "-1", "-movflags", "+faststart", tmp], que, progreso=PROGRESO_CODIFICAR)
         os.replace(tmp, salida)
     finally:
         os.unlink(script)

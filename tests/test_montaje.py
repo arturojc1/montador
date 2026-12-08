@@ -29,6 +29,14 @@ RAPIDO = {540: ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "30"],
           1080: ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "30"]}
 
 
+def capturar_cli(argv):
+    """(código, stdout) de `montador <argv>`."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        codigo = cli.main(argv)
+    return codigo, out.getvalue()
+
+
 def _probe(ruta, *entradas):
     r = subprocess.run(["ffprobe", "-v", "error", *entradas, "-of", "json", ruta],
                        capture_output=True, text=True, check=True)
@@ -295,6 +303,44 @@ class TestMontaje(unittest.TestCase):
         self.assertIn("(reutilizado)", texto)
         self.assertIn("(baja).mp4", texto)
 
+    def test_progreso_montar_pasos(self):
+        eventos = []
+        montaje.montar(self.d, progreso=eventos.append)
+        pasos = [e for e in eventos if "paso" in e]
+        self.assertEqual([e["id"] for e in pasos if e["paso"] == "segmento"], ["dia1", "fotos"])
+        self.assertEqual([(e["i"], e["n"]) for e in pasos if e["paso"] == "segmento"], [(1, 2), (2, 2)])
+        self.assertEqual(sum(e["paso"] == "unir" for e in pasos), 1)
+        avance = [e for e in eventos if "hecho_s" in e]
+        self.assertTrue(avance)
+        self.assertTrue(all(0 <= e["hecho_s"] <= e["total_s"] for e in avance))
+        self.assertEqual(render.PROGRESO_CODIFICAR, None)
+
+    def test_cli_progreso_ultima_linea_resultado(self):
+        codigo, texto = capturar_cli(["montar", "--baja", "--progreso", "--proyecto", self.d])
+        self.assertEqual(codigo, 0)
+        lineas = [json.loads(x) for x in texto.splitlines()]
+        self.assertTrue(any(l.get("paso") == "unir" for l in lineas))
+        self.assertEqual(list(lineas[-1]), ["resultado"])
+        self.assertIn("salida", lineas[-1]["resultado"])
+
+    def test_cli_progreso_error_es_json(self):
+        with mock.patch.object(montaje, "montar", side_effect=RuntimeError("se rompió")):
+            codigo, texto = capturar_cli(["montar", "--baja", "--progreso", "--proyecto", self.d])
+        self.assertEqual(codigo, 1)
+        self.assertEqual(json.loads(texto.splitlines()[-1]), {"error": "se rompió"})
+
+    def test_final_a_medias_lleva_incompleta(self):
+        with mock.patch.object(montaje, "final", side_effect=RuntimeError("x")) as f:
+            def falla(d, confirmado=False, progreso=None):
+                e = RuntimeError("falló la móvil")
+                e.incompleta = "AVISO: a medias"
+                raise e
+            f.side_effect = falla
+            codigo, texto = capturar_cli(["final", "--confirmado", "--progreso", "--proyecto", self.d])
+        self.assertEqual(codigo, 1)
+        self.assertEqual(json.loads(texto.splitlines()[-1]),
+                         {"error": "falló la móvil", "incompleta": "AVISO: a medias"})
+
     # --- final -----------------------------------------------------------------------------------------------------
 
     def versiones(self):
@@ -341,7 +387,7 @@ class TestMontaje(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 montaje.final(self.d, confirmado=True, validar_mlt=False)
         # el pico alto para antes de mover el final y de hacer las demás salidas
-        def union_falsa(d, p, segs, salida, alto):
+        def union_falsa(d, p, segs, salida, alto, progreso=None):
             tmp = render.temporal_junto(salida)
             shutil.copyfile(self.r1["salida"], tmp)
             return [], 1, tmp
@@ -357,17 +403,17 @@ class TestMontaje(unittest.TestCase):
     def test_final_que_falla_tras_mover_el_1080p_avisa_de_lo_que_falta(self):
         salida_dir = tempfile.mkdtemp(dir=self.tmp, prefix="Montajes-fallo ")
 
-        def union_falsa(d, p, segs, salida, alto):
+        def union_falsa(d, p, segs, salida, alto, progreso=None):
             tmp = render.temporal_junto(salida)
             shutil.copyfile(self.r1["salida"], tmp)
             return [], 1, tmp
 
         original = montaje.recodificar
 
-        def recodificar(origen, destino, *a):
+        def recodificar(origen, destino, *a, **k):
             if "previsualización" in destino:
                 raise RuntimeError("falló ffmpeg (prueba)")
-            return original(origen, destino, *a)
+            return original(origen, destino, *a, **k)
 
         err = io.StringIO()
         with mock.patch.object(render, "pico_real_db", return_value=-3.0), \
