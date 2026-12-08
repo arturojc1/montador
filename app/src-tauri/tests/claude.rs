@@ -168,7 +168,9 @@ fn eleccion_del_emulador_de_terminal() {
 fn orden_de_la_conversacion_sin_claves_ni_lote() {
     let s = Sesion { uuid: "u".into(), nueva: false };
     let o = claude::orden_conversacion(Path::new("/bin/claude"), Path::new("/opt/montador"), Path::new("/p/montaje"), &s);
-    assert_eq!(&o[..3], ["env", "-C", "/p/montaje"]);
+    assert_eq!(&o[..7], ["sh", "-c", claude::GUION_TERMINAL, "sh", "env", "-C", "/p/montaje"]);
+    assert!(o.iter().any(|x| x == "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1"));
+    assert!(o.iter().any(|x| x == "CLAUDE_CODE_DISABLE_CLAUDE_MDS=1"));
     for k in claude::ENTORNO_QUITADO {
         let i = o.iter().position(|x| x == k).expect(k);
         assert_eq!(o[i - 1], "-u");
@@ -181,11 +183,40 @@ fn orden_de_la_conversacion_sin_claves_ni_lote() {
 }
 
 #[test]
+fn la_terminal_envuelve_a_claude_con_un_guion_constante() {
+    let s = Sesion { uuid: "u".into(), nueva: false };
+    // rutas con apóstrofos y comillas: solo pueden aparecer como parámetros, nunca en el guion
+    let raro = Path::new("/p/Picos de Europa 26'/mon\"taje; rm -rf $HOME");
+    let o = claude::orden_conversacion(Path::new("/bin/claude"), Path::new("/opt/mon'tador"), raro, &s);
+    assert_eq!(o[..2], ["sh", "-c"]);
+    assert_eq!(o[2], claude::GUION_TERMINAL);
+    assert_eq!(o[3], "sh"); // $0
+    assert_eq!(o[4], "env");
+    assert!(claude::GUION_TERMINAL.contains("\"$@\""));
+    assert!(claude::GUION_TERMINAL.contains("read _"));
+    for dato in [raro.to_str().unwrap(), "/opt/mon'tador/bin", "/bin/claude"] {
+        assert!(!o[2].contains(dato), "{dato} está en el guion");
+        assert!(o[3..].iter().any(|x| x.contains(dato)), "{dato} no llega como argumento");
+    }
+    // y el guion de verdad funciona: pasa los argumentos tal cual, y avisa si falla
+    let ok = Command::new("sh").args(["-c", claude::GUION_TERMINAL, "sh", "printf", "%s", "a b'c"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&ok.stdout), "a b'c");
+    let mal = Command::new("sh")
+        .args(["-c", claude::GUION_TERMINAL, "sh", "sh", "-c", "exit 3"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&mal.stdout).contains("claude terminó con error 3"));
+}
+
+#[test]
 fn entorno_con_el_bin_del_montador_delante_y_el_lote() {
     let e = claude::entorno(Path::new("/opt/montador"), "claude-1");
     let v = |k: &str| e.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
     assert!(v("PATH").unwrap().starts_with("/opt/montador/bin:"));
     assert_eq!(v("MONTADOR_LOTE").as_deref(), Some("claude-1"));
+    assert_eq!(v("CLAUDE_CODE_DISABLE_AUTO_MEMORY").as_deref(), Some("1"));
+    assert_eq!(v("CLAUDE_CODE_DISABLE_CLAUDE_MDS").as_deref(), Some("1"));
     assert_eq!(v("MONTADOR_PYTHON"), std::env::var("MONTADOR_PYTHON").ok());
 }
 
@@ -193,18 +224,60 @@ fn entorno_con_el_bin_del_montador_delante_y_el_lote() {
 fn el_hijo_no_hereda_claves_de_api() {
     assert!(claude::ENTORNO_QUITADO.contains(&"ANTHROPIC_API_KEY"));
     assert!(claude::ENTORNO_QUITADO.contains(&"ANTHROPIC_AUTH_TOKEN"));
-    std::env::set_var("ANTHROPIC_API_KEY", "sk-prueba");
-    std::env::set_var("ANTHROPIC_AUTH_TOKEN", "tok-prueba");
+    for k in ["ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"] {
+        assert!(claude::ENTORNO_QUITADO.contains(&k), "{k}");
+    }
+    std::env::set_var("PRUEBA_CLAVES", claude::ENTORNO_QUITADO.join(","));
+    for k in claude::ENTORNO_QUITADO {
+        std::env::set_var(k, "valor-prueba");
+    }
     let b = banco("sinclaves", "--modo texto", 25);
     b.enviar("hola").unwrap();
     b.fin(1);
-    std::env::remove_var("ANTHROPIC_API_KEY");
-    std::env::remove_var("ANTHROPIC_AUTH_TOKEN");
+    for k in claude::ENTORNO_QUITADO {
+        std::env::remove_var(k);
+    }
+    std::env::remove_var("PRUEBA_CLAVES");
     let ll = b.llamadas();
     assert_eq!(ll.len(), 1);
     for k in claude::ENTORNO_QUITADO {
         assert!(ll[0]["env_api"][k].is_null(), "{k} llegó al hijo");
     }
+}
+
+#[test]
+fn el_hijo_lleva_sin_memoria_ni_claude_md() {
+    let b = banco("sinmemoria", "--modo texto", 25);
+    b.enviar("hola").unwrap();
+    b.fin(1);
+    let ll = b.llamadas();
+    assert_eq!(ll[0]["env_puesto"]["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], json!("1"));
+    assert_eq!(ll[0]["env_puesto"]["CLAUDE_CODE_DISABLE_CLAUDE_MDS"], json!("1"));
+}
+
+#[test]
+fn un_lote_que_vuelve_a_como_estaba_no_cuenta_como_ediciones() {
+    let b = banco("lotevacio", "--modo lote-vacio", 25);
+    b.enviar("haz y deshaz").unwrap();
+    let fin = b.fin(1);
+    assert_eq!(fin["ok"], json!(true));
+    assert_eq!(fin["ediciones"], json!(false), "{fin}");
+    assert_eq!(fin["lote"], json!(null));
+}
+
+#[test]
+fn lote_con_cambios_lee_el_lote_json() {
+    let d = std::env::temp_dir().join(format!("montador-lotejson-{}", std::process::id()));
+    fs::create_dir_all(&d).unwrap();
+    let f = d.join("lote.json");
+    assert!(!claude::lote_con_cambios(&f)); // no existe
+    fs::write(&f, "no es json").unwrap();
+    assert!(!claude::lote_con_cambios(&f));
+    fs::write(&f, r#"{"ficheros": {}}"#).unwrap();
+    assert!(!claude::lote_con_cambios(&f));
+    fs::write(&f, r#"{"ficheros": {"a": {"antes": "x", "despues": "x"}, "b": {"antes": null, "despues": "y"}}}"#).unwrap();
+    assert!(claude::lote_con_cambios(&f));
+    fs::remove_dir_all(&d).unwrap();
 }
 
 #[test]
@@ -343,6 +416,7 @@ fn tope_de_pasos_corta() {
     let fin = b.fin(1);
     assert_eq!(fin["ok"], json!(false));
     assert!(fin["mensaje"].as_str().unwrap().contains("tope"), "{fin}");
+    assert!(fin["mensaje"].as_str().unwrap().contains("Archivo › Pasos de Claude por encargo"), "{fin}");
     // como mucho las 3 acciones permitidas llegan a la página
     assert!(b.de("claude-accion").len() <= 3);
     let pid = b.llamadas()[0]["pid"].as_i64().unwrap();
@@ -388,7 +462,8 @@ fn resume_inexistente_reintenta_nueva() {
     assert_ne!(nuevo, "11111111-2222-4333-8444-555555555555");
     assert_eq!(ll[0]["stdin"], ll[1]["stdin"]);
     let textos = b.de("claude-texto");
-    assert_eq!(textos[0]["texto"], json!("(empiezo una conversación nueva: la anterior ya no existe)"));
+    assert_eq!(textos[0]["texto"], json!(claude::NOTA_NUEVA));
+    assert!(claude::NOTA_NUEVA.contains("ya no existe"));
 
     // si la nueva también falla (error-sesion falla todo --resume, pero no --session-id) no hay bucle: un solo
     // reintento
@@ -524,5 +599,17 @@ fn claude_de_verdad() {
     while fin.lock().unwrap().is_none() {
         assert!(Instant::now() < hasta, "sin claude-fin");
         std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Imprime (uno por línea, tras `ARG:`) los argumentos exactos del panel para una raíz del montador dada. Sirve para
+/// lanzar `claude` de verdad con las mismas banderas en pruebas de aislamiento a mano:
+/// `MONTADOR_PRUEBA_RAIZ=<dir> cargo test --test claude imprimir_argumentos_panel -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn imprimir_argumentos_panel() {
+    let raiz = PathBuf::from(std::env::var("MONTADOR_PRUEBA_RAIZ").unwrap());
+    for a in claude::argumentos(&raiz, &Sesion { uuid: "11111111-2222-4333-8444-555555555555".into(), nueva: true }) {
+        println!("ARG:{a}");
     }
 }

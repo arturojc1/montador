@@ -59,7 +59,7 @@ if os.path.basename(sys.argv[0]) == "claude" and os.path.exists(opciones):
     extra = open(opciones).read().split()
 
 ap = argparse.ArgumentParser()
-ap.add_argument("--modo", default="texto", choices=["texto", "acciones", "error-sesion", "bucle", "lento"])
+ap.add_argument("--modo", default="texto", choices=["texto", "acciones", "lote-vacio", "error-sesion", "bucle", "lento"])
 ap.add_argument("-p", action="store_true")
 ap.add_argument("--session-id")
 ap.add_argument("--resume")
@@ -70,7 +70,7 @@ sid = a.session_id or a.resume or str(uuid.uuid4())
 with open(os.path.join(carpeta, "llamadas"), "a") as f:
     f.write(json.dumps({"args": sys.argv[1:], "stdin": entrada, "cwd": os.getcwd(),
                         "lote": os.environ.get("MONTADOR_LOTE"),
-                        "env_api": {k: os.environ.get(k) for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")}, "pid": os.getpid()}) + "\n")
+                        "env_api": {k: os.environ.get(k) for k in os.environ.get("PRUEBA_CLAVES", "").split(",") if k}, "env_puesto": {k: os.environ.get(k) for k in ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "CLAUDE_CODE_DISABLE_CLAUDE_MDS")}, "pid": os.getpid()}) + "\n")
 
 
 def sale(d):
@@ -144,14 +144,16 @@ def bash(orden, salida, error=False):
 if a.modo in ("texto", "error-sesion"):
     texto("Hola: no hay nada seleccionado.", ["Hola: ", "no hay nada ", "seleccionado."])
     resultado(texto="Hola: no hay nada seleccionado.")
-elif a.modo == "acciones":
+elif a.modo in ("acciones", "lote-vacio"):
     orden = "montador trozo duracion dia1/GX011147.MP4@11.9 2 --json"
     lote = os.environ.get("MONTADOR_LOTE")
     if lote:
         d = os.path.join(os.getcwd(), ".cache", "deshacer", lote)
         os.makedirs(d, exist_ok=True)
+        # `acciones`: un fichero cambiado; `lote-vacio`: editado y devuelto a como estaba (hash igual)
+        despues = "h1" if a.modo == "lote-vacio" else "h2"
         with open(os.path.join(d, "lote.json"), "w") as f:
-            json.dump({"creado_ns": time.time_ns(), "ficheros": {}}, f)
+            json.dump({"creado_ns": time.time_ns(), "ficheros": {"estudio/dia1.json": {"antes": "h1", "despues": despues}}}, f)
     bash(orden, json.dumps({"ref": "dia1/GX011147.MP4@11.9", "duracion_s": 2.0, "relleno": "x" * 400}))
     texto("Listo: el trozo dura ahora 2 s.", ["Listo: ", "el trozo dura ahora 2 s."])
     resultado(texto="Listo: el trozo dura ahora 2 s.", turnos=2)

@@ -26,7 +26,8 @@ use crate::ajustes::{self, Ajustes};
 use crate::puente::{Propia, Puente};
 
 pub const EN_CURSO: &str = "ya hay un encargo en curso";
-pub const NOTA_NUEVA: &str = "(empiezo una conversación nueva: la anterior ya no existe)";
+pub const NOTA_NUEVA: &str = "(empiezo una conversación nueva: la anterior ya no existe en Claude; por ejemplo, la de la \
+terminal se cerró antes de empezar)";
 /// Lo que escribe `claude` cuando `--resume` apunta a una sesión que no tiene.
 const SIN_SESION: &str = "No conversation found with session ID";
 /// Letras del resultado de una acción que llegan a la página.
@@ -96,10 +97,17 @@ pub fn argumentos_terminal(emulador: &str, orden: &[String]) -> Vec<String> {
     std::iter::once(sep.to_string()).chain(orden.iter().cloned()).collect()
 }
 
-/// El programa que arranca la terminal: `env` fija cwd, entorno quitado y añadido (así vale aunque el emulador sea
-/// un servidor que no hereda el entorno de quien lo lanza) y después `claude` interactivo.
+/// El guion (constante) con el que `sh -c` envuelve a `claude` en la terminal: si acaba con error, la ventana espera
+/// a Intro en vez de cerrarse con el mensaje. Todo lo variable (rutas, uuid…) va como parámetros posicionales, `"$@"`,
+/// nunca dentro del guion: una ruta con apóstrofos no lo rompe.
+pub const GUION_TERMINAL: &str = "\"$@\"; ec=$?; if [ $ec -ne 0 ]; then printf \"\\nclaude terminó con error %s. \
+Pulsa Intro para cerrar.\" $ec; read _; fi";
+
+/// El programa que arranca la terminal: `sh -c GUION_TERMINAL sh env …`; `env` fija cwd, entorno quitado y añadido (así
+/// vale aunque el emulador sea un servidor que no hereda el entorno de quien lo lanza) y después `claude` interactivo.
 pub fn orden_conversacion(bin: &Path, montador: &Path, montaje: &Path, sesion: &Sesion) -> Vec<String> {
-    let mut o: Vec<String> = vec!["env".into(), "-C".into(), montaje.to_string_lossy().into_owned()];
+    let mut o: Vec<String> = vec!["sh".into(), "-c".into(), GUION_TERMINAL.into(), "sh".into()];
+    o.extend(["env".to_string(), "-C".into(), montaje.to_string_lossy().into_owned()]);
     for k in ENTORNO_QUITADO {
         o.push("-u".into());
         o.push(k.to_string());
@@ -108,6 +116,9 @@ pub fn orden_conversacion(bin: &Path, montador: &Path, montaje: &Path, sesion: &
     o.push(format!("PATH={}:{path}", montador.join("bin").display()));
     if let Ok(py) = std::env::var("MONTADOR_PYTHON") {
         o.push(format!("MONTADOR_PYTHON={py}"));
+    }
+    for (k, v) in ENTORNO_PUESTO {
+        o.push(format!("{k}={v}"));
     }
     o.push(bin.to_string_lossy().into_owned());
     o.extend(argumentos_interactivos(montador, sesion));
@@ -121,8 +132,32 @@ fn en_path(nombre: &str) -> bool {
 
 /// Variables del entorno del padre que el `claude` de la app NO debe heredar: con ellas `claude -p` facturaría a la
 /// API (o a Bedrock/Vertex) en vez de usar la suscripción.
-pub const ENTORNO_QUITADO: [&str; 4] =
-    ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"];
+///
+/// Lista sacada de las variables que reconoce `claude` 2.1.309 (claves, rutas alternativas de la API y selectores de
+/// proveedor).
+pub const ENTORNO_QUITADO: [&str; 15] = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_FOUNDRY_API_KEY",
+    "ANTHROPIC_FOUNDRY_AUTH_TOKEN",
+    "AWS_BEARER_TOKEN_BEDROCK",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "CLAUDE_CODE_USE_MANTLE",
+    "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+    "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+    "CLAUDE_CODE_USE_GATEWAY",
+    "ANTHROPIC_AWS_API_KEY",
+    "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR",
+];
+
+/// Lo que se fija en el entorno de `claude` para que la sesión vea solo lo del montador: sin la memoria automática
+/// (`~/.claude/projects/…/memory`) y sin los `CLAUDE.md` de las carpetas de arriba. Verificado con el binario real:
+/// sin esto veía las claves de un `CLAUDE.md` en la carpeta padre y de una memoria; con esto, ninguna.
+pub const ENTORNO_PUESTO: [(&str, &str); 2] =
+    [("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"), ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1")];
 
 /// Lo que se añade al entorno de `claude`: `PATH` con `<montador>/bin` delante (así `montador` es el del montador
 /// configurado), `MONTADOR_LOTE` y `MONTADOR_PYTHON` si la app lo tiene.
@@ -132,6 +167,7 @@ pub fn entorno(montador: &Path, lote: &str) -> Vec<(String, String)> {
         ("PATH".to_string(), format!("{}:{path}", montador.join("bin").display())),
         ("MONTADOR_LOTE".to_string(), lote.to_string()),
     ];
+    e.extend(ENTORNO_PUESTO.iter().map(|(k, v)| (k.to_string(), v.to_string())));
     if let Ok(py) = std::env::var("MONTADOR_PYTHON") {
         e.push(("MONTADOR_PYTHON".to_string(), py));
     }
@@ -143,6 +179,15 @@ pub fn mensaje(texto: &str, contexto: &Value, notas: &[String]) -> String {
     let mut m: String = notas.iter().map(|n| format!("Nota: {n}\n")).collect();
     m.push_str(&format!("<seleccion>{contexto}</seleccion>\nEncargo: {texto}"));
     m
+}
+
+/// ¿El lote (su `lote.json`) cambió algo? Hay `lote.json` en cuanto se escribe un fichero, pero si una edición
+/// posterior del mismo encargo lo devolvió a como estaba (hash de antes = hash de después), el encargo no cambió
+/// nada y no hay nada que deshacer.
+pub fn lote_con_cambios(lote_json: &Path) -> bool {
+    let Ok(bytes) = fs::read(lote_json) else { return false };
+    let Ok(v) = serde_json::from_slice::<Value>(&bytes) else { return false };
+    v["ficheros"].as_object().is_some_and(|f| f.values().any(|x| x["antes"] != x["despues"]))
 }
 
 /// Un uuid v4 (para `--session-id`).
@@ -467,7 +512,7 @@ impl Claude {
                 Salida::Fin { ok, mensaje } => (ok, mensaje),
                 Salida::SinSesion => (false, Some("la conversación de claude no existe".into())),
             };
-            let ediciones = montaje.join(".cache/deshacer").join(&ej.lote).join("lote.json").is_file();
+            let ediciones = lote_con_cambios(&montaje.join(".cache/deshacer").join(&ej.lote).join("lote.json"));
             let lote = ediciones.then(|| ej.lote.clone());
             let texto = r.respuesta.clone().filter(|t| !t.is_empty()).unwrap_or(r.texto.clone());
             yo.anotar(
@@ -627,7 +672,7 @@ impl Claude {
             return Salida::Fin {
                 ok: false,
                 mensaje: Some(format!(
-                    "parado: se ha llegado al tope de {pasos} acciones por encargo (se cambia en Preferencias); lo ya \
+                    "parado: se ha llegado al tope de {pasos} acciones por encargo (se cambia en Archivo › Pasos de Claude por encargo); lo ya \
                      hecho se puede deshacer"
                 )),
             };
