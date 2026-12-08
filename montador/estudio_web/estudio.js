@@ -230,7 +230,11 @@ function ejecutarGuardado(pestana) {
   if (!guardar) return;
   if (a.enVuelo) { a.pendiente = true; return; }
   let pr;
-  try { pr = Promise.resolve(guardar()); } catch (e) { pr = Promise.resolve(); }
+  try { pr = Promise.resolve(guardar()); } catch (e) {
+    pr = Promise.resolve();
+    const el = $(`#${{ escenas: "esc", frases: "fra", fotos: "fot", musica: "mus" }[pestana]}-estado-guardado`);
+    textoEstado(el, `No guardado: ${(e && e.message) || e}`);
+  }
   a.enVuelo = pr.catch(() => {}).then(() => {
     a.enVuelo = null;
     if (a.pendiente) { a.pendiente = false; ejecutarGuardado(pestana); }
@@ -239,10 +243,15 @@ function ejecutarGuardado(pestana) {
 
 /** Guarda ya lo que espera el temporizador y espera a que acaben los guardados en vuelo (también los pendientes). */
 async function vaciarGuardados(pestana) {
-  const a = AUTO[pestana];
-  if (!a) return;
+  const a = autoDe(pestana);
   if (a.timer) programarGuardado(pestana, true);
-  while (a.enVuelo) await a.enVuelo;
+  for (;;) {
+    if (a.enVuelo) { await a.enVuelo; continue; }
+    // las frases tienen además una cola por frase (estado y límites)
+    const turnos = pestana === "frases" ? F.frases.map(f => f._turno).filter(Boolean) : [];
+    if (!turnos.length) return;
+    await Promise.all(turnos);
+  }
 }
 
 /** El texto de estado de una pestaña; en rojo-oro (--frase-texto) si es «No guardado: …». */
@@ -1229,7 +1238,6 @@ function mensajeFrase(f, errs, texto) {
 
 /** POST /api/frases/<id>; actualiza la frase con la respuesta. -> true si se guardó. */
 async function enviarFrase(f, cuerpo) {
-  if (F.guardando.has(f)) return false;               // doble clic: un envío a la vez por frase
   F.guardando.add(f); pintarFrase(f);
   const ed = f._ediciones || 0;
   try {
@@ -1263,19 +1271,42 @@ async function enviarFrase(f, cuerpo) {
   }
 }
 
+/** Cola por frase: estado y límites van de uno en uno; cada turno toma lo último (estado pedido y límites en pantalla). */
+function colaFrase(f, estado) {
+  if (estado !== undefined) f._estadoPend = estado;
+  const previo = f._turno;
+  const turno = (previo ? previo.then(() => turnoFrase(f)) : new Promise(r => r(turnoFrase(f)))).catch(() => false);
+  f._turno = turno;
+  turno.then(() => { if (f._turno === turno) f._turno = null; });
+  return turno;
+}
+
+function turnoFrase(f) {
+  const cuerpo = {};
+  if (f._estadoPend !== undefined) {
+    if (f._estadoPend !== f.estado) cuerpo.estado = f._estadoPend;
+    f._estadoPend = undefined;
+  }
+  if (f._sucia) {
+    if (!(f._fin > f._ini)) {
+      f._error = "el fin tiene que ir después del inicio";
+      mensajeFrase(f, [f._error]); pintarFrase(f); marcarFrasesGuardadas();
+      return false;
+    }
+    cuerpo.inicio_s = f._ini; cuerpo.fin_s = f._fin;
+  }
+  if (!Object.keys(cuerpo).length) return true;
+  return enviarFrase(f, cuerpo);
+}
+
 function estadoFrase(f, estado) {
-  if (estado === f.estado) return;
-  enviarFrase(f, { estado });
+  if (estado === f.estado && f._estadoPend === undefined) return;
+  colaFrase(f, estado);
 }
 
 function guardarFrase(f) {
-  if (!f._sucia) return Promise.resolve(true);
-  if (!(f._fin > f._ini)) {
-    f._error = "el fin tiene que ir después del inicio";
-    mensajeFrase(f, [f._error]); pintarFrase(f); marcarFrasesGuardadas();
-    return Promise.resolve(false);
-  }
-  return enviarFrase(f, { inicio_s: f._ini, fin_s: f._fin });
+  if (!f._sucia) return f._turno || Promise.resolve(true);
+  return colaFrase(f);
 }
 
 async function guardarFrases() {
@@ -2894,9 +2925,9 @@ function hayCambiosSinGuardar() { return sucia(st.pestana); }
 
 /** Contesta a Rust (`cambios_respuesta`) si quedan cambios sin guardar; con `guardar`, antes intenta guardarlos. */
 async function responderCambios(seq, guardar) {
-  if (guardar && hayCambiosSinGuardar()) {
-    try { await guardarActual(); } catch (e) { /* el error ya se ve en la pestaña */ }
-  }
+  // Con guardado automático no hay nada «por guardar»: se acaba lo en curso (también el temporizador) y solo queda
+  // sucia un guardado rechazado.
+  try { await Promise.all(PESTANAS.map(vaciarGuardados)); } catch (e) { /* el error ya se ve en la pestaña */ }
   await window.__TAURI__.core.invoke("cambios_respuesta",
     { seq, sucia: hayCambiosSinGuardar(), pestana: NOMBRE_PESTANA[st.pestana] || "" });
 }

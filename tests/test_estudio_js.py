@@ -1089,6 +1089,64 @@ const res = {};
   await avanzar(400);
   res.frase_campo_despues = cuantas("/api/frases/fr1");
   await responder("/api/frases/fr1", { frase: { estado: "propuesta", inicio_s: 1.5, fin_s: 2.5 } });
+  // --- estado y límites de una frase: una cola por frase ---
+  const frase = () => run(`globalThis.f = { id: "fr1", inicio_s: 1, fin_s: 2, _ini: 1, _fin: 2, _lead: 0.25, _cola: 0.25, duracion_clip_s: 10,
+                        _sucia: false, _el: document, estado: "propuesta" };
+       F.frases = [f]; F.guardando = new Set(); AUTO.frases = undefined; AUTO.fotos = undefined; AUTO.escenas = undefined;
+       AUTO.musica = undefined;`);
+  const cuerpos = () => pendientes.filter(q => q.ruta.includes("/api/frases/fr1")).map(q => JSON.parse(q.op.body));
+  // estado mientras se guardan los límites: salen los dos, y el segundo con lo último
+  peticiones.length = 0; pendientes.length = 0; frase();
+  run(`limiteFrase(f, "inicio_s", 1.5, true)`);
+  run(`estadoFrase(f, "elegida")`);
+  res.q_uno_en_vuelo = pendientes.length;
+  await responder("/api/frases/fr1", { frase: { estado: "propuesta", inicio_s: 1.5, fin_s: 2 } });
+  res.q_segundo = cuerpos();
+  await responder("/api/frases/fr1", { frase: { estado: "elegida", inicio_s: 1.5, fin_s: 2 } });
+  res.q_final = run(`[f.estado, f.inicio_s, f._sucia]`);
+  // límites mientras se guarda el estado
+  peticiones.length = 0; pendientes.length = 0; frase();
+  run(`estadoFrase(f, "descartada")`);
+  run(`limiteFrase(f, "fin_s", 3, true)`);
+  res.q2_uno_en_vuelo = pendientes.length;
+  await responder("/api/frases/fr1", { frase: { estado: "descartada", inicio_s: 1, fin_s: 2 } });
+  res.q2_segundo = cuerpos();
+  await responder("/api/frases/fr1", { frase: { estado: "descartada", inicio_s: 1, fin_s: 3 } });
+  res.q2_final = run(`[f.estado, f.fin_s, f._sucia]`);
+  // vaciarGuardados espera un estado en vuelo
+  peticiones.length = 0; pendientes.length = 0; frase();
+  run(`estadoFrase(f, "elegida")`);
+  let acabo = false;
+  const espera = run(`vaciarGuardados("frases")`).then(() => { acabo = true; });
+  for (let k = 0; k < 20; k++) await esperar();
+  res.espera_estado_antes = acabo;
+  await responder("/api/frases/fr1", { frase: { estado: "elegida", inicio_s: 1, fin_s: 2 } });
+  await espera;
+  res.espera_estado_despues = acabo;
+
+  // responderCambios: vacía el temporizador y no deja sucia; un rechazo sí
+  const invocadas = [];
+  ctx.window.__TAURI__ = { core: { invoke: async (n, a) => { invocadas.push({ n, a }); } } };
+  peticiones.length = 0; pendientes.length = 0; frase();
+  run(`st.pestana = "frases"; limiteFrase(f, "inicio_s", 1.5)`);   // en el temporizador
+  const resp = run(`responderCambios(5, false)`);
+  await responder("/api/frases/fr1", { frase: { estado: "propuesta", inicio_s: 1.5, fin_s: 2 } });
+  await resp;
+  res.resp_limpia = invocadas.filter(i => i.n === "cambios_respuesta").map(i => i.a);
+  invocadas.length = 0; peticiones.length = 0; pendientes.length = 0; frase();
+  run(`st.pestana = "frases"; limiteFrase(f, "inicio_s", 1.5)`);
+  const resp2 = run(`responderCambios(6, false)`);
+  await responder("/api/frases/fr1", { errores: ["límites no válidos"] }, 400);
+  await resp2;
+  res.resp_rechazo = invocadas.filter(i => i.n === "cambios_respuesta").map(i => i.a);
+  ctx.window.__TAURI__ = undefined;
+
+  // guardar() que lanza: «No guardado»
+  GUARDA_LANZA: {
+    run(`GUARDAR_DE.escenas = () => { throw new Error("roto"); }`);
+    run(`programarGuardado("escenas", true)`);
+    res.lanza = run(`$("#esc-estado-guardado").textContent`);
+  }
   console.log(JSON.stringify(res));
 })().catch(e => { console.error(e && e.stack || e); process.exit(1); });
 """
@@ -1129,6 +1187,21 @@ class TestGuardadoAutomatico(unittest.TestCase):
         self.assertTrue(self.res["rechazo"][1].startswith("No guardado: "))
         self.assertEqual(self.res["reintenta"], 2)
         self.assertEqual(self.res["reintentado"], [False, "Guardado"])
+
+    def test_frase_estado_y_limites_en_cola(self):
+        r = self.res
+        self.assertEqual((r["q_uno_en_vuelo"], r["q_segundo"], r["q_final"]),
+                         (1, [{"estado": "elegida"}], ["elegida", 1.5, False]))
+        self.assertEqual((r["q2_uno_en_vuelo"], r["q2_segundo"], r["q2_final"]),
+                         (1, [{"inicio_s": 1, "fin_s": 3}], ["descartada", 3, False]))
+        self.assertEqual((r["espera_estado_antes"], r["espera_estado_despues"]), (False, True))
+
+    def test_responder_cambios_vacia_y_solo_un_rechazo_es_sucia(self):
+        self.assertEqual(self.res["resp_limpia"], [{"seq": 5, "sucia": False, "pestana": "Frases"}])
+        self.assertEqual(self.res["resp_rechazo"], [{"seq": 6, "sucia": True, "pestana": "Frases"}])
+
+    def test_guardar_que_lanza_muestra_no_guardado(self):
+        self.assertEqual(self.res["lanza"], "No guardado: roto")
 
     def test_sin_botones_guardar(self):
         base = os.path.join(RAIZ, "montador", "estudio_web")
