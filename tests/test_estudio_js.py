@@ -34,7 +34,7 @@ function fetch(ruta, op) {
 }
 const ctx = vm.createContext({
   document: U(), window: U(), location: { hash: "" }, fetch, confirm: () => true,
-  setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, Date, Math, JSON, Promise, Map, Set, Array, Object,
+  setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, performance, Date, Math, JSON, Promise, Map, Set, Array, Object,
   Number, String, Infinity, Symbol,
 });
 ctx.window.__TAURI__ = undefined;     // modo web: un comodín sería «función» y parecería la app
@@ -159,7 +159,7 @@ window.__TAURI__ = enApp
   : undefined;
 const ctx = vm.createContext({
   document: U(), window, location: { hash: "" }, fetch, confirm: () => true, URLSearchParams,
-  setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, Date, Math, JSON, Promise, Map, Set, Array, Object,
+  setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, performance, Date, Math, JSON, Promise, Map, Set, Array, Object,
   Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp,
 });
 vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
@@ -278,7 +278,7 @@ let oscuro = false;
 window.matchMedia = () => ({ get matches() { return oscuro; }, addEventListener: (t, f) => oyentes.push(f) });
 const ctx = vm.createContext({
   document, window, localStorage, location: { hash: "" }, fetch, confirm: () => true, CustomEvent,
-  setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, Date, Math, JSON, Promise, Map, Set, Array, Object,
+  setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, performance, Date, Math, JSON, Promise, Map, Set, Array, Object,
   Number, String, Infinity, Symbol,
 });
 vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
@@ -378,7 +378,7 @@ const temas = [];
 class HTMLElement { constructor(escribe) { this.isContentEditable = false; this.escribe = escribe; } matches() { return this.escribe; } }
 const ctx = vm.createContext({
   HTMLElement, document, window, location: { hash: "" }, fetch, confirm: () => true, URLSearchParams,
-  setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, Date, Math, JSON, Promise, Map, Set, Array, Object,
+  setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, performance, Date, Math, JSON, Promise, Map, Set, Array, Object,
   Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp,
 });
 vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
@@ -607,7 +607,7 @@ class HTMLElement { constructor(escribe) { this.escribe = escribe; } matches() {
 const ctx = vm.createContext({
   HTMLElement, document, window, localStorage, location: { hash: "" }, fetch, URLSearchParams,
   confirm: m => { mensajeConfirm.push(m); return respuestaConfirm(m); },
-  setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, Date, Math, JSON, Promise, Map, Set, Array, Object,
+  setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, performance, Date, Math, JSON, Promise, Map, Set, Array, Object,
   Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp,
 });
 vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
@@ -943,3 +943,182 @@ class TestSeleccionYPanelClaude(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+ARNES_CAMBIO = r"""
+const fs = require("fs"), vm = require("vm");
+function U() {
+  const guardado = {};
+  return new Proxy(function () {}, {
+    get(t, k) {
+      if (k in guardado) return guardado[k];
+      if (k === Symbol.toPrimitive) return () => 0;
+      if (k === Symbol.iterator) return function* () {};
+      if (k === "then") return undefined;
+      if (k === "length") return 0;
+      return (guardado[k] = U());
+    },
+    set(t, k, v) { guardado[k] = v; return true; },
+    apply() { return U(); },
+    construct() { return U(); },
+  });
+}
+async function fetch() { return { status: 200, json: async () => ({}) }; }
+const modo = process.argv[process.argv.length - 2];       // «rvfc» o «eventos» (sin requestVideoFrameCallback)
+let ahora = 1000;
+// Un <video> de mentira: anota los seeks y los play/pause, y deja disparar a mano los eventos y los fotogramas.
+function video(nombre) {
+  const clases = new Set(), oyentes = {}, v = {
+    nombre, hidden: true, dataset: {}, style: {}, readyState: 0, seeking: false, paused: true, muted: true, seeks: [],
+    cambiosDeSrc: 0, plays: 0, pauses: 0, rvfc: [], _ct: 0,
+    classList: { add: c => clases.add(c), remove: c => clases.delete(c), contains: c => clases.has(c),
+                 toggle: (c, on) => { if (on) clases.add(c); else clases.delete(c); } },
+    get currentTime() { return v._ct; },
+    set currentTime(x) { v._ct = x; v.seeks.push(x); },
+    set src(s) { v.cambiosDeSrc++; v._src = s; v.readyState = 0; },
+    get src() { return v._src; },
+    play() { v.paused = false; v.plays++; return Promise.resolve(); },
+    pause() { v.paused = true; v.pauses++; },
+    addEventListener(t, f) { (oyentes[t] = oyentes[t] || []).push(f); },
+    removeEventListener(t, f) { oyentes[t] = (oyentes[t] || []).filter(g => g !== f); },
+    emitir(t) { for (const f of [...(oyentes[t] || [])]) f(); },
+    cargar(ct) { v.readyState = 4; v._ct = ct; v.emitir("loadedmetadata"); v.seeks.length = 0; },   // metadatos y su seek a la entrada
+    esDelante: () => clases.has("delante"),
+  };
+  if (modo === "rvfc") v.requestVideoFrameCallback = f => { v.rvfc.push(f); return v.rvfc.length; };
+  return v;
+}
+const va = video("a"), vb = video("b"), els = { "#lin-va": va, "#lin-vb": vb };
+const document = U();
+document.querySelector = sel => els[sel] || (els[sel] = U());
+const window = U(); window.__TAURI__ = undefined;
+const ctx = vm.createContext({
+  document, window, location: { hash: "" }, fetch, confirm: () => true, performance: { now: () => ahora },
+  setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, cancelAnimationFrame: () => {},
+  console, Date, Math, JSON, Promise, Map, Set, Array, Object, Number, String, Infinity, Symbol,
+});
+vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
+const run = code => vm.runInContext(code, ctx);
+const esperar = () => new Promise(r => setImmediate(r));
+const seg = { id: "d1", titulo: "Día 1" };
+const toma = (archivo, entrada) => ({ archivo, proxy: "proxies/" + archivo, entrada_s: entrada, salida_s: entrada + 5, voz: false, ancla: null });
+const nombres = () => [va, vb].filter(v => v.esDelante()).map(v => v.nombre);
+(async () => {
+  for (let k = 0; k < 20; k++) await esperar();
+  run(`L.items = [
+    { clave: "d1#0", tipo: "video", seg: ${JSON.stringify(seg)}, ini: 0, fin: 5, toma: ${JSON.stringify(toma("A.mp4", 10))} },
+    { clave: "d1#1", tipo: "video", seg: ${JSON.stringify(seg)}, ini: 5, fin: 10, toma: ${JSON.stringify(toma("B.mp4", 20))} },
+    { clave: "d1#2", tipo: "foto", seg: ${JSON.stringify(seg)}, ini: 10, fin: 12, foto: { archivo: "F.jpg", id: "f" } },
+  ]; L.total = 12; L.t = 0; st.pestana = "linea";`);
+  const res = {};
+  // arranca la toma 1: se muestra ya (no hay nada delante) y precarga la 2 en el otro <video>
+  run(`reproducirLinea()`); run(`pintarLinea()`);
+  va.cargar(10); va.readyState = 4;
+  res.arranque = { delante: nombres(), plays: va.plays, precarga_b: vb.dataset.src || null };
+  vb.readyState = 4; vb.cargar(20);    // ya hay metadatos del precargado, que se coloca en su entrada
+  run(`pintarLinea()`);
+  res.precarga_entrada = vb._ct;
+
+  // (a) el arranque va con retraso: ni dentro de la gracia ni mientras busca se corrige por deriva
+  ahora += 100; va._ct = 10.0; run(`pintarLinea()`);          // reloj en 0.1 s, el vídeo en 10.0: nada que corregir
+  ahora += 200; va._ct = 9.0; run(`pintarLinea()`);           // deriva grande, pero estamos en el arranque (1 s)
+  res.gracia_sin_seek = va.seeks.slice();
+  ahora += 2000; va.seeking = true; va._ct = 10.2; run(`pintarLinea()`);   // reloj en 2.3 s (12.3), pero está buscando
+  res.buscando_sin_seek = va.seeks.slice();
+  va.seeking = false; run(`pintarLinea()`);
+  res.deriva_tras_gracia = va.seeks.slice();                   // ya pasó la gracia: 12.3 contra 10.2 -> busca
+  va.seeks.length = 0; va._ct = 12.6;                          // dentro de la tolerancia (0.5): sin seek
+  ahora += 100; run(`pintarLinea()`);
+  res.tolerancia_sin_seek = va.seeks.slice();
+  // salto explícito: busca aunque esté en gracia y buscando
+  va.seeking = true; run(`buscarLinea(1)`);
+  res.salto_explicito = va.seeks.slice();
+  va.seeking = false;
+
+  // (b) frontera 5 s: el entrante juega detrás y no pasa delante hasta presentar un fotograma
+  run(`buscarLinea(4.9)`); va.seeks.length = 0; va._ct = 14.9; ahora += 50; va.seeking = false; va.readyState = 4;
+  vb.paused = true; vb.plays = 0; vb.seeks.length = 0;
+  ahora += 100;     // reloj en 5.0
+  run(`pintarLinea()`);
+  res.frontera = { delante: nombres(), b_plays: vb.plays, a_pausado: va.paused, b_seeks: vb.seeks.slice(), a_pauses: va.pauses, b_visible: !vb.hidden };
+  ahora += 16; run(`pintarLinea()`);
+  res.antes_de_fotograma = { delante: nombres(), a_pausado: va.paused };
+  if (modo === "rvfc") { res.rvfc_pedidos = vb.rvfc.length; for (const f of vb.rvfc.splice(0)) f(); }
+  else { vb._ct = 20.001; vb.emitir("timeupdate"); res.rvfc_pedidos = 0; vb._ct = 20.05; vb.emitir("timeupdate"); }
+  ahora += 16; run(`pintarLinea()`);
+  res.tras_fotograma = { delante: nombres(), a_pausado: va.paused, b_pausado: vb.paused, a_src_cambios: va.cambiosDeSrc, b_seeks: vb.seeks.slice() };
+
+  // un cambio que no presenta fotograma se fuerza pasado el tope: nada se queda atascado
+  run(`buscarLinea(0)`); va._ct = 10; va.readyState = 4; ahora += 16; run(`pintarLinea()`);
+  res.vuelta_a_a = nombres();
+  // la foto oculta los dos <video>; las pausas se respetan
+  run(`buscarLinea(10.5)`);
+  res.foto = { hidden: [va.hidden, vb.hidden], delante: nombres(), pausados: [va.paused, vb.paused] };
+  run(`pausarLinea()`);
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+def _cambio(modo):
+    import json
+    r = subprocess.run([NODE, "-e", ARNES_CAMBIO, "--", modo, JS], capture_output=True, text=True, timeout=60,
+                       stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestCambioDeToma(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.rvfc = _cambio("rvfc")
+        cls.eventos = _cambio("eventos")
+
+    def test_arranque_y_precarga(self):
+        for a in (self.rvfc, self.eventos):
+            self.assertEqual(a["arranque"]["delante"], ["a"])
+            self.assertEqual(a["arranque"]["plays"], 1)
+            self.assertIn("B.mp4", a["arranque"]["precarga_b"])
+            self.assertEqual(a["precarga_entrada"], 20)           # el precargado ya está en su entrada
+
+    def test_sin_seek_por_deriva_en_el_arranque_ni_buscando(self):
+        for a in (self.rvfc, self.eventos):
+            self.assertEqual(a["gracia_sin_seek"], [])
+            self.assertEqual(a["buscando_sin_seek"], [])
+            self.assertEqual(a["tolerancia_sin_seek"], [])
+
+    def test_deriva_grande_pasada_la_gracia_si_busca(self):
+        for a in (self.rvfc, self.eventos):
+            self.assertEqual(len(a["deriva_tras_gracia"]), 1)
+
+    def test_salto_explicito_siempre_busca(self):
+        for a in (self.rvfc, self.eventos):
+            self.assertEqual(a["salto_explicito"], [11])          # entrada 10 + 1 s
+
+    def test_el_entrante_juega_detras_y_pasa_delante_con_su_fotograma(self):
+        for a in (self.rvfc, self.eventos):
+            f = a["frontera"]
+            self.assertEqual(f["delante"], ["a"])                  # el saliente sigue delante, con su imagen
+            self.assertEqual(f["b_plays"], 1)
+            self.assertFalse(f["a_pausado"])
+            self.assertTrue(f["b_visible"])
+            self.assertEqual(f["b_seeks"], [])                     # el precargado no se mueve
+            self.assertEqual(a["antes_de_fotograma"]["delante"], ["a"])
+            self.assertFalse(a["antes_de_fotograma"]["a_pausado"])
+            t = a["tras_fotograma"]
+            self.assertEqual(t["delante"], ["b"])
+            self.assertTrue(t["a_pausado"])
+            self.assertFalse(t["b_pausado"])
+            self.assertEqual(t["a_src_cambios"], 1)                # el de delante nunca recarga su src
+            self.assertEqual(t["b_seeks"], [])
+
+    def test_usa_requestvideoframecallback_si_existe(self):
+        self.assertEqual(self.rvfc["rvfc_pedidos"], 1)
+
+    def test_foto_oculta_los_videos(self):
+        for a in (self.rvfc, self.eventos):
+            self.assertEqual(a["foto"]["hidden"], [True, True])
+            self.assertEqual(a["foto"]["delante"], [])
+            self.assertEqual(a["foto"]["pausados"], [True, True])

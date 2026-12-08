@@ -1612,9 +1612,11 @@ async function guardarFotos() {
 // =================================================================================================================
 
 const L = { datos: null, items: [], total: 0, t: 0, jugando: false, t0: 0, reloj0: 0, raf: 0, cargado: new Map(),
-            audioSeg: null, seqCarga: 0, seleccion: new Set(), ancla: null };
+            audioSeg: null, seqCarga: 0, seleccion: new Set(), ancla: null,
+            delante: null, cambio: null, gracia: 0, forzar: false };
 const DUCK = Math.pow(10, -14 / 20);   // la música baja 14 dB bajo las voces (como el render)
 const FUNDIDO_ENTRADA = 0.4, FUNDIDO_SALIDA = 3.0, DERIVA_MAX = 0.3;
+const DERIVA_VIDEO = 0.5, GRACIA_MS = 1000, CAMBIO_MAX_MS = 1500;   // vídeo: deriva tolerada, arranque sin seeks, tope de espera del cambio
 
 function tiempoLinea() { return L.jugando ? L.t0 + (performance.now() - L.reloj0) / 1000 : L.t; }
 
@@ -1926,11 +1928,12 @@ function cargarEn(v, x) {
   if (v.readyState >= 1) fijar(); else v.addEventListener("loadedmetadata", fijar, { once: true });
 }
 
-/** El <video> para el item actual: el que ya lo tiene (precargado) o, si ninguno, el que no se está viendo. */
+/** El <video> para el item `x` que no es el de delante: el que ya lo tiene (precargado) o, si ninguno, el otro
+ *  (al de delante nunca se le cambia el `src`: se quedaría en negro). */
 function videoPara(x) {
   const [va, vb] = videosLinea();
-  let v = [va, vb].find(e => L.cargado.get(e) === x.clave);
-  if (!v) { v = va.hidden ? va : vb; cargarEn(v, x); }
+  let v = [va, vb].find(e => e !== L.delante && L.cargado.get(e) === x.clave);
+  if (!v) { v = L.delante === va ? vb : va; cargarEn(v, x); }
   return v;
 }
 
@@ -1939,37 +1942,112 @@ function escalaToma(tm) {
   return a && a >= 1.2 && a < 16 / 9 - 0.02 ? (16 / 9) / a : 1;   // 4:3 y 3:2 llenan el cuadro (como el render)
 }
 
+/** `v` pasa al primer plano (z-index); el otro queda detrás, también pintado, con su último fotograma. */
+function ponerDelante(v) {
+  L.delante = v;
+  for (const e of videosLinea()) e.classList.toggle("delante", e === v);
+}
+
+/** Olvida lo que había visto del cambio en curso (para volver a esperar un fotograma nuevo). */
+function reiniciarCambio(c) {
+  if (c.limpiar) { c.limpiar(); c.limpiar = null; }
+  c.armado = false; c.presentado = false;
+}
+
+function abandonarCambio() {
+  const c = L.cambio;
+  if (!c) return;
+  reiniciarCambio(c);
+  c.v.pause();
+  L.cambio = null;
+}
+
+/** Espera a que `c.v` (que acaba de recibir `play()`) haya presentado un fotograma tras empezar a reproducir. */
+function armarCambio(c) {
+  c.armado = true;
+  const v = c.v;
+  if (typeof v.requestVideoFrameCallback === "function") {
+    v.requestVideoFrameCallback(() => { if (L.cambio === c && c.armado) c.presentado = true; });
+    return;
+  }
+  const t0 = v.currentTime;
+  const avanzo = () => { if (v.currentTime > t0 + 0.01) c.presentado = true; };
+  const suena = () => { if (v.readyState >= 3) c.presentado = true; };
+  v.addEventListener("timeupdate", avanzo); v.addEventListener("playing", suena);
+  c.limpiar = () => { v.removeEventListener("timeupdate", avanzo); v.removeEventListener("playing", suena); };
+}
+
 function pintarLinea() {
   const t = tiempoLinea();
   if (L.jugando && t >= L.total) { pausarLinea(); L.t = L.total; }
   const x = itemEn(Math.min(t, L.total - 1e-3));
   const [va, vb] = videosLinea(), img = $("#lin-foto");
+  const ahora = performance.now(), forzar = L.forzar;
+  L.forzar = false;
   let vozActiva = false;
   if (x && x.tipo === "video" && x.toma.proxy) {
     img.hidden = true;
-    const v = videoPara(x), otro = v === va ? vb : va;
+    // Sin parpadeo, como en un editor: al cruzar una frontera el entrante (precargado, detrás) empieza a reproducir
+    // mientras el saliente sigue delante con su imagen; solo cuando el entrante ya ha presentado un fotograma pasa
+    // delante, y entonces se para el saliente. Ningún <video> se mueve (seek) por deriva mientras arranca.
+    let v;
+    if (L.delante && L.cargado.get(L.delante) === x.clave) { v = L.delante; if (L.cambio) abandonarCambio(); }
+    else if (L.cambio && L.cambio.clave === x.clave) v = L.cambio.v;
+    else {
+      if (L.cambio) abandonarCambio();
+      v = videoPara(x);
+      if (!L.delante) { ponerDelante(v); L.gracia = ahora + GRACIA_MS; }
+      else {
+        L.cambio = { v, clave: x.clave, desde: ahora, alineado: false, armado: false, presentado: false, limpiar: null };
+        L.delante.muted = true;
+        L.gracia = ahora + GRACIA_MS;
+      }
+    }
+    const cambio = L.cambio && L.cambio.v === v ? L.cambio : null;
     const desde = x.toma.entrada_s + (t - x.ini);
-    if (v.readyState >= 1 && Math.abs(v.currentTime - desde) > DERIVA_MAX) v.currentTime = desde;
-    // Sin parpadeo: los dos <video> se pintan siempre (el de detrás, transparente), así el precargado ya tiene su
-    // fotograma decodificado; y si aún no lo tiene, se queda delante el anterior, congelado, en vez de un negro.
-    const listo = v.readyState >= 2 && !v.seeking;
-    const otroDelante = !otro.hidden && !otro.classList.contains("detras");
-    v.hidden = false; otro.hidden = false;
-    if (listo || !otroDelante) { v.classList.remove("detras"); otro.classList.add("detras"); }
-    else v.classList.add("detras");
+    v.hidden = false;
     v.style.transform = `scale(${escalaToma(x.toma)})`;
+    if (cambio) {
+      // el entrante se coloca una sola vez (suele estar ya en su entrada, precargado)
+      if (!cambio.alineado && v.readyState >= 1 && !v.seeking) {
+        cambio.alineado = true;
+        if (Math.abs(v.currentTime - desde) > DERIVA_VIDEO) { v.currentTime = desde; reiniciarCambio(cambio); }
+      }
+    } else if (v.readyState >= 1) {
+      // deriva en mitad de la toma: no durante el arranque (su latencia no es deriva), ni si ya está buscando; un
+      // salto explícito (buscarLinea / scrub) siempre busca, y en pausa se sigue al cabezal con precisión
+      const arrancando = L.jugando && !forzar && ahora < L.gracia;
+      const tolerancia = L.jugando && !forzar ? DERIVA_VIDEO : 0.05;
+      if (!arrancando && (forzar || !v.seeking) && Math.abs(v.currentTime - desde) > tolerancia) {
+        v.currentTime = desde; L.gracia = ahora + GRACIA_MS;
+      }
+    }
     vozActiva = x.toma.ancla === "apertura"
       || (x.toma.voz && x.toma.voz_inicio_s != null && desde >= x.toma.voz_inicio_s && desde <= x.toma.voz_fin_s);
     v.muted = !vozActiva;
     if (L.jugando && v.paused) v.play().catch(() => {});
     if (!L.jugando && !v.paused) v.pause();
-    if (!otro.paused) otro.pause();
-    // precarga la siguiente toma en el otro <video>
+    if (cambio && L.jugando && !v.paused && !cambio.armado) armarCambio(cambio);
+    if (cambio) {
+      const listo = !v.seeking && v.readyState >= 2 && cambio.alineado && (!L.jugando || cambio.presentado);
+      if (listo || ahora - cambio.desde > CAMBIO_MAX_MS) {
+        const saliente = L.delante;
+        reiniciarCambio(cambio); L.cambio = null;
+        ponerDelante(v);
+        if (saliente && saliente !== v) { saliente.pause(); saliente.muted = true; }
+        L.gracia = ahora + GRACIA_MS;
+      }
+    }
+    // precarga la siguiente toma en el <video> de detrás (en su entrada), con tiempo; no durante un cambio
     const sig = L.items[L.items.indexOf(x) + 1];
-    // (no mientras el otro siga delante congelado: cambiarle el src lo dejaría en negro)
-    if (sig && sig.tipo === "video" && sig.toma.proxy && otro.classList.contains("detras")) cargarEn(otro, sig);
+    if (!L.cambio && L.delante === v && sig && sig.tipo === "video" && sig.toma.proxy) {
+      const libre = v === va ? vb : va;
+      if (!libre.paused) libre.pause();
+      cargarEn(libre, sig);
+    }
   } else {
-    for (const v of [va, vb]) { v.hidden = true; v.classList.remove("detras"); if (!v.paused) v.pause(); }
+    L.cambio = null; L.delante = null;
+    for (const v of [va, vb]) { v.hidden = true; v.classList.remove("delante"); if (!v.paused) v.pause(); }
     if (x && x.tipo === "foto" && x.foto.id) {
       const src = url(`vistas/${x.foto.id}.jpg`);
       if (img.dataset.src !== src) { img.dataset.src = src; img.src = src; }
@@ -2005,7 +2083,7 @@ function pintarMusicaLinea(t, x, voz) {
 function reproducirLinea() {
   if (!L.total) return;
   if (L.t >= L.total - 0.05) L.t = 0;
-  L.jugando = true; L.t0 = L.t; L.reloj0 = performance.now();
+  L.jugando = true; L.t0 = L.t; L.reloj0 = performance.now(); L.gracia = L.reloj0 + GRACIA_MS;
   cancelAnimationFrame(L.raf);
   L.raf = requestAnimationFrame(pintarLinea);
 }
@@ -2015,6 +2093,7 @@ function pausarLinea() {
   L.t = tiempoLinea(); L.jugando = false;
   cancelAnimationFrame(L.raf);
   for (const v of videosLinea()) v.pause();
+  if (L.cambio) reiniciarCambio(L.cambio);
   $("#lin-audio").pause();
   pintarLinea();
 }
@@ -2024,6 +2103,7 @@ function pararLinea() { if (L.jugando) pausarLinea(); }
 function buscarLinea(t) {
   t = limitar(t, 0, L.total || 0);
   if (L.jugando) { L.t0 = t; L.reloj0 = performance.now(); } else L.t = t;
+  L.forzar = true;      // un salto explícito siempre mueve el vídeo, sin la tolerancia del arranque
   pintarLinea();
 }
 

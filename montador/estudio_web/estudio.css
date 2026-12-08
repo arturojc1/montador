@@ -394,7 +394,8 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
   background: var(--video); overflow: hidden; border-radius: var(--radio);
 }
 .lin-pantalla video, .lin-pantalla img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-.lin-pantalla video.detras { opacity: 0; }   /* precargado: se pinta (decodifica) pero no se ve */
+.lin-pantalla video { background: #000; z-index: 1; }   /* el negro mantiene opaco el letterbox: el de detrás no se asoma */
+.lin-pantalla video.delante { z-index: 2; }      /* el de detrás se pinta igual (opacity 0 podría no componerse en WebKitGTK) */
 .lin-pantalla img { transform-origin: center; }
 .lin-controles { display: flex; gap: 8px; align-items: center; justify-content: center; flex-wrap: wrap; width: 100%; }
 .lin-controles .primario { padding: 5px 16px; }
