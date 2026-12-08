@@ -284,3 +284,7 @@ Para compilar:
   - «Nueva conversación» y «Terminal» van a un botón «⋯» pequeño junto a «Enviar».
 - **El chat** (historial, fichas y caja de texto) **usa una letra más pequeña que el resto de la app:** el 87 %
   del tamaño base, sin bajar de 11 px. Así sigue respetando el zoom de la interfaz.
+- **Se quita la línea de resumen de la pestaña Línea** (`#lin-info`: «Picos de Europa '26 · 391,6 s · Día 1: … ·
+  con lo guardado en el estudio; los cambios sin guardar no salen»). Los segmentos y sus canciones ya se ven en la
+  columna izquierda y en la línea de tiempo, y con el guardado automático la nota sobra. Los mensajes de carga y
+  de error que usaban ese hueco pasan a la barra de estado.

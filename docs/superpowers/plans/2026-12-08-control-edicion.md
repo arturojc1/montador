@@ -461,6 +461,8 @@ intercalan donde las necesitan las demás.
   - `test_mensaje_enviado_muestra_sus_fichas`
   - `test_sin_cabecera_y_menu_mas`: no existe `.claude-cab`; en el «⋯» están «Nueva conversación» y «Terminal».
   - `test_letra_mas_pequena`
+  - `test_sin_linea_de_resumen`: no se pinta el resumen de `#lin-info`, y «Cargando el montaje…» y los errores
+    salen en la barra de estado.
 - [ ] **Step 2:** Ejecutar los tests y comprobar que fallan.
 - [ ] **Step 3: Implementar.** El «Deshacer» del panel se quita aquí. El de la barra de la línea llega en la
   Tarea 5; hasta entonces, Ctrl+Z en la pestaña Línea llama a `claude_deshacer` o a `deshacer`.
