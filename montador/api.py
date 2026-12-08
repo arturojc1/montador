@@ -750,7 +750,7 @@ class Api:
                         if f.lower().endswith(ext) and os.path.isfile(os.path.join(carpeta, f))]
             except OSError:
                 return []
-        previas = mtimes(os.path.join(self.d, "previas"), ".mp4")
+        previas = [(t, f) for t, f in mtimes(os.path.join(self.d, "previas"), ".mp4") if ".en_curso." not in f]
         if not previas:
             return {"al_dia": False, "previa": None}
         t_previa, nombre = max(previas)

@@ -31,6 +31,7 @@ def ruta_ligero(d, e):
     ligero = _destino_rel(rel)
     destino = os.path.join(d, ligero)
     origenes = [e["ruta"]] if e.get("ruta") else []
+    origenes.append(os.path.join(d, rel))             # el ligero sale del proxy normal: si éste es más nuevo, está viejo
     return ligero if catalogo._al_dia(destino, origenes) else None
 
 

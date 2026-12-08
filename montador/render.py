@@ -93,6 +93,7 @@ def ffmpeg(args, que="ffmpeg", progreso=None):
 
 
 # Aviso de progreso del segmento que se está renderizando (lo pone montaje); solo lo usa `codificar`.
+# Es global del proceso y no es seguro con hilos: solo lo fija la CLI (`montar`/`final`), que renderiza en serie.
 PROGRESO_CODIFICAR = None
 
 

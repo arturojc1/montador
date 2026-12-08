@@ -157,9 +157,9 @@ def cmd_montar(args):
     if not args.baja:
         raise ValueError("montar solo hace la versión en baja: usa «montador montar --baja» "
                          "(la final es «montador final --confirmado»)")
-    d = _dir_proyecto(args)
     if args.progreso:
-        return _con_progreso(args, lambda ev: montaje.montar(d, baja=True, progreso=ev))
+        return _con_progreso(args, lambda ev: montaje.montar(_dir_proyecto(args), baja=True, progreso=ev))
+    d = _dir_proyecto(args)
     print("Segmentos (540p):", flush=True)
     r = montaje.montar(d, baja=True)
     _lineas_segmentos(d, r["segmentos"])
@@ -170,9 +170,9 @@ def cmd_final(args):
     if not args.confirmado:
         raise ValueError("la versión final solo se renderiza con --confirmado, "
                          "después de revisar la versión en baja (montador montar --baja)")
-    d = _dir_proyecto(args)
     if args.progreso:
-        return _con_progreso(args, lambda ev: montaje.final(d, confirmado=True, progreso=ev))
+        return _con_progreso(args, lambda ev: montaje.final(_dir_proyecto(args), confirmado=True, progreso=ev))
+    d = _dir_proyecto(args)
     print("Segmentos (1080p) y unión; puede tardar…", flush=True)
     r = montaje.final(d, confirmado=True)
     _lineas_segmentos(d, r["segmentos"])
@@ -188,9 +188,9 @@ def cmd_final(args):
 def cmd_proxies(args):
     if not args.ligeros:
         raise ValueError("de momento solo hay «montador proxies --ligeros»")
-    d = _dir_proyecto(args)
     if args.progreso:
-        return _con_progreso(args, lambda ev: proxies.ligeros(d, progreso=ev))
+        return _con_progreso(args, lambda ev: proxies.ligeros(_dir_proyecto(args), progreso=ev))
+    d = _dir_proyecto(args)
     r = proxies.ligeros(d)
     print(f"Proxies ligeros: {r['hechos']} hechos, {r['saltados']} al día.")
     for f in r["fallos"]:

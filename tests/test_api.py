@@ -291,6 +291,16 @@ class TestEditar(te.Base):
         self.assertEqual(estado, 400)
         self.assertNotIn("necesita_forzar", r)
 
+    def test_previa_al_dia_ignora_en_curso(self):
+        previas = os.path.join(self.d, "previas")
+        os.makedirs(previas, exist_ok=True)
+        p = os.path.join(previas, "T v1 (baja).en_curso.mp4")
+        with open(p, "wb") as f:
+            f.write(b"x")
+        t = os.path.getmtime(self.fichero()) + 10
+        os.utime(p, (t, t))
+        self.assertEqual(self.a.llamar("previa_al_dia", {}), (200, {"al_dia": False, "previa": None}))
+
     def test_previa_al_dia(self):
         self.assertEqual(self.a.llamar("previa_al_dia", {}), (200, {"al_dia": False, "previa": None}))
         previas = os.path.join(self.d, "previas")

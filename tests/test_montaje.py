@@ -329,6 +329,30 @@ class TestMontaje(unittest.TestCase):
         self.assertEqual(codigo, 1)
         self.assertEqual(json.loads(texto.splitlines()[-1]), {"error": "se rompió"})
 
+    def test_cli_progreso_sin_proyecto_da_error_json(self):
+        vacio = tempfile.mkdtemp(dir=self.tmp)
+        codigo, texto = capturar_cli(["montar", "--baja", "--progreso", "--proyecto", vacio])
+        self.assertEqual(codigo, 1)
+        ultima = json.loads(texto.splitlines()[-1])
+        self.assertEqual(list(ultima), ["error"])
+
+    def test_unir_que_falla_no_deja_en_curso(self):
+        previas = os.path.join(self.d, "previas")
+        antes = set(os.listdir(previas))
+
+        def falla(args, que="", progreso=None):
+            open(args[-1], "wb").write(b"parcial")
+            raise KeyboardInterrupt
+        p = proyecto.cargar(self.d)
+        xs = montaje.preparar(self.d, p)
+        segs = [(x, montaje.render_segmento(self.d, x, 540)) for x in xs]
+        salida = os.path.join(previas, "prueba (baja).mp4")
+        with mock.patch.object(render, "ffmpeg", falla):
+            with self.assertRaises(KeyboardInterrupt):
+                montaje.unir(self.d, p, segs, salida, 540)
+        self.assertEqual(set(os.listdir(previas)), antes)
+        self.assertFalse([n for n in os.listdir(previas) if ".en_curso." in n])
+
     def test_final_a_medias_lleva_incompleta(self):
         with mock.patch.object(montaje, "final", side_effect=RuntimeError("x")) as f:
             def falla(d, confirmado=False, progreso=None):

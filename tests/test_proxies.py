@@ -68,6 +68,18 @@ class TestProxiesLigeros(unittest.TestCase):
         self.borrar()
         self.assertIsNone(proxies.ruta_ligero(self.d, e))       # y si no existe
 
+    def test_ruta_ligero_mas_viejo_que_el_proxy_normal_es_none(self):
+        self.borrar()
+        proxies.ligeros(self.d)
+        e = next(e for e in catalogo.cargar(self.d) if e["tipo"] == "video")
+        self.assertTrue(proxies.ruta_ligero(self.d, e))
+        normal = os.path.join(self.d, "proxies", e["id"] + ".mp4")
+        os.utime(normal, None)
+        ligero = os.path.join(self.d, ".cache", "proxies-240", e["id"] + ".mp4")
+        t = os.stat(normal).st_mtime - 5
+        os.utime(ligero, (t, t))
+        self.assertIsNone(proxies.ruta_ligero(self.d, e))
+
     def test_api_linea_proxy_ligero(self):
         self.borrar()
         tomas = lambda: [t for s in Api(self.d).llamar("linea", {})[1]["segmentos"] for t in s.get("tomas", [])]

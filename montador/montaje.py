@@ -306,11 +306,16 @@ def unir(d, p, segs, salida, alto, progreso=None):
                 f.write(";\n".join(partes) + "\n")
             extra = (["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
                      if alto == 1080 else [])
-            render.ffmpeg(cmd + ["-filter_complex_script", script, "-map", "[vout]", "-map", "[aout]",
-                                 "-r", str(FPS), *render.codificacion(alto), "-pix_fmt", "yuv420p", *extra,
-                                 *render.AUDIO, "-frames:v", str(total_f), "-map_chapters", "-1",
-                                 "-movflags", "+faststart", tmp], "unión de los segmentos",
-                          progreso=_avance(progreso, total_f / FPS))
+            try:
+                render.ffmpeg(cmd + ["-filter_complex_script", script, "-map", "[vout]", "-map", "[aout]",
+                                     "-r", str(FPS), *render.codificacion(alto), "-pix_fmt", "yuv420p", *extra,
+                                     *render.AUDIO, "-frames:v", str(total_f), "-map_chapters", "-1",
+                                     "-movflags", "+faststart", tmp], "unión de los segmentos",
+                              progreso=_avance(progreso, total_f / FPS))
+            except BaseException:               # fallo o cancelación: no dejar «….en_curso.mp4» a medias
+                if os.path.exists(tmp):
+                    os.unlink(tmp)
+                raise
         finally:
             os.unlink(script)
         return lista, total_f, tmp
