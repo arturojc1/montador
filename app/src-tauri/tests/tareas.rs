@@ -118,7 +118,7 @@ fn progreso_y_fin_ok() {
     assert_eq!(l.len(), 1);
     assert_eq!(l[0]["cwd"], json!(b.d.join("A/montaje")));
     assert_eq!(l[0]["args"], json!(["montar", "--baja", "--progreso"]));
-    assert!(b.tareas.en_curso().is_none());
+    b.esperar("sin tarea", || b.tareas.en_curso().is_none());
     // y se puede lanzar otra
     b.lanzar("ligeros").unwrap();
     let f = b.fin(2, 10);
@@ -166,7 +166,7 @@ fn cancelar_mata_el_grupo() {
     let f = b.fin(1, 10);
     assert_eq!(f["ok"], false);
     assert_eq!(f["error"], "cancelado");
-    assert!(b.tareas.en_curso().is_none());
+    b.esperar("sin tarea", || b.tareas.en_curso().is_none());
 }
 
 #[test]
@@ -195,7 +195,7 @@ fn error_con_incompleta() {
     assert_eq!(f["error"], "el pico de la final pasa de -1 dBTP");
     assert_eq!(f["incompleta"], "queda el 1080p sin la de móvil");
     assert!(f.get("resultado").is_none());
-    assert!(b.tareas.en_curso().is_none());
+    b.esperar("sin tarea", || b.tareas.en_curso().is_none());
 }
 
 #[test]
@@ -215,7 +215,6 @@ fn cambiar_de_proyecto_para_la_tarea() {
     b.lanzar("previa").unwrap();
     b.esperar("primer evento", || !b.de("tarea-progreso").is_empty());
     b.puente.cambiar(Cambio::Proyecto(b.d.join("B/montaje")));
-    assert!(b.tareas.en_curso().is_none());
     assert_eq!(b.fin(1, 10)["error"], "cancelado");
 }
 
@@ -270,4 +269,94 @@ fn abrir_carpeta_solo_dentro_del_proyecto_o_de_montajes() {
     std::os::unix::fs::symlink(d.join("otro"), montaje.join("fuga")).unwrap();
     assert!(ok(montaje.join("fuga")).is_none());
     let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn abrir_carpeta_rechaza_ficheros() {
+    let d = std::env::temp_dir().join(format!("montador-tareas-{}-ficheros", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(d.join("viaje/montaje")).unwrap();
+    fs::create_dir_all(d.join("Montajes")).unwrap();
+    let d = d.canonicalize().unwrap();
+    let (montaje, montajes) = (d.join("viaje/montaje"), d.join("Montajes"));
+    for f in ["a.txt", "lanzador.desktop", "script.sh"] {
+        fs::write(montaje.join(f), "x").unwrap();
+        assert!(tareas::ruta_permitida(&montaje, &montajes, &montaje.join(f)).is_none(), "{f}");
+    }
+    fs::write(montajes.join("v.mp4"), "x").unwrap();
+    assert!(tareas::ruta_permitida(&montaje, &montajes, &montajes.join("v.mp4")).is_none());
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn una_linea_no_utf8_y_lineas_casi_finales_no_cortan() {
+    let b = banco("sucio", "sucio");
+    b.lanzar("previa").unwrap();
+    let f = b.fin(1, 10);
+    assert_eq!(f["ok"], true, "{f}");
+    assert_eq!(f["resultado"]["archivo"], "previas/Titulo v1 (baja).mp4");
+    let prog = b.de("tarea-progreso");
+    let eventos: Vec<&Value> = prog.iter().map(|p| &p["evento"]).collect();
+    assert!(eventos.contains(&&json!({"error": "esto es progreso", "paso": "raro"})));
+    assert!(eventos.contains(&&json!({"resultado": 1, "paso": "raro"})));
+}
+
+#[test]
+fn se_puede_lanzar_otra_al_recibir_el_fin_y_el_fin_va_antes_que_su_progreso() {
+    let b = banco("seguida", "ok");
+    let t = b.tareas.clone();
+    let ev = b.eventos.clone();
+    let reenviado = Arc::new(Mutex::new(false));
+    let r2 = reenviado.clone();
+    // el emisor lanza otra tarea desde el propio tarea-fin
+    let emisor: Emisor = Arc::new(move |n: &str, c: Value| {
+        ev.lock().unwrap().push((n.to_string(), c));
+        if n == "tarea-fin" && !std::mem::replace(&mut *r2.lock().unwrap(), true) {
+            let ev2 = ev.clone();
+            let e2: Emisor = Arc::new(move |n: &str, c: Value| ev2.lock().unwrap().push((n.to_string(), c)));
+            t.iniciar(e2, "ligeros").expect("a tarea-fin ya se puede lanzar otra");
+        }
+    });
+    b.tareas.iniciar(emisor, "previa").unwrap();
+    assert_eq!(b.fin(2, 10)["tipo"], "ligeros");
+    let nombres: Vec<(String, String)> =
+        b.eventos.lock().unwrap().iter().map(|(n, c)| (n.clone(), c["tipo"].as_str().unwrap().to_string())).collect();
+    let fin_previa = nombres.iter().position(|(n, t)| n == "tarea-fin" && t == "previa").unwrap();
+    assert!(nombres[..fin_previa].iter().all(|(_, t)| t == "previa"), "{nombres:?}");
+}
+
+/// Hace de «la app» en `muere_la_app_y_la_tarea_con_ella`: lanza una tarea que se queda en espera y avisa.
+#[test]
+fn padre_de_la_tarea_ayudante() {
+    let Some(d) = std::env::var_os("MONTADOR_TEST_PADRE").map(PathBuf::from) else { return };
+    let puente = Arc::new(Puente::new(d.join("montador")));
+    puente.cambiar(Cambio::Proyecto(d.join("A/montaje")));
+    let t = Tareas::new(puente);
+    let e: Emisor = Arc::new(|_: &str, _: Value| {});
+    t.iniciar(e, "previa").unwrap();
+    std::thread::sleep(Duration::from_secs(120));
+}
+
+#[test]
+fn muere_la_app_y_la_tarea_con_ella() {
+    let b = banco("pdeath", "nieto");
+    let exe = std::env::current_exe().unwrap();
+    let mut padre = std::process::Command::new(exe)
+        .args(["--exact", "padre_de_la_tarea_ayudante", "--nocapture", "--test-threads=1"])
+        .env("MONTADOR_TEST_PADRE", &b.d)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let pidf = b.d.join("A/montaje/nieto.pid");
+    b.esperar("la tarea arranca", || pidf.is_file() && !b.llamadas().is_empty());
+    let tarea = b.llamadas()[0]["pid"].as_i64().unwrap() as i32;
+    assert!(vivo(tarea));
+    padre.kill().unwrap(); // SIGKILL: no hay ocasión de cancelar
+    let _ = padre.wait();
+    // el falso recibe TERM, escribe {"error":"cancelado"} y sale; su grupo ya no tiene a nadie vivo en la tubería
+    b.esperar("la tarea muere", || !vivo(tarea));
+    let nieto: i32 = fs::read_to_string(&pidf).unwrap().trim().parse().unwrap();
+    // el nieto (sleep) no recibe TERM del kernel, solo el hijo directo: se limpia aquí
+    unsafe { libc::kill(nieto, libc::SIGKILL) };
 }

@@ -9,6 +9,7 @@
 //! - Eventos a la página: `tarea-progreso` `{tipo, evento}` y `tarea-fin` `{tipo, ok, resultado | error, incompleta?}`.
 
 use std::io::{BufRead, BufReader, Read};
+use std::sync::mpsc;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -50,7 +51,18 @@ pub fn carpeta_montajes() -> PathBuf {
 /// `ruta` resuelta (sin `..` ni enlaces) si existe y está dentro del proyecto abierto o de la carpeta de Montajes.
 pub fn ruta_permitida(montaje: &Path, montajes: &Path, ruta: &Path) -> Option<PathBuf> {
     let r = ruta.canonicalize().ok()?;
+    // solo carpetas: un fichero (un .desktop, un script) lo ejecutaría o abriría xdg-open
+    if !r.is_dir() {
+        return None;
+    }
     [montaje, montajes].iter().filter_map(|b| b.canonicalize().ok()).any(|b| r.starts_with(&b)).then_some(r)
+}
+
+/// ¿Es la línea final? Un objeto cuya única clave es `resultado`, o con `error` y, a lo sumo, `incompleta`.
+fn es_final(v: &Value) -> bool {
+    let Some(o) = v.as_object() else { return false };
+    (o.len() == 1 && o.contains_key("resultado"))
+        || (o.contains_key("error") && o.keys().all(|k| k == "error" || k == "incompleta"))
 }
 
 /// Una tarea en marcha.
@@ -61,6 +73,8 @@ struct Ejecucion {
     parado: AtomicBool,
     hecho: Mutex<bool>,
     cv: Condvar,
+    /// `tarea-fin` ya emitido: a efectos de «una a la vez» la tarea ya no cuenta.
+    emitido: AtomicBool,
 }
 
 impl Ejecucion {
@@ -89,12 +103,14 @@ impl Ejecucion {
 pub struct Tareas {
     puente: Arc<Puente>,
     en_curso: Mutex<Option<Arc<Ejecucion>>>,
+    /// Los eventos salen de uno en uno: el progreso de una tarea nueva espera a que acabe de emitirse el fin de la anterior.
+    emision: Mutex<()>,
 }
 
 impl Tareas {
     /// Se apunta en el puente para cancelar al cambiar de proyecto o de montador y al cerrar.
     pub fn new(puente: Arc<Puente>) -> Arc<Tareas> {
-        let t = Arc::new(Tareas { puente: puente.clone(), en_curso: Mutex::new(None) });
+        let t = Arc::new(Tareas { puente: puente.clone(), en_curso: Mutex::new(None), emision: Mutex::new(()) });
         let debil: Weak<Tareas> = Arc::downgrade(&t);
         puente.al_cambiar(Box::new(move || {
             if let Some(t) = debil.upgrade() {
@@ -106,7 +122,7 @@ impl Tareas {
 
     /// El tipo de la tarea en curso, si hay una.
     pub fn en_curso(&self) -> Option<String> {
-        self.en_curso.lock().unwrap().as_ref().map(|e| e.tipo.clone())
+        self.en_curso.lock().unwrap().as_ref().filter(|e| !e.emitido.load(Ordering::SeqCst)).map(|e| e.tipo.clone())
     }
 
     /// Lanza la tarea y vuelve enseguida; lo demás llega por eventos. Error si ya hay una o no se puede lanzar.
@@ -114,48 +130,78 @@ impl Tareas {
         let montaje = self.puente.proyecto().ok_or("no hay ningún proyecto abierto")?;
         let orden = orden_tarea(&self.puente.montador(), tipo).ok_or_else(|| format!("tarea desconocida: {tipo}"))?;
         let mut en_curso = self.en_curso.lock().unwrap();
-        if en_curso.is_some() {
+        if en_curso.as_ref().is_some_and(|e| !e.emitido.load(Ordering::SeqCst)) {
             return Err(YA_HAY.to_string());
         }
-        let mut cmd = Command::new(&orden[0]);
-        for k in ENTORNO_QUITADO {
-            cmd.env_remove(k);
-        }
-        let mut hijo = cmd
-            .args(&orden[1..])
-            .current_dir(&montaje)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0)
-            .spawn()
-            .map_err(|e| format!("no se pudo lanzar {}: {e}", orden.join(" ")))?;
         let ej = Arc::new(Ejecucion {
             tipo: tipo.to_string(),
-            pid: Mutex::new(Some(hijo.id())),
+            pid: Mutex::new(None),
             parado: AtomicBool::new(false),
             hecho: Mutex::new(false),
             cv: Condvar::new(),
+            emitido: AtomicBool::new(false),
         });
         *en_curso = Some(ej.clone());
-        drop(en_curso);
-
+        let (tx, rx) = mpsc::channel::<Result<(), String>>();
         let yo = self.clone();
-        let mut err = hijo.stderr.take().unwrap();
-        let errores = std::thread::spawn(move || {
-            let mut s = String::new();
-            let _ = err.read_to_string(&mut s);
-            s
-        });
-        let salida = hijo.stdout.take().unwrap();
+        let ej2 = ej.clone();
+        // Se lanza desde el hilo lector, que vive lo que la tarea: PR_SET_PDEATHSIG avisa cuando muere el
+        // *hilo* que lanzó, no el proceso.
         std::thread::spawn(move || {
+            let ej = ej2;
+            let mut cmd = Command::new(&orden[0]);
+            for k in ENTORNO_QUITADO {
+                cmd.env_remove(k);
+            }
+            cmd.args(&orden[1..])
+                .current_dir(&montaje)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .process_group(0);
+            // Si la app muere (también con SIGKILL), la tarea recibe TERM: el montador limpia y sale. Sobrevive al
+            // exec de nice, ionice y el montador.
+            unsafe {
+                cmd.pre_exec(|| {
+                    libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM as libc::c_ulong, 0, 0, 0);
+                    Ok(())
+                });
+            }
+            let mut hijo = match cmd.spawn() {
+                Ok(h) => h,
+                Err(e) => {
+                    let _ = tx.send(Err(format!("no se pudo lanzar {}: {e}", orden.join(" "))));
+                    let mut en_curso = yo.en_curso.lock().unwrap();
+                    if en_curso.as_ref().is_some_and(|x| Arc::ptr_eq(x, &ej)) {
+                        *en_curso = None;
+                    }
+                    return;
+                }
+            };
+            *ej.pid.lock().unwrap() = Some(hijo.id());
+            let _ = tx.send(Ok(()));
+            let mut err = hijo.stderr.take().unwrap();
+            let errores = std::thread::spawn(move || {
+                let mut s = String::new();
+                let _ = err.read_to_string(&mut s);
+                s
+            });
+            let salida = hijo.stdout.take().unwrap();
             let mut fin: Option<Value> = None;
-            for linea in BufReader::new(salida).lines() {
-                let Ok(linea) = linea else { break };
-                let Ok(v) = serde_json::from_str::<Value>(&linea) else { continue };
-                if v.get("resultado").is_some() || v.get("error").is_some() {
+            let mut lector = BufReader::new(salida);
+            let mut bruto = Vec::new();
+            loop {
+                bruto.clear();
+                // por bytes: una línea que no es UTF-8 se salta, no corta la tubería (SIGPIPE al montador)
+                match lector.read_until(b'\n', &mut bruto) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+                let Ok(v) = serde_json::from_slice::<Value>(&bruto) else { continue };
+                if es_final(&v) {
                     fin = Some(v);
                 } else if v.is_object() {
+                    let _g = yo.emision.lock().unwrap();
                     emitir("tarea-progreso", json!({"tipo": ej.tipo, "evento": v}));
                 }
             }
@@ -184,16 +230,23 @@ impl Tareas {
                     }
                 }
             };
+            // primero el fin y luego se libera: una tarea nueva no emite antes del fin de la anterior
+            {
+                let _g = yo.emision.lock().unwrap();
+                // desde aquí se puede lanzar otra (la página lo hará al recibir el fin); su progreso espera al cerrojo
+                ej.emitido.store(true, Ordering::SeqCst);
+                emitir("tarea-fin", carga);
+            }
             {
                 let mut en_curso = yo.en_curso.lock().unwrap();
                 if en_curso.as_ref().is_some_and(|e| Arc::ptr_eq(e, &ej)) {
                     *en_curso = None;
                 }
             }
-            emitir("tarea-fin", carga);
             ej.acabar();
         });
-        Ok(())
+        drop(en_curso);
+        rx.recv().unwrap_or_else(|_| Err("no se pudo lanzar la tarea".into()))
     }
 
     /// Cancela la tarea en curso (si hay) y espera a que acabe: TERM al grupo y, a los 3 s, KILL. Bloquea.
