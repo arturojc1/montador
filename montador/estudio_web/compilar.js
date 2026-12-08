@@ -7,25 +7,30 @@
 
 const TIPOS_COMPILAR = ["previa", "final"];
 const PASOS_COMPILAR = { unir: "uniendo", previa: "previsualización 540p", movil: "versión móvil", mlt: "proyecto de Shotcut" };
-const COMP = { instalado: false, enCurso: null, paso: null, hecho: 0, carpeta: null };
+const COMP = { instalado: false, enCurso: null, paso: null, hecho: 0, carpeta: null, consultando: false };
+/** Tramo (% de toda la tarea) de cada paso; `segmento` se reparte a partes iguales entre sus i de n. La barra no retrocede. */
+const TRAMOS_COMPILAR = {
+  previa: { segmento: [0, 90], unir: [90, 100] },
+  final: { segmento: [0, 70], unir: [70, 85], previa: [85, 92], movil: [92, 98], mlt: [98, 100] },
+};
 
 function invocarCompilar(nombre, args) { return window.__TAURI__.core.invoke(nombre, args); }
 function carpetaDe(ruta) { const i = String(ruta || "").lastIndexOf("/"); return i > 0 ? ruta.slice(0, i) : null; }
 function nombreDe(ruta) { return String(ruta || "").split("/").pop(); }
 
-/** «Compilando: segmento 2 de 4 · 38 %» y el porcentaje de la barra (0–100) a partir del paso y del avance dentro de él. */
-function textoProgreso(paso, hecho) {
+/** «Compilando: segmento 2 de 4 · 38 %» y el porcentaje global de la barra (0–100) según el tipo, el paso y su avance. */
+function textoProgreso(paso, hecho, tipo) {
   const frac = limitar(hecho || 0, 0, 1);
-  let etq = "preparando", pct = null;
-  if (paso && paso.paso === "segmento") {
-    etq = `segmento ${paso.i} de ${paso.n}`;
-    pct = ((paso.i - 1 + frac) / paso.n) * 100;
-  } else if (paso && paso.paso) {
-    etq = PASOS_COMPILAR[paso.paso] || paso.paso;
-    pct = frac * 100;
+  const tramos = TRAMOS_COMPILAR[tipo] || TRAMOS_COMPILAR.previa;
+  let etq = "preparando", pct = 0, conPct = false;
+  if (paso && paso.paso) {
+    const t = tramos[paso.paso];
+    const parte = paso.paso === "segmento" ? (paso.i - 1 + frac) / paso.n : frac;
+    etq = paso.paso === "segmento" ? `segmento ${paso.i} de ${paso.n}` : (PASOS_COMPILAR[paso.paso] || paso.paso);
+    if (t) { pct = t[0] + (t[1] - t[0]) * parte; conPct = true; }
   }
-  const p = pct == null ? null : Math.round(pct);
-  return { texto: `Compilando: ${etq}${p == null ? "" : ` · ${p} %`}`, pct: p == null ? 0 : p };
+  const p = Math.round(pct);
+  return { texto: `Compilando: ${etq}${conPct ? ` · ${p} %` : ""}`, pct: p };
 }
 
 function pintarCompilar() {
@@ -34,9 +39,8 @@ function pintarCompilar() {
   $("#compilar-menu").hidden = true;
   $("#compilar-barra").hidden = !en;
   $("#compilar-cancelar").hidden = !en;
-  $("#compilar-cancelar").disabled = false;
   if (en) {
-    const t = textoProgreso(COMP.paso, COMP.hecho);
+    const t = textoProgreso(COMP.paso, COMP.hecho, COMP.enCurso);
     $("#compilar-texto").textContent = t.texto;
     $("#compilar-relleno").style.width = t.pct + "%";
   }
@@ -66,6 +70,7 @@ function mostrarFinCompilar(texto, { error = false, detalle = null, carpeta = nu
 function finCompilar(carga) {
   if (!carga || !TIPOS_COMPILAR.includes(carga.tipo)) return;
   COMP.enCurso = null; COMP.paso = null; COMP.hecho = 0;
+  $("#compilar-cancelar").disabled = false;
   pintarCompilar();
   if (carga.ok) {
     const r = carga.resultado || {};
@@ -90,6 +95,7 @@ async function lanzarCompilar(tipo) {
   if (COMP.enCurso) return;
   COMP.enCurso = tipo; COMP.paso = null; COMP.hecho = 0;
   $("#compilar-fin").hidden = true;
+  $("#compilar-cancelar").disabled = false;
   pintarCompilar();
   try {
     await invocarCompilar("compilar", { tipo });
@@ -103,15 +109,21 @@ async function lanzarCompilar(tipo) {
 async function compilarPrevia() { await lanzarCompilar("previa"); }
 
 async function compilarFinal() {
-  if (COMP.enCurso) return;
+  if (COMP.enCurso || COMP.consultando) return;
+  COMP.consultando = true;
+  let sigue = false;
+  try { sigue = await confirmarFinal(); } finally { COMP.consultando = false; }
+  if (sigue) await lanzarCompilar("final");
+}
+
+async function confirmarFinal() {
   const titulo = (st.proyecto && st.proyecto.titulo) || "el proyecto";
   let alDia = true;
   const r = await pedirSeguro("GET", "/api/previa");
   if (r.status === 200 && r.d) alDia = r.d.al_dia !== false; else alDia = false;
   let texto = `Vas a renderizar la versión final (1080p, móvil y Shotcut) en Montajes/${titulo}/. Tarda bastante. ¿Seguro?`;
   if (!alDia) texto += " No has visto una previa con los últimos cambios.";
-  if (!confirm(texto)) return;
-  await lanzarCompilar("final");
+  return confirm(texto);
 }
 
 async function cancelarCompilar() {
@@ -138,6 +150,10 @@ async function instalarCompilar() {
   $("#compilar-cancelar").addEventListener("click", cancelarCompilar);
   $("#compilar-carpeta").addEventListener("click", abrirCarpetaCompilar);
   $("#compilar-fin-cerrar").addEventListener("click", () => { $("#compilar-fin").hidden = true; });
+  document.addEventListener("click", e => {
+    if (!(e.target && e.target.closest && e.target.closest(".compilar-selector"))) $("#compilar-menu").hidden = true;
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") $("#compilar-menu").hidden = true; });
   const ev = window.__TAURI__.event;
   if (ev && typeof ev.listen === "function") {
     ev.listen("tarea-progreso", e => progresoCompilar(e.payload));

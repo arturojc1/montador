@@ -1424,7 +1424,8 @@ async function fetch() { return { status: 200, json: async () => ({ segmentos: [
 const els = {};
 const document = U();
 document.querySelector = sel => els[sel] || (els[sel] = U());
-document.addEventListener = () => {};
+const escDoc = {};
+document.addEventListener = (tipo, f) => { (escDoc[tipo] = escDoc[tipo] || []).push(f); };
 for (const id of ["#compilar-boton", "#compilar-previa", "#compilar-final", "#compilar-cancelar", "#compilar-carpeta", "#compilar-fin-cerrar"]) {
   els[id] = U(); els[id].addEventListener = (tipo, f) => { if (tipo === "click") clics[id] = f; };
 }
@@ -1491,6 +1492,7 @@ const llamadas = nombre => invocaciones.filter(i => i.nombre === nombre).map(i =
   // cancelar
   await clics["#compilar-cancelar"](); await pausa();
   res.cancelar = llamadas("cancelar_tarea").length;
+  oyentes["tarea-progreso"]({ payload: { tipo: "previa", evento: { hecho_s: 3, total_s: 4 } } });
   res.cancelar_deshabilitado = els["#compilar-cancelar"].disabled;
 
   // fin ok de la previa
@@ -1513,10 +1515,39 @@ const llamadas = nombre => invocaciones.filter(i => i.nombre === nombre).map(i =
   respuestaConfirm = () => true;
   await clics["#compilar-final"](); await pausa();
   res.final_si = llamadas("compilar");
+  res.cancelar_reactivado = els["#compilar-cancelar"].disabled;
+  const anchos = [];
+  const ev = e => { oyentes["tarea-progreso"]({ payload: { tipo: "final", evento: e } }); anchos.push(parseInt(els["#compilar-relleno"].style.width)); };
+  ev({ paso: "segmento", i: 1, n: 2, id: "a" }); ev({ hecho_s: 5, total_s: 5 });
+  ev({ paso: "segmento", i: 2, n: 2, id: "b" }); ev({ hecho_s: 5, total_s: 5 });
+  ev({ paso: "unir" }); ev({ hecho_s: 10, total_s: 10 });
+  ev({ paso: "previa" }); ev({ hecho_s: 10, total_s: 10 });
+  ev({ paso: "movil" }); ev({ hecho_s: 10, total_s: 10 });
+  ev({ paso: "mlt" });
+  res.anchos_final = anchos;
   oyentes["tarea-fin"]({ payload: { tipo: "final", ok: true, resultado: { rutas: { final: "/v/Montajes/Picos/Picos v3.mp4", previa: "x", movil: "y", mlt: "z" } } } });
   res.fin_final = els["#compilar-fin-texto"].textContent;
   await clics["#compilar-carpeta"](); await pausa();
   res.abrir_carpeta_final = llamadas("abrir_carpeta").pop();
+
+  // doble clic en Final: una sola confirmación
+  oyentes["tarea-fin"]({ payload: { tipo: "final", ok: false, error: "x" } });
+  mensajes.length = 0;
+  const d1 = clics["#compilar-final"](), d2 = clics["#compilar-final"]();
+  await d1; await d2; await pausa();
+  res.doble_confirm = mensajes.length;
+  oyentes["tarea-fin"]({ payload: { tipo: "final", ok: false, error: "x" } });
+
+  // menú: Escape y clic fuera lo cierran
+  els["#compilar-menu"].hidden = false;
+  for (const f of escDoc.keydown) f({ key: "Escape" });
+  res.escape = els["#compilar-menu"].hidden;
+  els["#compilar-menu"].hidden = false;
+  for (const f of escDoc.click) f({ target: { closest: () => null } });
+  res.fuera = els["#compilar-menu"].hidden;
+  els["#compilar-menu"].hidden = false;
+  for (const f of escDoc.click) f({ target: { closest: () => ({}) } });
+  res.dentro = els["#compilar-menu"].hidden;
 
   // fin con error e incompleta
   respuestas = {};
@@ -1580,11 +1611,11 @@ class TestCompilar(unittest.TestCase):
 
     def test_progreso_pinta_barra(self):
         a = self.app
-        self.assertEqual(a["progreso_paso"], "Compilando: segmento 2 de 4 · 25 %")
-        self.assertEqual(a["progreso"], "Compilando: segmento 2 de 4 · 38 %")
-        self.assertEqual(a["relleno"], "38%")
+        self.assertEqual(a["progreso_paso"], "Compilando: segmento 2 de 4 · 23 %")   # previa: segmentos 0-90 %
+        self.assertEqual(a["progreso"], "Compilando: segmento 2 de 4 · 34 %")
+        self.assertEqual(a["relleno"], "34%")
         self.assertTrue(a["barra_visible"])
-        self.assertEqual(a["progreso_unir"], "Compilando: uniendo · 25 %")
+        self.assertEqual(a["progreso_unir"], "Compilando: uniendo · 93 %")     # unir 90-100 %
 
     def test_fin_ok_muestra_abrir_carpeta(self):
         a = self.app
@@ -1604,7 +1635,22 @@ class TestCompilar(unittest.TestCase):
 
     def test_cancelar(self):
         self.assertEqual(self.app["cancelar"], 1)
-        self.assertTrue(self.app["cancelar_deshabilitado"])
+        self.assertTrue(self.app["cancelar_deshabilitado"])      # los eventos de progreso no lo reactivan
+        self.assertFalse(self.app["cancelar_reactivado"])        # una tarea nueva sí
+
+    def test_doble_clic_en_final_una_confirmacion(self):
+        self.assertEqual(self.app["doble_confirm"], 1)
+
+    def test_menu_se_cierra_con_escape_y_clic_fuera(self):
+        a = self.app
+        self.assertTrue(a["escape"] and a["fuera"])
+        self.assertFalse(a["dentro"])
+
+    def test_porcentaje_monotono_en_la_final(self):
+        a = self.app["anchos_final"]
+        self.assertEqual(a, sorted(a))
+        self.assertEqual(a[0], 0)
+        self.assertEqual((a[3], a[5], a[-1]), (70, 85, 98))
 
     def test_boton_desactivado_en_curso(self):
         a = self.app
