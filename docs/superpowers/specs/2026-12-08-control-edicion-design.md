@@ -288,3 +288,32 @@ Para compilar:
   con lo guardado en el estudio; los cambios sin guardar no salen»). Los segmentos y sus canciones ya se ven en la
   columna izquierda y en la línea de tiempo, y con el guardado automático la nota sobra. Los mensajes de carga y
   de error que usaban ese hueco pasan a la barra de estado.
+
+## Añadido de Arturo (08-12, tercera ronda): el inspector en el lateral izquierdo, con volumen
+
+- **Sustituye al contador de tiempo** (`#lin-contador`) en lo alto de la columna izquierda de la pestaña Línea.
+  - El tiempo actual pasa a la fila de controles del visor, junto a «Reproducir», en tamaño normal.
+  - La lista de segmentos sigue debajo del inspector.
+  - **Esto corrige la sección «4. Inspector»:** ya no va en pestañas con Claude. La columna derecha queda solo
+    para Claude, y en el estudio web no hay columna derecha.
+- **Volumen del clip** (nuevo campo opcional del trozo, `volumen_db`):
+  - Es un deslizador de −30 a 0 dB, a pasos de 1 dB, con «Silencio» al fondo. Por defecto vale 0, es decir, sin
+    cambio.
+  - Solo atenúa: el reproductor de la app no puede subir por encima del 100 % sin procesar audio, y la vista
+    previa tiene que sonar como el render. *(Decisión de Claude.)*
+  - Afecta al sonido propio del clip, cuando suena (voz activa o apertura).
+- **Otras opciones del inspector** *(decisión de Claude)*:
+  - **Música bajo el clip:** «Normal» (el ducking automático de −14 dB cuando habla), «Más baja» (−20 dB) o
+    «Sin bajar» (0 dB). Es el nuevo campo opcional del trozo `duck_db`, con −14 por defecto.
+  - **Fundido del sonido del clip:** al entrar y al salir, de 0 a 1 s cada uno (campos opcionales
+    `fundido_entrada_s` y `fundido_salida_s`). Evita golpes al cortar una voz.
+  - Lo que ya estaba previsto: archivo y descripción, miniatura, entrada, salida y duración, duración en el
+    montaje, sonido sí/no, estado, ancla, posición (con «Volver a su hora») y comentario.
+  - **«Ver en Escenas»:** abre la pestaña Escenas con ese trozo a la vista.
+- **Todo se aplica y guarda al momento, con deshacer.**
+  - Los deslizadores guardan 400 ms después del último movimiento.
+  - La vista previa aplica el volumen al instante (`video.volume`) y lo mantiene mientras se reproduce. Los
+    fundidos y el ducking se aproximan con rampas de volumen en el JS, sin Web Audio, para no cargar equipos
+    modestos.
+  - El render los aplica de verdad con ffmpeg.
+- **Con varios clips seleccionados:** el volumen y la música bajo el clip se aplican a todos.
