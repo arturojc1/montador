@@ -121,6 +121,9 @@ pub enum Evento {
 pub struct Lector {
     ordenes: HashMap<String, String>,
     trozos: bool,
+    /// Ya salió texto y después una acción: el siguiente texto va separado con un párrafo.
+    hay_texto: bool,
+    separar: bool,
     /// Acciones (llamadas a herramientas) vistas.
     pub pasos: usize,
     /// `total_cost_usd` del `result`.
@@ -143,6 +146,17 @@ fn texto_de(v: &Value) -> String {
 }
 
 impl Lector {
+    /// El texto tal cual, salvo el primero tras una acción: Claude escribe «…la línea.» y, tras ejecutar, «No veo…»
+    /// sin salto entre medias; en el panel iría pegado.
+    fn texto(&mut self, t: &str) -> String {
+        if t.is_empty() {
+            return String::new();
+        }
+        let sep = std::mem::take(&mut self.separar);
+        self.hay_texto = true;
+        if sep { format!("\n\n{t}") } else { t.to_string() }
+    }
+
     pub fn leer_linea(&mut self, linea: &str) -> Vec<Evento> {
         let Ok(v) = serde_json::from_str::<Value>(linea) else { return Vec::new() };
         if v.is_object() {
@@ -155,7 +169,7 @@ impl Lector {
                 if e["type"] == "content_block_delta" && e["delta"]["type"] == "text_delta" {
                     if let Some(t) = e["delta"]["text"].as_str() {
                         self.trozos = true;
-                        ev.push(Evento::Texto(t.to_string()));
+                        ev.push(Evento::Texto(self.texto(t)));
                     }
                 }
             }
@@ -164,7 +178,7 @@ impl Lector {
                     match b["type"].as_str() {
                         Some("text") if !self.trozos => {
                             if let Some(t) = b["text"].as_str() {
-                                ev.push(Evento::Texto(t.to_string()));
+                                ev.push(Evento::Texto(self.texto(t)));
                             }
                         }
                         Some("tool_use") => {
@@ -173,6 +187,7 @@ impl Lector {
                                 .as_str()
                                 .map(String::from)
                                 .unwrap_or_else(|| b["name"].as_str().unwrap_or("?").to_string());
+                            self.separar = self.hay_texto;
                             if self.ordenes.insert(id, orden).is_none() {
                                 self.pasos += 1;
                             }

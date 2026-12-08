@@ -209,6 +209,16 @@ fn leer_linea_texto_accion_fin() {
     assert_eq!(l.pasos, 1);
     assert!(matches!(ev.last(), Some(Evento::Fin { ok: true, .. })));
 
+    // forma real (claude 2.1.309): texto, acción y más texto en mensajes distintos: un párrafo entre medias
+    let mut l = Lector::default();
+    let delta = |t: &str| format!(r#"{{"type":"stream_event","event":{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":{t:?}}}}}}}"#);
+    let uso = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"montador linea --json"}}]}}"#;
+    let mut ev = l.leer_linea(&delta("Miro la línea."));
+    ev.extend(l.leer_linea(uso));
+    ev.extend(l.leer_linea(&delta("Ya la veo")));
+    ev.extend(l.leer_linea(&delta(".")));
+    assert_eq!(ev, vec![Evento::Texto("Miro la línea.".into()), Evento::Texto("\n\nYa la veo".into()), Evento::Texto(".".into())]);
+
     // un mensaje sin text_delta (sin --include-partial-messages) sí da el texto
     let mut l = Lector::default();
     let t = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Hola"}]}}"#;
@@ -428,17 +438,29 @@ fn deshacer_avisa_si_pisa_y_deja_la_nota_para_el_siguiente_encargo() {
 
 /// Prueba a mano con el `claude` de verdad (gasta de la suscripción: solo cuando se pide).
 /// `MONTADOR_PRUEBA_PROYECTO=<montaje/ de una COPIA> MONTADOR_PRUEBA_ENCARGO=… MONTADOR_TRAZA_CLAUDE=1
-///  cargo test --test claude claude_de_verdad -- --ignored --nocapture`
+///  [MONTADOR_PRUEBA_CONTEXTO=<fichero json con el contexto>] [MONTADOR_PRUEBA_PASOS=n]
+///  [MONTADOR_PRUEBA_DESHACER=1 (en vez de un encargo, `Claude::deshacer`)] cargo test --test claude claude_de_verdad -- --ignored --nocapture`
 #[test]
 #[ignore]
 fn claude_de_verdad() {
     let proyecto = PathBuf::from(std::env::var("MONTADOR_PRUEBA_PROYECTO").unwrap());
-    let encargo = std::env::var("MONTADOR_PRUEBA_ENCARGO").unwrap();
     let montador = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
-    let ajustes = Arc::new(Mutex::new(Ajustes { pasos_claude: 5, ..Ajustes::default() }));
+    let ajustes = Arc::new(Mutex::new(Ajustes {
+        pasos_claude: std::env::var("MONTADOR_PRUEBA_PASOS").ok().and_then(|p| p.parse().ok()).unwrap_or(5),
+        ..Ajustes::default()
+    }));
     let puente = Arc::new(Puente::new(montador));
     puente.cambiar(Cambio::Proyecto(proyecto.clone()));
     let c = Claude::new(puente, ajustes, proyecto.join("../ajustes-prueba.json"));
+    if std::env::var_os("MONTADOR_PRUEBA_DESHACER").is_some() {
+        println!("deshacer {}", c.deshacer(false).unwrap());
+        return;
+    }
+    let encargo = std::env::var("MONTADOR_PRUEBA_ENCARGO").unwrap();
+    let contexto = match std::env::var("MONTADOR_PRUEBA_CONTEXTO") {
+        Ok(f) => serde_json::from_slice(&fs::read(f).unwrap()).unwrap(),
+        Err(_) => json!({"proyecto": {"ruta": proyecto}, "seleccion": [], "cabezal_s": 0}),
+    };
     let fin = Arc::new(Mutex::new(None));
     let f2 = fin.clone();
     let emisor: Emisor = Arc::new(move |n: &str, v: Value| {
@@ -447,7 +469,7 @@ fn claude_de_verdad() {
             *f2.lock().unwrap() = Some(v);
         }
     });
-    c.enviar(emisor, encargo, json!({"proyecto": {"ruta": proyecto}, "seleccion": [], "cabezal_s": 0})).unwrap();
+    c.enviar(emisor, encargo, contexto).unwrap();
     let hasta = Instant::now() + Duration::from_secs(180);
     while fin.lock().unwrap().is_none() {
         assert!(Instant::now() < hasta, "sin claude-fin");
