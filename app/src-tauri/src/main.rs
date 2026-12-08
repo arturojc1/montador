@@ -620,6 +620,8 @@ fn estado_app(app: AppHandle) -> Value {
     json!({
         "tema": a.tema,
         "zoom": a.zoom,
+        "version": env!("CARGO_PKG_VERSION"),
+        "commit": env!("MONTADOR_COMMIT"),
         "proyecto": est.puente.proyecto().map(|p| p.to_string_lossy().into_owned()),
         "generacion": est.puente.generacion(),
         "recientes": recientes,

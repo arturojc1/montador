@@ -494,3 +494,5 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .claude-entrada textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; color: var(--texto); background: var(--fondo);
   border: 1px solid var(--borde); border-radius: var(--radio); padding: 5px 7px; }
 .claude-acciones { display: flex; gap: 8px; align-items: center; }
+
+.version-app { position: fixed; right: 8px; bottom: 3px; font-size: 11px; color: var(--suave); pointer-events: none; user-select: none; z-index: 1; }

@@ -3108,6 +3108,7 @@ async function iniciar() {
     if (estado) {
       aplicarTema(estado.tema); APP.generacion = estado.generacion;
       if (typeof estado.zoom === "number") ZOOM.actual = estado.zoom;
+      if (estado.version) { const el = $("#version-app"); el.textContent = `v${estado.version} · ${estado.commit || "?"}`; el.hidden = false; }
     }
     instalarZoomInterfaz();   // en la app manda el tema de los ajustes
     st.recientes = (estado && estado.recientes) || [];
