@@ -2096,6 +2096,7 @@ function pintarEstadoClaude() {
   $("#claude-parar").disabled = !CL.enCurso;
   $("#claude-deshacer").disabled = CL.enCurso;
   $("#claude-nueva").disabled = CL.enCurso;
+  $("#claude-terminal").disabled = CL.enCurso;
 }
 
 function mensajeClaude(rol, texto) {
@@ -2225,6 +2226,11 @@ async function nuevaConversacionClaude() {
   $("#claude-estado").textContent = "";
 }
 
+async function terminalClaude() {
+  if (CL.enCurso) return;
+  try { await window.__TAURI__.core.invoke("claude_terminal"); } catch (e) { mensajeClaude("app", String(e)); }
+}
+
 /** Muestra el panel (solo en la app), engancha sus botones y los eventos de Rust y carga el historial. */
 async function instalarPanelClaude() {
   $("#claude-panel").hidden = !EN_APP;
@@ -2236,6 +2242,7 @@ async function instalarPanelClaude() {
   $("#claude-parar").addEventListener("click", () => window.__TAURI__.core.invoke("claude_parar"));
   $("#claude-deshacer").addEventListener("click", deshacerClaude);
   $("#claude-nueva").addEventListener("click", nuevaConversacionClaude);
+  $("#claude-terminal").addEventListener("click", terminalClaude);
   $("#claude-texto").addEventListener("keydown", ev => {
     if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); enviarClaude(); }
   });

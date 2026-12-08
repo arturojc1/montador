@@ -117,6 +117,7 @@ fn construir_menu(app: &AppHandle) -> tauri::Result<(Menu<tauri::Wry>, Menus)> {
         .separator()
         .item(&MenuItemBuilder::with_id("preferencias", "Preferencias…").build(app)?)
         .item(&MenuItemBuilder::with_id("claude_binario", "Binario de Claude…").build(app)?)
+        .item(&MenuItemBuilder::with_id("claude_terminal", "Abrir conversación en terminal").build(app)?)
         .item(&sub_pasos.build()?)
         .separator()
         .item(&MenuItemBuilder::with_id("salir", "Salir").accelerator("CmdOrCtrl+Q").build(app)?)
@@ -180,6 +181,11 @@ fn al_menu(app: &AppHandle, id: &str) {
         "abrir" => dialogo_abrir(app),
         "preferencias" => preferencias(app),
         "claude_binario" => elegir_claude(app),
+        "claude_terminal" => {
+            if let Err(e) = app.state::<Arc<Claude>>().abrir_terminal() {
+                aviso(app, "Conversación en terminal", e);
+            }
+        }
         "salir" => pedir(app, Accion::Cerrar),
         "recargar" => pedir(app, Accion::Recargar),
         "pantalla_completa" => {
@@ -571,6 +577,12 @@ fn claude_nueva(claude: State<'_, Arc<Claude>>) {
     claude.nueva();
 }
 
+/// Abre la conversación del proyecto en la terminal del sistema.
+#[tauri::command]
+fn claude_terminal(claude: State<'_, Arc<Claude>>) -> Result<(), String> {
+    claude.abrir_terminal()
+}
+
 /// Deshacer el último lote. Con `{"errores", "necesita_forzar": true}` la página pregunta y repite con `forzar`.
 #[tauri::command]
 async fn claude_deshacer(forzar: bool, claude: State<'_, Arc<Claude>>) -> Result<Value, String> {
@@ -694,6 +706,7 @@ fn main() {
             claude_enviar,
             claude_parar,
             claude_nueva,
+            claude_terminal,
             claude_deshacer,
             claude_historial
         ])

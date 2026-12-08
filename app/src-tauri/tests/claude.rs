@@ -131,6 +131,56 @@ fn argumentos_exactos_nueva_y_resume() {
 }
 
 #[test]
+fn argumentos_interactivos_exactos() {
+    let m = Path::new("/opt/montador");
+    let comun = |sesion: [&str; 2]| -> Vec<String> {
+        let mut v = vec![
+            "--model", "sonnet",
+            "--append-system-prompt-file", "/opt/montador/montador/claude/linea.md",
+            "--permission-mode", "dontAsk", "--tools", "Bash",
+            "--allowedTools", "Bash(montador linea:*)", "Bash(montador trozo:*)", "Bash(montador segmento:*)",
+            "Bash(montador deshacer:*)",
+            "--strict-mcp-config", "--setting-sources", "project", "--disable-slash-commands",
+            "--system-prompt-snapshot", "off",
+        ];
+        v.extend(sesion);
+        v.into_iter().map(String::from).collect()
+    };
+    let u = "0b8f6a52-4c1e-4c7a-9d3e-2f1a0b9c8d7e";
+    assert_eq!(claude::argumentos_interactivos(m, &Sesion { uuid: u.into(), nueva: true }), comun(["--session-id", u]));
+    assert_eq!(claude::argumentos_interactivos(m, &Sesion { uuid: u.into(), nueva: false }), comun(["--resume", u]));
+}
+
+#[test]
+fn eleccion_del_emulador_de_terminal() {
+    assert_eq!(claude::elegir_terminal(&["ptyxis", "gnome-terminal", "x-terminal-emulator"]), Some("x-terminal-emulator"));
+    assert_eq!(claude::elegir_terminal(&["ptyxis", "gnome-terminal"]), Some("gnome-terminal"));
+    assert_eq!(claude::elegir_terminal(&["ptyxis", "xterm"]), Some("ptyxis"));
+    assert_eq!(claude::elegir_terminal(&["xterm"]), None);
+    assert_eq!(claude::elegir_terminal(&[]), None);
+    let o = vec!["env".to_string(), "claude".to_string()];
+    assert_eq!(claude::argumentos_terminal("x-terminal-emulator", &o), ["-e", "env", "claude"]);
+    assert_eq!(claude::argumentos_terminal("gnome-terminal", &o), ["--", "env", "claude"]);
+    assert_eq!(claude::argumentos_terminal("ptyxis", &o), ["--", "env", "claude"]);
+}
+
+#[test]
+fn orden_de_la_conversacion_sin_claves_ni_lote() {
+    let s = Sesion { uuid: "u".into(), nueva: false };
+    let o = claude::orden_conversacion(Path::new("/bin/claude"), Path::new("/opt/montador"), Path::new("/p/montaje"), &s);
+    assert_eq!(&o[..3], ["env", "-C", "/p/montaje"]);
+    for k in claude::ENTORNO_QUITADO {
+        let i = o.iter().position(|x| x == k).expect(k);
+        assert_eq!(o[i - 1], "-u");
+    }
+    assert!(o.iter().any(|x| x.starts_with("PATH=/opt/montador/bin:")));
+    assert!(!o.iter().any(|x| x.contains("MONTADOR_LOTE")));
+    let i = o.iter().position(|x| x == "/bin/claude").unwrap();
+    assert_eq!(o[i + 1..], claude::argumentos_interactivos(Path::new("/opt/montador"), &s)[..]);
+    assert!(!o.iter().any(|x| x == "-p"));
+}
+
+#[test]
 fn entorno_con_el_bin_del_montador_delante_y_el_lote() {
     let e = claude::entorno(Path::new("/opt/montador"), "claude-1");
     let v = |k: &str| e.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());

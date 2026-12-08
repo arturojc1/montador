@@ -34,6 +34,26 @@ class TestCliEdicion(te.Base):
         self.assertIn("s1", seg)
         self.assertEqual(seg["s1"]["tomas"][0]["ref"], REF)
 
+    def test_linea_json_trae_la_descripcion_del_catalogo(self):
+        cat = self.leer("catalogo.json")
+        for e in cat["entradas"]:
+            if e["archivo"] == "A.MP4":
+                e["descripcion"] = "La tienda de recuerdos " + "x" * 200
+            if e["archivo"] == "F1.jpg":
+                e["descripcion"] = "Una foto"
+        te.escribir(os.path.join(self.d, "catalogo.json"), cat)
+        te.escribir(self.fichero("fotos"), {"segmento": "fotos", "fotos": ["F1.jpg", "F2.jpg"], "final": "F2.jpg",
+                                       "compases_por_foto": 1})
+        r = self.run_cli("linea", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        seg = {s["id"]: s for s in json.loads(r.stdout)["segmentos"]}
+        d = seg["s1"]["tomas"][0]["descripcion"]
+        self.assertTrue(d.startswith("La tienda de recuerdos"))
+        self.assertLessEqual(len(d), 120)
+        fotos = {f["archivo"]: f for f in seg["fotos"]["fotos"]}
+        self.assertEqual(fotos["F1.jpg"]["descripcion"], "Una foto")
+        self.assertEqual(fotos["F2.jpg"]["descripcion"], "")
+
     def test_ajustar_y_salida(self):
         r = self.run_cli("trozo", "ajustar", REF, "--salida", "16", "--json")
         self.assertEqual(r.returncode, 0, r.stderr)

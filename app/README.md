@@ -78,6 +78,9 @@ anterior al encargo.
 - **Primera vez.** Hace falta iniciar sesión una vez en una terminal: `claude auth login`. Sin sesión, el panel
   avisa de que Claude no ha iniciado sesión.
 - La conversación de cada proyecto se recuerda (`sesiones_claude` en los ajustes).
+- **Conversación en terminal.** El botón «Terminal» del panel (o Archivo › Abrir conversación en terminal) abre
+  esa misma conversación en la terminal del sistema, con las mismas restricciones y el mismo entorno; lo que se
+  edite desde ahí sale como cambio externo en el estudio. No se abre mientras hay un encargo en curso.
 
 ## Motor: `src/motor.rs`
 

@@ -41,16 +41,30 @@ pub struct Sesion {
     pub nueva: bool,
 }
 
-/// La línea de órdenes de `claude` (sin el binario), exactamente la de las Restricciones globales del plan.
+/// La línea de órdenes de `claude` del panel (sin el binario), exactamente la de las Restricciones globales del plan.
 pub fn argumentos(montador: &Path, sesion: &Sesion) -> Vec<String> {
+    argumentos_de(montador, sesion, false)
+}
+
+/// La misma línea para la conversación en una terminal: interactiva (sin `-p`, `--output-format`, `--verbose` ni
+/// `--include-partial-messages`) y con las mismas restricciones.
+pub fn argumentos_interactivos(montador: &Path, sesion: &Sesion) -> Vec<String> {
+    argumentos_de(montador, sesion, true)
+}
+
+fn argumentos_de(montador: &Path, sesion: &Sesion, interactivo: bool) -> Vec<String> {
     let instrucciones = montador.join("montador").join("claude").join("linea.md");
-    let mut a: Vec<String> = [
-        "-p", "--model", "sonnet", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-        "--append-system-prompt-file",
-    ]
-    .iter()
-    .map(|s| s.to_string())
-    .collect();
+    let mut a: Vec<String> = Vec::new();
+    if !interactivo {
+        a.extend(
+            ["-p", "--model", "sonnet", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
+                .iter()
+                .map(|s| s.to_string()),
+        );
+    } else {
+        a.extend(["--model", "sonnet"].iter().map(|s| s.to_string()));
+    }
+    a.push("--append-system-prompt-file".to_string());
     a.push(instrucciones.to_string_lossy().into_owned());
     a.extend(
         [
@@ -66,6 +80,43 @@ pub fn argumentos(montador: &Path, sesion: &Sesion) -> Vec<String> {
     a.push(if sesion.nueva { "--session-id" } else { "--resume" }.to_string());
     a.push(sesion.uuid.clone());
     a
+}
+
+/// Emuladores de terminal, por orden de preferencia.
+pub const TERMINALES: [&str; 3] = ["x-terminal-emulator", "gnome-terminal", "ptyxis"];
+
+/// El primer emulador de `TERMINALES` que está en `disponibles`.
+pub fn elegir_terminal<'a>(disponibles: &[&'a str]) -> Option<&'a str> {
+    TERMINALES.iter().find_map(|t| disponibles.iter().find(|d| *d == t).copied())
+}
+
+/// Los argumentos del emulador para ejecutar `orden` (programa y argumentos) dentro de la terminal.
+pub fn argumentos_terminal(emulador: &str, orden: &[String]) -> Vec<String> {
+    let sep = if emulador == "gnome-terminal" || emulador == "ptyxis" { "--" } else { "-e" };
+    std::iter::once(sep.to_string()).chain(orden.iter().cloned()).collect()
+}
+
+/// El programa que arranca la terminal: `env` fija cwd, entorno quitado y añadido (así vale aunque el emulador sea
+/// un servidor que no hereda el entorno de quien lo lanza) y después `claude` interactivo.
+pub fn orden_conversacion(bin: &Path, montador: &Path, montaje: &Path, sesion: &Sesion) -> Vec<String> {
+    let mut o: Vec<String> = vec!["env".into(), "-C".into(), montaje.to_string_lossy().into_owned()];
+    for k in ENTORNO_QUITADO {
+        o.push("-u".into());
+        o.push(k.to_string());
+    }
+    let path = std::env::var("PATH").unwrap_or_default();
+    o.push(format!("PATH={}:{path}", montador.join("bin").display()));
+    if let Ok(py) = std::env::var("MONTADOR_PYTHON") {
+        o.push(format!("MONTADOR_PYTHON={py}"));
+    }
+    o.push(bin.to_string_lossy().into_owned());
+    o.extend(argumentos_interactivos(montador, sesion));
+    o
+}
+
+fn en_path(nombre: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(nombre).is_file()))
 }
 
 /// Variables del entorno del padre que el `claude` de la app NO debe heredar: con ellas `claude -p` facturaría a la
@@ -354,6 +405,35 @@ impl Claude {
         if let Some(m) = self.puente.proyecto() {
             self.sesion_nueva(&m);
         }
+    }
+
+    /// Abre la conversación del proyecto en la terminal del sistema. Sin la guarda `Propia`: lo que se edite desde
+    /// ahí es un cambio externo más. No se abre con un encargo del panel en curso.
+    pub fn abrir_terminal(&self) -> Result<(), String> {
+        let montaje = self.puente.proyecto().ok_or("no hay ningún proyecto abierto")?;
+        if self.en_curso().is_some() {
+            return Err("espera a que acabe el encargo".into());
+        }
+        let bin = self.ajustes.lock().unwrap().claude.clone();
+        if !bin.is_file() {
+            return Err(format!("no encuentro claude en {}; ajústalo en Preferencias", bin.display()));
+        }
+        let disponibles: Vec<&str> = TERMINALES.iter().copied().filter(|t| en_path(t)).collect();
+        let emulador = elegir_terminal(&disponibles).ok_or("no encuentro ninguna terminal (x-terminal-emulator, gnome-terminal o ptyxis)")?;
+        let sesion = self.sesion(&montaje);
+        let orden = orden_conversacion(&bin, &self.puente.montador(), &montaje, &sesion);
+        Command::new(emulador)
+            .args(argumentos_terminal(emulador, &orden))
+            .current_dir(&montaje)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .map_err(|e| format!("no se pudo abrir {emulador}: {e}"))?;
+        // desde aquí `claude` conoce la sesión: la próxima vez es `--resume`
+        self.nuevas.lock().unwrap().remove(&sesion.uuid);
+        Ok(())
     }
 
     /// Lanza un encargo; vuelve enseguida y lo demás llega por `emitir`. Uno a la vez.

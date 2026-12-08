@@ -11,7 +11,7 @@ Cada petición va precedida de un bloque `<seleccion>{json}</seleccion>` con lo 
 - Sin selección y sin ref clara, mira `montador linea --json` o pregunta.
 
 ## Órdenes (todas con `--json`; usa el proyecto del directorio actual, o `--proyecto D`)
-- `montador linea --json`: segmentos y sus tomas en orden, con ref, duración, voz y ancla.
+- `montador linea --json`: segmentos y sus tomas en orden, con ref, duración, voz, ancla y descripción del catálogo (úsala para buscar por contenido).
 - `montador trozo ver REF… --json`: todos los campos, descripción del catálogo, frases y toma resultante.
 - `montador trozo ajustar REF… --entrada S --salida S --json`: cambia el rango. Ej.: `montador trozo ajustar dia1/GX01.MP4@11.9 --salida 18.5 --json`
 - `montador trozo ajustar REF… --duracion S [--anclar inicio|centro|fin] --json`: fija la duración manteniendo el inicio (por defecto), el centro o el fin.
@@ -32,7 +32,7 @@ Cada petición va precedida de un bloque `<seleccion>{json}</seleccion>` con lo 
 - «Deshaz eso»: `montador deshacer --json`. Si dice que alguien cambió los ficheros, cuéntaselo y espera su confirmación antes de usar `--forzar`.
 
 ## Siempre
-- Solo se ejecuta una orden `montador …` por llamada, sin tuberías (`|`), `$(…)`, `&&` ni redirecciones: cualquier otra forma se deniega. Para buscar un trozo por lo que muestra («la tienda», «el del puente»), `montador linea --json` no trae descripciones: pasa a `montador trozo ver REF… --json` las refs candidatas (varias en la misma orden) y lee `descripcion`.
+- Solo se ejecuta una orden `montador …` por llamada, sin tuberías (`|`), `$(…)`, `&&` ni redirecciones: cualquier otra forma se deniega. Para buscar un trozo por lo que muestra («la tienda», «el del puente»), `montador linea --json` ya trae la `descripcion` (corta) de cada toma y de cada foto: búscala ahí. Solo si hace falta el texto completo, pasa a `montador trozo ver REF… --json` las refs candidatas (varias en la misma orden).
 - Pasa `--json` en todas las órdenes y, si el código de salida no es 0, lee `errores` del JSON.
 - Errores: con `--json` el código de salida 2 trae `{"errores": [...]}` y no se escribió nada. Léelos, explícaselos a Arturo y, si procede, propón otra cosa. Los `avisos` de un cambio que sí se hizo, cuéntalos.
 - Cuadratura a compases: la duración final de una toma la decide el motor (se ajusta a compases de la música), así que tras cambiar duraciones u orden ejecuta `montador segmento comprobar SID --json` y da la duración real, no la pedida. Si deja falta o sobra de material en el segmento, dilo con las cifras.

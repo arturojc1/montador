@@ -433,20 +433,32 @@ def _ref_toma(sid, tm):
     return ref_de(sid, {"archivo": tm["archivo"], "entrada_s": tm.get("trozo_entrada_s", tm["entrada_s"])})
 
 
+LETRAS_DESCRIPCION = 120
+
+
+def _descripcion_corta(idx, archivo):
+    """La descripción del catálogo del clip, recortada (con «…») a LETRAS_DESCRIPCION; vacía si no hay."""
+    t = ((idx.get(archivo) or {}).get("descripcion") or "").strip()
+    return t if len(t) <= LETRAS_DESCRIPCION else t[:LETRAS_DESCRIPCION - 1].rstrip() + "…"
+
+
 def resumen_linea(d):
-    """La línea de tiempo en pequeño: por segmento, su sitio y sus tomas con la ref del trozo de cada una."""
+    """La línea de tiempo en pequeño: por segmento, su sitio y sus tomas con la ref del trozo de cada una y la
+    descripción del catálogo de su clip (corta)."""
     estado, cuerpo = Api(d).llamar("linea", {})
     if estado != 200:
         raise ErrorEdicion(cuerpo.get("errores") or [f"error {estado}"])
+    idx = elecciones.indice(cat.cargar(d))
     segmentos = []
     for s in cuerpo["segmentos"]:
         x = {k: s.get(k) for k in ("id", "tipo", "titulo", "inicio_s", "duracion_s", "apertura_s", "errores")}
         if s.get("tipo") == "clips":
             x["tomas"] = [{"ref": _ref_toma(s["id"], tm), "archivo": tm["archivo"], "t_segmento_s": tm["t_segmento_s"],
                            "entrada_s": tm["entrada_s"], "salida_s": tm["salida_s"], "voz": tm["voz"],
-                           "ancla": tm.get("ancla")} for tm in s.get("tomas", ())]
+                           "ancla": tm.get("ancla"), "descripcion": _descripcion_corta(idx, tm["archivo"])} for tm in s.get("tomas", ())]
         else:
-            x["fotos"] = [{"archivo": f["archivo"], "t_segmento_s": f["t_segmento_s"], "dur_s": f["dur_s"]}
+            x["fotos"] = [{"archivo": f["archivo"], "t_segmento_s": f["t_segmento_s"], "dur_s": f["dur_s"],
+                           "descripcion": _descripcion_corta(idx, f["archivo"])}
                           for f in s.get("fotos", ())]
         segmentos.append(x)
     return {"titulo": cuerpo.get("titulo", ""), "duracion_s": cuerpo.get("duracion_s"), "segmentos": segmentos}
