@@ -67,6 +67,7 @@ try {
       <div id="lin-sub" class="lin-sub"></div>
       <ul id="lin-segs" class="lin-segs"></ul>
     </aside>
+    <div id="div-izq" class="divisor v" role="separator" aria-orientation="vertical" tabindex="0" title="Arrastra para cambiar el ancho; doble clic para restablecer"></div>
     <div class="lin-visor">
       <div class="lin-pantalla">
         <video id="lin-va" playsinline preload="auto" muted hidden></video>
@@ -82,7 +83,29 @@ try {
       </div>
       <span class="nota">Espacio: reproducir o parar · ← →: 5 s · clic o arrastrar en la línea: mover el cabezal · Ctrl + rueda: zoom</span>
     </div>
+    <div id="div-claude" class="divisor v" role="separator" aria-orientation="vertical" tabindex="0" hidden title="Arrastra para cambiar el ancho; doble clic para restablecer"></div>
+    <aside id="claude-panel" class="claude-panel" aria-label="Claude" hidden>
+      <div class="claude-cab">
+        <b>Claude</b>
+        <span id="claude-resumen" class="claude-resumen"></span>
+        <span class="claude-botones">
+          <button id="claude-deshacer" type="button" title="Deshace el último encargo de Claude">Deshacer</button>
+          <button id="claude-nueva" type="button" title="Empieza una conversación nueva">Nueva conversación</button>
+          <button id="claude-terminal" type="button" title="Abre esta conversación en una terminal, con las mismas restricciones">Terminal</button>
+        </span>
+      </div>
+      <div id="claude-hist" class="claude-hist" aria-live="polite"></div>
+      <div class="claude-entrada">
+        <textarea id="claude-texto" rows="2" placeholder="Pídele algo sobre los fragmentos elegidos… (Ctrl+Intro envía)"></textarea>
+        <div class="claude-acciones">
+          <button id="claude-enviar" type="button" class="primario">Enviar</button>
+          <button id="claude-parar" type="button" disabled>Parar</button>
+          <span id="claude-estado" class="nota"></span>
+        </div>
+      </div>
+    </aside>
   </div>
+  <div id="div-linea" class="divisor h" role="separator" aria-orientation="horizontal" tabindex="0" title="Arrastra para cambiar el alto; doble clic para restablecer"></div>
   <div class="lin-pie">
     <div class="tl">
       <div class="tl-herramientas">

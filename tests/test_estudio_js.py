@@ -551,6 +551,395 @@ class TestApp(unittest.TestCase):
         self.assertEqual(self.app["respuesta"],
                          [{"seq": 7, "sucia": True, "pestana": "Escenas"}])
 
+ARNES_CLAUDE = r"""
+const fs = require("fs"), vm = require("vm");
+const enApp = process.argv[process.argv.length - 2] === "app";
+function U() {
+  const guardado = {};
+  return new Proxy(function () {}, {
+    get(t, k) {
+      if (k in guardado) return guardado[k];
+      if (k === Symbol.toPrimitive) return () => 0;
+      if (k === Symbol.iterator) return function* () {};
+      if (k === "then") return undefined;
+      if (k === "length") return 0;
+      return (guardado[k] = U());
+    },
+    set(t, k, v) { guardado[k] = v; return true; },
+    apply() { return U(); },
+    construct() { return U(); },
+  });
+}
+const invocaciones = [], oyentes = {}, teclas = [], escuchas = {}, confirmaciones = [];
+let respuestas = {}, mensajeConfirm = [];
+let respuestaConfirm = () => true;
+async function fetch() { return { status: 200, json: async () => ({ segmentos: [] }) }; }
+const els = {};
+const document = U();
+document.querySelector = sel => els[sel] || (els[sel] = U());
+document.createElement = () => { const e = U(); e.children = []; e.append = (...c) => { e.children.push(...c); }; return e; };
+document.addEventListener = (tipo, f) => { if (tipo === "keydown") teclas.push(f); };
+els["#tl-scroll"] = U();
+els["#tl-scroll"].addEventListener = (tipo, f) => { (escuchas[tipo] = escuchas[tipo] || []).push(f); };
+const almacen = {};
+const localStorage = { getItem: k => (k in almacen ? almacen[k] : null), setItem: (k, v) => { almacen[k] = String(v); } };
+const propiedades = {};
+els["#p-linea"] = U(); els["#p-linea"].style = { setProperty: (k, v) => { propiedades[k] = v; }, removeProperty: k => { delete propiedades[k]; } };
+const oyentesEl = {};
+for (const id of ["#div-izq", "#div-claude", "#div-linea"]) {
+  els[id] = U(); els[id].addEventListener = (tipo, f) => { oyentesEl[id + " " + tipo] = f; };
+}
+const window = U();
+window.addEventListener = () => {};
+window.__MONTADOR_MEDIOS__ = undefined;
+window.__TAURI__ = enApp ? {
+  core: { invoke: async (nombre, a) => {
+    invocaciones.push({ nombre, a });
+    if (nombre === "estado_app") return { tema: "oscuro", generacion: 1, proyecto: "/v/P/montaje", recientes: [] };
+    if (nombre === "api") return { estado: 200, cuerpo: { segmentos: [], titulo: "Picos" } };
+    if (nombre === "claude_historial") return [];
+    if (nombre in respuestas) { const r = respuestas[nombre]; return typeof r === "function" ? r(a) : r; }
+    return null;
+  } },
+  event: { listen: async (nombre, f) => { oyentes[nombre] = f; return () => {}; } },
+} : undefined;
+class HTMLElement { constructor(escribe) { this.escribe = escribe; } matches() { return this.escribe; } }
+const ctx = vm.createContext({
+  HTMLElement, document, window, localStorage, location: { hash: "" }, fetch, URLSearchParams,
+  confirm: m => { mensajeConfirm.push(m); return respuestaConfirm(m); },
+  setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, Date, Math, JSON, Promise, Map, Set, Array, Object,
+  Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp,
+});
+vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
+const run = code => vm.runInContext(code, ctx);
+const esperar = () => new Promise(r => setImmediate(r));
+const pausa = async () => { for (let k = 0; k < 20; k++) await esperar(); };
+const items = () => run(`L.items = [
+  { clave: "d1#0", tipo: "video", seg: { id: "d1", titulo: "Día 1" }, ini: 0, fin: 2.5,
+    toma: { archivo: "A.mp4", entrada_s: 12.3, salida_s: 14.8, trozo_entrada_s: 10.04, voz: true, ancla: null, descripcion: "lago" } },
+  { clave: "d1#1", tipo: "video", seg: { id: "d1", titulo: "Día 1" }, ini: 2.5, fin: 5,
+    toma: { archivo: "B.mp4", entrada_s: 3, salida_s: 5.5, trozo_entrada_s: 3, voz: false, ancla: "final", tras: { archivo: "A.mp4", entrada_s: 10 } } },
+  { clave: "d1#2", tipo: "foto", seg: { id: "d1", titulo: "Día 1" }, ini: 5, fin: 7.9, foto: { archivo: "fotos/F.jpg", descripcion: "cima" } },
+]; L.total = 8; st.pestana = "linea"; st.proyecto = { titulo: "Picos" };`);
+const tecla = key => { const ev = { key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, target: null,
+  preventDefault() {}, stopPropagation() {} }; for (const f of teclas) f(ev); };
+const sel = () => run(`[...L.seleccion].sort()`);
+(async () => {
+  for (let k = 0; k < 40; k++) await esperar();
+  const res = {};
+  res.panel_oculto = els["#claude-panel"] ? els["#claude-panel"].hidden : null;
+  if (!enApp) { console.log(JSON.stringify(res)); return; }
+  items();
+
+  // paneles (pintarPista se sustituye por un contador: aquí no hay datos de línea)
+  run(`globalThis.__pintadas = 0; pintarPista = () => { globalThis.__pintadas++; }`);
+  res.pan_inicial = JSON.parse(JSON.stringify(run(`PAN`)));
+  res.pan_limites = run(`aplicarPaneles({ izq: 10, claude: 5, linea: 20 })`);
+  res.pan_limites_css = { ...propiedades };
+  res.pan_guardado = JSON.parse(almacen["estudio.paneles"]);
+  run(`aplicarPaneles({ izq: 300, claude: 400, linea: 200 })`);
+  res.pan_guardado2 = JSON.parse(almacen["estudio.paneles"]);
+  run(`PAN.izq = 1; PAN.claude = 1; PAN.linea = null`);
+  res.pan_cargado = run(`cargarPaneles()`);
+  res.pan_cargado_css = { ...propiedades };
+  almacen["estudio.paneles"] = "{roto"; res.pan_roto = run(`cargarPaneles()`);
+  almacen["estudio.paneles"] = JSON.stringify({ izq: 300, claude: 400, linea: 200 });
+  run(`cargarPaneles()`);
+  oyentesEl["#div-izq dblclick"]();
+  res.pan_dbl_izq = JSON.parse(JSON.stringify(run(`PAN`)));
+  oyentesEl["#div-linea dblclick"]();
+  res.pan_dbl_linea = JSON.parse(JSON.stringify(run(`PAN`)));
+  res.pan_dbl_linea_css = "--p-linea" in propiedades;
+  // ventana estrecha: al CSS va lo que cabe, pero lo elegido (y lo guardado) no cambia; al ensanchar vuelve
+  els[".lin-d1"] = U(); els[".lin-d1"].clientWidth = 700;
+  run(`aplicarPaneles({ izq: 300, claude: 400, linea: 200 })`);
+  res.pan_estrecho = { css: { izq: propiedades["--p-izq"], claude: propiedades["--p-claude"] }, pan: JSON.parse(JSON.stringify(run(`PAN`))),
+                       guardado: JSON.parse(almacen["estudio.paneles"]) };
+  els[".lin-d1"].clientWidth = 2000;
+  run(`aplicarPaneles({}, false)`);
+  res.pan_ancho = { izq: propiedades["--p-izq"], claude: propiedades["--p-claude"] };
+  els[".lin-d1"].clientWidth = 700;
+  run(`aplicarPaneles({ linea: 250 })`);      // tocar otra zona no guarda lo acortado
+  res.pan_otro_divisor = JSON.parse(almacen["estudio.paneles"]);
+  els[".lin-d1"].clientWidth = 0;
+  run(`aplicarPaneles({ izq: 300, claude: 400, linea: 200 })`);
+  // arrastre: el divisor del panel de Claude crece hacia la izquierda
+  run(`aplicarPaneles({ claude: 400 })`);
+  oyentesEl["#div-claude pointerdown"]({ button: 0, clientX: 800, preventDefault() {}, pointerId: 1 });
+  oyentesEl["#div-claude pointermove"]({ clientX: 750 });
+  res.pan_arrastre = run(`PAN.claude`);
+  oyentesEl["#div-claude pointerup"]();
+  res.pan_arrastre_guardado = JSON.parse(almacen["estudio.paneles"]).claude;
+  res.pan_pintadas = run(`globalThis.__pintadas`) > 5;
+
+  // selección
+  run(`seleccionar("d1#0")`); res.sel_clic = sel();
+  run(`seleccionar("d1#1")`); res.sel_clic2 = sel();
+  run(`seleccionar("d1#2", { aditivo: true })`); res.sel_ctrl = sel();
+  run(`seleccionar("d1#1", { aditivo: true })`); res.sel_ctrl_quita = sel();
+  run(`seleccionar("d1#0")`); run(`seleccionar("d1#2", { rango: true })`); res.sel_rango = sel();
+  tecla("Escape"); res.sel_esc = sel();
+  // el clic en un bloque de la pista (pointerdown)
+  const bloque = { dataset: { clave: "d1#1" } };
+  const pd = { button: 0, target: { closest: s => (s === ".tl-clip" ? bloque : null) }, ctrlKey: false, metaKey: false, shiftKey: false,
+               pointerId: 1, clientX: 0 };
+  try { for (const f of escuchas.pointerdown) f(pd); res.sel_pointer = sel(); } catch (e) { res.sel_pointer = "error " + e; }
+  run(`limpiarSeleccion()`);
+
+  // contexto
+  run(`seleccionar("d1#0")`); run(`seleccionar("d1#1", { aditivo: true })`); run(`seleccionar("d1#2", { aditivo: true })`);
+  res.ctx = JSON.parse(JSON.stringify(run(`contextoSeleccion()`)));
+  res.resumen = els["#claude-resumen"].textContent;
+
+  // enviar: sin cambios sin guardar, en curso y fin
+  els["#claude-texto"].value = "acorta estos";
+  respuestas = { claude_enviar: null };
+  const p = run(`enviarClaude()`);
+  await p; await pausa();
+  res.enviar_invoca = invocaciones.filter(i => i.nombre === "claude_enviar").map(i => ({ texto: i.a.texto, n: i.a.contexto.fragmentos.length }));
+  res.enviar_desactivado = els["#claude-enviar"].disabled;
+  res.parar_activo = els["#claude-parar"].disabled === false;
+  res.confirm_sin_cambios = mensajeConfirm.length;
+  // un segundo envío en curso no hace nada
+  els["#claude-texto"].value = "otra";
+  await run(`enviarClaude()`);
+  res.enviar_en_curso = invocaciones.filter(i => i.nombre === "claude_enviar").length;
+  // fin con ediciones recarga la línea
+  const antes = invocaciones.filter(i => i.nombre === "api").length;
+  oyentes["claude-fin"]({ payload: { ok: true, ediciones: true, coste: 0.12, lote: "L1", mensaje: null } });
+  await pausa();
+  res.fin_activo = els["#claude-enviar"].disabled;
+  res.fin_recarga = invocaciones.filter(i => i.nombre === "api").length - antes;
+  items();
+  // fin sin ediciones no recarga
+  els["#claude-texto"].value = "hola"; await run(`enviarClaude()`); await pausa();
+  const antes2 = invocaciones.filter(i => i.nombre === "api").length;
+  oyentes["claude-fin"]({ payload: { ok: true, ediciones: false, coste: 0.01, lote: null, mensaje: null } });
+  await pausa();
+  res.fin_sin_ediciones = invocaciones.filter(i => i.nombre === "api").length - antes2;
+
+  // enviar con cambios sin guardar: pregunta
+  items();
+  run(`st.fot.sucio = true`);
+  mensajeConfirm = []; respuestaConfirm = () => false;
+  const n0 = invocaciones.filter(i => i.nombre === "claude_enviar").length;
+  els["#claude-texto"].value = "cambia"; await run(`enviarClaude()`); await pausa();
+  res.cambios_preguntas = mensajeConfirm.length;
+  res.cambios_cancelado = invocaciones.filter(i => i.nombre === "claude_enviar").length - n0;
+  res.cambios_sigue_sucio = run(`st.fot.sucio`);
+  // dice «no» a guardar y «sí» a descartar
+  let k = 0; respuestaConfirm = () => k++ === 1; mensajeConfirm = [];
+  await run(`enviarClaude()`); await pausa();
+  res.cambios_descartar = [mensajeConfirm.length, invocaciones.filter(i => i.nombre === "claude_enviar").length - n0, run(`st.fot.sucio`)];
+  respuestaConfirm = () => true;
+  oyentes["claude-fin"] && oyentes["claude-fin"]({ payload: { ok: true, ediciones: false } }); await pausa();
+
+  // deshacer con pisados
+  mensajeConfirm = [];
+  let llamadas = [];
+  respuestas = { claude_deshacer: a => { llamadas.push(a.forzar);
+    return a.forzar ? { lote: "L2", ficheros: ["x"], pisados: ["x"] } : { errores: ["x cambió: usa forzar"], necesita_forzar: true }; } };
+  await run(`deshacerClaude()`); await pausa();
+  res.deshacer_llamadas = llamadas; res.deshacer_pregunta = mensajeConfirm.length;
+  // …y si dice que no, no repite
+  llamadas = []; respuestaConfirm = () => false; await run(`deshacerClaude()`); await pausa();
+  res.deshacer_no = llamadas;
+  respuestaConfirm = () => true;
+
+  // la selección se limpia al llegar un fin con ediciones y tras un deshacer correcto
+  items(); run(`seleccionar("d1#0")`);
+  respuestas = { claude_deshacer: { lote: "L3", ficheros: [] } };
+  await run(`deshacerClaude()`); await pausa();
+  res.sel_tras_deshacer = sel();
+  items(); run(`seleccionar("d1#0")`); run(`CL.enCurso = true`);
+  oyentes["claude-fin"]({ payload: { ok: true, ediciones: true } }); await pausa();
+  res.sel_tras_fin = sel();
+
+  // carrera: claude-fin llega antes de que vuelva el invoke de claude_enviar
+  const hist = [];
+  els["#claude-hist"].append = m => { hist.push(m); };
+  const textos = () => hist.flatMap(m => m.children.map(c => c.textContent));
+  run(`CL.enCurso = false; CL.burbuja = null`);
+  respuestas = { claude_enviar: () => { oyentes["claude-fin"]({ payload: { ok: false, ediciones: false, mensaje: "no encuentro claude en x" } }); return null; } };
+  els["#claude-texto"].value = "rápido"; hist.length = 0;
+  await run(`enviarClaude()`); await pausa();
+  res.carrera = { burbuja: run(`CL.burbuja`), en_curso: run(`CL.enCurso`), error: textos().includes("no encuentro claude en x"),
+                  usuario: textos().includes("rápido") };
+
+  // doble envío durante el primer await: solo pasa uno
+  respuestas = { claude_enviar: null };
+  run(`CL.enCurso = false`);
+  const n1 = invocaciones.filter(i => i.nombre === "claude_enviar").length;
+  els["#claude-texto"].value = "uno";
+  const p1 = run(`enviarClaude()`), p2 = run(`enviarClaude()`);
+  await p1; await p2; await pausa();
+  res.doble = invocaciones.filter(i => i.nombre === "claude_enviar").length - n1;
+  // si Rust dice que ya hay uno en curso, no se rehabilita Enviar
+  run(`CL.enCurso = false; CL.burbuja = null`);
+  respuestas = { claude_enviar: () => { throw "ya hay un encargo en curso"; } };
+  els["#claude-texto"].value = "dos"; await run(`enviarClaude()`); await pausa();
+  res.rechazado_en_curso = [run(`CL.enCurso`), els["#claude-enviar"].disabled];
+
+  // durante un encargo no se sale de la Línea
+  run(`CL.enCurso = true; st.pestana = "linea"`);
+  els["#claude-estado"].textContent = "";
+  res.bloqueo = { r: await run(`irA("escenas")`), pestana: run(`st.pestana`), aviso: els["#claude-estado"].textContent };
+  // red de seguridad: un fin con ediciones fuera de la Línea enseña la barra «cambiado fuera»
+  els["#aviso-fuera"] = U(); els["#aviso-fuera"].hidden = true;
+  run(`st.pestana = "escenas"; CL.enCurso = true`);
+  oyentes["claude-fin"]({ payload: { ok: true, ediciones: true } }); await pausa();
+  res.fin_fuera = els["#aviso-fuera"].hidden;
+  els["#aviso-fuera"].hidden = true;
+  run(`st.pestana = "escenas"; CL.enCurso = true`);
+  oyentes["claude-fin"]({ payload: { ok: true, ediciones: false } }); await pausa();
+  res.fin_fuera_sin_ediciones = els["#aviso-fuera"].hidden;
+  // «Recargar» limpia la selección
+  run(`st.pestana = "linea"; CL.enCurso = false`);
+  items(); run(`seleccionar("d1#0")`); run(`seleccionar("d1#1", { aditivo: true })`);
+  res.recargar_antes = sel();
+  const rec = run(`recargarDatos()`);
+  res.recargar_despues = sel();
+  try { await rec; } catch (e) { /* el DOM de mentira */ }
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+def _claude(modo):
+    import json
+    r = subprocess.run([NODE, "-e", ARNES_CLAUDE, "--", modo, JS], capture_output=True, text=True, timeout=60,
+                       stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestSeleccionYPanelClaude(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _claude("app")
+        cls.web = _claude("web")
+
+    def test_seleccion_clic_ctrl_mayus_esc(self):
+        a = self.app
+        self.assertEqual(a["sel_clic"], ["d1#0"])
+        self.assertEqual(a["sel_clic2"], ["d1#1"])
+        self.assertEqual(a["sel_ctrl"], ["d1#1", "d1#2"])
+        self.assertEqual(a["sel_ctrl_quita"], ["d1#2"])
+        self.assertEqual(a["sel_rango"], ["d1#0", "d1#1", "d1#2"])
+        self.assertEqual(a["sel_esc"], [])
+        self.assertEqual(a["sel_pointer"], ["d1#1"])
+
+    def test_contexto_usa_trozo_entrada(self):
+        c = self.app["ctx"]
+        f = c["fragmentos"][0]
+        self.assertEqual(f["ref"], "d1/A.mp4@10.0")      # trozo_entrada_s 10.04, no la entrada recortada 12.3
+        self.assertEqual((f["entrada_s"], f["salida_s"]), (12.3, 14.8))
+        self.assertEqual((f["inicio_linea_s"], f["fin_linea_s"], f["duracion_linea_s"]), (0, 2.5, 2.5))
+        self.assertEqual((f["voz"], f["ancla"], f["tras"], f["tipo"], f["descripcion"]), (True, None, None, "video", "lago"))
+        g = c["fragmentos"][1]
+        self.assertEqual((g["ref"], g["ancla"], g["tras"]), ("d1/B.mp4@3.0", "final", {"archivo": "A.mp4", "entrada_s": 10}))
+        self.assertEqual(c["proyecto"], {"titulo": "Picos"})
+        self.assertIn("cabezal_s", c)
+        self.assertIsNone(c["deshecho"])
+
+    def test_foto_sin_ref(self):
+        f = self.app["ctx"]["fragmentos"][2]
+        self.assertEqual(f["tipo"], "foto")
+        self.assertNotIn("ref", f)
+        self.assertEqual((f["archivo"], f["sid"], f["duracion_linea_s"]), ("fotos/F.jpg", "d1", 2.9))
+        self.assertEqual(self.app["resumen"], "3 fragmentos · Día 1 · 7,9 s")
+
+    def test_enviar_pregunta_si_hay_cambios(self):
+        a = self.app
+        self.assertEqual(a["confirm_sin_cambios"], 0)
+        self.assertEqual((a["cambios_preguntas"], a["cambios_cancelado"], a["cambios_sigue_sucio"]), (2, 0, True))   # guardar? no; descartar? no: no se envía
+        # «no» a guardar y «sí» a descartar: se descarta y se envía
+        self.assertEqual(a["cambios_descartar"], [2, 1, False])
+
+    def test_enviar_desactivado_en_curso(self):
+        a = self.app
+        self.assertEqual(a["enviar_invoca"], [{"texto": "acorta estos", "n": 3}])
+        self.assertTrue(a["enviar_desactivado"])
+        self.assertTrue(a["parar_activo"])
+        self.assertEqual(a["enviar_en_curso"], 1)
+        self.assertFalse(a["fin_activo"])
+
+    def test_fin_con_ediciones_recarga_linea(self):
+        self.assertGreaterEqual(self.app["fin_recarga"], 1)
+        self.assertEqual(self.app["fin_sin_ediciones"], 0)
+
+    def test_deshacer_pisados_pregunta_y_fuerza(self):
+        a = self.app
+        self.assertEqual(a["deshacer_llamadas"], [False, True])
+        self.assertEqual(a["deshacer_pregunta"], 1)
+        self.assertEqual(a["deshacer_no"], [False])
+
+    def test_fin_llega_antes_que_el_invoke(self):
+        c = self.app["carrera"]
+        self.assertIsNone(c["burbuja"])
+        self.assertFalse(c["en_curso"])
+        self.assertTrue(c["error"])
+        self.assertTrue(c["usuario"])
+
+    def test_doble_envio_solo_pasa_uno(self):
+        self.assertEqual(self.app["doble"], 1)
+        self.assertEqual(self.app["rechazado_en_curso"], [True, True])
+
+    def test_limpia_seleccion_tras_ediciones_y_deshacer(self):
+        self.assertEqual(self.app["sel_tras_deshacer"], [])
+        self.assertEqual(self.app["sel_tras_fin"], [])
+
+    def test_no_se_sale_de_la_linea_durante_un_encargo(self):
+        b = self.app["bloqueo"]
+        self.assertIs(b["r"], False)
+        self.assertEqual(b["pestana"], "linea")
+        self.assertIn("Espera a que acabe el encargo de Claude", b["aviso"])
+
+    def test_fin_con_ediciones_fuera_de_la_linea_avisa(self):
+        self.assertIs(self.app["fin_fuera"], False)                   # la barra se ve
+        self.assertIs(self.app["fin_fuera_sin_ediciones"], True)      # sin ediciones, no
+
+    def test_recargar_limpia_la_seleccion(self):
+        self.assertEqual(self.app["recargar_antes"], ["d1#0", "d1#1"])
+        self.assertEqual(self.app["recargar_despues"], [])
+
+    def test_paneles_limite(self):
+        a = self.app
+        self.assertEqual(a["pan_inicial"], {"izq": 220, "claude": 360, "linea": None})
+        self.assertEqual(a["pan_limites"], {"izq": 160, "claude": 260, "linea": 140})
+        self.assertEqual(a["pan_limites_css"], {"--p-izq": "160px", "--p-claude": "260px", "--p-linea": "140px"})
+
+    def test_paneles_se_guardan_y_cargan(self):
+        a = self.app
+        self.assertEqual(a["pan_guardado"], {"izq": 160, "claude": 260, "linea": 140})
+        self.assertEqual(a["pan_guardado2"], {"izq": 300, "claude": 400, "linea": 200})
+        self.assertEqual(a["pan_cargado"], {"izq": 300, "claude": 400, "linea": 200})
+        self.assertEqual(a["pan_cargado_css"]["--p-izq"], "300px")
+        self.assertEqual(a["pan_roto"], {"izq": 300, "claude": 400, "linea": 200})   # lo roto se ignora y quedan los actuales
+        self.assertEqual(a["pan_arrastre"], 450)
+        self.assertEqual(a["pan_arrastre_guardado"], 450)
+        self.assertIs(a["pan_pintadas"], True)    # cada cambio repinta la línea
+
+    def test_ventana_estrecha_no_pisa_lo_elegido(self):
+        a = self.app
+        self.assertEqual(a["pan_estrecho"]["css"], {"izq": "160px", "claude": "260px"})
+        self.assertEqual(a["pan_estrecho"]["pan"], {"izq": 300, "claude": 400, "linea": 200})
+        self.assertEqual(a["pan_estrecho"]["guardado"], {"izq": 300, "claude": 400, "linea": 200})
+        self.assertEqual(a["pan_ancho"], {"izq": "300px", "claude": "400px"})
+        self.assertEqual(a["pan_otro_divisor"], {"izq": 300, "claude": 400, "linea": 250})
+
+    def test_doble_clic_restablece(self):
+        a = self.app
+        self.assertEqual(a["pan_dbl_izq"], {"izq": 220, "claude": 400, "linea": 200})
+        self.assertEqual(a["pan_dbl_linea"], {"izq": 220, "claude": 400, "linea": None})
+        self.assertIs(a["pan_dbl_linea_css"], False)
+
+    def test_panel_solo_en_app(self):
+        self.assertIs(self.app["panel_oculto"], False)
+        self.assertIs(self.web["panel_oculto"], True)
+
 
 if __name__ == "__main__":
     unittest.main()

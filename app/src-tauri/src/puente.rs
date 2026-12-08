@@ -32,10 +32,19 @@ pub struct Puente {
     generacion: AtomicU64,
     motor: tokio::sync::Mutex<Option<Result<Arc<Motor>, String>>>,
     pub escrituras: Escrituras,
+    /// Lo que se hace antes de cambiar de proyecto o de montador y al cerrar (parar el encargo a Claude).
+    al_cambiar: Mutex<Vec<Box<dyn Fn() + Send + Sync>>>,
 }
 
 /// Cuenta una escritura de la app mientras vive (también si la llamada acaba antes de tiempo).
-struct Propia<'a>(&'a Escrituras);
+pub struct Propia<'a>(&'a Escrituras);
+
+impl<'a> Propia<'a> {
+    pub fn new(e: &'a Escrituras) -> Self {
+        e.empezar();
+        Propia(e)
+    }
+}
 
 impl Drop for Propia<'_> {
     fn drop(&mut self) {
@@ -51,6 +60,18 @@ impl Puente {
             generacion: AtomicU64::new(1),
             motor: Default::default(),
             escrituras: Escrituras::default(),
+            al_cambiar: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// `f` se llama (y se espera) antes de cambiar de proyecto o de montador y al cerrar.
+    pub fn al_cambiar(&self, f: Box<dyn Fn() + Send + Sync>) {
+        self.al_cambiar.lock().unwrap().push(f);
+    }
+
+    fn avisar_cambio(&self) {
+        for f in self.al_cambiar.lock().unwrap().iter() {
+            f();
         }
     }
 
@@ -70,6 +91,9 @@ impl Puente {
     /// siguiente se arranca con la primera llamada. Devuelve la generación nueva. Bloquea: no se llama desde tokio
     /// ni desde el hilo principal.
     pub fn cambiar(&self, cambio: Cambio) -> u64 {
+        if !matches!(cambio, Cambio::Recargar) {
+            self.avisar_cambio();
+        }
         let mut motor = self.motor.blocking_lock();
         let generacion = self.generacion.fetch_add(1, Ordering::SeqCst) + 1;
         match cambio {
@@ -108,10 +132,7 @@ impl Puente {
     }
 
     async fn llamar_con(&self, op: &str, args: Value, generacion: Option<u64>) -> (u16, Value) {
-        let _propia = OPS_QUE_ESCRIBEN.contains(&op).then(|| {
-            self.escrituras.empezar();
-            Propia(&self.escrituras)
-        });
+        let _propia = OPS_QUE_ESCRIBEN.contains(&op).then(|| Propia::new(&self.escrituras));
         match self.motor(generacion).await {
             Ok(motor) => motor.llamar(op, args).await,
             Err((estado, e)) => (estado, json!({"errores": [e]})),
@@ -130,6 +151,7 @@ impl Puente {
 
     /// Cierra el motor al salir (sin cambiar la generación). Bloquea.
     pub fn cerrar(&self) {
+        self.avisar_cambio();
         let viejo = self.motor.blocking_lock().take();
         if let Some(Ok(m)) = viejo {
             m.cerrar();

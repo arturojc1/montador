@@ -1,0 +1,124 @@
+"""CLI de edición (linea, trozo, segmento, deshacer) lanzando bin/montador sobre un proyecto temporal."""
+import json
+import os
+import subprocess
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import test_estudio as te  # noqa: E402
+
+RAIZ = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+LANZADOR = os.path.join(RAIZ, "bin", "montador")
+REF = "s1/A.MP4@10.0"
+
+
+class TestCliEdicion(te.Base):
+    def setUp(self):
+        super().setUp()
+        te.escribir(self.fichero("s1"), {"segmento": "s1", "trozos": [te.trozo("A.MP4", 10.0, 18.0)]})
+
+    def run_cli(self, *args):
+        env = dict(os.environ, MONTADOR_PYTHON=sys.executable)
+        env.pop("MONTADOR_LOTE", None)
+        return subprocess.run([LANZADOR, *args, "--proyecto", self.d], capture_output=True, text=True, env=env)
+
+    def bytes_s1(self):
+        with open(self.fichero("s1"), "rb") as f:
+            return f.read()
+
+    def test_linea_json(self):
+        r = self.run_cli("linea", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        seg = {s["id"]: s for s in json.loads(r.stdout)["segmentos"]}
+        self.assertIn("s1", seg)
+        self.assertEqual(seg["s1"]["tomas"][0]["ref"], REF)
+
+    def test_linea_json_trae_la_descripcion_del_catalogo(self):
+        cat = self.leer("catalogo.json")
+        for e in cat["entradas"]:
+            if e["archivo"] == "A.MP4":
+                e["descripcion"] = "La tienda de recuerdos " + "x" * 200
+            if e["archivo"] == "F1.jpg":
+                e["descripcion"] = "Una foto"
+        te.escribir(os.path.join(self.d, "catalogo.json"), cat)
+        te.escribir(self.fichero("fotos"), {"segmento": "fotos", "fotos": ["F1.jpg", "F2.jpg"], "final": "F2.jpg",
+                                       "compases_por_foto": 1})
+        r = self.run_cli("linea", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        seg = {s["id"]: s for s in json.loads(r.stdout)["segmentos"]}
+        d = seg["s1"]["tomas"][0]["descripcion"]
+        self.assertTrue(d.startswith("La tienda de recuerdos"))
+        self.assertLessEqual(len(d), 120)
+        fotos = {f["archivo"]: f for f in seg["fotos"]["fotos"]}
+        self.assertEqual(fotos["F1.jpg"]["descripcion"], "Una foto")
+        self.assertEqual(fotos["F2.jpg"]["descripcion"], "")
+
+    def test_ajustar_y_salida(self):
+        r = self.run_cli("trozo", "ajustar", REF, "--salida", "16", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["cambios"][0]["ref"], REF)
+        self.assertEqual(self.leer("estudio/s1.json")["trozos"][0]["salida_s"], 16.0)
+        r = self.run_cli("trozo", "ajustar", REF, "--salida", "16")  # sin --json: texto
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("cambiado", r.stdout)
+
+    def test_voz_y_estado_con_valor_al_final(self):
+        r = self.run_cli("trozo", "voz", REF, "on", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(self.leer("estudio/s1.json")["trozos"][0]["voz"])
+        r = self.run_cli("trozo", "estado", REF, "descartado", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.leer("estudio/s1.json")["trozos"][0]["estado"], "descartado")
+
+    def test_voz_valor_invalido_o_sin_refs(self):
+        antes = self.bytes_s1()
+        for args in (("maybe",), ("ON",), ()):
+            r = self.run_cli("trozo", "voz", REF, *args, "--json") if args else self.run_cli("trozo", "voz", "on", "--json")
+            self.assertEqual(r.returncode, 2, (args, r.stderr))
+            self.assertTrue(json.loads(r.stdout)["errores"])
+        r = self.run_cli("trozo", "voz", REF, "--json")  # un solo argumento: la ref sería el valor
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(self.bytes_s1(), antes)
+
+    def test_error_codigo_2(self):
+        antes = self.bytes_s1()
+        r = self.run_cli("trozo", "ajustar", "s1/NoExiste.MP4@3", "--salida", "5", "--json")
+        self.assertEqual(r.returncode, 2)
+        self.assertTrue(json.loads(r.stdout)["errores"])
+        self.assertEqual(self.bytes_s1(), antes)
+        r = self.run_cli("trozo", "ajustar", "s1/NoExiste.MP4@3", "--salida", "5")
+        self.assertEqual(r.returncode, 2)
+        self.assertTrue(r.stderr.strip())
+
+    def test_comprobar(self):
+        r = self.run_cli("segmento", "comprobar", "s1", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("falta_s", json.loads(r.stdout))
+
+    def test_deshacer_cli(self):
+        antes = self.bytes_s1()
+        self.assertEqual(self.run_cli("trozo", "ajustar", REF, "--salida", "16", "--json").returncode, 0)
+        self.assertNotEqual(self.bytes_s1(), antes)
+        r = self.run_cli("deshacer", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.bytes_s1(), antes)
+
+    def test_render_no_existe_en_trozo(self):
+        r = self.run_cli("trozo", "montar")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("invalid choice", r.stderr)
+        r = self.run_cli("segmento", "montar")
+        self.assertNotEqual(r.returncode, 0)
+
+    def test_linea_md_nombra_todas_las_ordenes(self):
+        with open(os.path.join(RAIZ, "montador", "claude", "linea.md"), encoding="utf-8") as f:
+            md = f.read()
+        for orden in ("montador linea", "montador trozo ver", "montador trozo ajustar", "montador trozo voz",
+                      "montador trozo estado", "montador trozo mover", "montador trozo ancla",
+                      "montador trozo comentario", "montador segmento comprobar", "montador deshacer"):
+            self.assertIn(orden, md)
+
+
+if __name__ == "__main__":
+    unittest.main()

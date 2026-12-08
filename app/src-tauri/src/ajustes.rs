@@ -1,5 +1,7 @@
-//! Ajustes de la app en `~/.config/montador/ajustes.json`: la carpeta del montador, los proyectos recientes y el tema.
+//! Ajustes de la app en `~/.config/montador/ajustes.json`: la carpeta del montador, los proyectos recientes, el tema
+//! y lo del Claude de la app (el binario, el tope de acciones por encargo y la conversación de cada proyecto).
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -12,6 +14,8 @@ pub const TEMAS: [&str; 3] = ["sistema", "claro", "oscuro"];
 pub const ZOOM_MIN: f64 = 0.6;
 pub const ZOOM_MAX: f64 = 2.0;
 pub const ZOOM_PASO: f64 = 0.1;
+/// Acciones (llamadas a herramientas) por encargo a Claude, si no se dice otra cosa.
+pub const PASOS_CLAUDE: u32 = 25;
 
 /// Deja `z` entre `ZOOM_MIN` y `ZOOM_MAX`, con 2 decimales; lo que no es un número da 1.0.
 pub fn limitar_zoom(z: f64) -> f64 {
@@ -41,12 +45,33 @@ pub struct Ajustes {
     pub tema: String,
     /// Zoom de toda la interfaz (1.0 = 100 %), entre `ZOOM_MIN` y `ZOOM_MAX`.
     pub zoom: f64,
+    /// El binario de `claude`.
+    pub claude: PathBuf,
+    /// Tope de acciones por encargo a Claude: al superarlo, la app corta el proceso.
+    pub pasos_claude: u32,
+    /// La conversación de Claude de cada proyecto: `{ruta de montaje/: uuid}`.
+    pub sesiones_claude: BTreeMap<String, String>,
+}
+
+/// `claude` del PATH si está; si no, `~/.local/bin/claude`.
+pub fn claude_por_defecto() -> PathBuf {
+    let en_path = std::env::var_os("PATH")
+        .and_then(|p| std::env::split_paths(&p).map(|d| d.join("claude")).find(|c| c.is_file()));
+    en_path.unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join(".local").join("bin").join("claude"))
 }
 
 impl Default for Ajustes {
     fn default() -> Self {
         let casa = dirs::home_dir().unwrap_or_default();
-        Ajustes { montador: casa.join("Vídeos").join("montador"), recientes: Vec::new(), tema: "sistema".into(), zoom: 1.0 }
+        Ajustes {
+            montador: casa.join("Vídeos").join("montador"),
+            recientes: Vec::new(),
+            tema: "sistema".into(),
+            zoom: 1.0,
+            claude: claude_por_defecto(),
+            pasos_claude: PASOS_CLAUDE,
+            sesiones_claude: BTreeMap::new(),
+        }
     }
 }
 
@@ -72,6 +97,9 @@ pub fn cargar_de(ruta: &Path) -> Ajustes {
         a.zoom = 1.0;
     }
     a.recientes.truncate(MAX_RECIENTES);
+    if a.pasos_claude == 0 {
+        a.pasos_claude = PASOS_CLAUDE;
+    }
     a
 }
 
@@ -159,7 +187,7 @@ mod tests {
     fn guardar_y_cargar_ida_y_vuelta_sin_restos() {
         let d = carpeta("ida");
         let f = d.join("sub").join("ajustes.json");
-        let a = Ajustes { montador: "/m".into(), recientes: vec!["/a".into(), "/b".into()], tema: "oscuro".into(), zoom: 1.3 };
+        let a = Ajustes { montador: "/m".into(), recientes: vec!["/a".into(), "/b".into()], tema: "oscuro".into(), zoom: 1.3, ..Ajustes::default() };
         guardar_en(&f, &a).unwrap();
         assert_eq!(cargar_de(&f), a);
         let restos: Vec<_> = fs::read_dir(f.parent().unwrap()).unwrap().flatten().map(|e| e.file_name()).collect();
@@ -194,6 +222,25 @@ mod tests {
             // un valor roto no tira los demás ajustes: solo el zoom vuelve a 1.0 (o todo, si el tipo no cuadra)
             assert_eq!(a.zoom, 1.0, "{malo}");
         }
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn ajustes_de_claude_por_defecto_y_guardados() {
+        let d = carpeta("claude");
+        let f = d.join("ajustes.json");
+        // un ajustes.json de antes (sin los campos de Claude): los de por defecto
+        fs::write(&f, r#"{"tema": "claro"}"#).unwrap();
+        let a = cargar_de(&f);
+        assert_eq!(a.pasos_claude, 25);
+        assert!(a.sesiones_claude.is_empty());
+        assert!(a.claude.ends_with("claude"));
+        fs::write(&f, r#"{"pasos_claude": 0}"#).unwrap();
+        assert_eq!(cargar_de(&f).pasos_claude, 25);
+        let mut a = Ajustes { claude: "/x/claude".into(), pasos_claude: 7, ..Ajustes::default() };
+        a.sesiones_claude.insert("/v/montaje".into(), "u-1".into());
+        guardar_en(&f, &a).unwrap();
+        assert_eq!(cargar_de(&f), a);
         let _ = fs::remove_dir_all(&d);
     }
 

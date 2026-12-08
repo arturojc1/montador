@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use montador_app::ajustes::{self, Ajustes};
+use montador_app::claude::{Claude, Emisor};
 use montador_app::proyecto::{self, Vigilancia};
 use montador_app::puente::{Cambio, Puente};
 use montador_app::{medios, navegacion};
@@ -49,7 +50,8 @@ struct Pendiente {
 
 /// Estado de la app: ajustes, medios, motor, vigilancia y la acción que espera respuesta de la página.
 struct Estado {
-    ajustes: Mutex<Ajustes>,
+    /// Compartidos con `Claude` (que guarda en ellos la conversación de cada proyecto).
+    ajustes: Arc<Mutex<Ajustes>>,
     medios: Arc<medios::Proyecto>,
     puente: Arc<Puente>,
     vigilancia: Mutex<Option<Vigilancia>>,
@@ -93,15 +95,30 @@ fn aviso(app: &AppHandle, titulo: &str, texto: String) {
 struct Menus {
     recientes: Submenu<tauri::Wry>,
     temas: Vec<(String, CheckMenuItem<tauri::Wry>)>,
+    /// Los topes de pasos de Claude que se ofrecen, con su marca.
+    pasos: Vec<(u32, CheckMenuItem<tauri::Wry>)>,
 }
+
+/// Topes de acciones por encargo a Claude que ofrece Archivo › Pasos de Claude.
+const OPCIONES_PASOS: [u32; 5] = [10, 25, 50, 100, 200];
 
 fn construir_menu(app: &AppHandle) -> tauri::Result<(Menu<tauri::Wry>, Menus)> {
     let recientes = SubmenuBuilder::new(app, "Recientes").build()?;
+    let mut pasos = Vec::new();
+    let mut sub_pasos = SubmenuBuilder::new(app, "Pasos de Claude por encargo");
+    for n in OPCIONES_PASOS {
+        let item = CheckMenuItemBuilder::with_id(format!("pasos:{n}"), n.to_string()).build(app)?;
+        sub_pasos = sub_pasos.item(&item);
+        pasos.push((n, item));
+    }
     let archivo = SubmenuBuilder::new(app, "Archivo")
         .item(&MenuItemBuilder::with_id("abrir", "Abrir proyecto…").accelerator("CmdOrCtrl+O").build(app)?)
         .item(&recientes)
         .separator()
         .item(&MenuItemBuilder::with_id("preferencias", "Preferencias…").build(app)?)
+        .item(&MenuItemBuilder::with_id("claude_binario", "Binario de Claude…").build(app)?)
+        .item(&MenuItemBuilder::with_id("claude_terminal", "Abrir conversación en terminal").build(app)?)
+        .item(&sub_pasos.build()?)
         .separator()
         .item(&MenuItemBuilder::with_id("salir", "Salir").accelerator("CmdOrCtrl+Q").build(app)?)
         .build()?;
@@ -123,7 +140,7 @@ fn construir_menu(app: &AppHandle) -> tauri::Result<(Menu<tauri::Wry>, Menus)> {
         .item(&MenuItemBuilder::with_id("pantalla_completa", "Pantalla completa").accelerator("F11").build(app)?)
         .build()?;
     let menu = MenuBuilder::new(app).items(&[&archivo, &ver]).build()?;
-    Ok((menu, Menus { recientes, temas }))
+    Ok((menu, Menus { recientes, temas, pasos }))
 }
 
 /// Pone en el menú los recientes y la marca del tema de los ajustes.
@@ -148,6 +165,9 @@ fn rehacer_menu(app: &AppHandle) {
             for (id, item) in &m.temas {
                 item.set_checked(*id == a.tema)?;
             }
+            for (n, item) in &m.pasos {
+                item.set_checked(*n == a.pasos_claude)?;
+            }
             Ok(())
         })();
         if let Err(e) = r {
@@ -160,6 +180,12 @@ fn al_menu(app: &AppHandle, id: &str) {
     match id {
         "abrir" => dialogo_abrir(app),
         "preferencias" => preferencias(app),
+        "claude_binario" => elegir_claude(app),
+        "claude_terminal" => {
+            if let Err(e) = app.state::<Arc<Claude>>().abrir_terminal() {
+                aviso(app, "Conversación en terminal", e);
+            }
+        }
         "salir" => pedir(app, Accion::Cerrar),
         "recargar" => pedir(app, Accion::Recargar),
         "pantalla_completa" => {
@@ -171,6 +197,8 @@ fn al_menu(app: &AppHandle, id: &str) {
             if let Some(d) = id.strip_prefix("zoom:").and_then(|d| d.parse::<i32>().ok()) {
                 let actual = estado(app).ajustes.lock().unwrap().zoom;
                 aplicar_zoom(app, ajustes::paso_zoom(actual, d), true);
+            } else if let Some(n) = id.strip_prefix("pasos:").and_then(|n| n.parse::<u32>().ok()) {
+                fijar_pasos_claude(app, n);
             } else if let Some(t) = id.strip_prefix("tema:") {
                 fijar_tema(app, t);
             } else if let Some(i) = id.strip_prefix("reciente:").and_then(|i| i.parse::<usize>().ok()) {
@@ -281,6 +309,41 @@ fn preferencias(app: &AppHandle) {
             aviso(&app, "Carpeta del montador", format!("En «{}» no está bin/montador.", elegida.display()));
         }
     });
+}
+
+/// Archivo › Binario de Claude…: el ejecutable de `claude` que usa el panel de Claude.
+fn elegir_claude(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let actual = estado(&app).ajustes.lock().unwrap().claude.clone();
+        let mut d = app.dialog().file().set_title("Binario de claude");
+        if let Some(c) = actual.parent().filter(|c| c.is_dir()) {
+            d = d.set_directory(c);
+        }
+        if let Some(w) = ventana(&app) {
+            d = d.set_parent(&w);
+        }
+        let Some(elegido) = d.blocking_pick_file().and_then(|f| f.into_path().ok()) else { return };
+        if !elegido.is_file() {
+            aviso(&app, "Binario de Claude", format!("«{}» no es un fichero.", elegido.display()));
+            return;
+        }
+        let est = estado(&app);
+        let mut a = est.ajustes.lock().unwrap();
+        a.claude = elegido;
+        guardar_ajustes(&a);
+    });
+}
+
+/// Archivo › Pasos de Claude por encargo: el tope de acciones, que se guarda y se marca en el menú.
+fn fijar_pasos_claude(app: &AppHandle, n: u32) {
+    {
+        let est = estado(app);
+        let mut a = est.ajustes.lock().unwrap();
+        a.pasos_claude = n.max(1);
+        guardar_ajustes(&a);
+    }
+    rehacer_menu(app);
 }
 
 /// Deja `m` como proyecto abierto: motor nuevo, medios, recientes, menú, vigilancia y título (sin recargar la página).
@@ -483,6 +546,56 @@ fn ejecutar(app: &AppHandle, accion: Accion) {
     }
 }
 
+// --- encargos a Claude ---------------------------------------------------------------------------------------------
+
+/// Los eventos del encargo (`claude-texto`, `claude-accion`, `claude-fin`) van a la página.
+fn emisor(app: &AppHandle) -> Emisor {
+    let app = app.clone();
+    Arc::new(move |nombre: &str, carga: Value| {
+        if let Err(e) = app.emit(nombre, carga) {
+            eprintln!("[claude] {nombre}: {e}");
+        }
+    })
+}
+
+/// Enviar: lanza el encargo (vuelve enseguida; lo demás llega por eventos). Error si ya hay uno en curso.
+#[tauri::command]
+fn claude_enviar(texto: String, contexto: Value, app: AppHandle, claude: State<'_, Arc<Claude>>) -> Result<(), String> {
+    claude.enviar(emisor(&app), texto, contexto)
+}
+
+/// Parar: mata el encargo en curso (en otro hilo: espera a que acabe). Llega `claude-fin`.
+#[tauri::command]
+fn claude_parar(claude: State<'_, Arc<Claude>>) {
+    let c = claude.inner().clone();
+    std::thread::spawn(move || c.parar());
+}
+
+/// Nueva conversación para el proyecto abierto.
+#[tauri::command]
+fn claude_nueva(claude: State<'_, Arc<Claude>>) {
+    claude.nueva();
+}
+
+/// Abre la conversación del proyecto en la terminal del sistema.
+#[tauri::command]
+fn claude_terminal(claude: State<'_, Arc<Claude>>) -> Result<(), String> {
+    claude.abrir_terminal()
+}
+
+/// Deshacer el último lote. Con `{"errores", "necesita_forzar": true}` la página pregunta y repite con `forzar`.
+#[tauri::command]
+async fn claude_deshacer(forzar: bool, claude: State<'_, Arc<Claude>>) -> Result<Value, String> {
+    let c = claude.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || c.deshacer(forzar)).await.map_err(|e| format!("error interno: {e}"))?
+}
+
+/// El historial del panel del proyecto abierto.
+#[tauri::command]
+fn claude_historial(claude: State<'_, Arc<Claude>>) -> Value {
+    claude.historial()
+}
+
 // --- órdenes de la página ------------------------------------------------------------------------------------------
 
 /// Lo que la página pide con `invoke("api", {op, args})`; devuelve `{estado, cuerpo}` (nunca un error de Tauri).
@@ -536,6 +649,9 @@ fn main() {
     let al_arrancar = std::env::var_os("MONTADOR_PROYECTO").map(PathBuf::from);
 
     let puente = Arc::new(Puente::new(montador));
+    let ajustes = Arc::new(Mutex::new(ajustes));
+    // Se para al cambiar de proyecto o de montador y al salir (`Puente::cambiar` y `Puente::cerrar`).
+    let claude = Claude::new(puente.clone(), ajustes.clone(), ajustes::ruta());
     let medios_proyecto = Arc::new(medios::Proyecto::new(None));
     let p = puente.clone();
     let pedir_vista: medios::PedirVista = Arc::new(move |fid: &str| {
@@ -550,7 +666,7 @@ fn main() {
     let base = format!("window.__MONTADOR_MEDIOS__ = {:?};", servidor.base);
 
     let estado_app_ = Arc::new(Estado {
-        ajustes: Mutex::new(ajustes),
+        ajustes,
         medios: medios_proyecto.clone(),
         puente: puente.clone(),
         vigilancia: Mutex::new(None),
@@ -579,7 +695,21 @@ fn main() {
         .manage(medios_proyecto)
         .manage(puente.clone())
         .manage(estado_app_)
-        .invoke_handler(tauri::generate_handler![api, estado_app, fijar_zoom, abrir_proyecto, abrir_reciente, cambios_respuesta])
+        .manage(claude)
+        .invoke_handler(tauri::generate_handler![
+            api,
+            estado_app,
+            fijar_zoom,
+            abrir_proyecto,
+            abrir_reciente,
+            cambios_respuesta,
+            claude_enviar,
+            claude_parar,
+            claude_nueva,
+            claude_terminal,
+            claude_deshacer,
+            claude_historial
+        ])
         .on_menu_event(|app, ev| al_menu(app, ev.id().as_ref()))
         .on_window_event(|w, ev| {
             if let WindowEvent::CloseRequested { api, .. } = ev {
@@ -621,7 +751,7 @@ fn main() {
         .expect("no se pudo arrancar Montador");
     app.run(move |app, evento| {
         if let RunEvent::Exit = evento {
-            // Cerrar stdin del motor y darle 2 s antes de matarlo.
+            // Parar el encargo a Claude si lo hay; cerrar stdin del motor y darle 2 s antes de matarlo.
             estado(app).puente.cerrar();
         }
     });
