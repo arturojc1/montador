@@ -256,6 +256,18 @@ def cmd_trozo_comentario(args):
     _editar(args, lambda d: edicion.fijar_comentario(d, args.ref, args.texto))
 
 
+def cmd_trozo_volumen(args):
+    _editar(args, lambda d: edicion.fijar_volumen(d, args.refs, args.db))
+
+
+def cmd_trozo_duck(args):
+    _editar(args, lambda d: edicion.fijar_duck(d, args.refs, args.db))
+
+
+def cmd_trozo_fundidos(args):
+    _editar(args, lambda d: edicion.fijar_fundidos(d, args.refs, entrada_s=args.entrada, salida_s=args.salida))
+
+
 def cmd_segmento_comprobar(args):
     r = edicion.comprobar(_dir_proyecto(args), args.sid)
     lineas = [f"{args.sid}: falta {_s(r['falta_s'])}, sobra {_s(r['sobra_s'])}"]
@@ -410,6 +422,20 @@ def construir_parser():
     q.add_argument("ref", metavar="REF")
     q.add_argument("texto")
     q.set_defaults(func=cmd_trozo_comentario)
+    q = comun(st.add_parser("volumen", help="volumen del sonido propio (de -30 a 0 dB)"))
+    q.add_argument("refs", nargs="+", metavar="REF")
+    q.add_argument("--db", type=float, required=True, metavar="DB", help="de -30 a 0 (0 = sin cambio)")
+    q.set_defaults(func=cmd_trozo_volumen)
+    q = comun(st.add_parser("duck", help="cuánto baja la música bajo la voz del trozo"))
+    q.add_argument("refs", nargs="+", metavar="REF")
+    q.add_argument("--db", type=float, required=True, choices=[-20.0, -14.0, 0.0],
+                   help="-14 normal, -20 más baja, 0 sin bajar")
+    q.set_defaults(func=cmd_trozo_duck)
+    q = comun(st.add_parser("fundidos", help="fundido del sonido al entrar y al salir (0 a 1 s)"))
+    q.add_argument("refs", nargs="+", metavar="REF")
+    q.add_argument("--entrada", type=float, metavar="S")
+    q.add_argument("--salida", type=float, metavar="S")
+    q.set_defaults(func=cmd_trozo_fundidos)
 
     p = sub.add_parser("foto", help="editar las fotos de un segmento de fotos (ref <sid>/<archivo>)")
     st = p.add_subparsers(dest="accion", required=True, metavar="accion")

@@ -436,6 +436,68 @@ class TestMontaje(unittest.TestCase):
         self.assertEqual(render.ganancia_db(-2.0, -16, (-12, 12)), -12.0)
         self.assertIn("volume=-3.00dB", render.cadena_musica(0, 10.0, ganancia=-3.0))
 
+    # --- volumen, ducking y fundidos por toma ----------------------------------------------------------------------
+
+    def grafo(self, tomas):
+        """El grafo de filtros (lista de partes) que `segmento_clips` entregaría a ffmpeg, sin codificar."""
+        x = self.preparado("dia1")
+        capturado = []
+        with mock.patch.object(render, "codificar", lambda cmd, partes, *a, **k: capturado.append(list(partes))), \
+                mock.patch.object(render, "_toma_intermedia", lambda *a, **k: None):
+            render.segmento_clips(self.d, x["seg"], tomas, x["tramo"], os.path.join(self.tmp, "g", "g.mp4"), 540)
+        return capturado[0]
+
+    def tomas_base(self):
+        return [dict(t) for t in self.preparado("dia1")["edl"]["tomas"]]
+
+    def test_sin_campos_render_igual(self):
+        base = self.grafo(self.tomas_base())
+        self.assertEqual(base, self.grafo(self.tomas_base()))
+        voz = [p for p in base if "[voz0]" in p][0]
+        self.assertIn("afade=t=in:st=0:d=0.05,afade=t=out:", voz)
+        self.assertNotIn("volume=-6", "".join(base))
+        musica = [p for p in base if p.endswith("[mus]")][0]
+        # el ducking de siempre: −14 dB (0,19953) y sin ningún otro factor
+        self.assertEqual(musica.count("(1-0.80047*"), 1)
+        # los valores por defecto explícitos no cambian nada
+        t = self.tomas_base()
+        for x in t:
+            x.update(volumen_db=0, duck_db=-14, fundido_entrada_s=0, fundido_salida_s=0)
+        self.assertEqual(base, self.grafo(t))
+
+    def test_volumen_y_fundidos_en_filtros(self):
+        t = self.tomas_base()
+        i = next(k for k, x in enumerate(t) if x.get("voz") and "voz_inicio_s" in x)
+        t[i].update(volumen_db=-6, fundido_entrada_s=0.5, fundido_salida_s=0.25)
+        g = self.grafo(t)
+        voz = [p for p in g if "[voz0]" in p][0]
+        self.assertIn("volume=", voz)
+        self.assertIn("volume=-6dB", "".join(g))
+        self.assertIn("afade=t=in:d=0.5", voz)
+        self.assertIn(":d=0.25", voz)
+        self.assertNotIn("afade=t=in:st=0:d=0.05", voz)
+        base = [p for p in self.grafo(self.tomas_base()) if "[voz0]" in p][0]
+        self.assertNotEqual(voz, base)
+
+    def test_duck_por_toma(self):
+        t = self.tomas_base()
+        i = next(k for k, x in enumerate(t) if x.get("voz") and "voz_inicio_s" in x)
+        t[i]["duck_db"] = -20
+        musica = [p for p in self.grafo(t) if p.endswith("[mus]")][0]
+        self.assertIn(f"(1-{1 - 10 ** (-20 / 20):.5f}*", musica)
+        self.assertNotIn("(1-0.80047*", musica)
+        t[i]["duck_db"] = 0
+        musica = [p for p in self.grafo(t) if p.endswith("[mus]")][0]
+        self.assertNotIn("(1-", musica)
+        self.assertNotIn("eval=frame", musica)
+
+    def test_api_linea_lleva_campos_por_defecto(self):
+        from montador.api import Api
+        linea = Api(self.d).api_linea()
+        for tm in next(s for s in linea["segmentos"] if s["id"] == "dia1")["tomas"]:
+            self.assertEqual((tm["volumen_db"], tm["duck_db"], tm["fundido_entrada_s"], tm["fundido_salida_s"]),
+                             (0, -14, 0, 0))
+
     # --- rutas raras -----------------------------------------------------------------------------------------------
 
     def test_rutas_con_apostrofo(self):

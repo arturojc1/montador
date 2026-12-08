@@ -183,6 +183,22 @@ class TestEditar(te.Base):
         d = os.path.join(self.d, ".cache", "deshacer")
         return sorted(os.listdir(d)) if os.path.isdir(d) else []
 
+    def test_editar_volumen(self):
+        refs = ["s1/A.MP4@10.0", "s1/A.MP4@30.0"]
+        estado, r = self.a.llamar("editar", {"accion": "volumen", "refs": refs, "db": -9})
+        self.assertEqual(estado, 200, r)
+        self.assertEqual([t["volumen_db"] for t in self.trozos()], [-9, -9])
+        estado, r = self.a.llamar("editar", {"accion": "duck", "refs": refs[:1], "db": 0})
+        self.assertEqual(estado, 200, r)
+        self.assertEqual(self.trozos()[0]["duck_db"], 0)
+        estado, r = self.a.llamar("editar", {"accion": "fundidos", "refs": refs, "entrada_s": 0.4, "salida_s": 0.2})
+        self.assertEqual(estado, 200, r)
+        self.assertEqual(self.trozos()[1]["fundido_salida_s"], 0.2)
+        estado, r = self.a.llamar("editar", {"accion": "volumen", "refs": refs, "db": -99})
+        self.assertEqual(estado, 400)
+        estado, r = self.a.llamar("editar", {"accion": "volumen", "refs": refs, "db": "alto"})
+        self.assertEqual(estado, 400)
+
     def test_ajustar_devuelve_ref_nueva(self):
         estado, r = self.a.llamar("editar", {"accion": "ajustar", "refs": ["s1/A.MP4@10.0"], "duracion": 4,
                                              "anclar": "fin"})

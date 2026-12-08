@@ -7,7 +7,8 @@
 // Todo el texto de los datos se pone con textContent. Un solo reproductor activo en toda la página.
 "use strict";
 
-const CAMPOS = ["archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen", "comentario", "tras"];
+const CAMPOS = ["archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen", "comentario", "tras",
+  "volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s"];
 const RETARDO_VISTA = 350;   // ms tras el último cambio antes de pedir /vista
 const EPS = 0.005;
 const MARGEN_2C = 0.05;      // s de holgura al dimensionar n compases (como elecciones.MARGEN_2C)

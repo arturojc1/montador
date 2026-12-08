@@ -209,6 +209,40 @@ class TestComponer(unittest.TestCase):
         self.assertEqual(r["falta_s"], 0.0)
 
 
+class TestSonidoPorClip(unittest.TestCase):
+    def test_volumen_fuera_de_rango(self):
+        for v in (-31, 1, 0.5, "x", True, None, float("nan")):
+            t = dict(trozo("A.MP4", 0.0, 4.0), volumen_db=v)
+            self.assertTrue(any("volumen" in e for e in validar([t], tramo())), v)
+        for v in (-30, -6.5, 0, 0.0):
+            self.assertEqual(validar([dict(trozo("A.MP4", 0.0, 4.0), volumen_db=v)], tramo()), [], v)
+
+    def test_duck_valores(self):
+        for v in (-10, 1, "x", True, None):
+            t = dict(trozo("A.MP4", 0.0, 4.0), duck_db=v)
+            self.assertTrue(any("duck" in e for e in validar([t], tramo())), v)
+        for v in (-20, -14, 0, -14.0):
+            self.assertEqual(validar([dict(trozo("A.MP4", 0.0, 4.0), duck_db=v)], tramo()), [], v)
+        for k in ("fundido_entrada_s", "fundido_salida_s"):
+            for v in (-0.1, 1.1, "x", True, None):
+                self.assertTrue(any("fundido" in e for e in validar([dict(trozo("A.MP4", 0.0, 4.0), **{k: v})], tramo())), (k, v))
+            self.assertEqual(validar([dict(trozo("A.MP4", 0.0, 4.0), **{k: 0.5})], tramo()), [])
+
+    def test_tomas_llevan_campos(self):
+        t = dict(trozo("A.MP4", 0.0, 4.0), volumen_db=-6, duck_db=-20, fundido_entrada_s=0.5, fundido_salida_s=0.25)
+        r = componer([t, trozo("B.MP4", 0.0, 4.0)], tramo(None), CAT, [])
+        con = next(x for x in r["tomas"] if x["archivo"] == "A.MP4")
+        sin = next(x for x in r["tomas"] if x["archivo"] == "B.MP4")
+        self.assertEqual((con["volumen_db"], con["duck_db"], con["fundido_entrada_s"], con["fundido_salida_s"]),
+                         (-6, -20, 0.5, 0.25))
+        self.assertFalse({"volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s"} & set(sin))
+
+    def test_limpiar_conserva_campos(self):
+        t = dict(trozo("A.MP4", 0.0, 4.0), volumen_db=-6, duck_db=0)
+        self.assertEqual(elecciones.limpiar([t])[0]["volumen_db"], -6)
+        self.assertEqual(elecciones.limpiar([t])[0]["duck_db"], 0)
+
+
 class TestValidar(unittest.TestCase):
     def test_ancla_en_trozo_no_elegido_es_error(self):
         for estado in ("propuesto", "descartado"):

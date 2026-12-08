@@ -19,6 +19,7 @@ import contextlib
 import contextvars
 import hashlib
 import json
+import math
 import os
 import secrets
 import shutil
@@ -328,7 +329,7 @@ def _editar(d, refs, mutar):
         t = datos[sid][i]
         nuevos = mutar(k, t, ctx, avisos) or {}
         for campo, v in nuevos.items():
-            if v is None and campo in ("tras", "comentario"):
+            if v is None and campo in ("tras", "comentario", *elecciones.SONIDO):
                 t.pop(campo, None)
             else:
                 t[campo] = v
@@ -602,6 +603,44 @@ def fijar_ancla(d, ref, ancla):
 def fijar_comentario(d, ref, texto):
     texto = (texto or "").strip()
     return _editar(d, [ref], lambda k, t, c, a: {"comentario": texto or None})
+
+
+def _numero(x, que):
+    if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x):
+        raise ErrorEdicion(f"{que}: debe ser un número, no {x!r}")
+    return x
+
+
+def fijar_volumen(d, refs, db):
+    """Volumen del sonido propio de los trozos, de −30 a 0 dB (0 = sin cambio: se quita el campo)."""
+    db = _numero(db, "volumen")
+    if not elecciones.VOLUMEN_MIN_DB <= db <= 0:
+        raise ErrorEdicion(f"volumen: {db:g} dB fuera de rango (de {elecciones.VOLUMEN_MIN_DB:g} a 0)")
+    return _editar(d, refs, lambda k, t, c, a: {"volumen_db": db or None})
+
+
+def fijar_duck(d, refs, db):
+    """Cuánto baja la música bajo la voz de los trozos: −20, −14 (el de siempre: se quita el campo) o 0."""
+    db = _numero(db, "duck")
+    if db not in elecciones.DUCKS_DB:
+        raise ErrorEdicion(f"duck: {db:g} dB no válido (uno de {', '.join(str(x) for x in elecciones.DUCKS_DB)})")
+    return _editar(d, refs, lambda k, t, c, a: {"duck_db": None if db == -14 else db})
+
+
+def fijar_fundidos(d, refs, entrada_s=None, salida_s=None):
+    """Fundido del sonido propio al entrar y/o al salir, de 0 a 1 s (0 = el de siempre: se quita el campo).
+    Lo que no se da no se toca."""
+    if entrada_s is None and salida_s is None:
+        raise ErrorEdicion("fundidos: da entrada_s, salida_s o los dos")
+    nuevos = {}
+    for campo, v in (("fundido_entrada_s", entrada_s), ("fundido_salida_s", salida_s)):
+        if v is None:
+            continue
+        v = _numero(v, campo)
+        if not 0 <= v <= elecciones.FUNDIDO_MAX_S:
+            raise ErrorEdicion(f"{campo}: {v:g} s fuera de rango (de 0 a {elecciones.FUNDIDO_MAX_S:g})")
+        nuevos[campo] = round(v, 3) or None
+    return _editar(d, refs, lambda k, t, c, a: dict(nuevos))
 
 
 # --- consulta ------------------------------------------------------------------------------------------------------

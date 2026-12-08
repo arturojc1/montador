@@ -230,11 +230,39 @@ def _cadena_video(i, w, h, frames, W, H, luz=False, realce=None):
 
 
 def _ganancia_duck(rangos):
-    """Expresión de volumen: 1 fuera de voz y −14 dB dentro, con rampas de 0,15 s."""
-    g = 10 ** (DUCK_DB / 20)
+    """Expresión de volumen: 1 fuera de voz y −14 dB dentro, con rampas de 0,15 s. Cada rango es (a, b) o
+    (a, b, db) si la toma pide otro nivel (0 dB: no baja)."""
     r = RAMPA_S
-    return "*".join(f"(1-{1 - g:.5f}*min(clip((t-{a - r:.3f})/{r},0,1),clip(({b + r:.3f}-t)/{r},0,1)))"
-                    for a, b in rangos)
+    partes = []
+    for x in rangos:
+        a, b = x[0], x[1]
+        db = x[2] if len(x) > 2 else DUCK_DB
+        if db >= 0:
+            continue
+        g = 10 ** (db / 20)
+        partes.append(f"(1-{1 - g:.5f}*min(clip((t-{a - r:.3f})/{r},0,1),clip(({b + r:.3f}-t)/{r},0,1)))")
+    return "*".join(partes)
+
+
+def _sonido_toma(c, dur, entrada_def, salida_def):
+    """Filtros de volumen y fundidos del sonido propio de la toma `c` (de `dur` s), a continuación de la ganancia
+    automática. Sin campos (o a 0), los fundidos de siempre (`entrada_def` y `salida_def`: (st, d) o None)."""
+    f = ""
+    v = c.get("volumen_db")
+    if v:
+        f += f"volume={v:g}dB,"
+    fe, fs = c.get("fundido_entrada_s"), c.get("fundido_salida_s")
+    if not fe:
+        if entrada_def:
+            f += f"afade=t=in:st=0:d={entrada_def},"
+    elif fe > 0:
+        f += f"afade=t=in:d={min(fe, dur):g},"
+    if not fs:
+        if salida_def:
+            f += f"afade=t=out:st={max(dur - salida_def[0], 0):.3f}:d={salida_def[1]},"
+    elif fs > 0:
+        f += f"afade=t=out:st={max(dur - fs, 0):.3f}:d={min(fs, dur):g},"
+    return f
 
 
 def cadena_musica(idx, total, rangos_voz=(), ganancia=0.0):
@@ -244,8 +272,9 @@ def cadena_musica(idx, total, rangos_voz=(), ganancia=0.0):
            f"atrim=duration={total:.3f},"
            f"afade=t=in:st=0:d={FUNDIDO_ENTRADA_S},"
            f"afade=t=out:st={max(total - FUNDIDO_SALIDA_S, 0):.3f}:d={min(FUNDIDO_SALIDA_S, total):.3f}")
-    if rangos_voz:
-        mus += ",volume='" + _ganancia_duck(rangos_voz) + "':eval=frame"
+    duck = _ganancia_duck(rangos_voz) if rangos_voz else ""
+    if duck:
+        mus += ",volume='" + duck + "':eval=frame"
     return mus + "[mus]"
 
 
@@ -354,7 +383,7 @@ def _segmento_clips(seg, edl, tramo, salida, alto, que, W, H, total, n_total, in
     cmd += entrada_musica(tramo, total_mus, que)
     rangos = rangos_voz(edl)
     # el ducking va en tiempo de la canción (que empieza tras la apertura, si la hay)
-    partes.append(cadena_musica(n, total_mus, [(a - ap_s, b - ap_s) for a, b, _ in rangos],
+    partes.append(cadena_musica(n, total_mus, [(a - ap_s, b - ap_s, c.get("duck_db", DUCK_DB)) for a, b, c in rangos],
                                 ganancia_musica(tramo, total_mus)))
     mezcla = ["[mus]"]
     extra = 0
@@ -369,7 +398,7 @@ def _segmento_clips(seg, edl, tramo, salida, alto, que, W, H, total, n_total, in
             cmd += ["-ss", f"{ap['entrada_s']:.3f}", "-t", f"{ap_s:.3f}", "-i", ap["ruta"]]
             g = ganancia_db(sonoridad_lufs(ap["ruta"], ap["entrada_s"], ap_s), OBJETIVO_VOZ_LUFS, GANANCIA_VOZ_DB)
             partes.append(f"[{n + 1}:a]aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f}dB,"
-                          f"afade=t=in:st=0:d=0.1,afade=t=out:st={max(ap_s - 0.4, 0):.3f}:d=0.4,"
+                          f"{_sonido_toma(ap, ap_s, 0.1, (0.4, 0.4))}"
                           f"apad,atrim=duration={total:.3f}[apert]")
             mezcla.append("[apert]")
     for k, (a, b, c) in enumerate(rangos):
@@ -378,7 +407,7 @@ def _segmento_clips(seg, edl, tramo, salida, alto, que, W, H, total, n_total, in
         ms = int(round(a * 1000))
         g = ganancia_db(sonoridad_lufs(c["ruta"], c["voz_inicio_s"], b - a), OBJETIVO_VOZ_LUFS, GANANCIA_VOZ_DB)
         partes.append(f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f}dB,"
-                      f"afade=t=in:st=0:d=0.05,afade=t=out:st={max(b - a - 0.05, 0):.3f}:d=0.05,"
+                      f"{_sonido_toma(c, b - a, 0.05, (0.05, 0.05))}"
                       f"adelay={ms}|{ms}[voz{k}]")
         mezcla.append(f"[voz{k}]")
     partes.append("".join(mezcla) + f"amix=inputs={len(mezcla)}:normalize=0:duration=first," + limitador(total))

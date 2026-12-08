@@ -55,6 +55,9 @@ def _num(x):
     return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
 
 
+SONIDO_POR_DEFECTO = {"volumen_db": 0, "duck_db": -14, "fundido_entrada_s": 0, "fundido_salida_s": 0}
+
+
 def _limpiar(trozos):
     """Quita los campos de pantalla: solo quedan los de elecciones.CAMPOS y OPCIONALES (los que falten los señala
     validar)."""
@@ -469,7 +472,7 @@ class Api:
                     for tm in r["tomas"]:
                         c = idx.get(tm["archivo"]) or {}
                         w, h = _dimensiones_catalogo(c)
-                        x["tomas"].append(dict(tm, proxy=elecciones._proxy(self.d, c), aspecto=(w / h if w and h else None),
+                        x["tomas"].append(dict(SONIDO_POR_DEFECTO, **tm, proxy=elecciones._proxy(self.d, c), aspecto=(w / h if w and h else None),
                                                hoja=self._hoja(c), duracion_clip_s=c.get("duracion_s"),
                                                descripcion=c.get("descripcion", "")))
                     if r["falta_s"] or r["sobra_s"]:
@@ -691,6 +694,12 @@ class Api:
             r = edicion.fijar_voz(self.d, refs, a.get("on"))
         elif accion == "estado":
             r = edicion.fijar_estado(self.d, refs, a.get("estado"))
+        elif accion == "volumen":
+            r = edicion.fijar_volumen(self.d, refs, a.get("db"))
+        elif accion == "duck":
+            r = edicion.fijar_duck(self.d, refs, a.get("db"))
+        elif accion == "fundidos":
+            r = edicion.fijar_fundidos(self.d, refs, entrada_s=a.get("entrada_s"), salida_s=a.get("salida_s"))
         elif accion in ("ancla", "comentario"):
             if ref is None:
                 return 400, {"errores": [f"{accion}: da exactamente una ref"]}

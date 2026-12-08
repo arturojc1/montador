@@ -20,6 +20,9 @@ Cada petición va precedida de un bloque `<seleccion>{json}</seleccion>` con lo 
 - `montador trozo mover REF… (--tras REF | --inicio | --en-su-hora) --json`: con varios REF los encadena en el orden dado. Ej.: `montador trozo mover s1/B.MP4@5 s1/A.MP4@10 --tras s1/C.MP4@2 --json`
 - `montador trozo ancla REF final|estribillo|apertura|ninguna --json`
 - `montador trozo comentario REF "texto" --json`
+- `montador trozo volumen REF… --db X --json`: volumen del sonido propio del clip, de -30 a 0 dB (0 = sin cambio; solo atenúa). Ej.: `montador trozo volumen dia1/GX01.MP4@11.9 --db -8 --json`
+- `montador trozo duck REF… --db -20|-14|0 --json`: cuánto baja la música mientras suena la voz del clip: -14 normal, -20 más baja, 0 sin bajar.
+- `montador trozo fundidos REF… [--entrada S] [--salida S] --json`: fundido del sonido del clip al entrar y/o al salir, de 0 a 1 s (lo que no das no se toca; 0 lo quita).
 - `montador segmento comprobar SID --json`: falta o sobra material, avisos y tomas con su duración real. No guarda nada.
 - `montador foto orden SID ARCHIVO… --json`: nuevo orden de las fotos elegidas (todas, una vez cada una).
 - `montador foto estado REF elegida|quitada --json`: pone la foto (al final) o la quita del montaje.

@@ -34,6 +34,44 @@ class TestEdicion(te.Base):
         with open(self.fichero(sid), "rb") as f:
             return f.read()
 
+    def test_fijar_volumen_y_deshacer(self):
+        self.poner([te.trozo("A.MP4", 10.0, 18.0), te.trozo("B.MP4", 5.0, 9.0)])
+        r = edicion.fijar_volumen(self.d, ["s1/A.MP4@10.0", "s1/B.MP4@5.0"], -12)
+        self.assertEqual([t["volumen_db"] for t in self.trozos()], [-12, -12])
+        self.assertEqual(len(r["cambios"]), 2)
+        with self.assertRaises(ErrorEdicion):
+            edicion.fijar_volumen(self.d, ["s1/A.MP4@10.0"], -40)
+        with self.assertRaises(ErrorEdicion):
+            edicion.fijar_duck(self.d, ["s1/A.MP4@10.0"], -10)
+        edicion.fijar_duck(self.d, ["s1/A.MP4@10.0"], -20)
+        self.assertEqual(self.trozos()[0]["duck_db"], -20)
+        edicion.deshacer(self.d)
+        self.assertNotIn("duck_db", self.trozos()[0])
+        edicion.deshacer(self.d)
+        self.assertNotIn("volumen_db", self.trozos()[0])
+
+    def test_volumen_por_defecto_quita_el_campo(self):
+        edicion.fijar_volumen(self.d, ["s1/A.MP4@10.0"], -6)
+        edicion.fijar_volumen(self.d, ["s1/A.MP4@10.0"], 0)
+        edicion.fijar_duck(self.d, ["s1/A.MP4@10.0"], -20)
+        edicion.fijar_duck(self.d, ["s1/A.MP4@10.0"], -14)
+        self.assertEqual(set(self.trozos()[0]), set(elecciones.CAMPOS))
+
+    def test_fundidos_parciales(self):
+        edicion.fijar_fundidos(self.d, ["s1/A.MP4@10.0"], entrada_s=0.5)
+        t = self.trozos()[0]
+        self.assertEqual(t["fundido_entrada_s"], 0.5)
+        self.assertNotIn("fundido_salida_s", t)
+        edicion.fijar_fundidos(self.d, ["s1/A.MP4@10.0"], salida_s=0.25)
+        t = self.trozos()[0]
+        self.assertEqual((t["fundido_entrada_s"], t["fundido_salida_s"]), (0.5, 0.25))
+        edicion.fijar_fundidos(self.d, ["s1/A.MP4@10.0"], entrada_s=0)
+        self.assertNotIn("fundido_entrada_s", self.trozos()[0])
+        with self.assertRaises(ErrorEdicion):
+            edicion.fijar_fundidos(self.d, ["s1/A.MP4@10.0"], entrada_s=2)
+        with self.assertRaises(ErrorEdicion):
+            edicion.fijar_fundidos(self.d, ["s1/A.MP4@10.0"])
+
     def test_resolver_ref_exacta_y_tolerancia(self):
         self.assertEqual(edicion.resolver_ref(self.d, "s1/A.MP4@10.3"), ("s1", 0))
         with self.assertRaises(ErrorEdicion):

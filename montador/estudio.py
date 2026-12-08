@@ -23,7 +23,7 @@ API (todo JSON, UTF-8; los errores son {"errores": [mensaje, ...]}):
   POST /api/fotos/<id>                {fotos, final, compases_por_foto} -> 200 {avisos} | 400 {errores}
   GET  /api/linea                     el montaje con lo guardado, para previsualizarlo sin render (tomas con su proxy,
                                       música de cada segmento, fotos)
-  POST /api/editar                    {accion: ajustar|mover|voz|estado|ancla|comentario, refs, ...} ->
+  POST /api/editar                    {accion: ajustar|mover|voz|estado|ancla|comentario|volumen|duck|fundidos, refs, ...} ->
                                       200 {lote, cambios: [{ref_antes, ref, campos}], avisos} | 400 {errores}
   POST /api/deshacer                  {lote?, forzar?} -> 200 {lote, ficheros, pisados} | 400 {errores} |
                                       409 {errores, necesita_forzar: true}
