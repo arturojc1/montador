@@ -233,3 +233,54 @@ Para compilar:
   menú Ver en `main.rs` y un evento a la página. En el estudio web, en `localStorage`.
 - **Qué se arrastra y se recorta.** Las tomas de vídeo de V1 de cualquier segmento; las fotos no. Una compilación
   en curso usa lo guardado al empezar, así que editar mientras compila no le afecta.
+
+## Añadidos de Arturo (08-12, segunda ronda)
+
+### Las fotos en la línea de tiempo, editables
+- El segmento de fotos ya está en los datos de la línea, al final, desde 4:36 en Picos. Pero con el zoom normal
+  queda fuera de la vista, y en V1 no se distingue de los vídeos.
+- **«Ajustar» es el zoom por defecto al abrir la pestaña:** todo el montaje cabe en el ancho.
+- **Las fotos se ven como clips propios en V1:** con su miniatura (la vista `vistas/<id>.jpg`, que ya existe) y
+  una banda de color distinta de la de los vídeos.
+- **En la línea de tiempo y en el inspector se pueden editar:**
+  - reordenarlas arrastrando, dentro del segmento de fotos;
+  - quitarlas del montaje;
+  - girarlas 90°;
+  - marcar la foto del cierre;
+  - cambiar los compases por foto (en el inspector, para todo el segmento).
+- **Cada cambio pasa por `edicion.py`**, con lote y deshacer. Hacen falta ediciones nuevas:
+  `fotos_ordenar(d, sid, archivos)`, `foto_estado(d, sid, archivo, elegida)`, `foto_girar(d, sid, archivo, grados)`,
+  `foto_final(d, sid, archivo)` y `fotos_compases(d, sid, n)`.
+- **Ref de una foto:** `<sid>/<archivo>`. Se pueden seleccionar y mandar a Claude igual que los clips.
+
+### Todo se guarda solo
+- **Ninguna pestaña tiene ya botón de guardar:** ni Escenas, ni Frases («Guardar límites»), ni Fotos, ni Música
+  («Guardar tramo»). Cada cambio se guarda al aplicarlo:
+  - los clics, al momento;
+  - lo que se escribe y los deslizadores, 400 ms después del último cambio;
+  - un recorte arrastrado, al soltar.
+- **Todos los guardados crean un lote de deshacer**, incluidas las pestañas. Así el «Deshacer» común y Ctrl+Z
+  deshacen cualquier cambio, venga de donde venga. Las operaciones `guardar`, `guardar_fotos`, `frase`, `tramo` y
+  `ajustar` (de la canción) se envuelven en una instantánea de lote de `edicion.py`.
+- **Un guardado rechazado no pierde nada.** Si el segmento no se puede montar, por ejemplo, el cambio se queda en
+  pantalla marcado como «No guardado: <motivo>», y se reintenta en el siguiente cambio. No hay ningún diálogo.
+- **Desaparece la pregunta de «¿guardar o descartar?»** antes de enviar a Claude, porque ya no hay cambios sin
+  guardar. Lo que queda pendiente es solo un guardado rechazado, que se muestra.
+- **Se mantiene el bloqueo de cambiar de pestaña durante un encargo de Claude.**
+
+### Qué ve Claude: el contexto, a la vista
+- **Encima de la caja de texto del chat**, una franja «Claude verá:»:
+  - con fragmentos seleccionados, una ficha por cada uno: número, segmento, archivo y tramo. Por ejemplo:
+    «1 · Día 1 · GX011193 0:12–0:15». Cada ficha tiene «×» para quitarla y la franja tiene «Quitar todos»;
+  - sin selección: «Ningún fragmento: Claude verá todo el montaje».
+- **En la línea de tiempo**, cada clip seleccionado lleva el mismo número que su ficha. Al pasar el ratón por una
+  ficha, se resalta su clip, y al revés.
+- **Cada mensaje enviado del historial** muestra debajo las fichas que llevaba («con 2 fragmentos: …»). Así queda
+  claro qué contexto tuvo cada encargo.
+
+### El panel de Claude, más compacto
+- **Se quita la cabecera del panel** (el título «Claude» y la fila de botones):
+  - «Deshacer» pasa a la barra de la línea de tiempo, como ya preveía el diseño;
+  - «Nueva conversación» y «Terminal» van a un botón «⋯» pequeño junto a «Enviar».
+- **El chat** (historial, fichas y caja de texto) **usa una letra más pequeña que el resto de la app:** el 87 %
+  del tamaño base, sin bajar de 11 px. Así sigue respetando el zoom de la interfaz.
