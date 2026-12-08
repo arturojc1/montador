@@ -1950,7 +1950,13 @@ function pintarLinea() {
     const v = videoPara(x), otro = v === va ? vb : va;
     const desde = x.toma.entrada_s + (t - x.ini);
     if (v.readyState >= 1 && Math.abs(v.currentTime - desde) > DERIVA_MAX) v.currentTime = desde;
-    v.hidden = false; otro.hidden = true;
+    // Sin parpadeo: los dos <video> se pintan siempre (el de detrás, transparente), así el precargado ya tiene su
+    // fotograma decodificado; y si aún no lo tiene, se queda delante el anterior, congelado, en vez de un negro.
+    const listo = v.readyState >= 2 && !v.seeking;
+    const otroDelante = !otro.hidden && !otro.classList.contains("detras");
+    v.hidden = false; otro.hidden = false;
+    if (listo || !otroDelante) { v.classList.remove("detras"); otro.classList.add("detras"); }
+    else v.classList.add("detras");
     v.style.transform = `scale(${escalaToma(x.toma)})`;
     vozActiva = x.toma.ancla === "apertura"
       || (x.toma.voz && x.toma.voz_inicio_s != null && desde >= x.toma.voz_inicio_s && desde <= x.toma.voz_fin_s);
@@ -1960,9 +1966,10 @@ function pintarLinea() {
     if (!otro.paused) otro.pause();
     // precarga la siguiente toma en el otro <video>
     const sig = L.items[L.items.indexOf(x) + 1];
-    if (sig && sig.tipo === "video" && sig.toma.proxy) cargarEn(otro, sig);
+    // (no mientras el otro siga delante congelado: cambiarle el src lo dejaría en negro)
+    if (sig && sig.tipo === "video" && sig.toma.proxy && otro.classList.contains("detras")) cargarEn(otro, sig);
   } else {
-    for (const v of [va, vb]) { v.hidden = true; if (!v.paused) v.pause(); }
+    for (const v of [va, vb]) { v.hidden = true; v.classList.remove("detras"); if (!v.paused) v.pause(); }
     if (x && x.tipo === "foto" && x.foto.id) {
       const src = url(`vistas/${x.foto.id}.jpg`);
       if (img.dataset.src !== src) { img.dataset.src = src; img.src = src; }

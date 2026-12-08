@@ -394,6 +394,7 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
   background: var(--video); overflow: hidden; border-radius: var(--radio);
 }
 .lin-pantalla video, .lin-pantalla img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.lin-pantalla video.detras { opacity: 0; }   /* precargado: se pinta (decodifica) pero no se ve */
 .lin-pantalla img { transform-origin: center; }
 .lin-controles { display: flex; gap: 8px; align-items: center; justify-content: center; flex-wrap: wrap; width: 100%; }
 .lin-controles .primario { padding: 5px 16px; }
