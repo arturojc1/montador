@@ -126,6 +126,22 @@ class TestEditar(te.Base):
         self.assertEqual(estado, 200, r)
         self.assertIs(self.trozos()[1]["voz"], True)
 
+    def test_editar_concurrente_conserva_ambos_cambios(self):
+        import threading
+        os.environ["MONTADOR_LOTE"] = "conc"
+        resultados = []
+
+        def hacer(ref, estado):
+            resultados.append(self.a.llamar("editar", {"accion": "estado", "refs": [ref], "estado": estado}))
+        hilos = [threading.Thread(target=hacer, args=("s1/A.MP4@10.0", "descartado")),
+                 threading.Thread(target=hacer, args=("s1/A.MP4@30.0", "descartado"))]
+        for h in hilos:
+            h.start()
+        for h in hilos:
+            h.join(30)
+        self.assertEqual([r[0] for r in resultados], [200, 200], resultados)
+        self.assertEqual([t["estado"] for t in self.trozos()], ["descartado", "descartado"])
+
     def test_accion_desconocida_400(self):
         estado, r = self.a.llamar("editar", {"accion": "volar", "refs": ["s1/A.MP4@10.0"]})
         self.assertEqual(estado, 400)

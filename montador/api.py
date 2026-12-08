@@ -659,32 +659,37 @@ class Api:
             return 400, {"errores": ["«refs» debe ser una lista de refs"]}
         ref = refs[0] if len(refs) == 1 else None
         try:
-            if accion == "ajustar":
-                r = edicion.ajustar(self.d, refs, entrada=a.get("entrada"), salida=a.get("salida"),
-                                    duracion=a.get("duracion"), anclar=a.get("anclar", "inicio"))
-            elif accion == "mover":
-                r = edicion.mover(self.d, refs, tras=a.get("tras"), inicio=bool(a.get("inicio")),
-                                  en_su_hora=bool(a.get("en_su_hora")))
-            elif accion == "voz":
-                r = edicion.fijar_voz(self.d, refs, a.get("on"))
-            elif accion == "estado":
-                r = edicion.fijar_estado(self.d, refs, a.get("estado"))
-            elif accion in ("ancla", "comentario"):
-                if ref is None:
-                    return 400, {"errores": [f"{accion}: da exactamente una ref"]}
-                r = (edicion.fijar_ancla(self.d, ref, a.get("ancla")) if accion == "ancla"
-                     else edicion.fijar_comentario(self.d, ref, a.get("texto")))
-            else:
-                return 400, {"errores": [f"acción de edición desconocida: {accion!r}"]}
+            with self.cerrojo:      # edicion usa su propia Api (otro cerrojo): sin reentrada
+                return self._editar_bajo_cerrojo(edicion, accion, refs, ref, a)
         except edicion.ErrorEdicion as x:
             return 400, {"errores": x.errores}
+
+    def _editar_bajo_cerrojo(self, edicion, accion, refs, ref, a):
+        if accion == "ajustar":
+            r = edicion.ajustar(self.d, refs, entrada=a.get("entrada"), salida=a.get("salida"),
+                                duracion=a.get("duracion"), anclar=a.get("anclar", "inicio"))
+        elif accion == "mover":
+            r = edicion.mover(self.d, refs, tras=a.get("tras"), inicio=bool(a.get("inicio")),
+                              en_su_hora=bool(a.get("en_su_hora")))
+        elif accion == "voz":
+            r = edicion.fijar_voz(self.d, refs, a.get("on"))
+        elif accion == "estado":
+            r = edicion.fijar_estado(self.d, refs, a.get("estado"))
+        elif accion in ("ancla", "comentario"):
+            if ref is None:
+                return 400, {"errores": [f"{accion}: da exactamente una ref"]}
+            r = (edicion.fijar_ancla(self.d, ref, a.get("ancla")) if accion == "ancla"
+                 else edicion.fijar_comentario(self.d, ref, a.get("texto")))
+        else:
+            return 400, {"errores": [f"acción de edición desconocida: {accion!r}"]}
         return 200, r
 
     def deshacer(self, a):
         """{lote?, forzar?} -> 200 {lote, ficheros, pisados} | 400 {errores} | 409 {errores, necesita_forzar}."""
         from . import edicion
         try:
-            return 200, edicion.deshacer(self.d, lote=a.get("lote"), forzar=bool(a.get("forzar")))
+            with self.cerrojo:
+                return 200, edicion.deshacer(self.d, lote=a.get("lote"), forzar=bool(a.get("forzar")))
         except edicion.ErrorEdicion as x:
             if any("usa forzar" in e for e in x.errores):
                 return 409, {"errores": x.errores, "necesita_forzar": True}

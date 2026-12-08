@@ -364,6 +364,20 @@ class TestProyecto(Base):
              "tramo": None, "duracion_s": None, "guardado": False}])
 
 
+class TestEditarHttp(Base):
+    def test_post_editar_pasa_el_cuerpo_y_relaya_el_400(self):
+        te_ = [trozo("A.MP4", 10.0, 18.0)]
+        escribir(self.fichero(), {"segmento": "s1", "trozos": te_})
+        estado, r = self.api("POST", "/api/editar", {"accion": "voz", "refs": ["s1/A.MP4@10.0"], "on": True})
+        self.assertEqual(estado, 200, r)
+        self.assertIs(self.leer("estudio/s1.json")["trozos"][0]["voz"], True)
+        estado, r = self.api("POST", "/api/editar", {"accion": "volar", "refs": ["s1/A.MP4@10.0"]})
+        self.assertEqual(estado, 400)
+        self.assertIn("volar", r["errores"][0])
+        estado, r = self.api("GET", "/api/previa")
+        self.assertEqual((estado, r), (200, {"al_dia": False, "previa": None}))
+
+
 class TestEscenas(Base):
     def test_segmento_desconocido_404(self):
         for metodo, ruta, cuerpo in (("GET", "/api/segmento/nada", None), ("GET", "/api/catalogo/nada", None),
