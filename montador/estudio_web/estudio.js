@@ -330,6 +330,7 @@ async function irA(p, sid, { preguntar = true, alCargar } = {}) {
     $("#claude-estado").textContent = AVISO_ENCARGO;
     return false;
   }
+  if (st.pestana === "linea" && p !== "linea" && typeof insVaciar === "function") await insVaciar();   // un valor por guardar no se pierde
   if (preguntar && p !== st.pestana && !(await puedeDejar(`Cambiar a ${NOMBRE_PESTANA[p]}`))) return false;
   if (st.pestana) await vaciarGuardados(st.pestana);
   const nav = ++st.seqNav;
@@ -1706,15 +1707,20 @@ const DERIVA_VIDEO = 0.5, GRACIA_MS = 1000, CAMBIO_MAX_MS = 1500;   // vídeo: d
 function gananciaDb(db) { return db <= -30 ? 0 : Math.pow(10, db / 20); }
 
 /** El volumen del sonido propio de una toma en el instante `desde` (s del clip original): su volumen_db con los
- * fundidos como rampas lineales (0 = el anti-clic de siempre: sin rampa aquí). Solo aritmética. */
+ * fundidos como rampas lineales, sobre lo que suena de verdad en el render: el rango de la voz (`voz_inicio_s`–
+ * `voz_fin_s`) o, en la apertura (o sin rango de voz), toda la toma. Con el fundido en 0 («Automático») valen los de
+ * siempre del render: 0,1 s al entrar y 0,4 al salir en la apertura, 0,05 s en la voz. Solo aritmética. */
 function volumenToma(tm, desde) {
   const db = tm.volumen_db || 0;
   if (tm._db !== db) { tm._db = db; tm._g = gananciaDb(db); }
-  let g = tm._g;
-  const fe = tm.fundido_entrada_s, fs = tm.fundido_salida_s;
-  if (fe > 0) g *= Math.min(1, Math.max(0, (desde - tm.entrada_s) / fe));
-  if (fs > 0) g *= Math.min(1, Math.max(0, (tm.salida_s - desde) / fs));
-  return g;
+  const ap = tm.ancla === "apertura";
+  const a = ap || tm.voz_inicio_s == null ? tm.entrada_s : tm.voz_inicio_s;
+  const b = ap || tm.voz_fin_s == null ? tm.salida_s : tm.voz_fin_s;
+  const dur = b - a;
+  if (!(dur > 0)) return tm._g;
+  const fe = Math.min(tm.fundido_entrada_s > 0 ? tm.fundido_entrada_s : ap ? 0.1 : 0.05, dur);
+  const fs = Math.min(tm.fundido_salida_s > 0 ? tm.fundido_salida_s : ap ? 0.4 : 0.05, dur);
+  return tm._g * Math.min(1, Math.max(0, (desde - a) / fe), Math.max(0, (b - desde) / fs));
 }
 
 /** Cuánto baja la música mientras habla esta toma: su duck_db (−14 por defecto, como el render). */
@@ -2038,10 +2044,10 @@ function dibujarOndaLinea(cv, s) {
   for (const x of L.items) {
     if (x.seg !== s || x.tipo !== "video" || !x.toma.voz || x.toma.voz_inicio_s == null) continue;
     const a = x.ini - s.inicio_s - s.apertura_s + (x.toma.voz_inicio_s - x.toma.entrada_s);
-    voces.push([a, a + (x.toma.voz_fin_s - x.toma.voz_inicio_s)]);
+    voces.push([a, a + (x.toma.voz_fin_s - x.toma.voz_inicio_s), Math.min(1, duckToma(x.toma) * 2.2)]);
   }
   const env = t => Math.max(0, Math.min(1, t / FUNDIDO_ENTRADA, (m.duracion_s - t) / FUNDIDO_SALIDA))
-    * (voces.some(([a, b]) => t >= a && t <= b) ? DUCK * 2.2 : 1);
+    * (voces.find(([a, b]) => t >= a && t <= b) || [0, 0, 1])[2];
   const en = m.energia || [], max = Math.max(...en.map(p => p.rms), 1e-6), mid = h / 2;
   g.fillStyle = colorVar("--onda-tramo");
   g.globalAlpha = 0.75;

@@ -122,17 +122,24 @@ function insVolcar() {
   }
 }
 
-/** El valor que enseña un deslizador: el que está por guardar, si lo hay. */
-function insValor(campo, real) {
+/** Manda ya lo que espera su plazo y espera a que todo lo del inspector esté guardado (antes de salir de la Línea). */
+async function insVaciar() {
+  const ocupado = () => Object.values(INS.campos).some(f => f.timer || f.volando || f.sucio);
+  for (let i = 0; i < 6 && ocupado(); i++) { insVolcar(); await INS.cadena; await Promise.resolve(); }
+  await INS.cadena;
+}
+
+/** El valor que enseña un deslizador: el que está por guardar, solo si es de estos mismos clips (`refs`). */
+function insValor(campo, real, refs) {
   const f = INS.campos[campo];
-  return f && (f.sucio || f.volando) ? f.valor : real;
+  return f && (f.sucio || f.volando) && f.refs.join("|") === refs.join("|") ? f.valor : real;
 }
 
 /** Un deslizador con etiqueta de valor. `local(v)` aplica el valor a las tomas en memoria y devuelve cómo deshacerlo. */
 function insRango(campo, { min, max, paso, valor, texto, refs, cuerpo, local }) {
   const r = ins("input", "ins-rango"), t = ins("span", "ins-valor");
   r.type = "range"; r.min = String(min); r.max = String(max); r.step = String(paso);
-  const v0 = insValor(campo, valor);
+  const v0 = insValor(campo, valor, refs);
   r.value = String(v0); t.textContent = texto(v0);
   r.addEventListener("input", () => {
     const v = Number(r.value);
@@ -307,6 +314,7 @@ function insPanelVarios(xs) {
 
 /** Abre la pestaña Escenas en el segmento del clip y deja su trozo a la vista (resaltado y centrado). */
 async function insVerEnEscenas(x) {
+  await insVaciar();
   const tm = x.toma, sid = x.seg.id, ent = tm.trozo_entrada_s != null ? tm.trozo_entrada_s : tm.entrada_s;
   return irA("escenas", sid, {
     alCargar: () => {

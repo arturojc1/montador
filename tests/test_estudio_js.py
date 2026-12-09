@@ -2835,6 +2835,33 @@ const A = "d1/A.mp4@20.0", B = "d1/B.mp4@20.0", C = "d1/C.mp4@20.0";
   res.repinta = run(`INS.pinturas`) - antes;
   run(`seleccionar("d1#2")`); res.repinta_sel = run(`INS.pinturas`) - antes;
 
+  // --- fundidos sobre el rango de la voz y los automáticos del render ---
+  res.voz_rango = run(`(() => { const t = { entrada_s: 20, salida_s: 30, voz: true, voz_inicio_s: 22, voz_fin_s: 26, fundido_entrada_s: 1, fundido_salida_s: 1 };
+    return [21.9, 22, 22.5, 24, 25.5, 26, 26.1].map(d => volumenToma(t, d)); })()`);
+  res.auto_voz = run(`(() => { const t = { entrada_s: 20, salida_s: 30, voz: true, voz_inicio_s: 22, voz_fin_s: 26 };
+    return [22, 22.025, 22.05, 25.975, 26].map(d => volumenToma(t, d)); })()`);
+  res.auto_apertura = run(`(() => { const t = { ancla: "apertura", entrada_s: 20, salida_s: 25, voz: true, voz_inicio_s: 21, voz_fin_s: 24 };
+    return [20, 20.05, 20.1, 24.6, 24.8, 25].map(d => volumenToma(t, d)); })()`);
+
+  // --- salir de la Línea con un valor por guardar: se guarda antes de cargar la otra pestaña ---
+  await cargar(); sel("d1#0"); fetches.length = 0; timers.length = 0;
+  const vs = rango("Volumen"); vs.value = "-7"; vs.oy.input();
+  const nav = run(`irA("escenas")`);
+  await pausa();
+  res.salir_orden = fetches.map(f => f.ruta.includes("/api/editar") ? "editar" : f.ruta);
+  res.salir_editar = editar();
+  try { await nav; } catch (e) { /* el resto de irA no importa aquí */ }
+  run(`st.pestana = "linea"`);
+
+  // --- un valor pendiente no se enseña en otro clip ---
+  await cargar(); sel("d1#0"); timers.length = 0; retener = new Promise(r => { globalThis.soltar = r; });
+  const va = rango("Volumen"); va.value = "-15"; va.oy.input();
+  run(`seleccionar("d1#1")`);                      // el cambio de selección manda el pendiente y repinta
+  res.otro_clip_vol = [rango("Volumen").value, textoFila("Volumen")];
+  run(`seleccionar("d1#0")`);
+  res.mismo_clip_vol = rango("Volumen").value;
+  globalThis.soltar(); retener = null; await pausa();
+
   // --- Ver en Escenas ---
   await cargar(); sel("d1#1");
   run(`globalThis.__irA = null; irA = async (p, sid, o) => { globalThis.__irA = [p, sid]; E.sid = sid;
@@ -2997,6 +3024,40 @@ class TestInspector(unittest.TestCase):
         self.assertAlmostEqual(medio, 1, places=6)
         self.assertAlmostEqual(b, 0.5, places=6)
         self.assertEqual(fin, 0)
+
+    def test_fundidos_sobre_el_rango_de_la_voz(self):
+        r = self.r
+        f = r["voz_rango"]
+        self.assertEqual(f[0], 0)                                   # antes de la voz
+        self.assertEqual(f[1], 0)                                   # entra en voz_inicio_s
+        self.assertAlmostEqual(f[2], 0.5, places=6)
+        self.assertAlmostEqual(f[3], 1, places=6)
+        self.assertAlmostEqual(f[4], 0.5, places=6)                 # sale antes de voz_fin_s
+        self.assertEqual((f[5], f[6]), (0, 0))
+
+    def test_fundido_automatico_como_el_render(self):
+        r = self.r
+        a = r["auto_voz"]                                           # voz: 0,05 s al entrar y al salir
+        self.assertEqual((a[0], a[4]), (0, 0))
+        self.assertAlmostEqual(a[1], 0.5, places=6)
+        self.assertAlmostEqual(a[2], 1, places=6)
+        self.assertAlmostEqual(a[3], 0.5, places=6)
+        p = r["auto_apertura"]                                      # apertura: 0,1 s al entrar y 0,4 s al salir, toda la toma
+        self.assertEqual((p[0], p[5]), (0, 0))
+        self.assertAlmostEqual(p[1], 0.5, places=6)
+        self.assertAlmostEqual(p[2], 1, places=6)
+        self.assertAlmostEqual(p[3], 1, places=6)
+        self.assertAlmostEqual(p[4], 0.5, places=6)
+
+    def test_salir_de_la_linea_guarda_lo_pendiente(self):
+        r = self.r
+        self.assertEqual(r["salir_orden"][0], "editar")             # antes de cargar nada de la otra pestaña
+        self.assertEqual(r["salir_editar"], [{"accion": "volumen", "refs": ["d1/A.mp4@20.0"], "db": -7}])
+
+    def test_valor_pendiente_solo_en_su_clip(self):
+        r = self.r
+        self.assertEqual(r["otro_clip_vol"], ["0", "0 dB"])
+        self.assertEqual(r["mismo_clip_vol"], "-15")
 
     def test_varios_volumen_a_todos(self):
         r = self.r
