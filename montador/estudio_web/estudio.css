@@ -550,3 +550,13 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .tl-fantasma-etq { position: absolute; left: 0; bottom: 100%; margin-bottom: 2px; padding: 1px 6px; white-space: nowrap;
   font-size: 11px; border-radius: var(--radio); background: var(--papel); color: var(--texto); }
 .tl-fantasma-hueco { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--hilo-f); display: none; }
+
+/* fotos en la línea: miniatura en lienzo y banda de color propia (distinta de la de los vídeos) */
+.tl-clip.foto { background: color-mix(in srgb, var(--estribillo) 28%, var(--clip)); }
+.tl-foto-img { position: absolute; inset: 0 0 5px 0; width: 100%; height: calc(100% - 5px); }
+.tl-banda-foto { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: var(--estribillo); }
+/* menú contextual de una foto */
+.tl-menu { position: fixed; z-index: 30; display: flex; flex-direction: column; min-width: 12em; padding: 4px;
+  background: var(--papel); color: var(--texto); border-radius: var(--radio); box-shadow: 0 4px 16px rgba(0, 0, 0, .35); }
+.tl-menu button { text-align: left; padding: 6px 10px; background: none; border: 0; border-radius: var(--radio); color: inherit; cursor: pointer; font: inherit; }
+.tl-menu button:hover { background: var(--boton); }

@@ -1695,7 +1695,8 @@ async function guardarFotos() {
 
 const L = { datos: null, items: [], total: 0, t: 0, jugando: false, t0: 0, reloj0: 0, raf: 0, cargado: new Map(),
             audioSeg: null, seqCarga: 0, seleccion: new Set(), ancla: null,
-            delante: null, cambio: null, gracia: 0, forzar: false };
+            delante: null, cambio: null, gracia: 0, forzar: false,
+            ajustado: true };       // «Ajustar» es el zoom por defecto: todo el montaje cabe en el ancho
 const DUCK = Math.pow(10, -14 / 20);   // la música baja 14 dB bajo las voces (como el render)
 const FUNDIDO_ENTRADA = 0.4, FUNDIDO_SALIDA = 3.0, DERIVA_MAX = 0.3;
 const DERIVA_VIDEO = 0.5, GRACIA_MS = 1000, CAMBIO_MAX_MS = 1500;   // vídeo: deriva tolerada, arranque sin seeks, tope de espera del cambio
@@ -1894,6 +1895,7 @@ function pintarPista() {
   });
 
   const nums = numerosSeleccion();
+  MINIS_FOTO.length = 0;
   for (const x of L.items) {
     const ancho = x_(x.fin) - x_(x.ini);
     if (x.tipo === "video") {
@@ -1924,13 +1926,13 @@ function pintarPista() {
       const f = x.foto;
       const b = bloque("tl-clip foto", x.ini, x.fin, `${f.archivo} · ${seg(x.fin - x.ini, 2)}`
         + (f.giro ? ` · girada ${f.giro}°` : "") + (f.descripcion ? `\n${f.descripcion}` : ""));
-      if (f.hoja && f.celda) {
-        const m = document.createElement("div"); m.className = "tl-mini foto";
-        celdaFondo(m, f.hoja, f.celda.col, f.celda.fila, f.celda.cols, f.celda.filas);
-        if (f.giro) m.style.transform = `rotate(${f.giro}deg) scale(${f.giro % 180 ? 9 / 16 : 1})`;
-        const tira = document.createElement("div"); tira.className = "tl-tira"; tira.append(m);
-        b.append(tira);
+      if (f.id) {                                       // la miniatura es la vista de la foto, pintada en un lienzo
+        const cv = document.createElement("canvas"); cv.className = "tl-foto-img";
+        b.append(cv);
+        MINIS_FOTO.push({ cv, x, pintado: false });
       }
+      const banda = document.createElement("div"); banda.className = "tl-banda-foto";   // la banda propia de las fotos
+      b.append(banda);
       etiqueta(b, f.archivo.split("/").pop().replace(/\.[^.]+$/, ""), seg(x.fin - x.ini, 1));
       b.dataset.clave = x.clave;
       marcarSel(b, nums);
@@ -1941,6 +1943,58 @@ function pintarPista() {
   const mango = document.createElement("div"); mango.className = "tl-mango"; c.append(mango);
   lienzo.append(c);
   moverCabezalLinea(tiempoLinea());
+  pintarFotosVisibles();
+}
+
+// --- miniaturas de las fotos: un Image por foto (una sola carga), pintado solo si está a la vista ----------------------
+
+const MINIS_FOTO = [];                  // {cv, x, pintado} de la pista actual
+const IMGS_FOTO = new Map();            // id de foto -> {img, listo}
+let rafMinis = 0;
+
+function imagenFoto(id) {
+  let e = IMGS_FOTO.get(id);
+  if (!e && typeof Image === "function") {
+    e = { img: new Image(), listo: false };
+    e.img.onload = () => { e.listo = true; programarMinis(); };
+    e.img.src = url(`vistas/${id}.jpg`);
+    IMGS_FOTO.set(id, e);
+  }
+  return e;
+}
+
+function programarMinis() {
+  if (rafMinis || typeof requestAnimationFrame !== "function") return;
+  rafMinis = requestAnimationFrame(() => { rafMinis = 0; pintarFotosVisibles(); });
+}
+
+/** Dibuja la foto `img` en el lienzo `cv` recortada a cubrir (centrada) y con su giro. */
+function dibujarMiniFoto(cv, img, giro, ancho) {
+  const w = Math.max(Math.round(ancho), 1), h = ALTO_MINI;
+  if (typeof cv.getContext !== "function") return false;
+  const g = cv.getContext("2d");
+  if (!g) return false;
+  cv.width = w; cv.height = h;
+  const vuelta = giro % 180 !== 0, bw = vuelta ? h : w, bh = vuelta ? w : h;
+  const e = Math.max(bw / img.naturalWidth, bh / img.naturalHeight);
+  g.save();
+  g.translate(w / 2, h / 2); g.rotate(giro * Math.PI / 180);
+  g.drawImage(img, -img.naturalWidth * e / 2, -img.naturalHeight * e / 2, img.naturalWidth * e, img.naturalHeight * e);
+  g.restore();
+  return true;
+}
+
+/** Pinta las miniaturas de las fotos que están a la vista y aún no se han pintado (la imagen se carga la primera vez). */
+function pintarFotosVisibles() {
+  const sc = $("#tl-scroll"), a = sc.scrollLeft - 200, b = sc.scrollLeft + (sc.clientWidth || 0) + 200;
+  for (const m of MINIS_FOTO) {
+    if (m.pintado) continue;
+    const x = m.x;
+    if (x_(x.fin) < a || x_(x.ini) > b) continue;
+    const e = imagenFoto(x.foto.id);
+    if (!e || !e.listo) continue;
+    m.pintado = dibujarMiniFoto(m.cv, e.img, ((x.foto.giro || 0) % 360 + 360) % 360, x_(x.fin) - x_(x.ini));
+  }
 }
 
 function colorVar(nombre) { return getComputedStyle(document.documentElement).getPropertyValue(nombre).trim() || "#888"; }
@@ -2206,6 +2260,7 @@ function escribiendoEn(el) {
 document.addEventListener("keydown", ev => {
   if (st.pestana !== "linea" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
   if (escribiendoEn(ev.target)) return;
+  if (ev.key === "Escape" && typeof MENU_FOTO !== "undefined" && MENU_FOTO.el) { cerrarMenuFoto(); return; }
   if (ev.key === "Escape") { if (typeof edicionCancelar === "function" && edicionCancelar()) return; limpiarSeleccion(); return; }
   if (ev.key === " ") L.jugando ? pausarLinea() : reproducirLinea();
   else if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") buscarLinea(tiempoLinea() + (ev.key === "ArrowLeft" ? -5 : 5));
@@ -3251,6 +3306,14 @@ async function iniciar() {
   });
   sc.addEventListener("pointerup", ev => { if (typeof edicionSoltar === "function") edicionSoltar(ev); L.arrastrando = false; });
   sc.addEventListener("pointercancel", () => { if (typeof edicionCancelar === "function") edicionCancelar(); L.arrastrando = false; });
+  sc.addEventListener("scroll", programarMinis);
+  sc.addEventListener("contextmenu", ev => {
+    const clip = clipDe(ev);
+    if (clip && typeof menuFotoAbrir === "function" && menuFotoAbrir(ev, clip)) ev.preventDefault();
+  });
+  document.addEventListener("pointerdown", ev => {          // un clic fuera cierra el menú de la foto
+    if (typeof MENU_FOTO !== "undefined" && MENU_FOTO.el && !(ev.target && typeof ev.target.closest === "function" && ev.target.closest(".tl-menu"))) cerrarMenuFoto();
+  }, true);
   sc.addEventListener("wheel", ev => {
     if (!(ev.ctrlKey || ev.metaKey) || !L.total) return;
     ev.preventDefault();

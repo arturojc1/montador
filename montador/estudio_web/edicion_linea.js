@@ -130,6 +130,15 @@ function huecoDe(g, x_px) {
   return { sid: p.sid, trasRef: mejor.trasRef, x: mejor.x };
 }
 
+/** El orden nuevo de los archivos de las fotos del segmento tras soltar `g.mueven` justo después de `trasRef`
+ * (null: al principio). */
+function ordenFotosTras(g, trasRef) {
+  const mueven = new Set(g.mueven.map(i => i.clave));
+  const resto = L.items.filter(i => i.seg === g.item.seg && i.tipo === "foto" && !mueven.has(i.clave));
+  const k = trasRef == null ? 0 : resto.findIndex(i => refDe(i) === trasRef) + 1;
+  return [...resto.slice(0, k), ...g.mueven, ...resto.slice(k)].map(i => i.foto.archivo);
+}
+
 /** ¿Dejaría el traslado todo como estaba? (soltar en el mismo sitio no llama al motor). */
 function traslado_sin_efecto(g, trasRef) {
   const orden = L.items.filter(i => i.seg === g.item.seg && i.tipo === g.item.tipo && !(i.toma && i.toma.ancla === "apertura"));
@@ -157,17 +166,17 @@ function edicionPulsar(ev, clip) {
   EDL.gesto = null;
   if (EDL.ocupado) return null;
   const x = clip && L.items.find(i => i.clave === clip.dataset.clave);
-  if (!x || x.tipo !== "video" || (x.toma && x.toma.ancla === "apertura")) return null;
+  if (!x || (x.tipo !== "video" && x.tipo !== "foto") || (x.toma && x.toma.ancla === "apertura")) return null;
   const base = { item: x, x0: ev.clientX, y0: ev.clientY || 0, activo: false, ultimo: ev, pointerId: ev.pointerId };
   const asa = ev.target && typeof ev.target.closest === "function" ? ev.target.closest(".tl-asa") : null;
-  if (asa && asa.dataset && (asa.dataset.lado === "izq" || asa.dataset.lado === "der")) {
+  if (x.tipo === "video" && asa && asa.dataset && (asa.dataset.lado === "izq" || asa.dataset.lado === "der")) {
     EDL.gesto = { ...base, tipo: "borde", lado: asa.dataset.lado };
     return { borde: true };
   }
   if (ev.ctrlKey || ev.metaKey || ev.shiftKey) return null;           // Ctrl y Mayús son para elegir
   const elegidos = L.seleccion.has(x.clave) ? itemsSeleccionados() : [];
   const mueven = elegidos.length > 1
-    ? elegidos.filter(i => i.seg === x.seg && i.tipo === "video" && !(i.toma && i.toma.ancla === "apertura"))
+    ? elegidos.filter(i => i.seg === x.seg && i.tipo === x.tipo && !(i.toma && i.toma.ancla === "apertura"))
     : [x];
   EDL.gesto = { ...base, tipo: "mover", mueven, colapsar: elegidos.length > 1 ? x.clave : null };
   return { diferirSel: elegidos.length > 1 };
@@ -304,7 +313,60 @@ function soltarTraslado(g) {
   const hueco = huecoDe(g, xContenido(g, g.ultimo));
   if (!hueco || traslado_sin_efecto(g, hueco.trasRef)) return;               // fuera del segmento o en su mismo sitio
   const refs = g.mueven.map(refDe);
+  if (g.item.tipo === "foto") {                  // las fotos: se manda el orden entero de los archivos del segmento
+    aplicarEdicion({ accion: "fotos_orden", sid: hueco.sid, archivos: ordenFotosTras(g, hueco.trasRef) }, refs);
+    return;
+  }
   aplicarEdicion(hueco.trasRef == null ? { accion: "mover", refs, inicio: true } : { accion: "mover", refs, tras: hueco.trasRef }, refs);
+}
+
+// --- el menú de una foto (clic derecho) ---------------------------------------------------------------------------
+
+/** Las entradas del menú de una foto: las mismas acciones que el inspector. */
+function entradasMenuFoto(x) {
+  const ref = refDe(x);
+  return [
+    { texto: "Quitar del montaje", cuerpo: { accion: "foto_estado", refs: [ref], elegida: false } },
+    { texto: "Girar ↺", cuerpo: { accion: "foto_giro", refs: [ref], grados: -90 } },
+    { texto: "Girar ↻", cuerpo: { accion: "foto_giro", refs: [ref], grados: 90 } },
+    { texto: "Foto del cierre", cuerpo: { accion: "foto_final", refs: [ref] } },
+  ];
+}
+
+const MENU_FOTO = { el: null, entradas: [] };
+
+function cerrarMenuFoto() {
+  if (MENU_FOTO.el) MENU_FOTO.el.remove();
+  MENU_FOTO.el = null; MENU_FOTO.entradas = [];
+}
+
+/** Elige la entrada `i` del menú abierto: manda la edición y cierra el menú. */
+function elegirMenuFoto(i) {
+  const e = MENU_FOTO.entradas[i];
+  cerrarMenuFoto();
+  if (!e) return Promise.resolve(false);
+  return aplicarEdicion(e.cuerpo, e.cuerpo.refs);
+}
+
+/** `contextmenu` sobre un clip: si es una foto, abre su menú en el puntero y devuelve true (el menú del navegador no
+ * debe salir). La foto queda elegida (sola) si no lo estaba. */
+function menuFotoAbrir(ev, clip) {
+  cerrarMenuFoto();
+  const x = clip && L.items.find(i => i.clave === clip.dataset.clave);
+  if (!x || x.tipo !== "foto" || EDL.ocupado) return false;
+  if (!L.seleccion.has(x.clave)) seleccionar(x.clave);
+  MENU_FOTO.entradas = entradasMenuFoto(x);
+  const m = document.createElement("div");
+  m.className = "tl-menu"; m.style.left = `${ev.clientX}px`; m.style.top = `${ev.clientY}px`;
+  MENU_FOTO.entradas.forEach((e, i) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = e.texto;
+    b.addEventListener("click", () => elegirMenuFoto(i));
+    m.append(b);
+  });
+  (document.body || document.documentElement).append(m);
+  MENU_FOTO.el = m;
+  return true;
 }
 
 // --- aplicar y volver a la línea -----------------------------------------------------------------------------------
@@ -330,6 +392,6 @@ async function aplicarEdicion(cuerpo, refsAElegir) {
 /** Elige en la línea recién cargada los clips con esas refs. */
 function elegirPorRefs(refs) {
   L.seleccion.clear(); L.ancla = null;
-  for (const x of L.items) if (x.tipo === "video" && refs.has(refDe(x))) { L.seleccion.add(x.clave); L.ancla = L.ancla || x.clave; }
+  for (const x of L.items) if (refs.has(refDe(x))) { L.seleccion.add(x.clave); L.ancla = L.ancla || x.clave; }
   pintarSeleccion();
 }
