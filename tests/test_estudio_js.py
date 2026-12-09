@@ -1646,7 +1646,7 @@ const fotograma = () => { const hoy = rafs.splice(0); for (const f of hoy) f(); 
 
 // 2 segmentos de 120 bpm en 4/4: compases cada 2 s. d1: A(0-4) B(4-6) C(6-12); d2: D(12-16)
 const toma = (archivo, t, compases, extra = {}) => ({ archivo, entrada_s: 20, salida_s: 20 + compases * 2, trozo_entrada_s: 20, t_segmento_s: t,
-  compases, duracion_clip_s: 60, voz: false, ancla: null, ...extra });
+  compases, duracion_clip_s: 60, trozo_salida_s: 30, voz: false, ancla: null, ...extra });
 const linea = (orden, extraA = {}) => {
   const T = { A: toma("A.mp4", 0, 2, extraA), B: toma("B.mp4", 4, 1), C: toma("C.mp4", 6, 3), D: toma("D.mp4", 0, 2) };
   let t = 0;
@@ -1685,6 +1685,9 @@ const sel = () => run(`[...L.seleccion].sort()`);
   res.iman_sin = run(`duracionImanada(L.items[0], 4.2, true)`);
   res.iman_min = run(`duracionImanada(L.items[0], 0.1, false)`);
   res.limites = run(`limitesRecorte(L.items[0])`);
+  res.limites_izq = run(`limitesRecorte(L.items[0], "fin")`);
+  run(`delete L.items[0].toma.trozo_salida_s`);
+  res.limites_izq_sin = run(`limitesRecorte(L.items[0], "fin")`);
   run(`L.items[0].toma.duracion_clip_s = 24; L.items[0].toma.trozo_entrada_s = 20;`);
   res.limites_fin = run(`limitesRecorte(L.items[0])`);
   res.iman_tope = run(`duracionImanada(L.items[0], 100, false)`);
@@ -1764,6 +1767,35 @@ const sel = () => run(`[...L.seleccion].sort()`);
   await soltar(X(11.9));
   res.escape = editar().length;
 
+  // --- fluidez: con el arrastre en marcha, un fotograma no recorre la línea ni mide el DOM ---
+  const cuenta = { filter: 0, refDe: 0, rect: 0 };
+  const rectOriginal = els["#tl-scroll"].getBoundingClientRect;
+  els["#tl-scroll"].getBoundingClientRect = () => { cuenta.rect++; return rectOriginal(); };
+  res.fluidez = {};
+  for (const modo of ["mover", "borde"]) {
+    await cargar(["A", "B", "C"]); fetches.length = 0;
+    globalThis.__cuenta = cuenta;
+    ctx.__cuenta = cuenta;
+    run(`(() => { const o = refDe; refDe = (...a) => { __cuenta.refDe++; return o(...a); };
+      L.items.filter = function (...a) { __cuenta.filter++; return Array.prototype.filter.apply(this, a); }; })()`);
+    if (modo === "mover") abajo("d1#1", X(5)); else abajo("d1#0", X(4), "der");
+    mover(X(5) + 8); fotograma();                       // aquí empieza el arrastre y se precalcula todo
+    cuenta.filter = cuenta.refDe = cuenta.rect = 0; run(`EDL.pinturas = 0`);
+    for (let i = 1; i <= 50; i++) mover(X(5) + 8 + i * 2);
+    fotograma();
+    res.fluidez[modo] = { ...cuenta, pinturas: run(`EDL.pinturas`) };
+    if (modo === "mover") {
+      els["#tl-scroll"].scrollLeft = 50;
+      for (const f of escuchas.scroll || []) f({});
+      res.origen_tras_scroll = run(`EDL.gesto.origen`);
+      els["#tl-scroll"].scrollLeft = 0;
+    }
+    run(`edicionCancelar()`);
+    run(`refDe = refDe`);
+  }
+  res.hay_escucha_scroll = (escuchas.scroll || []).length > 0;
+  els["#tl-scroll"].getBoundingClientRect = rectOriginal;
+
   // --- deshacer: botón y Ctrl+Z (no en un campo) ---
   fetches.length = 0;
   els["#lin-deshacer"].oy.click(); await pausa();
@@ -1809,6 +1841,17 @@ class TestEdicionLinea(unittest.TestCase):
         self.assertEqual(self.r["limites"], {"min_s": 2, "max_s": 40})               # 60 - 20 s de fichero por delante
         self.assertEqual(self.r["limites_fin"], {"min_s": 2, "max_s": 4})            # 24 - 20
         self.assertLessEqual(self.r["iman_tope"]["dur_s"], 4)
+        # borde izquierdo: hasta el final del trozo (30), no el de la toma centrada (24); sin él, el de la toma
+        self.assertEqual(self.r["limites_izq"], {"min_s": 2, "max_s": 30})
+        self.assertEqual(self.r["limites_izq_sin"], {"min_s": 2, "max_s": 24})
+
+    def test_fotograma_sin_recorrer_la_linea_ni_medir_el_dom(self):
+        for modo in ("mover", "borde"):
+            r = self.r["fluidez"][modo]
+            self.assertEqual((r["filter"], r["refDe"], r["rect"]), (0, 0, 0), modo)
+            self.assertEqual(r["pinturas"], 1, modo)                   # 50 movimientos, un repintado
+        self.assertTrue(self.r["hay_escucha_scroll"])
+        self.assertEqual(self.r["origen_tras_scroll"], 50)             # al desplazarse la línea se vuelve a medir
 
     def test_soltar_borde_derecho_llama_ajustar_anclar_inicio(self):
         self.assertEqual(self.r["derecho"], [{"accion": "ajustar", "refs": ["d1/A.mp4@20.0"], "duracion": 6.05, "anclar": "inicio"}])

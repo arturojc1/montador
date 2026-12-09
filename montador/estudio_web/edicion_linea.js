@@ -50,57 +50,84 @@ function limitesRecorte(item, anclar = "inicio") {
   const min_s = Number.isFinite(uno) ? uno : 0.2;
   let max_s = Infinity;
   if (anclar === "fin") {
-    if (tm.salida_s != null) max_s = tm.salida_s;
+    const fin = tm.trozo_salida_s != null ? tm.trozo_salida_s : tm.salida_s;   // el final del trozo, no el de la toma centrada
+    if (fin != null) max_s = fin;
   } else if (tm.duracion_clip_s) {
     max_s = tm.duracion_clip_s - (tm.trozo_entrada_s != null ? tm.trozo_entrada_s : tm.entrada_s);
   }
   return { min_s, max_s: Math.max(max_s, min_s) };
 }
 
+/** Lo que no cambia mientras se arrastra un borde: los límites y lo que duran 1, 2, 3… compases desde el sitio del
+ * clip (los que caben en los límites). Se calcula una vez al empezar el arrastre. */
+function tablaRecorte(item, anclar = "inicio") {
+  const { min_s, max_s } = limitesRecorte(item, anclar);
+  const spans = [];
+  for (let n = 1; ; n++) {
+    const span = duracionDeCompases(item, n);
+    if (!Number.isFinite(span) || span > max_s + 1e-6) break;
+    spans.push(span);
+  }
+  return { min_s, max_s, spans };
+}
+
+/** Como `duracionImanada`, con la tabla ya calculada: solo aritmética y una búsqueda sobre un array pequeño. */
+function duracionConTabla(tabla, durDeseada, sinIman) {
+  const { min_s, max_s, spans } = tabla;
+  if (sinIman || !spans.length) {
+    const d = limitar(durDeseada, min_s, max_s);
+    return { dur_s: redondear(d), compases: null, visible_s: d };
+  }
+  let k = 0;
+  for (let i = 1; i < spans.length; i++) {
+    if (spans[i] - durDeseada >= durDeseada - spans[i - 1]) break;       // pasó la mitad entre dos: se queda el anterior
+    k = i;
+  }
+  return { dur_s: redondear(Math.min(spans[k] + MARGEN_2C, max_s)), compases: k + 1, visible_s: spans[k] };
+}
+
 /** La duración que se manda al motor para una duración deseada: la de 1, 2, 3… compases más cercana en su sitio del
  * tramo (+ `MARGEN_2C`, como el resto del estudio), sin pasar de los límites. Con `sinIman`, la deseada tal cual (el
  * motor la cuadrará igualmente). -> {dur_s, compases, visible_s}: `visible_s` es lo que ocupará el clip en la línea. */
 function duracionImanada(item, durDeseada, sinIman, anclar = "inicio") {
-  const { min_s, max_s } = limitesRecorte(item, anclar);
-  let mejor = null;
-  if (!sinIman) {
-    for (let n = 1; ; n++) {
-      const span = duracionDeCompases(item, n);
-      if (!Number.isFinite(span) || span > max_s + 1e-6) break;
-      const dif = Math.abs(span - durDeseada);
-      if (!mejor || dif < mejor.dif - 1e-9) mejor = { n, span, dif };
-    }
-  }
-  if (!mejor) {
-    const d = limitar(durDeseada, min_s, max_s);
-    return { dur_s: redondear(d), compases: null, visible_s: d };
-  }
-  return { dur_s: redondear(Math.min(mejor.span + MARGEN_2C, max_s)), compases: mejor.n, visible_s: mejor.span };
+  return duracionConTabla(tablaRecorte(item, anclar), durDeseada, sinIman);
 }
 
 // --- el hueco de destino de un traslado ----------------------------------------------------------------------------
 
+/** Los huecos de un traslado, calculados una vez al empezar a arrastrar: [{x, trasRef}] en px del lienzo (el borde de
+ * cada clip y el inicio del primero) y el rango del segmento. `trasRef` es la ref del clip que queda justo antes sin
+ * contar los que se mueven (null si va el primero). */
+function huecosDe(g) {
+  const s = g.item.seg, mueven = new Set(g.mueven.map(i => i.clave));
+  const xs = L.items.filter(i => i.seg === s && i.tipo === g.item.tipo && !(i.toma && i.toma.ancla === "apertura"));
+  const huecos = [];
+  if (xs.length) {
+    huecos.push({ x: x_(xs[0].ini), trasRef: null });
+    let ref = null;
+    for (const i of xs) {
+      if (!mueven.has(i.clave)) ref = refDe(i);
+      huecos.push({ x: x_(i.fin), trasRef: ref });
+    }
+  }
+  return { huecos, desde: x_(s.inicio_s), hasta: x_(s.inicio_s + s.duracion_s), sid: s.id };
+}
+
 /** El hueco más cercano a `x_px` (px dentro del lienzo) entre dos clips del segmento del clip arrastrado:
- * {sid, trasRef, x}, con `trasRef` la ref del clip que queda justo antes (sin contar los que se mueven) o null si va
- * el primero; null si `x_px` cae fuera del segmento (o no hay arrastre). Genérico por segmento: las fotos (Tarea 11)
- * lo usarán con sus propios items. */
+ * {sid, trasRef, x}; null si `x_px` cae fuera del segmento (o no hay arrastre). Genérico por segmento: las fotos
+ * (Tarea 11) lo usarán con sus propios items. */
 function huecoDestino(x_px) { return huecoDe(EDL.gesto, x_px); }
 
 function huecoDe(g, x_px) {
   if (!g || g.tipo !== "mover") return null;
-  const s = g.item.seg;
-  if (x_px < x_(s.inicio_s) || x_px > x_(s.inicio_s + s.duracion_s)) return null;
-  const mueven = new Set(g.mueven.map(i => i.clave));
-  const xs = L.items.filter(i => i.seg === s && i.tipo === g.item.tipo && !(i.toma && i.toma.ancla === "apertura"));
-  if (!xs.length) return null;
-  let mejor = null, ref = null;
-  const cand = (x, trasRef) => { const d = Math.abs(x - x_px); if (!mejor || d < mejor.d) mejor = { d, x, trasRef }; };
-  cand(x_(xs[0].ini), null);
-  for (const i of xs) {
-    if (!mueven.has(i.clave)) ref = refDe(i);
-    cand(x_(i.fin), ref);
+  const p = g.huecos || (g.huecos = huecosDe(g));
+  if (x_px < p.desde || x_px > p.hasta || !p.huecos.length) return null;
+  let mejor = p.huecos[0], d = Math.abs(mejor.x - x_px);
+  for (let i = 1; i < p.huecos.length; i++) {
+    const di = Math.abs(p.huecos[i].x - x_px);
+    if (di < d) { d = di; mejor = p.huecos[i]; }
   }
-  return { sid: s.id, trasRef: mejor.trasRef, x: mejor.x };
+  return { sid: p.sid, trasRef: mejor.trasRef, x: mejor.x };
 }
 
 /** ¿Dejaría el traslado todo como estaba? (soltar en el mismo sitio no llama al motor). */
@@ -115,10 +142,13 @@ function traslado_sin_efecto(g, trasRef) {
 
 // --- el gesto ----------------------------------------------------------------------------------------------------
 
-function xContenido(ev) {
+/** Posición de un evento dentro del lienzo, con el origen (rect.left - scrollLeft) que se mide al empezar el arrastre y
+ * al desplazarse la línea, no en cada movimiento. */
+function origenLienzo() {
   const sc = $("#tl-scroll");
-  return ev.clientX - sc.getBoundingClientRect().left + sc.scrollLeft;
+  return sc.getBoundingClientRect().left - sc.scrollLeft;
 }
+function xContenido(g, ev) { return ev.clientX - g.origen; }
 
 /** `pointerdown` sobre un clip: prepara el arrastre. -> null si ese clip no se arrastra ni se recorta;
  * {borde: true} si es un recorte (sin scrub); {diferirSel: true} si el clic debe esperar al soltar (el clip ya
@@ -170,6 +200,19 @@ function arrancarFantasma(g) {
   raiz.append(bloque, hueco);
   pista.append(raiz);
   EDL.capa = { raiz, bloque, etq, hueco, cursor: null };
+  // todo lo que el fotograma necesita, de una vez: nada de recorrer la línea ni medir el DOM mientras se arrastra
+  g.origen = origenLienzo();
+  g.alScroll = () => { g.origen = origenLienzo(); };
+  g.sc = $("#tl-scroll");
+  g.sc.addEventListener("scroll", g.alScroll);
+  if (g.tipo === "borde") {
+    g.dur0 = g.item.fin - g.item.ini;
+    g.tabla = tablaRecorte(g.item, g.lado === "der" ? "inicio" : "fin");
+  } else {
+    g.huecos = huecosDe(g);
+    g.ancho = Math.max(g.mueven.reduce((a, i) => a + x_(i.fin - i.ini), 0), 1);
+    g.etiquetaMover = g.mueven.length > 1 ? `${g.mueven.length} clips` : "";
+  }
   if (g.tipo === "mover") for (const i of g.mueven) { const b = claseClip(i.clave); if (b) b.classList.add("arrastrado"); }
   fijarCursor(g.tipo === "borde" ? "ew-resize" : "grabbing");
 }
@@ -188,13 +231,13 @@ function quitarFantasma(g) {
   EDL.capa = null;
   if (g && g.tipo === "mover") for (const i of g.mueven) { const b = claseClip(i.clave); if (b) b.classList.remove("arrastrado"); }
   $("#tl-scroll").style.cursor = "";
+  if (g && g.sc && g.alScroll) g.sc.removeEventListener("scroll", g.alScroll);
 }
 
 /** La duración que sale de arrastrar el borde hasta el evento `ev`. */
 function recorteDe(g, ev) {
-  const dx = (ev.clientX - g.x0) / L.pps, dur0 = g.item.fin - g.item.ini;
-  const deseada = g.lado === "der" ? dur0 + dx : dur0 - dx;
-  return duracionImanada(g.item, deseada, !!ev.shiftKey, g.lado === "der" ? "inicio" : "fin");
+  const dx = (ev.clientX - g.x0) / L.pps;
+  return duracionConTabla(g.tabla, g.lado === "der" ? g.dur0 + dx : g.dur0 - dx, !!ev.shiftKey);
 }
 
 function textoRecorte(r) {
@@ -216,11 +259,10 @@ function pintarFantasma(g) {
     capa.hueco.style.display = "none";
     return;
   }
-  const px = xContenido(ev), hueco = huecoDe(g, px);
-  const ancho = g.mueven.reduce((a, i) => a + x_(i.fin - i.ini), 0);
+  const px = xContenido(g, ev), hueco = huecoDe(g, px), ancho = g.ancho;
   capa.bloque.style.left = `${px - ancho / 2}px`;
   capa.bloque.style.width = `${Math.max(ancho, 1)}px`;
-  capa.etq.textContent = g.mueven.length > 1 ? `${g.mueven.length} clips` : "";
+  capa.etq.textContent = g.etiquetaMover;
   capa.hueco.style.display = hueco ? "block" : "none";
   if (hueco) capa.hueco.style.left = `${hueco.x}px`;
   fijarCursor(hueco ? "grabbing" : "not-allowed");
@@ -259,7 +301,7 @@ function soltarBorde(g) {
 }
 
 function soltarTraslado(g) {
-  const hueco = huecoDe(g, xContenido(g.ultimo));
+  const hueco = huecoDe(g, xContenido(g, g.ultimo));
   if (!hueco || traslado_sin_efecto(g, hueco.trasRef)) return;               // fuera del segmento o en su mismo sitio
   const refs = g.mueven.map(refDe);
   aplicarEdicion(hueco.trasRef == null ? { accion: "mover", refs, inicio: true } : { accion: "mover", refs, tras: hueco.trasRef }, refs);

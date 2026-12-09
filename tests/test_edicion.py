@@ -300,6 +300,14 @@ class TestEdicion(te.Base):
         self.assertTrue(r["tomas"])
         self.assertEqual(r["tomas"][0]["trozo_entrada_s"], 10.0)
 
+    def test_componer_lleva_trozo_salida(self):
+        tramo = elecciones.tramo_del_segmento(self.d, "s1")
+        from montador import catalogo
+        # la salida del trozo (no la de la toma recortada y centrada) permite saber hasta dónde se puede estirar hacia atrás
+        r = elecciones.componer([te.trozo("A.MP4", 10.0, 50.0)], tramo, catalogo.cargar(self.d), [])
+        self.assertEqual(r["tomas"][0]["trozo_salida_s"], 50.0)
+        self.assertLess(r["tomas"][0]["salida_s"], 50.0)
+
     def test_componer_lleva_tras(self):
         tramo = elecciones.tramo_del_segmento(self.d, "s1")
         from montador import catalogo

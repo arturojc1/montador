@@ -615,7 +615,8 @@ def componer(trozos, tramo, catalogo, voces):
         q = _centrar(dict(c), dur, f[0] if f else None)
         toma = {"archivo": c["archivo"], "entrada_s": q["entrada_c"], "salida_s": round(q["entrada_c"] + dur, 3),
                 "t_segmento_s": round(_t(tramo, k), 3), "voz": bool(c["voz"]), "ancla": c.get("ancla"),
-                "compases": m, "trozo_entrada_s": round(c["entrada_s"], 3)}
+                "compases": m, "trozo_entrada_s": round(c["entrada_s"], 3),
+                "trozo_salida_s": round(c["salida_s"], 3)}
         if c.get("tras") is not None:
             toma["tras"] = c["tras"]
         toma.update({k: c[k] for k in SONIDO if k in c})
@@ -651,6 +652,7 @@ def componer(trozos, tramo, catalogo, voces):
                          "salida_s": round(t["entrada_s"] + apertura_s, 3), "t_segmento_s": 0.0, "voz": True,
                          "ancla": "apertura", "compases": 0,
                          "trozo_entrada_s": round(t["entrada_s"], 3),
+                         "trozo_salida_s": round(t["salida_s"], 3),
                          **{k: t[k] for k in SONIDO if k in t}})
     return {"tomas": tomas, "avisos": avisos, "falta_s": falta, "sobra_s": sobra, "apertura_s": apertura_s}
 
