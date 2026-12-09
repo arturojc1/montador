@@ -480,6 +480,7 @@ class Api:
                                             f" material: {round(r['falta_s'] or r['sobra_s'], 1)} s")
                 else:
                     datos = self._leer_estudio(sid, "fotos") or {}
+                    x["compases_por_foto"] = datos.get("compases_por_foto") or 2
                     pl = mod_fotos.plan(dict(datos, compases_por_foto=datos.get("compases_por_foto") or 2),
                                         tramo, entradas)
                     for f in pl["fotos"]:

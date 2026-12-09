@@ -718,6 +718,16 @@ class TestFotos(Base):
             inicio += x["duracion_s"]
         self.assertAlmostEqual(d["duracion_s"], inicio, places=3)
 
+    def test_linea_lleva_comentario_y_compases_por_foto(self):
+        t = trozo("A.MP4", 10.0, 30.0)
+        t["comentario"] = "mejor más corto"
+        self.assertEqual(self.api("POST", "/api/segmento/s1", {"trozos": [t]})[0], 200)
+        self.assertEqual(self.api("POST", "/api/fotos/fotos", {"fotos": ["F1.jpg"], "final": "F1.jpg", "compases_por_foto": 3})[0], 200)
+        _, d = self.api("GET", "/api/linea")
+        segs = {x["id"]: x for x in d["segmentos"]}
+        self.assertEqual(segs["s1"]["tomas"][0]["comentario"], "mejor más corto")
+        self.assertEqual(segs["fotos"]["compases_por_foto"], 3)
+
     def test_giros_se_guardan_y_vuelven(self):
         cuerpo = {"fotos": ["F1.jpg"], "final": "F1.jpg", "compases_por_foto": 2,
                   "giros": {"F1.jpg": 90, "F2.jpg": 270, "F3.jpg": 0}}

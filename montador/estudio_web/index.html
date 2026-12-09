@@ -83,8 +83,7 @@ try {
   </div>
   <div class="lin-d1">
     <aside class="lin-lateral">
-      <div id="lin-contador" class="lin-contador" aria-live="off"><span class="d">0:00</span><span class="f">.0</span></div>
-      <div id="lin-sub" class="lin-sub"></div>
+      <div id="inspector" class="inspector"></div>
       <ul id="lin-segs" class="lin-segs"></ul>
     </aside>
     <div id="div-izq" class="divisor v" role="separator" aria-orientation="vertical" tabindex="0" title="Arrastra para cambiar el ancho; doble clic para restablecer"></div>
@@ -99,6 +98,7 @@ try {
         <button id="lin-atras" type="button" title="Cinco segundos atrás (←)">←</button>
         <button id="lin-play" type="button" class="primario">Reproducir</button>
         <button id="lin-adelante" type="button" title="Cinco segundos adelante (→)">→</button>
+        <span id="lin-tiempo" class="lin-tiempo" aria-live="off"><span class="d">0:00</span><span class="f">.0</span><span class="t"></span></span>
         <span id="lin-actual" class="lin-actual"></span>
       </div>
       <span class="nota">Espacio: reproducir o parar · ← →: 5 s · clic o arrastrar en la línea: mover el cabezal · Ctrl + rueda: zoom</span>
@@ -434,5 +434,6 @@ try {
 <script src="estudio.js"></script>
 <script src="compilar.js"></script>
 <script src="edicion_linea.js"></script>
+<script src="inspector.js"></script>
 </body>
 </html>

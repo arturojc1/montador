@@ -1702,6 +1702,28 @@ const DUCK = Math.pow(10, -14 / 20);   // la música baja 14 dB bajo las voces (
 const FUNDIDO_ENTRADA = 0.4, FUNDIDO_SALIDA = 3.0, DERIVA_MAX = 0.3;
 const DERIVA_VIDEO = 0.5, GRACIA_MS = 1000, CAMBIO_MAX_MS = 1500;   // vídeo: deriva tolerada, arranque sin seeks, tope de espera del cambio
 
+/** Ganancia lineal de un clip con el sonido en `db` (de −30 a 0; −30 es «Silencio»). */
+function gananciaDb(db) { return db <= -30 ? 0 : Math.pow(10, db / 20); }
+
+/** El volumen del sonido propio de una toma en el instante `desde` (s del clip original): su volumen_db con los
+ * fundidos como rampas lineales (0 = el anti-clic de siempre: sin rampa aquí). Solo aritmética. */
+function volumenToma(tm, desde) {
+  const db = tm.volumen_db || 0;
+  if (tm._db !== db) { tm._db = db; tm._g = gananciaDb(db); }
+  let g = tm._g;
+  const fe = tm.fundido_entrada_s, fs = tm.fundido_salida_s;
+  if (fe > 0) g *= Math.min(1, Math.max(0, (desde - tm.entrada_s) / fe));
+  if (fs > 0) g *= Math.min(1, Math.max(0, (tm.salida_s - desde) / fs));
+  return g;
+}
+
+/** Cuánto baja la música mientras habla esta toma: su duck_db (−14 por defecto, como el render). */
+function duckToma(tm) {
+  const db = tm.duck_db == null ? -14 : tm.duck_db;
+  if (tm._dk !== db) { tm._dk = db; tm._dg = Math.pow(10, db / 20); }
+  return tm._dg;
+}
+
 function tiempoLinea() { return L.jugando ? L.t0 + (performance.now() - L.reloj0) / 1000 : L.t; }
 
 async function cargarLinea(sid, nav) {
@@ -1756,15 +1778,14 @@ function pintarListaSegmentos() {
   }
 }
 
-/** Contador grande, línea «de 6:31.6 · segmento · toma i de n» y el segmento activo de la lista. */
+/** El tiempo actual y el total junto a los controles del visor, y el segmento activo de la lista. */
 function pintarMarcoLinea(t, x) {
-  const r = relojLinea(t), total = relojLinea(L.total);
-  const cifras = $("#lin-contador .d"), decima = $("#lin-contador .f");
+  const r = relojLinea(t);
+  const cifras = $("#lin-tiempo .d"), decima = $("#lin-tiempo .f");
   if (L.relojCifras !== r.cifras) { L.relojCifras = r.cifras; cifras.textContent = r.cifras; }
   if (L.relojDecima !== r.decima) { L.relojDecima = r.decima; decima.textContent = `.${r.decima}`; }
+  if (L.relojTotal !== L.total) { const o = relojLinea(L.total); L.relojTotal = L.total; $("#lin-tiempo .t").textContent = ` de ${o.cifras}.${o.decima}`; }
   const s = x ? x.seg : null;
-  const sub = `de ${total.cifras}.${total.decima}` + (x ? ` · ${s.titulo || s.id} · toma ${x.k} de ${x.n}` : "");
-  if (L.relojSub !== sub) { L.relojSub = sub; $("#lin-sub").textContent = sub; }
   const sid = s ? s.id : null;
   if (L.segActivo !== sid) {
     L.segActivo = sid;
@@ -2172,6 +2193,10 @@ function pintarLinea() {
     vozActiva = x.toma.ancla === "apertura"
       || (x.toma.voz && x.toma.voz_inicio_s != null && desde >= x.toma.voz_inicio_s && desde <= x.toma.voz_fin_s);
     v.muted = !vozActiva;
+    if (vozActiva) {
+      const vol = volumenToma(x.toma, desde);
+      if (Math.abs(v.volume - vol) > 0.004) v.volume = vol;
+    }
     if (L.jugando && v.paused) v.play().catch(() => {});
     if (!L.jugando && !v.paused) v.pause();
     if (cambio && L.jugando && !v.paused && !cambio.armado) armarCambio(cambio);
@@ -2222,7 +2247,7 @@ function pintarMusicaLinea(t, x, voz) {
   const desde = m.desde_s + tm;
   if (a.readyState >= 1 && Math.abs(a.currentTime - desde) > DERIVA_MAX) a.currentTime = desde;
   const fundido = Math.min(1, tm / FUNDIDO_ENTRADA, (m.duracion_s - tm) / FUNDIDO_SALIDA);
-  a.volume = limitar(Math.min(1, Math.pow(10, (m.ganancia_db || 0) / 20)) * Math.max(fundido, 0) * (voz ? DUCK : 1), 0, 1);
+  a.volume = limitar(Math.min(1, Math.pow(10, (m.ganancia_db || 0) / 20)) * Math.max(fundido, 0) * (voz && x && x.toma ? duckToma(x.toma) : voz ? DUCK : 1), 0, 1);
   if (L.jugando && a.paused) a.play().catch(() => {});
   if (!L.jugando && !a.paused) a.pause();
 }
@@ -2316,6 +2341,7 @@ function pintarSeleccion() {
   const nums = numerosSeleccion();
   for (const b of $$(".tl-clip")) marcarSel(b, nums);
   pintarFichas();
+  if (typeof pintarInspector === "function") pintarInspector();
 }
 
 function itemsSeleccionados() { return L.items.filter(x => L.seleccion.has(x.clave)); }

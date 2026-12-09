@@ -619,6 +619,8 @@ def componer(trozos, tramo, catalogo, voces):
                 "trozo_salida_s": round(c["salida_s"], 3)}
         if c.get("tras") is not None:
             toma["tras"] = c["tras"]
+        if c.get("comentario"):
+            toma["comentario"] = c["comentario"]
         toma.update({k: c[k] for k in SONIDO if k in c})
         if f:
             vs = f[1]
@@ -653,6 +655,7 @@ def componer(trozos, tramo, catalogo, voces):
                          "ancla": "apertura", "compases": 0,
                          "trozo_entrada_s": round(t["entrada_s"], 3),
                          "trozo_salida_s": round(t["salida_s"], 3),
+                         **({"comentario": t["comentario"]} if t.get("comentario") else {}),
                          **{k: t[k] for k in SONIDO if k in t}})
     return {"tomas": tomas, "avisos": avisos, "falta_s": falta, "sobra_s": sobra, "apertura_s": apertura_s}
 
