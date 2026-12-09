@@ -777,10 +777,11 @@ fn main() {
     let tareas = Tareas::new(puente.clone());
     let medios_proyecto = Arc::new(medios::Proyecto::new(None));
     let p = puente.clone();
-    let pedir_vista: medios::PedirVista = Arc::new(move |fid: &str| {
-        let (estado, cuerpo) = tauri::async_runtime::block_on(p.llamar_interna("vista_foto", json!({"fid": fid})));
+    let pedir_vista: medios::PedirVista = Arc::new(move |fid: &str, mini: bool| {
+        let op = if mini { "vista_mini" } else { "vista_foto" };
+        let (estado, cuerpo) = tauri::async_runtime::block_on(p.llamar_interna(op, json!({"fid": fid})));
         if estado != 200 {
-            eprintln!("[medios] vista_foto {fid}: {estado} {cuerpo}");
+            eprintln!("[medios] {op} {fid}: {estado} {cuerpo}");
         }
     });
     let servidor =

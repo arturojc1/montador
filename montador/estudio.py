@@ -10,6 +10,7 @@ API (todo JSON, UTF-8; los errores son {"errores": [mensaje, ...]}):
   GET  /                              estudio_web/index.html (/<f> o /static/<f>: el resto de esa carpeta)
   GET  /proxies/<f>.mp4, /audio/<f>.mp3   200, o 206/416 con Range (Accept-Ranges: bytes)
   GET  /hojas/<f>.jpg                 hoja de contacto
+  GET  /vistas/mini/<id>.jpg          miniatura (96 px de alto) de esa foto, para la línea de tiempo; se hace una vez
   GET  /vistas/<id>.jpg               copia de una foto del catálogo a 1600 px como mucho (para verla en grande; se
                                       hace la primera vez en vistas/ y se rehace si cambia el original)
   GET  /api/proyecto                  {titulo, segmentos: [{id, tipo, titulo, cancion, auto, tramo, duracion_s,
@@ -149,6 +150,11 @@ class Manejador(BaseHTTPRequestHandler):
                 return self._archivo(os.path.join(self.server.d, p[0]), [p[1]], rango=rango)
             if p[0] == "vistas" and len(p) == 2 and p[1].lower().endswith(".jpg"):
                 estado, cuerpo = self.server.api.llamar("vista_foto", {"fid": p[1][:-4]})
+                if estado != 200:
+                    return self._error(estado, cuerpo["errores"][0])
+                return self._archivo(self.server.d, cuerpo["ruta"].split("/"))
+            if p[0] == "vistas" and len(p) == 3 and p[1] == "mini" and p[2].lower().endswith(".jpg"):
+                estado, cuerpo = self.server.api.llamar("vista_mini", {"fid": p[2][:-4]})
                 if estado != 200:
                     return self._error(estado, cuerpo["errores"][0])
                 return self._archivo(self.server.d, cuerpo["ruta"].split("/"))

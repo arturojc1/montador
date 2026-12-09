@@ -487,6 +487,7 @@ class Api:
                         cel = celdas.get(c.get("ruta"))
                         x["fotos"].append({"archivo": f["archivo"], "id": c.get("id"), "t_segmento_s": f["t_segmento_s"],
                                            "dur_s": f["dur_s"], "giro": f.get("giro", 0),
+                                           "final": f["archivo"] == datos.get("final"),
                                            "descripcion": c.get("descripcion", ""),
                                            "hoja": cel["hoja"] if cel else None,
                                            "celda": ({k: cel[k] for k in ("col", "fila", "cols", "filas")} if cel else None)})
@@ -526,6 +527,30 @@ class Api:
                     raise ErrorApi("no se pudo preparar la foto en grande", 500)
                 os.replace(tmp, destino)
         return nombre
+
+    MINI_ALTO = 96
+
+    def vista_mini(self, fid):
+        """Ruta (en vistas/) de la miniatura de la foto `fid`: unos 96 px de alto, con la proporción y la orientación
+        de la vista grande, de la que sale con ffmpeg. Se hace una vez y se rehace si la vista es más reciente."""
+        grande = os.path.join(self.d, "vistas", self.vista_foto(fid))        # valida el id y deja la vista al día
+        carpeta = os.path.join(self.d, "vistas", "mini")
+        nombre = fid + ".jpg"
+        destino = os.path.join(carpeta, nombre)
+        with self.cerrojo_vistas:
+            if not (os.path.isfile(destino) and os.path.getmtime(destino) >= os.path.getmtime(grande)):
+                os.makedirs(carpeta, exist_ok=True)
+                tmp = destino + ".en_curso.jpg"
+                r = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-y", "-i", grande,
+                                    "-frames:v", "1", "-vf", f"scale=-2:'min({self.MINI_ALTO},ih)',format=yuvj420p",
+                                    "-q:v", "5", "-update", "1", tmp],
+                                   capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                if r.returncode != 0 or not os.path.isfile(tmp):
+                    if os.path.exists(tmp):
+                        os.unlink(tmp)
+                    raise ErrorApi("no se pudo preparar la miniatura de la foto", 500)
+                os.replace(tmp, destino)
+        return "mini/" + nombre
 
     def api_fotos(self, sid):
         p = self._proyecto()
@@ -797,6 +822,8 @@ class Api:
             return 200, self.api_fotos(a.get("sid"))
         if op == "vista_foto":
             return 200, {"ruta": "vistas/" + self.vista_foto(a.get("fid"))}
+        if op == "vista_mini":
+            return 200, {"ruta": "vistas/" + self.vista_mini(a.get("fid"))}
         if op == "vista":
             return 200, self.vista(a["sid"], a["trozos"])
         if op == "guardar":

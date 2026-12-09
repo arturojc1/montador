@@ -19,8 +19,9 @@ use std::time::Duration;
 pub const MAX_CONEXIONES: usize = 32;
 const ESPERA_RED: Duration = Duration::from_secs(30);
 
-/// Pide al motor la vista de una foto (`vista_foto`) y vuelve cuando ha acabado, haya salido bien o no.
-pub type PedirVista = Arc<dyn Fn(&str) + Send + Sync>;
+/// Pide al motor la vista de una foto (`vista_foto`; con `true`, su miniatura `vista_mini`) y vuelve cuando ha
+/// acabado, haya salido bien o no.
+pub type PedirVista = Arc<dyn Fn(&str, bool) + Send + Sync>;
 
 /// Carpetas que se sirven y la extensión que se admite en cada una.
 const CARPETAS: [(&str, &str); 4] = [("proxies", "mp4"), ("hojas", "jpg"), ("audio", "mp3"), ("vistas", "jpg")];
@@ -57,14 +58,22 @@ pub fn resolver(raiz: &Path, ruta: &str) -> Result<PathBuf, Rechazo> {
     if ruta.contains(['\\', '\0', '%']) {
         return Err(Rechazo::Prohibida);
     }
-    let (carpeta, nombre) = ruta.split_once('/').ok_or(Rechazo::Prohibida)?;
+    let (carpeta, mut nombre) = ruta.split_once('/').ok_or(Rechazo::Prohibida)?;
+    // Las miniaturas de las fotos viven en `vistas/mini/`, la única subcarpeta que se sirve.
+    let sub = match nombre.strip_prefix("mini/") {
+        Some(resto) if carpeta == "vistas" => {
+            nombre = resto;
+            "mini"
+        }
+        _ => "",
+    };
     let ext = CARPETAS.iter().find(|(c, _)| *c == carpeta).ok_or(Rechazo::Prohibida)?.1;
     let (base, e) = nombre.rsplit_once('.').ok_or(Rechazo::Prohibida)?;
     if nombre.contains('/') || nombre.starts_with('.') || base.is_empty() || !e.eq_ignore_ascii_case(ext) {
         return Err(Rechazo::Prohibida);
     }
     let raiz = raiz.canonicalize().map_err(|_| Rechazo::NoExiste)?;
-    let fichero = raiz.join(carpeta).join(nombre);
+    let fichero = raiz.join(carpeta).join(sub).join(nombre);
     if fichero.symlink_metadata().is_err() {
         return Err(Rechazo::NoExiste);
     }
@@ -76,12 +85,16 @@ pub fn resolver(raiz: &Path, ruta: &str) -> Result<PathBuf, Rechazo> {
     Ok(canon)
 }
 
-/// `vistas/<fid>.jpg` (con `%XX`) → `fid`; cualquier otra ruta, `None`.
-fn fid_de_vista(ruta: &str) -> Option<String> {
+/// `vistas/<fid>.jpg` o `vistas/mini/<fid>.jpg` (con `%XX`) → `(fid, es_miniatura)`; cualquier otra ruta, `None`.
+fn fid_de_vista(ruta: &str) -> Option<(String, bool)> {
     let ruta = decodificar(ruta)?;
     let nombre = ruta.strip_prefix("vistas/")?;
+    let (mini, nombre) = match nombre.strip_prefix("mini/") {
+        Some(resto) => (true, resto),
+        None => (false, nombre),
+    };
     let (fid, ext) = nombre.rsplit_once('.')?;
-    (ext.eq_ignore_ascii_case("jpg") && !fid.is_empty()).then(|| fid.to_string())
+    (ext.eq_ignore_ascii_case("jpg") && !fid.is_empty()).then(|| (fid.to_string(), mini))
 }
 
 /// Cabecera `Range` → bytes `(desde, hasta)` inclusivos. `Ok(None)`: servir entero (sin cabecera, o una
@@ -312,8 +325,8 @@ fn responder(
         Ok(f) => f,
         // Falta la vista de una foto: la hace el motor (`vista_foto`) y se vuelve a mirar.
         Err(Rechazo::NoExiste) => match fid_de_vista(ruta) {
-            Some(fid) => {
-                pedir_vista(&fid);
+            Some((fid, mini)) => {
+                pedir_vista(&fid, mini);
                 match resolver(&raiz, ruta) {
                     Ok(f) => f,
                     Err(_) => return cabecera(salida, "404 Not Found", 0, ""),
@@ -452,8 +465,9 @@ mod tests {
 
     #[test]
     fn fid_de_vista_solo_para_vistas_jpg() {
-        assert_eq!(fid_de_vista("vistas/F12.jpg").as_deref(), Some("F12"));
-        assert_eq!(fid_de_vista("vistas/F%2012.JPG").as_deref(), Some("F 12"));
+        assert_eq!(fid_de_vista("vistas/F12.jpg"), Some(("F12".to_string(), false)));
+        assert_eq!(fid_de_vista("vistas/F%2012.JPG"), Some(("F 12".to_string(), false)));
+        assert_eq!(fid_de_vista("vistas/mini/F12.jpg"), Some(("F12".to_string(), true)));
         assert_eq!(fid_de_vista("hojas/F12.jpg"), None);
         assert_eq!(fid_de_vista("vistas/F12.png"), None);
         assert_eq!(fid_de_vista("vistas/.jpg"), None);
@@ -496,7 +510,7 @@ mod tests {
     }
 
     fn servidor(nombre: &str) -> (String, String, String) {
-        servidor_con(raiz_de_prueba(nombre), Arc::new(|_: &str| {}))
+        servidor_con(raiz_de_prueba(nombre), Arc::new(|_: &str, _: bool| {}))
     }
 
     fn servidor_con(raiz: PathBuf, pedir_vista: PedirVista) -> (String, String, String) {
@@ -573,15 +587,21 @@ mod tests {
         let raiz = raiz_de_prueba("vistas");
         let pedidas = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let (r, p) = (raiz.clone(), pedidas.clone());
-        let pedir: PedirVista = Arc::new(move |fid: &str| {
-            p.lock().unwrap().push(fid.to_string());
-            if fid == "F1" {
+        let pedir: PedirVista = Arc::new(move |fid: &str, mini: bool| {
+            p.lock().unwrap().push(format!("{fid}{}", if mini { " mini" } else { "" }));
+            if fid == "F1" && mini {
+                fs::create_dir_all(r.join("vistas/mini")).unwrap();
+                fs::write(r.join("vistas/mini/F1.jpg"), b"mini").unwrap();
+            } else if fid == "F1" {
                 fs::write(r.join("vistas/F1.jpg"), b"vista").unwrap();
             }
         });
         let (base, a, k) = servidor_con(raiz, pedir);
         let r = get(&base, &a, &format!("/{k}/vistas/F1.jpg"), "");
         assert!(r.starts_with("HTTP/1.1 200 OK\r\n") && r.ends_with("\r\n\r\nvista"), "{r}");
+        // La miniatura, en su subcarpeta.
+        let r = get(&base, &a, &format!("/{k}/vistas/mini/F1.jpg"), "");
+        assert!(r.starts_with("HTTP/1.1 200 OK\r\n") && r.ends_with("\r\n\r\nmini"), "{r}");
         // Ya existe: no se vuelve a pedir.
         let r = get(&base, &a, &format!("/{k}/vistas/F1.jpg"), "");
         assert!(r.starts_with("HTTP/1.1 200 OK\r\n"), "{r}");
@@ -589,11 +609,11 @@ mod tests {
         let r = get(&base, &a, &format!("/{k}/vistas/NADA.jpg"), "");
         assert!(r.starts_with("HTTP/1.1 404 Not Found\r\n"), "{r}");
         // Lo que falta fuera de vistas/ o lo prohibido no llega al motor.
-        for ruta in ["proxies/NOEXISTE.mp4", "vistas/..%2fcatalogo.jpg", "hojas/F2.jpg"] {
+        for ruta in ["proxies/NOEXISTE.mp4", "vistas/..%2fcatalogo.jpg", "hojas/F2.jpg", "vistas/mini/..%2fF1.jpg", "hojas/mini/F1.jpg", "vistas/mini/mini/F1.jpg"] {
             let r = get(&base, &a, &format!("/{k}/{ruta}"), "");
             assert!(r.starts_with("HTTP/1.1 404 Not Found\r\n"), "{ruta}: {r}");
         }
-        assert_eq!(*pedidas.lock().unwrap(), ["F1", "NADA"]);
+        assert_eq!(*pedidas.lock().unwrap(), ["F1", "F1 mini", "NADA"]);
     }
 
     #[test]

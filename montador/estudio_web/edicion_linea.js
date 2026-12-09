@@ -107,6 +107,7 @@ function huecosDe(g) {
     let ref = null;
     for (const i of xs) {
       if (!mueven.has(i.clave)) ref = refDe(i);
+      if (i.tipo === "foto" && i.foto.final) continue;        // la foto del cierre va siempre la última: nada tras ella
       huecos.push({ x: x_(i.fin), trasRef: ref });
     }
   }
@@ -313,6 +314,10 @@ function soltarTraslado(g) {
   const hueco = huecoDe(g, xContenido(g, g.ultimo));
   if (!hueco || traslado_sin_efecto(g, hueco.trasRef)) return;               // fuera del segmento o en su mismo sitio
   const refs = g.mueven.map(refDe);
+  if (g.item.tipo === "foto" && g.mueven.some(i => i.foto.final)) {
+    estadoLinea("La foto del cierre va siempre la última; cambia cuál es con «Foto del cierre».", true);
+    return;
+  }
   if (g.item.tipo === "foto") {                  // las fotos: se manda el orden entero de los archivos del segmento
     aplicarEdicion({ accion: "fotos_orden", sid: hueco.sid, archivos: ordenFotosTras(g, hueco.trasRef) }, refs);
     return;
@@ -366,6 +371,12 @@ function menuFotoAbrir(ev, clip) {
   });
   (document.body || document.documentElement).append(m);
   MENU_FOTO.el = m;
+  const r = typeof m.getBoundingClientRect === "function" ? m.getBoundingClientRect() : null;     // una sola medida
+  const W = window.innerWidth, H = window.innerHeight;
+  if (r && typeof W === "number" && typeof H === "number") {
+    m.style.left = `${Math.max(0, Math.min(ev.clientX, W - r.width - 4))}px`;
+    m.style.top = `${Math.max(0, Math.min(ev.clientY, H - r.height - 4))}px`;
+  }
   return true;
 }
 

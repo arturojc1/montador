@@ -108,6 +108,7 @@ function rutaAOp(metodo, ruta, cuerpo) {
   const c = cuerpo || {};
   if (p[0] !== "") return null;
   if (p[1] === "vistas" && p.length === 3 && get && /\.jpg$/.test(p[2])) return { op: "vista_foto", args: { fid: p[2].slice(0, -4) } };
+  if (p[1] === "vistas" && p[2] === "mini" && p.length === 4 && get && /\.jpg$/.test(p[3])) return { op: "vista_mini", args: { fid: p[3].slice(0, -4) } };
   if (p[1] !== "api") return null;
   const [, , area, id, resto] = p;
   if (p.length === 3) {
@@ -1957,7 +1958,7 @@ function imagenFoto(id) {
   if (!e && typeof Image === "function") {
     e = { img: new Image(), listo: false };
     e.img.onload = () => { e.listo = true; programarMinis(); };
-    e.img.src = url(`vistas/${id}.jpg`);
+    e.img.src = url(`vistas/mini/${id}.jpg`);       // la miniatura de ~96 px, no la vista grande
     IMGS_FOTO.set(id, e);
   }
   return e;
@@ -3306,7 +3307,7 @@ async function iniciar() {
   });
   sc.addEventListener("pointerup", ev => { if (typeof edicionSoltar === "function") edicionSoltar(ev); L.arrastrando = false; });
   sc.addEventListener("pointercancel", () => { if (typeof edicionCancelar === "function") edicionCancelar(); L.arrastrando = false; });
-  sc.addEventListener("scroll", programarMinis);
+  sc.addEventListener("scroll", () => { programarMinis(); if (typeof cerrarMenuFoto === "function") cerrarMenuFoto(); });
   sc.addEventListener("contextmenu", ev => {
     const clip = clipDe(ev);
     if (clip && typeof menuFotoAbrir === "function" && menuFotoAbrir(ev, clip)) ev.preventDefault();
@@ -3324,7 +3325,10 @@ async function iniciar() {
   $("#tl-mas").addEventListener("click", () => fijarZoom(L.pps * 1.6, centro()));
   $("#tl-menos").addEventListener("click", () => fijarZoom(L.pps / 1.6, centro()));
   $("#tl-ajustar").addEventListener("click", () => { L.ajustado = true; fijarZoom(0); });
-  window.addEventListener("resize", () => { if (st.pestana === "linea") aplicarPaneles({}, false); });   // reajusta a la ventana y repinta
+  window.addEventListener("resize", () => {
+    if (typeof cerrarMenuFoto === "function") cerrarMenuFoto();
+    if (st.pestana === "linea") aplicarPaneles({}, false);
+  });   // reajusta a la ventana y repinta
   $("#zoom-cerrar").addEventListener("click", cerrarZoom);
   $("#zoom-izq").addEventListener("click", () => girar(P.zoom, -90));
   $("#zoom-der").addEventListener("click", () => girar(P.zoom, 90));

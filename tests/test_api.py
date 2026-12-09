@@ -81,6 +81,22 @@ class TestApi(te.Base):
         for malo in ("A", "NO", "F2"):
             self.assertEqual(self.a.llamar("vista_foto", {"fid": malo})[0], 404, malo)
 
+    def test_vista_mini_pequena_reutilizada_y_ids_malos(self):
+        self.jpeg()
+        estado, cuerpo = self.a.llamar("vista_mini", {"fid": "F1"})
+        self.assertEqual((estado, cuerpo), (200, {"ruta": "vistas/mini/F1.jpg"}))
+        ruta = os.path.join(self.d, cuerpo["ruta"])
+        self.assertTrue(os.path.isfile(ruta))
+        alto = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=height",
+                               "-of", "csv=p=0", ruta], capture_output=True, text=True).stdout.strip()
+        self.assertLessEqual(int(alto), 96)
+        m = os.path.getmtime(ruta)
+        self.assertEqual(self.a.llamar("vista_mini", {"fid": "F1"})[0], 200)
+        self.assertEqual(os.path.getmtime(ruta), m)                     # reutilizada, no rehecha
+        self.assertEqual(self.pedir("GET", "/vistas/mini/F1.jpg")[0].status, 200)
+        for malo in ("A", "NO", "F2", "../F1", ""):
+            self.assertEqual(self.a.llamar("vista_mini", {"fid": malo})[0], 404, malo)
+
 
 class TestLotesDeGuardado(te.Base):
     def setUp(self):

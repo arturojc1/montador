@@ -2368,6 +2368,7 @@ _PRELUDIO_FOTOS = (ARNES_EDICION.split("(async () => {")[0]
     .replace("document.createElement = () => new El();", """const etiquetas = [], lienzos = [], dibujos = { drawImage: 0, giros: [] }, imagenes = [];
 document.createElement = tag => {
   const e = new El(); e.tag = tag; etiquetas.push(tag);
+  e.getBoundingClientRect = () => ({ width: 180, height: 120 });
   if (tag === "canvas") e.getContext = () => ({ save() {}, restore() {}, translate() {}, rotate(a) { dibujos.giros.push(a); },
                                                 drawImage() { dibujos.drawImage++; } });
   return e;
@@ -2384,13 +2385,13 @@ const lineaF = () => {
   d.duracion_s = 24;
   d.segmentos.pop();
   d.segmentos.push({ id: "f1", tipo: "fotos", titulo: "Fotos", inicio_s: 12, duracion_s: 12, apertura_s: 0, musica: null, tomas: [], errores: [],
-    fotos: ARCH.map((a, k) => ({ archivo: a, id: "i" + k, t_segmento_s: k * 3, dur_s: 3, giro: k === 1 ? 90 : 0, descripcion: "", hoja: null, celda: null })) });
+    fotos: ARCH.map((a, k) => ({ archivo: a, id: "i" + k, t_segmento_s: k * 3, dur_s: 3, giro: k === 1 ? 90 : 0, final: k === 3, descripcion: "", hoja: null, celda: null })) });
   return d;
 };
 const cargarF = async () => { datosLinea = lineaF(); await run(`cargarLinea(null, st.seqNav)`); await pausa(); };
-const menu = async (clave, x) => {
+const menu = async (clave, x, y = 10) => {
   let prevenido = false;
-  const ev = evt(x, { target: { closest: s => (s === ".tl-clip" ? clip(clave) : null) }, preventDefault() { prevenido = true; } });
+  const ev = evt(x, { clientY: y, target: { closest: s => (s === ".tl-clip" ? clip(clave) : null) }, preventDefault() { prevenido = true; } });
   for (const f of escuchas.contextmenu) f(ev);
   return prevenido;
 };
@@ -2440,7 +2441,12 @@ const menu = async (clave, x) => {
   };
   res.arrastre_medio = await caso("f1#0", 13, 20.9);        // a entre c y d
   res.arrastre_final = await caso("f1#0", 13, 23.9);
-  res.arrastre_inicio = await caso("f1#3", 22, 12.1);
+  res.arrastre_inicio = await caso("f1#2", 21, 12.1);
+  res.arrastre_cierre = await caso("f1#3", 23, 13);
+  res.arrastre_cierre_estado = { texto: els["#lin-estado"].textContent, error: els["#lin-estado"].cl.has("error") };
+  els["#lin-estado"].textContent = "";
+  res.huecos_tras_cierre = (await cargarF(), abajo("f1#0", X(13)), mover(X(14)), fotograma(), run(`EDL.gesto.huecos.huecos.map(h => h.x / L.pps)`));
+  run(`edicionCancelar()`);
   res.arrastre_mismo = await caso("f1#1", 16, 15.5);
   res.arrastre_fuera = await caso("f1#1", 16, 5);
   res.arrastre_sel = sel();
@@ -2455,6 +2461,14 @@ const menu = async (clave, x) => {
   res.menu_foto = await menu("f1#2", X(21));
   res.menu_textos = run(`MENU_FOTO.entradas.map(e => e.texto)`);
   res.menu_sel = sel();
+  res.menu_pos = [];
+  for (const [x, y] of [[X(0), 20], [1990, 690], [1990, 20], [100, 690]]) {
+    window.innerWidth = 2000; window.innerHeight = 700;
+    await menu("f1#2", x, y); const m = run(`MENU_FOTO.el`); res.menu_pos.push([m.style.left, m.style.top]);
+  }
+  window.innerWidth = 2000; window.innerHeight = 700;
+  res.menu_scroll = (() => { for (const f of escuchas.scroll || []) f({}); return run(`MENU_FOTO.el === null`); })();
+  await menu("f1#2", X(21));
   res.menu_botones = run(`MENU_FOTO.el.children.length`);
   res.menu_acciones = [];
   for (let i = 0; i < 4; i++) {
@@ -2500,7 +2514,7 @@ class TestFotosEnLinea(unittest.TestCase):
         r = self.r
         self.assertEqual(r["video_tags"], 0)
         self.assertTrue(r["lienzo_foto"])
-        self.assertEqual(sorted(r["imagenes"]), [f"/vistas/i{k}.jpg" for k in range(4)])   # una por foto, una sola vez
+        self.assertEqual(sorted(r["imagenes"]), [f"/vistas/mini/i{k}.jpg" for k in range(4)])   # miniaturas, una por foto
         self.assertEqual(r["dibujadas"], 4)
         self.assertIn(1.571, r["giros"])                                                    # la girada 90° se rota
         self.assertEqual((r["fuera_imagenes"], r["fuera_dibujos"]), (0, 0))                 # fuera de la vista, ni se carga
@@ -2516,12 +2530,28 @@ class TestFotosEnLinea(unittest.TestCase):
         r = self.r
         def cuerpo(archivos): return [{"accion": "fotos_orden", "sid": "f1", "archivos": archivos}]
         self.assertEqual(r["arrastre_medio"], cuerpo(["b.jpg", "c.jpg", "a.jpg", "d.jpg"]))
-        self.assertEqual(r["arrastre_final"], cuerpo(["b.jpg", "c.jpg", "d.jpg", "a.jpg"]))
-        self.assertEqual(r["arrastre_inicio"], cuerpo(["d.jpg", "a.jpg", "b.jpg", "c.jpg"]))
-        self.assertEqual(r["arrastre_varios"], cuerpo(["b.jpg", "d.jpg", "a.jpg", "c.jpg"]))
+        self.assertEqual(r["arrastre_final"], cuerpo(["b.jpg", "c.jpg", "a.jpg", "d.jpg"]))    # no hay hueco tras la del cierre
+        self.assertEqual(r["arrastre_inicio"], cuerpo(["c.jpg", "a.jpg", "b.jpg", "d.jpg"]))
+        self.assertEqual(r["arrastre_varios"], cuerpo(["b.jpg", "a.jpg", "c.jpg", "d.jpg"]))
+        self.assertEqual(r["huecos_tras_cierre"], [12, 15, 18, 21])
         self.assertEqual(r["arrastre_mismo"], [])
         self.assertEqual(r["arrastre_fuera"], [])
         self.assertTrue(r["fantasma"])
+
+    def test_arrastrar_la_foto_del_cierre_avisa_sin_llamar(self):
+        r = self.r
+        self.assertEqual(r["arrastre_cierre"], [])
+        self.assertEqual(r["arrastre_cierre_estado"], {
+            "texto": "La foto del cierre va siempre la última; cambia cuál es con «Foto del cierre».", "error": True})
+
+    def test_menu_foto_queda_dentro_de_la_ventana(self):
+        r = self.r
+        for izq, arr in r["menu_pos"]:
+            self.assertLessEqual(float(izq[:-2]) + 180, 2000)
+            self.assertLessEqual(float(arr[:-2]) + 120, 700)
+        self.assertEqual(r["menu_pos"][0], [f"{100}px", "20px"])
+        self.assertEqual(r["menu_pos"][1], ["1816px", "576px"])
+        self.assertTrue(r["menu_scroll"])
 
     def test_menu_foto_girar_quitar_final(self):
         r = self.r
