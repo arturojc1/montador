@@ -91,6 +91,22 @@ anterior al encargo.
   empezada (`--resume` la próxima vez); si esa ventana se cierra antes de que `claude` llegue a crearla, el siguiente
   encargo del panel lo detecta, empieza una conversación nueva y lo dice en el panel («la anterior ya no existe»).
 
+## Compilar, edición directa y calidad de previsualización
+
+- **Compilar ▾** (solo en la app): lanza `bin/montador` en segundo plano con `nice` (`src/tareas.rs`; una tarea a la
+  vez) y manda a la página `tarea-progreso` y `tarea-fin` (`{tipo, ok, resultado | error, incompleta?}`). La
+  previa se escribe en un temporal y se mueve al acabar, así que cancelarla no deja nada. En la final, el 1080p y
+  cada salida se mueven al terminar cada una; cancelar entre medias puede dejar una versión incompleta, que se
+  avisa y no se borra. La carpeta de las versiones finales es `Montajes/` o `$MONTADOR_MONTAJES`.
+- **Edición directa:** recortar y reordenar tomas en la línea llaman a las operaciones `editar` y `deshacer` de la
+  API (las mismas que usa Claude), y todo cambio se puede deshacer.
+- **Calidad de previsualización** (Ver ›): `calidad_previa` en los ajustes, `"normal"` o `"ligera"`; el menú manda
+  el evento `calidad-previa` a la página. Los proxies ligeros (426×240, `crf 30`, sin B-frames, un keyframe cada
+  12 fotogramas) están en `.cache/proxies-240/` y se generan al elegir «Ligera» (comando `generar_ligeros`, eventos
+  `tarea-*` con `tipo: "ligeros"`); mientras faltan se usa el normal de cada toma. El servidor de medios los sirve
+  como `proxies-240/<nombre>.mp4`. Cambiar la calidad en plena reproducción no corta el clip que suena: se aplica
+  al siguiente.
+
 ## Motor: `src/motor.rs`
 
 - La primera llamada a `invoke("api", {op, args})` lanza `<montador>/bin/montador rpc --proyecto <montaje>` y
@@ -113,7 +129,8 @@ Los proxies, hojas, audio y vistas los sirve `src/medios.rs` con un servidor HTT
 - solo escucha en `127.0.0.1`, con un puerto que elige el sistema;
 - la URL lleva una clave aleatoria de 128 bits (`http://127.0.0.1:<puerto>/<clave>/proxies/…`) y se exige
   `Host: 127.0.0.1:<puerto>` (contra el rebinding de DNS);
-- mismas reglas que el servidor web: `resolver` (solo `proxies/*.mp4`, `hojas/*.jpg`, `audio/*.mp3`,
+- mismas reglas que el servidor web: `resolver` (solo `proxies/*.mp4`, `proxies-240/*.mp4` —los ligeros, que están en
+  `.cache/proxies-240/`—, `hojas/*.jpg`, `audio/*.mp3`,
   `vistas/*.jpg`, nada de `..`, rutas absolutas, `\`, NUL ni travesía codificada, y el resultado canónico
   dentro de su propia carpeta) y `rango` (200, 206 con `Accept-Ranges: bytes`, 416; los errores, 404 sin cuerpo);
 - 30 s de espera de lectura y de escritura por conexión, 32 conexiones a la vez como mucho (las de más se

@@ -1756,6 +1756,7 @@ async function cargarLinea(sid, nav) {
   pintarPista();
   pintarSeleccion();
   pintarListaSegmentos();
+  lanzarLigeros();
   const s = d.segmentos.find(x => x.id === sid);
   buscarLinea(s && sid !== d.segmentos[0].id ? s.inicio_s : Math.min(L.t, L.total));
 }
@@ -2092,10 +2093,90 @@ function itemEn(t) {
 
 function videosLinea() { return [$("#lin-va"), $("#lin-vb")]; }
 
+// --- calidad de previsualización: «normal» (proxies 768×432) o «ligera» (426×240, si existen) ---
+const CLAVE_CALIDAD = "montador.calidad_previa";
+const CAL = { actual: "normal", generando: false, intentado: false, instalado: false };
+
+/** El proxy que se reproduce de una toma: el ligero si la calidad es «ligera» y existe; si no, el normal. */
+function proxyDe(tm) { return (CAL.actual === "ligera" && tm.proxy_ligero) || tm.proxy; }
+
+/** Los ligeros viven en `.cache/proxies-240/` pero se sirven como `proxies-240/` (no se expone `.cache`). */
+function rutaMedio(ruta) { return String(ruta).replace(/^\.cache\/proxies-240\//, "proxies-240/"); }
+
+function faltanLigeros() { return L.items.some(x => x.tipo === "video" && x.toma.proxy && !x.toma.proxy_ligero); }
+
+function textoCalidad(t, error = false) {
+  const e = $("#tl-calidad-estado");
+  if (!e) return;
+  e.textContent = t; e.hidden = !t; e.classList.toggle("error", error);
+}
+
+/** Genera (solo en la app, una vez por elección) los ligeros que faltan; se avisa con `tarea-progreso`/`tarea-fin`. */
+async function lanzarLigeros() {
+  if (!EN_APP || CAL.generando || CAL.intentado || CAL.actual !== "ligera" || !faltanLigeros()) return;
+  CAL.generando = true; CAL.intentado = true;
+  textoCalidad("Preparando la vista ligera…");
+  try { await window.__TAURI__.core.invoke("generar_ligeros"); }
+  catch (e) { CAL.generando = false; textoCalidad(`No se pudo preparar la vista ligera: ${e}`, true); }
+}
+
+async function fijarCalidad(c) {
+  if (c !== "normal" && c !== "ligera") return;
+  CAL.actual = c; CAL.intentado = false;
+  if (!EN_APP) { try { localStorage.setItem(CLAVE_CALIDAD, c); } catch (e) { /* sin almacenamiento */ } }
+  const sel = $("#tl-calidad");
+  if (sel) sel.value = c;
+  if (c === "normal") textoCalidad("");
+  await lanzarLigeros();
+}
+
+/** Tras generar los ligeros, pone `proxy_ligero` en las tomas ya cargadas sin recargar la línea (no corta la reproducción). */
+async function refrescarLigeros() {
+  const { status, d } = await pedirSeguro("GET", "/api/linea");
+  if (status !== 200 || !d || !L.datos) return;
+  d.segmentos.forEach((s, i) => {
+    const mio = L.datos.segmentos[i];
+    if (!mio || mio.tipo === "fotos") return;
+    (s.tomas || []).forEach((tm, j) => { const m = mio.tomas[j]; if (m && m.archivo === tm.archivo) m.proxy_ligero = tm.proxy_ligero; });
+  });
+}
+
+function instalarCalidad(estado) {
+  if (CAL.instalado) return;
+  CAL.instalado = true;
+  if (EN_APP) {
+    if (estado && estado.calidad_previa === "ligera") CAL.actual = "ligera";
+  } else {
+    try { if (localStorage.getItem(CLAVE_CALIDAD) === "ligera") CAL.actual = "ligera"; } catch (e) { /* sin almacenamiento */ }
+  }
+  const etq = $("#tl-calidad-etq"), sel = $("#tl-calidad");
+  if (etq) etq.hidden = EN_APP;           // en la app se elige en el menú Ver
+  if (sel) { sel.value = CAL.actual; sel.addEventListener("change", () => fijarCalidad(sel.value)); }
+  const ev = EN_APP && window.__TAURI__.event;
+  if (ev && typeof ev.listen === "function") {
+    ev.listen("calidad-previa", e => fijarCalidad(e.payload));
+    ev.listen("tarea-progreso", e => {
+      const c = e.payload;
+      if (!c || c.tipo !== "ligeros") return;
+      CAL.generando = true;
+      const p = c.evento || {};
+      if (p.n) textoCalidad(`Preparando la vista ligera: ${p.i} de ${p.n}`);
+    });
+    ev.listen("tarea-fin", async e => {
+      const c = e.payload;
+      if (!c || c.tipo !== "ligeros") return;
+      CAL.generando = false;
+      if (c.ok) { await refrescarLigeros(); textoCalidad(""); }
+      else textoCalidad(c.error === "cancelado" ? "Vista ligera cancelada" : `No se pudo preparar la vista ligera: ${c.error}`, c.error !== "cancelado");
+    });
+  }
+}
+
 /** Carga en `v` el proxy de `x` en su entrada (si no lo tiene ya). */
 function cargarEn(v, x) {
-  if (L.cargado.get(v) === x.clave) return;
-  const src = url(x.toma.proxy);
+  const src = url(rutaMedio(proxyDe(x.toma)));
+  // el de delante sigue con lo que tiene aunque cambie la calidad (no se corta); un precargado se recarga si cambió
+  if (L.cargado.get(v) === x.clave && (v === L.delante || v.dataset.src === src)) return;
   L.cargado.set(v, x.clave);
   if (v.dataset.src !== src) { v.dataset.src = src; v.src = src; }
   const fijar = () => { if (L.cargado.get(v) === x.clave) v.currentTime = x.toma.entrada_s; };
@@ -3399,6 +3480,7 @@ async function iniciar() {
   instalarDivisores();
   instalarPanelClaude();
   cargarPaneles();
+  if (!EN_APP) instalarCalidad(null);
   if (EN_APP) {
     $("#inicio-abrir").addEventListener("click", () => window.__TAURI__.core.invoke("abrir_proyecto"));
     $("#aviso-fuera-recargar").addEventListener("click", recargarDatos);
@@ -3411,6 +3493,7 @@ async function iniciar() {
       if (estado.version) { const el = $("#version-app"); el.textContent = `v${estado.version} · ${estado.commit || "?"}`; el.hidden = false; }
     }
     instalarZoomInterfaz();   // en la app manda el tema de los ajustes
+    instalarCalidad(estado);
     st.recientes = (estado && estado.recientes) || [];
     if (!estado || !estado.proyecto) { mostrarInicio(); return; }
     // si el motor no arranca, el error queda en #errores-globales y se puede abrir otro proyecto o reintentar

@@ -139,6 +139,13 @@ try {
         <button id="tl-ajustar" type="button" title="Ver todo el montaje">Ajustar</button>
         <button id="lin-deshacer" type="button" title="Deshace el último cambio, venga de donde venga (Ctrl+Z)">Deshacer</button>
         <label class="casilla"><input type="checkbox" id="tl-seguir" checked> Seguir el cabezal</label>
+        <label id="tl-calidad-etq" class="casilla">Calidad
+          <select id="tl-calidad" title="Calidad de la previsualización">
+            <option value="normal">Normal</option>
+            <option value="ligera">Ligera</option>
+          </select>
+        </label>
+        <span id="tl-calidad-estado" class="tl-calidad-estado" role="status" hidden></span>
       </div>
       <div class="tl-cuerpo">
         <div class="tl-nombres">

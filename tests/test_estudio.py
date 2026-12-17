@@ -90,7 +90,7 @@ class Base(unittest.TestCase):
         escribir(os.path.join(d, "estudio", "musica.json"), {"segmentos": {
             "s1": {"cancion": "Clics", "tramo": {"inicio_s": 100.0, "fin_s": 120.0}, "auto": True},
             "fotos": {"cancion": "Clics", "tramo": {"inicio_s": 0.0, "fin_s": 20.0}, "auto": True}}})
-        for rel, datos in (("proxies/A.mp4", CONTENIDO), ("audio/Clics.mp3", CONTENIDO),
+        for rel, datos in (("proxies/A.mp4", CONTENIDO), (".cache/proxies-240/A.mp4", CONTENIDO[:200]), ("audio/Clics.mp3", CONTENIDO),
                            (f"audio/{AUDIO_APOSTROFO}", CONTENIDO[:100]), ("hojas/fotos_01.jpg", b"\xff\xd8jpg"),
                            ("secreto.txt", b"no")):
             os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
@@ -260,6 +260,12 @@ class TestFicheros(Base):
         self.assertEqual((r.status, d), (200, CONTENIDO))
         self.assertEqual(r.getheader("Accept-Ranges"), "bytes")
         self.assertEqual(r.getheader("Content-Type"), "video/mp4")
+
+    def test_proxy_ligero_de_cache_con_range(self):
+        r, d = self.pedir("GET", "/proxies-240/A.mp4", cabeceras={"Range": "bytes=0-9"})
+        self.assertEqual((r.status, d), (206, CONTENIDO[:10]))
+        r, _ = self.pedir("GET", "/.cache/proxies-240/A.mp4")
+        self.assertEqual(r.status, 404)
 
     def test_range_parcial_206(self):
         r, d = self.pedir("GET", "/proxies/A.mp4", cabeceras={"Range": "bytes=10-19"})

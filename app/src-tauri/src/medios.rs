@@ -24,7 +24,13 @@ const ESPERA_RED: Duration = Duration::from_secs(30);
 pub type PedirVista = Arc<dyn Fn(&str, bool) + Send + Sync>;
 
 /// Carpetas que se sirven y la extensión que se admite en cada una.
-const CARPETAS: [(&str, &str); 4] = [("proxies", "mp4"), ("hojas", "jpg"), ("audio", "mp3"), ("vistas", "jpg")];
+const CARPETAS: [(&str, &str); 5] =
+    [("proxies", "mp4"), ("proxies-240", "mp4"), ("hojas", "jpg"), ("audio", "mp3"), ("vistas", "jpg")];
+
+/// Carpeta real (relativa al proyecto) de una carpeta de la URL: los proxies ligeros viven en `.cache/`.
+fn carpeta_real(carpeta: &str) -> &str {
+    if carpeta == "proxies-240" { ".cache/proxies-240" } else { carpeta }
+}
 
 /// Por qué no se sirve una ruta. Las dos acaban en 404; `NoExiste` deja pedir una vista al motor.
 #[derive(Debug, PartialEq, Eq)]
@@ -73,13 +79,14 @@ pub fn resolver(raiz: &Path, ruta: &str) -> Result<PathBuf, Rechazo> {
         return Err(Rechazo::Prohibida);
     }
     let raiz = raiz.canonicalize().map_err(|_| Rechazo::NoExiste)?;
-    let fichero = raiz.join(carpeta).join(sub).join(nombre);
+    let real = carpeta_real(carpeta);
+    let fichero = raiz.join(real).join(sub).join(nombre);
     if fichero.symlink_metadata().is_err() {
         return Err(Rechazo::NoExiste);
     }
     // El resultado canónico (con enlaces resueltos) tiene que quedar dentro de su propia carpeta del proyecto.
     let canon = fichero.canonicalize().map_err(|_| Rechazo::Prohibida)?;
-    if !canon.starts_with(raiz.join(carpeta)) || !canon.is_file() {
+    if !canon.starts_with(raiz.join(real)) || !canon.is_file() {
         return Err(Rechazo::Prohibida);
     }
     Ok(canon)
@@ -383,6 +390,8 @@ mod tests {
         fs::create_dir_all(base.join("Picos de Europa 26'").join("Videos")).unwrap();
         fs::write(raiz.join("proxies/GX011137.mp4"), b"mp4").unwrap();
         fs::write(raiz.join("proxies/x.jpg"), b"jpg").unwrap();
+        fs::create_dir_all(raiz.join(".cache/proxies-240")).unwrap();
+        fs::write(raiz.join(".cache/proxies-240/GX011137.mp4"), b"lig").unwrap();
         fs::write(raiz.join("hojas/fotos_01.jpg"), b"jpg").unwrap();
         fs::write(raiz.join("audio/Moncrieff - Stubborn (Official Video).mp3"), b"mp3").unwrap();
         fs::write(raiz.join("catalogo.json"), b"{}").unwrap();
@@ -390,6 +399,15 @@ mod tests {
         fs::write(base.join("Picos de Europa 26'").join("Videos/GX011137.MP4"), b"orig").unwrap();
         fs::write(raiz.join("Videos_GX011137.MP4"), b"orig").unwrap();
         raiz
+    }
+
+    #[test]
+    fn sirve_los_proxies_ligeros_de_cache() {
+        let raiz = raiz_de_prueba("ligeros");
+        let canon = raiz.canonicalize().unwrap();
+        assert_eq!(resolver(&raiz, "proxies-240/GX011137.mp4"), Ok(canon.join(".cache/proxies-240/GX011137.mp4")));
+        assert_eq!(resolver(&raiz, "proxies-240/otro.mp4"), Err(Rechazo::NoExiste));
+        assert_eq!(resolver(&raiz, ".cache/proxies-240/GX011137.mp4"), Err(Rechazo::Prohibida));
     }
 
     #[test]

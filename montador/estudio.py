@@ -53,7 +53,9 @@ TIPOS = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=u
          ".png": "image/png", ".ico": "image/x-icon", ".jpg": "image/jpeg", ".mp4": "video/mp4",
          ".mp3": "audio/mpeg", ".otf": "font/otf", ".ttf": "font/ttf", ".woff2": "font/woff2"}
 # carpeta del proyecto -> extensión que se sirve y si admite Range
-CARPETAS = {"proxies": (".mp4", True), "audio": (".mp3", True), "hojas": (".jpg", False)}
+CARPETAS = {"proxies": (".mp4", True), "audio": (".mp3", True), "hojas": (".jpg", False), "proxies-240": (".mp4", True)}
+# carpeta de la URL -> carpeta real, si no es la misma (los proxies ligeros viven en .cache/)
+CARPETA_REAL = {"proxies-240": os.path.join(".cache", "proxies-240")}
 
 
 def _sin_constantes(nombre):
@@ -147,7 +149,7 @@ class Manejador(BaseHTTPRequestHandler):
                 ext, rango = CARPETAS[p[0]]
                 if not p[1].lower().endswith(ext):
                     return self._error(404, "no encontrado")
-                return self._archivo(os.path.join(self.server.d, p[0]), [p[1]], rango=rango)
+                return self._archivo(os.path.join(self.server.d, CARPETA_REAL.get(p[0], p[0])), [p[1]], rango=rango)
             if p[0] == "vistas" and len(p) == 2 and p[1].lower().endswith(".jpg"):
                 estado, cuerpo = self.server.api.llamar("vista_foto", {"fid": p[1][:-4]})
                 if estado != 200:

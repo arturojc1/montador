@@ -1915,6 +1915,168 @@ class TestEdicionLinea(unittest.TestCase):
         self.assertNotIn("claude-deshacer", h)
 
 
+ARNES_CALIDAD = r"""
+const fs = require("fs"), vm = require("vm");
+function U() {
+  const guardado = {};
+  return new Proxy(function () {}, {
+    get(t, k) {
+      if (k in guardado) return guardado[k];
+      if (k === Symbol.toPrimitive) return () => 0;
+      if (k === Symbol.iterator) return function* () {};
+      if (k === "then") return undefined;
+      if (k === "length") return 0;
+      return (guardado[k] = U());
+    },
+    set(t, k, v) { guardado[k] = v; return true; },
+    apply() { return U(); },
+    construct() { return U(); },
+  });
+}
+const modo = process.argv[process.argv.length - 2];       // «app» o «web»
+const enApp = modo === "app";
+let ahora = 1000;
+const lineaNueva = { segmentos: [{ id: "d1", tipo: "clips", tomas: [
+  { archivo: "A.mp4", proxy_ligero: ".cache/proxies-240/A.mp4" }, { archivo: "B.mp4", proxy_ligero: ".cache/proxies-240/B.mp4" }] }] };
+async function fetch(u) { return { status: 200, json: async () => (String(u).includes("/api/linea") ? lineaNueva : {}) }; }
+process.on("unhandledRejection", () => {});
+function video(nombre) {
+  const clases = new Set(), v = {
+    nombre, hidden: true, dataset: {}, style: {}, readyState: 0, seeking: false, paused: true, muted: true, seeks: [],
+    cambiosDeSrc: 0, _ct: 0,
+    classList: { add: c => clases.add(c), remove: c => clases.delete(c), contains: c => clases.has(c),
+                 toggle: (c, on) => { if (on) clases.add(c); else clases.delete(c); } },
+    get currentTime() { return v._ct; }, set currentTime(x) { v._ct = x; v.seeks.push(x); },
+    set src(s) { v.cambiosDeSrc++; v._src = s; v.readyState = 0; }, get src() { return v._src; },
+    play() { v.paused = false; return Promise.resolve(); }, pause() { v.paused = true; },
+    addEventListener() {}, removeEventListener() {},
+  };
+  return v;
+}
+const va = video("a"), vb = video("b");
+const els = { "#lin-va": va, "#lin-vb": vb };
+const invocaciones = [], oyentes = {}, almacen = {};
+const selectores = [];
+const sel = { value: "normal", addEventListener: (t, f) => { sel.cambio = f; } };
+els["#tl-calidad"] = sel;
+const estado = { hidden: false, textContent: "", classList: { toggle() {} } };
+els["#tl-calidad-estado"] = estado;
+const etq = { hidden: false }; els["#tl-calidad-etq"] = etq;
+const document = U();
+document.querySelector = s => els[s] || (els[s] = U());
+const window = U();
+window.__TAURI__ = enApp ? {
+  core: { invoke: async (n, a) => {
+    if (n === "api") return { estado: 200, cuerpo: a && a.op === "linea" ? lineaNueva : {} };
+    invocaciones.push(n); return null; } },
+  event: { listen: async (n, f) => { oyentes[n] = f; return () => {}; } },
+} : undefined;
+window.__MONTADOR_MEDIOS__ = "http://127.0.0.1:1/k/";
+class HTMLElement { constructor(e) { this.escribe = e; } matches() { return this.escribe; } }
+const ctx = vm.createContext({
+  HTMLElement, document, window, location: { hash: "" }, fetch, confirm: () => true, performance: { now: () => ahora },
+  localStorage: { getItem: k => (k in almacen ? almacen[k] : null), setItem: (k, v) => { almacen[k] = v; } },
+  setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, cancelAnimationFrame: () => {},
+  console, Date, Math, JSON, Promise, Map, Set, Array, Object, Number, String, Infinity, Symbol, URLSearchParams,
+});
+vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
+const run = code => vm.runInContext(code, ctx);
+const esperar = () => new Promise(r => setImmediate(r));
+const toma = (a, lig) => ({ archivo: a, proxy: "proxies/" + a, proxy_ligero: lig ? ".cache/proxies-240/" + a : null, entrada_s: 10, salida_s: 15 });
+const seg = { id: "d1", tipo: "clips" };
+(async () => {
+  for (let k = 0; k < 20; k++) await esperar();
+  const res = {};
+  const poner = (ligA, ligB) => run(`L.datos = { segmentos: [{ id: "d1", tipo: "clips", tomas: [${JSON.stringify(toma("A.mp4", ligA))}, ${JSON.stringify(toma("B.mp4", ligB))}] }] };
+    L.items = L.datos.segmentos[0].tomas.map((t, k) => ({ clave: "d1#" + k, tipo: "video", seg: ${JSON.stringify(seg)}, ini: k * 5, fin: k * 5 + 5, toma: t }));
+    L.total = 10; L.t = 0; st.pestana = "linea";`);
+  // 1. ligera con ligeros
+  poner(true, true);
+  await run(`fijarCalidad("ligera")`);
+  res.invocado_con_todos = invocaciones.slice();
+  run(`reproducirLinea()`); run(`pintarLinea()`);
+  res.src_a = va.src; res.src_b = vb.src;
+  // 2. cambiar a normal en plena reproducción: el de delante sigue; el precargado se recarga
+  const srcAntes = va.cambiosDeSrc;
+  await run(`fijarCalidad("normal")`); run(`pintarLinea()`);
+  res.delante_src_cambios = va.cambiosDeSrc - srcAntes;
+  res.delante_src = va.src; res.b_src_tras_cambio = vb.src;
+  // 3. ligera sin ligero en la toma B: usa el normal
+  await run(`fijarCalidad("ligera")`);
+  res.proxyDe = run(`[proxyDe(L.items[0].toma), proxyDe({ proxy: "proxies/Z.mp4", proxy_ligero: null })]`);
+  // 4. elegir ligera sin ligeros lanza generar (una sola vez)
+  invocaciones.length = 0;
+  poner(false, false);
+  await run(`fijarCalidad("normal")`); await run(`fijarCalidad("ligera")`);
+  res.lanza = invocaciones.slice();
+  await run(`lanzarLigeros()`);
+  res.no_repite = invocaciones.length;
+  // 5. fin de la tarea: se pone proxy_ligero sin recargar la línea
+  if (enApp) {
+    await oyentes["tarea-progreso"]({ payload: { tipo: "ligeros", evento: { paso: "proxy", i: 2, n: 5 } } });
+    res.progreso = estado.textContent;
+    await oyentes["tarea-fin"]({ payload: { tipo: "ligeros", ok: true, resultado: {} } });
+    res.tras_fin = run(`L.items.map(x => x.toma.proxy_ligero)`);
+    await oyentes["calidad-previa"]({ payload: "normal" });
+    res.menu = run(`CAL.actual`);
+    res.etq_oculta = etq.hidden;
+  } else {
+    res.guardado = almacen["montador.calidad_previa"];
+    res.web_sin_invocar = invocaciones.length;
+  }
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+def _calidad(modo):
+    import json
+    r = subprocess.run([NODE, "-e", ARNES_CALIDAD, "--", modo, JS], capture_output=True, text=True, timeout=60,
+                       stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestCalidad(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _calidad("app")
+        cls.web = _calidad("web")
+
+    def test_ligera_usa_proxy_ligero(self):
+        self.assertIn("proxies-240/A.mp4", self.app["src_a"])
+        self.assertNotIn("generar_ligeros", self.app["invocado_con_todos"])           # nada que generar si ya están todos
+
+    def test_ligera_sin_ligero_usa_normal(self):
+        self.assertEqual(self.app["proxyDe"], [".cache/proxies-240/A.mp4", "proxies/Z.mp4"])
+
+    def test_cambiar_calidad_no_corta_la_reproduccion(self):
+        self.assertEqual(self.app["delante_src_cambios"], 0)           # el clip actual sigue como estaba
+        self.assertIn("proxies-240/A.mp4", self.app["delante_src"])
+        self.assertIn("proxies/B.mp4", self.app["b_src_tras_cambio"])   # el siguiente ya va con la calidad nueva
+
+    def test_elegir_ligera_sin_ligeros_lanza_generar(self):
+        self.assertEqual(self.app["lanza"], ["generar_ligeros"])
+        self.assertEqual(self.app["no_repite"], 1)
+        self.assertEqual(self.app["progreso"], "Preparando la vista ligera: 2 de 5")
+        self.assertEqual(self.app["tras_fin"], [".cache/proxies-240/A.mp4", ".cache/proxies-240/B.mp4"])
+        self.assertEqual(self.app["menu"], "normal")                    # el evento del menú Ver cambia la calidad
+        self.assertTrue(self.app["etq_oculta"])                         # en la app se elige en el menú
+
+    def test_web_guarda_en_localStorage(self):
+        self.assertEqual(self.web["guardado"], "ligera")
+        self.assertEqual(self.web["web_sin_invocar"], 0)               # la web no genera: usa los que haya
+
+    def test_la_url_del_ligero_es_proxies_240(self):
+        with open(JS, encoding="utf-8") as f:
+            js = f.read()
+        self.assertIn("proxies-240/", js)
+        self.assertNotIn(".cache", self.app["src_a"])
+        self.assertEqual(self.app["src_a"], "http://127.0.0.1:1/k/proxies-240/A.mp4")
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -2143,7 +2305,7 @@ window.__TAURI__ = enApp ? {
     if (nombre in respuestas) { const r = respuestas[nombre]; if (typeof r === "function") return r(a); return r; }
     return null;
   } },
-  event: { listen: async (nombre, f) => { oyentes[nombre] = f; return () => {}; } },
+  event: { listen: async (nombre, f) => { const antes = oyentes[nombre]; oyentes[nombre] = ev => { if (antes) antes(ev); return f(ev); }; return () => {}; } },
 } : undefined;
 class HTMLElement { constructor(escribe) { this.escribe = escribe; } matches() { return this.escribe; } }
 const ctx = vm.createContext({

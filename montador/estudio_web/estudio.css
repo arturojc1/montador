@@ -429,6 +429,8 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
   --tl-regla: 24px; --tl-seg: 22px; --tl-video: 62px; --tl-voz: 26px; --tl-musica: 52px; }
 .tl-herramientas { display: flex; gap: 6px; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--borde); }
 .tl-herramientas button { min-width: 2em; }
+.tl-calidad-estado { color: var(--suave); font-size: 12px; }
+.tl-calidad-estado.error { color: var(--error); }
 .tl-zoom { min-width: 5em; text-align: center; font-variant-numeric: tabular-nums; color: var(--suave); font-size: 12px; }
 .tl-cuerpo { display: flex; }
 .tl-nombres { flex: 0 0 96px; border-right: 1px solid var(--borde); background: var(--boton); font-size: 11px; color: var(--suave); }
