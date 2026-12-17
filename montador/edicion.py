@@ -21,6 +21,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import secrets
 import shutil
 import tempfile
@@ -289,13 +290,17 @@ def _rel(sid):
     return os.path.join(elecciones.DIR_ESTUDIO, f"{sid}.json")
 
 
-def _vista(api, sid, trozos):
+def _vista_sin_lanzar(api, sid, trozos):
+    """El cuerpo de la vista tal cual (con sus `errores`, que puede haber). Solo lanza si la llamada misma falla."""
     estado, cuerpo = api.llamar("vista", {"sid": sid, "trozos": trozos})
     if estado != 200:
         raise ErrorEdicion(cuerpo.get("errores") or [f"error {estado}"])
-    if cuerpo.get("errores"):
-        raise ErrorEdicion(cuerpo["errores"])
     return cuerpo
+
+
+def _sin_numero(error):
+    """El error sin «trozo N»: un `mover` o un descarte cambian el número del trozo, no su error."""
+    return re.sub(r"^trozo \d+ ", "", error)
 
 
 def _editar(d, refs, mutar):
@@ -356,8 +361,15 @@ def _editar(d, refs, mutar):
     if not cambios:
         return {"lote": lote, "cambios": [], "avisos": avisos}
     for sid in cambios:
-        previos = set(_vista(api, sid, antes[sid]).get("avisos", ()))
-        avisos += [x for x in _vista(api, sid, datos[sid]).get("avisos", ()) if x not in previos]
+        # un segmento que ya tenía errores no bloquea su reparación: solo cuentan los errores NUEVOS
+        v_antes = _vista_sin_lanzar(api, sid, antes[sid])
+        v_despues = _vista_sin_lanzar(api, sid, datos[sid])
+        previos_err = set(_sin_numero(e) for e in v_antes.get("errores", ()))
+        nuevos = [e for e in v_despues.get("errores", ()) if _sin_numero(e) not in previos_err]
+        if nuevos:
+            raise ErrorEdicion(nuevos)
+        previos = set(v_antes.get("avisos", ()))
+        avisos += [x for x in v_despues.get("avisos", ()) if x not in previos]
     ficheros = [_rel(sid) for sid in cambios]
     carpeta = _dir_lote(d, lote)
     lote_previo = _leer_lote(carpeta)
@@ -668,6 +680,11 @@ def resumen_linea(d):
     segmentos = []
     for s in cuerpo["segmentos"]:
         x = {k: s.get(k) for k in ("id", "tipo", "titulo", "inicio_s", "duracion_s", "apertura_s", "errores")}
+        if s.get("tipo") == "clips" and x.get("errores"):
+            try:
+                x["trozos"] = trozos_del_segmento(d, s["id"])["trozos"]      # para repararlo: refs y error de cada trozo
+            except ErrorEdicion:
+                pass
         if s.get("tipo") == "clips":
             x["tomas"] = [{"ref": _ref_toma(s["id"], tm), "archivo": tm["archivo"], "t_segmento_s": tm["t_segmento_s"],
                            "entrada_s": tm["entrada_s"], "salida_s": tm["salida_s"], "voz": tm["voz"],
@@ -694,9 +711,35 @@ def ver_trozos(d, refs):
 
 
 def comprobar(d, sid):
-    """Lo guardado del segmento, compuesto: falta_s, sobra_s, avisos, errores y tomas."""
+    """Lo guardado del segmento, compuesto: falta_s, sobra_s, avisos, errores y tomas. Si el segmento no se puede montar,
+    `errores` dice por qué y `tomas` va vacía (no es un fallo de la orden)."""
     api = Api(d)
-    v = _vista(api, sid, _trozos(d, sid))
+    v = _vista_sin_lanzar(api, sid, _trozos(d, sid))
     tomas = [dict(tm, ref=_ref_toma(sid, tm)) for tm in v.get("tomas", ())]
     return {"falta_s": v["falta_s"], "sobra_s": v["sobra_s"], "avisos": v["avisos"], "errores": v["errores"],
             "tomas": tomas}
+
+
+def _trozos_con_error(sid, trozos, errores):
+    """Cada trozo con su ref, su rango y el error que le toca (None si ninguno): `validar` nombra «trozo N (…)»."""
+    por_n = {}
+    for e in errores:
+        m = re.match(r"trozo (\d+) ", e)
+        if m:
+            por_n.setdefault(int(m.group(1)), []).append(e)
+    res = []
+    for i, t in enumerate(trozos):
+        ref = None
+        if isinstance(t, dict) and isinstance(t.get("entrada_s"), (int, float)) and t.get("archivo"):
+            ref = ref_de(sid, t)
+        res.append({"ref": ref, "archivo": t.get("archivo"), "entrada_s": t.get("entrada_s"), "salida_s": t.get("salida_s"),
+                    "estado": t.get("estado"), "error": "; ".join(por_n[i + 1]) if (i + 1) in por_n else None})
+    return res
+
+
+def trozos_del_segmento(d, sid):
+    """Todos los trozos de un segmento con su ref y su error (`trozo ver SID --todos`): sirve para reparar uno roto."""
+    api = Api(d)
+    trozos = _trozos(d, sid)
+    errores = _vista_sin_lanzar(api, sid, trozos)["errores"]
+    return {"sid": sid, "errores": errores, "trozos": _trozos_con_error(sid, trozos, errores)}

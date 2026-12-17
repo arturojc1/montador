@@ -319,6 +319,67 @@ class TestEdicion(te.Base):
         self.assertNotIn("tras", r["tomas"][0])
 
 
+class TestSegmentoRoto(te.Base):
+    """PT-04: un trozo que no se puede montar (aquí, de medio segundo) no bloquea reparar ni mirar el segmento."""
+
+    def setUp(self):
+        super().setUp()
+        self.antes_env = os.environ.pop("MONTADOR_LOTE", None)
+        self.addCleanup(lambda: os.environ.__setitem__("MONTADOR_LOTE", self.antes_env) if self.antes_env
+                        else os.environ.pop("MONTADOR_LOTE", None))
+        te.escribir(self.fichero("s1"), {"segmento": "s1", "trozos": [te.trozo("A.MP4", 10.0, 10.5),
+                                                                       te.trozo("B.MP4", 3.0, 11.0)]})
+        self.ref_malo = "s1/A.MP4@10.0"
+
+    def trozos(self):
+        return self.leer("estudio/s1.json")["trozos"]
+
+    def test_el_segmento_esta_roto(self):
+        v = Api(self.d).llamar("vista", {"sid": "s1", "trozos": self.trozos()})[1]
+        self.assertTrue(v["errores"], "el montaje de prueba debería tener un error")
+
+    def test_ajustar_el_trozo_corto_lo_repara(self):
+        r = edicion.ajustar(self.d, [self.ref_malo], duracion=8)
+        self.assertEqual(len(r["cambios"]), 1)
+        t = next(t for t in self.trozos() if t["archivo"] == "A.MP4")
+        self.assertGreater(t["salida_s"] - t["entrada_s"], 5)
+        self.assertEqual(Api(self.d).llamar("vista", {"sid": "s1", "trozos": self.trozos()})[1]["errores"], [])
+
+    def test_descartar_el_trozo_corto_lo_repara(self):
+        edicion.fijar_estado(self.d, [self.ref_malo], "descartado")
+        self.assertEqual(next(t for t in self.trozos() if t["archivo"] == "A.MP4")["estado"], "descartado")
+
+    def test_un_error_nuevo_se_sigue_rechazando(self):
+        antes = open(self.fichero("s1"), "rb").read()
+        with self.assertRaises(ErrorEdicion):
+            edicion.ajustar(self.d, [self.ref_malo], entrada=10.0, salida=9.0)
+        with self.assertRaises(ErrorEdicion):
+            edicion.ajustar(self.d, ["s1/B.MP4@3.0"], duracion=0.2)     # un error nuevo en otro trozo
+        self.assertEqual(open(self.fichero("s1"), "rb").read(), antes)
+
+    def test_comprobar_devuelve_errores_sin_lanzar(self):
+        c = edicion.comprobar(self.d, "s1")
+        self.assertTrue(c["errores"])
+        self.assertEqual(c["tomas"], [])
+
+    def test_linea_lista_los_trozos_del_segmento_roto(self):
+        s1 = next(s for s in edicion.resumen_linea(self.d)["segmentos"] if s["id"] == "s1")
+        self.assertTrue(s1["errores"])
+        self.assertEqual(s1["tomas"], [])
+        malo = next(t for t in s1["trozos"] if t["ref"] == self.ref_malo)
+        self.assertIn("menor que un compás", malo["error"])
+        bueno = next(t for t in s1["trozos"] if t["archivo"] == "B.MP4")
+        self.assertIsNone(bueno["error"])
+
+    def test_ver_todos_los_trozos_del_segmento(self):
+        r = edicion.trozos_del_segmento(self.d, "s1")
+        self.assertEqual([t["ref"] for t in r["trozos"]], [self.ref_malo, "s1/B.MP4@3.0"])
+        self.assertTrue(r["errores"])
+        self.assertTrue(r["trozos"][0]["error"])
+        with self.assertRaises(ErrorEdicion):
+            edicion.trozos_del_segmento(self.d, "no_existe")
+
+
 class TestFotos(te.Base):
     def setUp(self):
         super().setUp()

@@ -27,6 +27,23 @@ class TestCliEdicion(te.Base):
         with open(self.fichero("s1"), "rb") as f:
             return f.read()
 
+    def test_segmento_roto_comprobar_codigo_0_y_ver_todos(self):
+        te.escribir(self.fichero("s1"), {"segmento": "s1", "trozos": [te.trozo("A.MP4", 10.0, 10.5)]})
+        r = self.run_cli("segmento", "comprobar", "s1", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        c = json.loads(r.stdout)
+        self.assertTrue(c["errores"])
+        self.assertEqual(c["tomas"], [])
+        r = self.run_cli("trozo", "ver", "s1", "--todos", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        t = json.loads(r.stdout)["trozos"]
+        self.assertEqual(t[0]["ref"], REF)
+        self.assertTrue(t[0]["error"])
+        r = self.run_cli("trozo", "ajustar", REF, "--duracion", "8", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = self.run_cli("trozo", "ver", REF, "--todos", "--json")
+        self.assertEqual(r.returncode, 2)
+
     def test_linea_json(self):
         r = self.run_cli("linea", "--json")
         self.assertEqual(r.returncode, 0, r.stderr)

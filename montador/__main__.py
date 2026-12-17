@@ -241,6 +241,8 @@ def cmd_linea(args):
     for s in r["segmentos"]:
         lineas.append(f"{s['id']} [{s['tipo']}] {s.get('titulo') or ''} desde {_s(s['inicio_s'])}, {_s(s['duracion_s'])}")
         lineas += [f"  ! {e}" for e in s.get("errores") or ()]
+        lineas += [f"  {t['ref']}  {_s(t['salida_s'])}  ERROR: {t['error']}" if t.get("error") else f"  {t['ref']}"
+                   for t in s.get("trozos", ())]
         for t in s.get("tomas", ()):
             lineas.append(f"  {t['ref']}  {_s(t['salida_s'] - t['entrada_s'])}"
                           + ("  con voz" if t["voz"] else "") + (f"  ancla {t['ancla']}" if t.get("ancla") else ""))
@@ -250,6 +252,15 @@ def cmd_linea(args):
 
 
 def cmd_trozo_ver(args):
+    if args.todos:
+        if len(args.refs) != 1 or "/" in args.refs[0]:
+            raise edicion.ErrorEdicion("con --todos se da un solo id de segmento (SID), no refs")
+        r = edicion.trozos_del_segmento(_dir_proyecto(args), args.refs[0])
+        lineas = [f"! {e}" for e in r["errores"]]
+        lineas += [f"{t['ref']}  {_s(t['entrada_s'])}-{_s(t['salida_s'])}  {t['estado']}"
+                   + (f"  ERROR: {t['error']}" if t["error"] else "") for t in r["trozos"]]
+        _salida(args, r, "\n".join(lineas))
+        return
     r = edicion.ver_trozos(_dir_proyecto(args), args.refs)
     lineas = []
     for t in r:
@@ -442,6 +453,7 @@ def construir_parser():
     st = p.add_subparsers(dest="accion", required=True, metavar="accion")
     q = comun(st.add_parser("ver", help="detalle de uno o varios trozos"))
     q.add_argument("refs", nargs="+", metavar="REF")
+    q.add_argument("--todos", action="store_true", help="REF es un id de segmento: lista todos sus trozos con su ref y su error")
     q.set_defaults(func=cmd_trozo_ver)
     q = comun(st.add_parser("ajustar", help="cambia el rango (--entrada/--salida) o la duración"))
     q.add_argument("refs", nargs="+", metavar="REF")
