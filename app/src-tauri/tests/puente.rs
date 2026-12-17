@@ -93,3 +93,11 @@ async fn una_llamada_que_espera_al_motor_mientras_se_cambia_no_llega_al_nuevo() 
     }
     tokio::task::spawn_blocking(move || p.cerrar()).await.unwrap();
 }
+
+#[test]
+fn editar_y_deshacer_cuentan_como_escrituras_propias() {
+    use montador_app::puente::OPS_QUE_ESCRIBEN;
+    for op in ["editar", "deshacer"] {
+        assert!(OPS_QUE_ESCRIBEN.contains(&op), "{op} debe estar en OPS_QUE_ESCRIBEN");
+    }
+}

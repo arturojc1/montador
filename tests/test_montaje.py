@@ -29,6 +29,14 @@ RAPIDO = {540: ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "30"],
           1080: ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "30"]}
 
 
+def capturar_cli(argv):
+    """(código, stdout) de `montador <argv>`."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        codigo = cli.main(argv)
+    return codigo, out.getvalue()
+
+
 def _probe(ruta, *entradas):
     r = subprocess.run(["ffprobe", "-v", "error", *entradas, "-of", "json", ruta],
                        capture_output=True, text=True, check=True)
@@ -295,6 +303,68 @@ class TestMontaje(unittest.TestCase):
         self.assertIn("(reutilizado)", texto)
         self.assertIn("(baja).mp4", texto)
 
+    def test_progreso_montar_pasos(self):
+        eventos = []
+        montaje.montar(self.d, progreso=eventos.append)
+        pasos = [e for e in eventos if "paso" in e]
+        self.assertEqual([e["id"] for e in pasos if e["paso"] == "segmento"], ["dia1", "fotos"])
+        self.assertEqual([(e["i"], e["n"]) for e in pasos if e["paso"] == "segmento"], [(1, 2), (2, 2)])
+        self.assertEqual(sum(e["paso"] == "unir" for e in pasos), 1)
+        avance = [e for e in eventos if "hecho_s" in e]
+        self.assertTrue(avance)
+        self.assertTrue(all(0 <= e["hecho_s"] <= e["total_s"] for e in avance))
+        self.assertEqual(render.PROGRESO_CODIFICAR, None)
+
+    def test_cli_progreso_ultima_linea_resultado(self):
+        codigo, texto = capturar_cli(["montar", "--baja", "--progreso", "--proyecto", self.d])
+        self.assertEqual(codigo, 0)
+        lineas = [json.loads(x) for x in texto.splitlines()]
+        self.assertTrue(any(l.get("paso") == "unir" for l in lineas))
+        self.assertEqual(list(lineas[-1]), ["resultado"])
+        self.assertIn("salida", lineas[-1]["resultado"])
+
+    def test_cli_progreso_error_es_json(self):
+        with mock.patch.object(montaje, "montar", side_effect=RuntimeError("se rompió")):
+            codigo, texto = capturar_cli(["montar", "--baja", "--progreso", "--proyecto", self.d])
+        self.assertEqual(codigo, 1)
+        self.assertEqual(json.loads(texto.splitlines()[-1]), {"error": "se rompió"})
+
+    def test_cli_progreso_sin_proyecto_da_error_json(self):
+        vacio = tempfile.mkdtemp(dir=self.tmp)
+        codigo, texto = capturar_cli(["montar", "--baja", "--progreso", "--proyecto", vacio])
+        self.assertEqual(codigo, 1)
+        ultima = json.loads(texto.splitlines()[-1])
+        self.assertEqual(list(ultima), ["error"])
+
+    def test_unir_que_falla_no_deja_en_curso(self):
+        previas = os.path.join(self.d, "previas")
+        antes = set(os.listdir(previas))
+
+        def falla(args, que="", progreso=None):
+            open(args[-1], "wb").write(b"parcial")
+            raise KeyboardInterrupt
+        p = proyecto.cargar(self.d)
+        xs = montaje.preparar(self.d, p)
+        segs = [(x, montaje.render_segmento(self.d, x, 540)) for x in xs]
+        salida = os.path.join(previas, "prueba (baja).mp4")
+        with mock.patch.object(render, "ffmpeg", falla):
+            with self.assertRaises(KeyboardInterrupt):
+                montaje.unir(self.d, p, segs, salida, 540)
+        self.assertEqual(set(os.listdir(previas)), antes)
+        self.assertFalse([n for n in os.listdir(previas) if ".en_curso." in n])
+
+    def test_final_a_medias_lleva_incompleta(self):
+        with mock.patch.object(montaje, "final", side_effect=RuntimeError("x")) as f:
+            def falla(d, confirmado=False, progreso=None):
+                e = RuntimeError("falló la móvil")
+                e.incompleta = "AVISO: a medias"
+                raise e
+            f.side_effect = falla
+            codigo, texto = capturar_cli(["final", "--confirmado", "--progreso", "--proyecto", self.d])
+        self.assertEqual(codigo, 1)
+        self.assertEqual(json.loads(texto.splitlines()[-1]),
+                         {"error": "falló la móvil", "incompleta": "AVISO: a medias"})
+
     # --- final -----------------------------------------------------------------------------------------------------
 
     def versiones(self):
@@ -341,7 +411,7 @@ class TestMontaje(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 montaje.final(self.d, confirmado=True, validar_mlt=False)
         # el pico alto para antes de mover el final y de hacer las demás salidas
-        def union_falsa(d, p, segs, salida, alto):
+        def union_falsa(d, p, segs, salida, alto, progreso=None):
             tmp = render.temporal_junto(salida)
             shutil.copyfile(self.r1["salida"], tmp)
             return [], 1, tmp
@@ -357,17 +427,17 @@ class TestMontaje(unittest.TestCase):
     def test_final_que_falla_tras_mover_el_1080p_avisa_de_lo_que_falta(self):
         salida_dir = tempfile.mkdtemp(dir=self.tmp, prefix="Montajes-fallo ")
 
-        def union_falsa(d, p, segs, salida, alto):
+        def union_falsa(d, p, segs, salida, alto, progreso=None):
             tmp = render.temporal_junto(salida)
             shutil.copyfile(self.r1["salida"], tmp)
             return [], 1, tmp
 
         original = montaje.recodificar
 
-        def recodificar(origen, destino, *a):
+        def recodificar(origen, destino, *a, **k):
             if "previsualización" in destino:
                 raise RuntimeError("falló ffmpeg (prueba)")
-            return original(origen, destino, *a)
+            return original(origen, destino, *a, **k)
 
         err = io.StringIO()
         with mock.patch.object(render, "pico_real_db", return_value=-3.0), \
@@ -435,6 +505,86 @@ class TestMontaje(unittest.TestCase):
         self.assertEqual(render.ganancia_db(-40.0, -16, (-6, 15)), 15.0)        # no sube más del tope
         self.assertEqual(render.ganancia_db(-2.0, -16, (-12, 12)), -12.0)
         self.assertIn("volume=-3.00dB", render.cadena_musica(0, 10.0, ganancia=-3.0))
+
+    # --- volumen, ducking y fundidos por toma ----------------------------------------------------------------------
+
+    def grafo(self, tomas):
+        """El grafo de filtros (lista de partes) que `segmento_clips` entregaría a ffmpeg, sin codificar."""
+        x = self.preparado("dia1")
+        capturado = []
+        with mock.patch.object(render, "codificar", lambda cmd, partes, *a, **k: capturado.append(list(partes))), \
+                mock.patch.object(render, "_toma_intermedia", lambda *a, **k: None):
+            render.segmento_clips(self.d, x["seg"], tomas, x["tramo"], os.path.join(self.tmp, "g", "g.mp4"), 540)
+        return capturado[0]
+
+    def tomas_base(self):
+        return [dict(t) for t in self.preparado("dia1")["edl"]["tomas"]]
+
+    def test_sin_campos_render_igual(self):
+        base = self.grafo(self.tomas_base())
+        self.assertEqual(base, self.grafo(self.tomas_base()))
+        voz = [p for p in base if "[voz0]" in p][0]
+        self.assertIn("afade=t=in:st=0:d=0.05,afade=t=out:", voz)
+        self.assertNotIn("volume=-6", "".join(base))
+        musica = [p for p in base if p.endswith("[mus]")][0]
+        # el ducking de siempre: −14 dB (0,19953) y sin ningún otro factor
+        self.assertEqual(musica.count("(1-0.80047*"), 1)
+        # los valores por defecto explícitos no cambian nada
+        t = self.tomas_base()
+        for x in t:
+            x.update(volumen_db=0, duck_db=-14, fundido_entrada_s=0, fundido_salida_s=0)
+        self.assertEqual(base, self.grafo(t))
+
+    def test_volumen_minimo_es_silencio(self):
+        t = self.tomas_base()
+        i = next(k for k, x in enumerate(t) if x.get("voz") and "voz_inicio_s" in x)
+        t[i].update(volumen_db=-30)
+        voz = [p for p in self.grafo(t) if "[voz0]" in p][0]
+        self.assertIn("volume=0,", voz)
+        self.assertNotIn("volume=-30", voz)
+        t[i].update(volumen_db=-29)
+        self.assertIn("volume=-29dB", "".join(self.grafo(t)))
+
+    def test_huella_ignora_comentario_pero_no_volumen(self):
+        x = self.preparado("dia1")
+        h0 = montaje.huella(x, 540)
+        x["edl"]["tomas"][0]["comentario"] = "nota"
+        self.assertEqual(h0, montaje.huella(x, 540))
+        x["edl"]["tomas"][0]["volumen_db"] = -6
+        self.assertNotEqual(h0, montaje.huella(x, 540))
+
+    def test_volumen_y_fundidos_en_filtros(self):
+        t = self.tomas_base()
+        i = next(k for k, x in enumerate(t) if x.get("voz") and "voz_inicio_s" in x)
+        t[i].update(volumen_db=-6, fundido_entrada_s=0.5, fundido_salida_s=0.25)
+        g = self.grafo(t)
+        voz = [p for p in g if "[voz0]" in p][0]
+        self.assertIn("volume=", voz)
+        self.assertIn("volume=-6dB", "".join(g))
+        self.assertIn("afade=t=in:d=0.5", voz)
+        self.assertIn(":d=0.25", voz)
+        self.assertNotIn("afade=t=in:st=0:d=0.05", voz)
+        base = [p for p in self.grafo(self.tomas_base()) if "[voz0]" in p][0]
+        self.assertNotEqual(voz, base)
+
+    def test_duck_por_toma(self):
+        t = self.tomas_base()
+        i = next(k for k, x in enumerate(t) if x.get("voz") and "voz_inicio_s" in x)
+        t[i]["duck_db"] = -20
+        musica = [p for p in self.grafo(t) if p.endswith("[mus]")][0]
+        self.assertIn(f"(1-{1 - 10 ** (-20 / 20):.5f}*", musica)
+        self.assertNotIn("(1-0.80047*", musica)
+        t[i]["duck_db"] = 0
+        musica = [p for p in self.grafo(t) if p.endswith("[mus]")][0]
+        self.assertNotIn("(1-", musica)
+        self.assertNotIn("eval=frame", musica)
+
+    def test_api_linea_lleva_campos_por_defecto(self):
+        from montador.api import Api
+        linea = Api(self.d).api_linea()
+        for tm in next(s for s in linea["segmentos"] if s["id"] == "dia1")["tomas"]:
+            self.assertEqual((tm["volumen_db"], tm["duck_db"], tm["fundido_entrada_s"], tm["fundido_salida_s"]),
+                             (0, -14, 0, 0))
 
     # --- rutas raras -----------------------------------------------------------------------------------------------
 

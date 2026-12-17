@@ -57,7 +57,18 @@ que usa el Claude de la app.
 
 `app/` es una app de escritorio con la misma interfaz que el estudio web, más:
 
-- una línea de tiempo con zonas redimensionables, para ver el montaje y reproducirlo sin renderizar;
+- una línea de tiempo con zonas redimensionables, para ver el montaje y reproducirlo sin renderizar, y **editable
+  directamente**: recortas una toma arrastrando su borde (con imán al compás), reordenas arrastrando, y el
+  inspector del lateral izquierdo ajusta voz, volumen, estado y comentarios; todo se guarda solo y se deshace
+  (Ctrl+Z o «Deshacer»);
+- **Compilar ▾** en la cabecera: la previa (540p) o la final (1080p, móvil y Shotcut), en segundo plano y con
+  prioridad baja, con barra de progreso y **Cancelar** (una previa cancelada no deja nada; una final a medias avisa
+  de lo que haya quedado, sin borrar);
+- **Ver › Calidad de previsualización**: «Normal» o «Ligera». La ligera reproduce proxies de 426×240 (los crea la
+  primera vez que se elige, en segundo plano), que ocupan en disco el 60 % de los normales (79,5 MB frente a
+  132,9 MB en Picos de Europa; se espera que carguen menos al equipo y se salten más rápido, pero no está medido). El
+  estudio web tiene el mismo ajuste como selector en la barra de la línea, pero allí «Ligera» usa los que ya
+  existan y no los genera (lo indica cuando faltan; se crean desde la app o con `montador proxies --ligeros`);
 - un **panel de Claude**: seleccionas trozos en la línea de tiempo y le pides cambios («acórtalas», «quítales el
   sonido», «pon esta después de la tienda»). Claude (Sonnet) los aplica con las órdenes del montador, aislado de
   todo lo demás, y cada encargo se puede deshacer;

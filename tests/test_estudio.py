@@ -90,7 +90,7 @@ class Base(unittest.TestCase):
         escribir(os.path.join(d, "estudio", "musica.json"), {"segmentos": {
             "s1": {"cancion": "Clics", "tramo": {"inicio_s": 100.0, "fin_s": 120.0}, "auto": True},
             "fotos": {"cancion": "Clics", "tramo": {"inicio_s": 0.0, "fin_s": 20.0}, "auto": True}}})
-        for rel, datos in (("proxies/A.mp4", CONTENIDO), ("audio/Clics.mp3", CONTENIDO),
+        for rel, datos in (("proxies/A.mp4", CONTENIDO), (".cache/proxies-240/A.mp4", CONTENIDO[:200]), ("audio/Clics.mp3", CONTENIDO),
                            (f"audio/{AUDIO_APOSTROFO}", CONTENIDO[:100]), ("hojas/fotos_01.jpg", b"\xff\xd8jpg"),
                            ("secreto.txt", b"no")):
             os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
@@ -261,6 +261,12 @@ class TestFicheros(Base):
         self.assertEqual(r.getheader("Accept-Ranges"), "bytes")
         self.assertEqual(r.getheader("Content-Type"), "video/mp4")
 
+    def test_proxy_ligero_de_cache_con_range(self):
+        r, d = self.pedir("GET", "/proxies-240/A.mp4", cabeceras={"Range": "bytes=0-9"})
+        self.assertEqual((r.status, d), (206, CONTENIDO[:10]))
+        r, _ = self.pedir("GET", "/.cache/proxies-240/A.mp4")
+        self.assertEqual(r.status, 404)
+
     def test_range_parcial_206(self):
         r, d = self.pedir("GET", "/proxies/A.mp4", cabeceras={"Range": "bytes=10-19"})
         self.assertEqual(r.status, 206)
@@ -364,6 +370,20 @@ class TestProyecto(Base):
              "tramo": None, "duracion_s": None, "guardado": False}])
 
 
+class TestEditarHttp(Base):
+    def test_post_editar_pasa_el_cuerpo_y_relaya_el_400(self):
+        te_ = [trozo("A.MP4", 10.0, 18.0)]
+        escribir(self.fichero(), {"segmento": "s1", "trozos": te_})
+        estado, r = self.api("POST", "/api/editar", {"accion": "voz", "refs": ["s1/A.MP4@10.0"], "on": True})
+        self.assertEqual(estado, 200, r)
+        self.assertIs(self.leer("estudio/s1.json")["trozos"][0]["voz"], True)
+        estado, r = self.api("POST", "/api/editar", {"accion": "volar", "refs": ["s1/A.MP4@10.0"]})
+        self.assertEqual(estado, 400)
+        self.assertIn("volar", r["errores"][0])
+        estado, r = self.api("GET", "/api/previa")
+        self.assertEqual((estado, r), (200, {"al_dia": False, "previa": None}))
+
+
 class TestEscenas(Base):
     def test_segmento_desconocido_404(self):
         for metodo, ruta, cuerpo in (("GET", "/api/segmento/nada", None), ("GET", "/api/catalogo/nada", None),
@@ -420,7 +440,7 @@ class TestEscenas(Base):
         self.assertTrue(d["guardado"])
         self.assertEqual([{k: t[k] for k in elecciones.CAMPOS} for t in d["trozos"]], trozos)
         self.assertEqual(elecciones.cargar(self.d, "s1"), trozos)
-        self.assertEqual(sorted(os.listdir(os.path.join(self.d, "estudio"))), ["musica.json", "s1.json"])
+        self.assertEqual(sorted(f for f in os.listdir(os.path.join(self.d, "estudio")) if f != ".cerrojo"), ["musica.json", "s1.json"])
 
     def test_comentario_se_guarda_y_vuelve(self):
         a = dict(trozo("A.MP4", 10.0, 14.0), comentario="  mejor más corto  ")
@@ -703,6 +723,16 @@ class TestFotos(Base):
             self.assertAlmostEqual(x["inicio_s"], inicio, places=3)
             inicio += x["duracion_s"]
         self.assertAlmostEqual(d["duracion_s"], inicio, places=3)
+
+    def test_linea_lleva_comentario_y_compases_por_foto(self):
+        t = trozo("A.MP4", 10.0, 30.0)
+        t["comentario"] = "mejor más corto"
+        self.assertEqual(self.api("POST", "/api/segmento/s1", {"trozos": [t]})[0], 200)
+        self.assertEqual(self.api("POST", "/api/fotos/fotos", {"fotos": ["F1.jpg"], "final": "F1.jpg", "compases_por_foto": 3})[0], 200)
+        _, d = self.api("GET", "/api/linea")
+        segs = {x["id"]: x for x in d["segmentos"]}
+        self.assertEqual(segs["s1"]["tomas"][0]["comentario"], "mejor más corto")
+        self.assertEqual(segs["fotos"]["compases_por_foto"], 3)
 
     def test_giros_se_guardan_y_vuelven(self):
         cuerpo = {"fotos": ["F1.jpg"], "final": "F1.jpg", "compases_por_foto": 2,

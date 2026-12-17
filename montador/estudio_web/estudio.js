@@ -7,7 +7,8 @@
 // Todo el texto de los datos se pone con textContent. Un solo reproductor activo en toda la página.
 "use strict";
 
-const CAMPOS = ["archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen", "comentario", "tras"];
+const CAMPOS = ["archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen", "comentario", "tras",
+  "volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s"];
 const RETARDO_VISTA = 350;   // ms tras el último cambio antes de pedir /vista
 const EPS = 0.005;
 const MARGEN_2C = 0.05;      // s de holgura al dimensionar n compases (como elecciones.MARGEN_2C)
@@ -105,14 +106,20 @@ function rutaAOp(metodo, ruta, cuerpo) {
   const p = camino.split("/").map(decodeURIComponent);          // ["", "api", "segmento", sid, ...]
   const post = metodo === "POST", get = metodo === "GET";
   const c = cuerpo || {};
+  const rev = c.rev_base !== undefined || c.forzar !== undefined ? { rev_base: c.rev_base, forzar: c.forzar } : {};   // `guardar` los lleva fuera de «cuerpo»
   if (p[0] !== "") return null;
   if (p[1] === "vistas" && p.length === 3 && get && /\.jpg$/.test(p[2])) return { op: "vista_foto", args: { fid: p[2].slice(0, -4) } };
+  if (p[1] === "vistas" && p[2] === "mini" && p.length === 4 && get && /\.jpg$/.test(p[3])) return { op: "vista_mini", args: { fid: p[3].slice(0, -4) } };
   if (p[1] !== "api") return null;
   const [, , area, id, resto] = p;
   if (p.length === 3) {
     if (get && area === "proyecto") return { op: "proyecto", args: {} };
     if (get && area === "musica") return { op: "musica", args: {} };
     if (get && area === "linea") return { op: "linea", args: {} };
+    if (get && area === "previa") return { op: "previa_al_dia", args: {} };
+    if (get && area === "estado") return { op: "estado", args: {} };
+    if (post && area === "editar") return { op: "editar", args: c };
+    if (post && area === "deshacer") return { op: "deshacer", args: c };
     if (get && area === "frases") {
       const segmento = new URLSearchParams(consulta).get("segmento");
       return segmento == null ? null : { op: "frases", args: { segmento } };
@@ -122,7 +129,7 @@ function rutaAOp(metodo, ruta, cuerpo) {
     if (get && area === "segmento") return { op: "segmento", args: { sid: id } };
     if (get && area === "catalogo") return { op: "catalogo", args: { sid: id } };
     if (get && area === "fotos") return { op: "fotos", args: { sid: id } };
-    if (post && area === "segmento") return { op: "guardar", args: { sid: id, trozos: c.trozos } };
+    if (post && area === "segmento") return { op: "guardar", args: { sid: id, trozos: c.trozos, ...rev } };
     if (post && area === "frases") return { op: "frase", args: { fid: id, cuerpo: c } };
     if (post && area === "fotos") return { op: "guardar_fotos", args: { sid: id, cuerpo: c } };
     if (post && area === "musica" && id === "ajustar") return { op: "ajustar", args: { cuerpo: c } };
@@ -197,10 +204,188 @@ function segmentosDe(p) {
 
 function sucia(p) {
   if (p === "escenas") return st.esc.sucio;
-  if (p === "frases") return st.fra.frases.some(f => f._sucia);
+  if (p === "frases") return st.fra.frases.some(f => f._sucia || f._estadoPend !== undefined);   // un estado atascado (409) cuenta
   if (p === "fotos") return st.fot.sucio;
   if (p === "musica") return st.mus.sucio;
   return false;
+}
+
+// --- guardado automático ---------------------------------------------------------------------------------------------
+// Cada pestaña tiene un temporizador (solo se reinicia con cada cambio) y a lo sumo un guardado en vuelo; si llega otro
+// cambio con uno en vuelo, se guarda al acabar. Un guardado rechazado deja el cambio en pantalla y se reintenta con el
+// siguiente cambio.
+const RETARDO_GUARDADO = 400;
+const AUTO = {};
+const GUARDAR_DE = {};          // pestaña -> función que guarda (se rellena más abajo, con las funciones ya definidas)
+
+function autoDe(p) { return AUTO[p] || (AUTO[p] = { timer: null, enVuelo: null, pendiente: false }); }
+
+/** Guarda `pestana` a los 400 ms del último cambio, o ya mismo si `inmediato` (clics, soltar un recorte). */
+function programarGuardado(pestana, inmediato = false) {
+  const a = autoDe(pestana);
+  clearTimeout(a.timer); a.timer = null;
+  if (vistaDe(pestana) && vistaDe(pestana).conflicto) return;      // suspendido hasta que Arturo elija (cambiado fuera)
+  if (inmediato) ejecutarGuardado(pestana);
+  else a.timer = setTimeout(() => { a.timer = null; ejecutarGuardado(pestana); }, RETARDO_GUARDADO);
+}
+
+function ejecutarGuardado(pestana) {
+  const a = autoDe(pestana), guardar = GUARDAR_DE[pestana];
+  if (!guardar) return;
+  if (vistaDe(pestana) && vistaDe(pestana).conflicto) return;
+  if (a.enVuelo) { a.pendiente = true; return; }
+  let pr;
+  try { pr = Promise.resolve(guardar()); } catch (e) {
+    pr = Promise.resolve();
+    const el = $(`#${{ escenas: "esc", frases: "fra", fotos: "fot", musica: "mus" }[pestana]}-estado-guardado`);
+    textoEstado(el, `No guardado: ${(e && e.message) || e}`);
+  }
+  a.enVuelo = pr.catch(() => {}).then(() => {
+    a.enVuelo = null;
+    if (a.pendiente) { a.pendiente = false; ejecutarGuardado(pestana); }
+  });
+}
+
+/** Guarda ya lo que espera el temporizador y espera a que acaben los guardados en vuelo (también los pendientes). */
+async function vaciarGuardados(pestana) {
+  const a = autoDe(pestana);
+  if (a.timer) programarGuardado(pestana, true);
+  for (;;) {
+    if (a.enVuelo) { await a.enVuelo; continue; }
+    // las frases tienen además una cola por frase (estado y límites)
+    const turnos = pestana === "frases" ? F.frases.map(f => f._turno).filter(Boolean) : [];
+    if (!turnos.length) return;
+    await Promise.all(turnos);
+  }
+}
+
+/** El texto de estado de una pestaña; en rojo-oro (--frase-texto) si es «No guardado: …». */
+function textoEstado(el, texto) {
+  el.textContent = texto;
+  el.classList.toggle("error", texto.startsWith("No guardado"));
+}
+
+// --- control de revisión ---------------------------------------------------------------------------------------------
+// Cada pestaña guarda la `rev` que leyó (E.rev, F.rev, P.rev, M.rev) y la manda como `rev_base`; tras un 200 adopta la
+// nueva. Si el servidor dice 409 `cambiado_fuera`, no se pierde nada local: se suspende el autoguardado de esa pestaña y
+// su barra de estado ofrece «Recargar (perder mis cambios)» o «Guardar de todos modos» (reenvía con `forzar`).
+const CAMBIADO_FUERA = "Ha cambiado fuera del estudio";
+const ESTADO_DE = { escenas: "#esc-estado-guardado", frases: "#fra-estado-guardado", fotos: "#fot-estado-guardado", musica: "#mus-estado-guardado" };
+const SONDEO_MS = 5000;
+
+function vistaDe(p) { return p === "escenas" ? E : p === "frases" ? F : p === "fotos" ? P : p === "musica" ? M : null; }
+
+const SIN_REV = "No guardado: recarga la pestaña";
+
+/** `cuerpo` con la revisión que leyó la pestaña (y `forzar` si Arturo pidió «Guardar de todos modos»). Si la pestaña no
+ *  conoce su `rev` (la lectura falló) y no se fuerza, -> null: guardar sin protección podría pisar cambios de fuera. */
+function conRev(p, cuerpo) {
+  const v = vistaDe(p), r = { ...cuerpo };
+  if (!v.rev && !v.forzar) return null;
+  if (v.rev) r.rev_base = v.rev;
+  if (v.forzar) r.forzar = true;
+  return r;
+}
+
+/** Una lectura nueva (la pestaña se recarga): se adopta su `rev` y se olvida un conflicto anterior. */
+function adoptarRev(p, d) {
+  const v = vistaDe(p);
+  v.rev = (d && d.rev) || null; v.conflicto = false; v.forzar = false; v.soloRecargar = false;
+  if (!EN_APP) $("#aviso-fuera").hidden = true;       // datos recién leídos: lo que avisó el sondeo ya no cuenta
+}
+
+/** La respuesta de un guardado: con 200 adopta la `rev` nueva; con 409 `cambiado_fuera` suspende la pestaña y -> true. */
+function tratarRev(p, status, d) {
+  const v = vistaDe(p);
+  if (status === 409 && d && d.cambiado_fuera) {
+    v.conflicto = true;
+    const a = autoDe(p);
+    clearTimeout(a.timer); a.timer = null; a.pendiente = false;
+    pintarConflicto(p);
+    return true;
+  }
+  if (status === 200 && d && d.rev) v.rev = d.rev;
+  return false;
+}
+
+/** El estado de la pestaña: en conflicto, la barra con los dos botones manda sobre cualquier otro texto. */
+function estadoPestana(p, texto) {
+  if (vistaDe(p).conflicto) pintarConflicto(p);
+  else textoEstado($(ESTADO_DE[p]), texto);
+}
+
+function pintarConflicto(p) {
+  const el = $(ESTADO_DE[p]);
+  el.textContent = `${CAMBIADO_FUERA} · `;
+  el.classList.add("error");
+  const recargar = document.createElement("button"), forzar = document.createElement("button");
+  recargar.type = "button"; recargar.textContent = "Recargar (perder mis cambios)";
+  forzar.type = "button"; forzar.textContent = "Guardar de todos modos";
+  recargar.addEventListener("click", () => recargarTrasConflicto(p));
+  forzar.addEventListener("click", () => guardarDeTodosModos(p));
+  if (vistaDe(p).soloRecargar) el.append(recargar);       // lo que se perdió no es lo que guardaría «de todos modos»
+  else el.append(recargar, forzar);
+}
+
+/** «Recargar (perder mis cambios)»: descarta lo local y vuelve a leer la pestaña. */
+async function recargarTrasConflicto(p) {
+  const v = vistaDe(p);
+  v.conflicto = false; v.forzar = false;
+  descartarCambios(p);
+  limpiarSeleccion();
+  $("#aviso-fuera").hidden = true;
+  await irA(p, st.seg[clase(p)], { preguntar: false });
+}
+
+/** «Guardar de todos modos»: guarda lo de la pantalla con `forzar` (pisa lo que cambió fuera). */
+async function guardarDeTodosModos(p) {
+  const v = vistaDe(p);
+  v.conflicto = false; v.forzar = true;
+  textoEstado($(ESTADO_DE[p]), "Guardando…");
+  try {
+    programarGuardado(p, true);
+    await vaciarGuardados(p);
+  } finally {
+    v.forzar = false;
+    if (!v.conflicto) pintarPestanas();
+  }
+}
+
+/** ¿Hay un guardado en vuelo o esperando su temporizador? (El sondeo no lo toma por un cambio de fuera.) */
+function guardandoAhora(p) {
+  const a = AUTO[p], v = vistaDe(p);
+  const enviando = p === "frases" ? !!(F.guardando && F.guardando.size) : !!v.guardando;   // en Frases `guardando` es un Set
+  return !!((a && (a.enVuelo || a.timer)) || enviando || v.marcando);
+}
+
+/** La rev que muestra la pestaña `p`, según `GET /api/estado` (o null si no se sabe). */
+function revDeEstado(p, e) {
+  if (!e || !e.ficheros) return null;
+  if (p === "escenas") return E.sid ? e.ficheros[`estudio/${E.sid}.json`] : null;
+  if (p === "fotos") return P.sid ? e.ficheros[`estudio/${P.sid}.json`] : null;
+  if (p === "frases") return e.ficheros["frases.json"];
+  if (p === "musica") return e.conjuntos ? e.conjuntos.musica : null;
+  return null;
+}
+
+let sondeando = false;
+/** Solo en el estudio web (en la app avisa el vigilante de Rust) y solo con la página visible: una petición barata
+ * (`estado`: hashes de unos pocos JSON) cada SONDEO_MS. Si la rev de lo que muestra la pestaña cambió y no fue un
+ * guardado propio, enseña la barra «cambiado fuera». */
+async function sondearCambios() {
+  if (EN_APP || sondeando || document.visibilityState !== "visible" || !st.proyecto) return;
+  const p = st.pestana, v = vistaDe(p);
+  if (!v || !v.rev || v.conflicto || !$("#aviso-fuera").hidden || guardandoAhora(p)) return;
+  sondeando = true;
+  try {
+    const rev0 = v.rev;
+    const { status, d } = await pedirSeguro("GET", "/api/estado");
+    if (status !== 200 || st.pestana !== p || v.rev !== rev0 || guardandoAhora(p)) return;   // lo propio o ya viejo
+    const actual = revDeEstado(p, d);
+    if (actual && actual !== v.rev) $("#aviso-fuera").hidden = false;
+  } finally {
+    sondeando = false;
+  }
 }
 
 function pintarPestanas() {
@@ -246,16 +431,19 @@ async function cargarProyecto() {
   return true;
 }
 
-/** ¿Se puede dejar la pestaña actual (o su segmento)? Si tiene cambios sin guardar, lo pregunta. */
-function puedeDejar(que) {
+/** ¿Se puede dejar la pestaña actual (o su segmento)? Primero acaba de guardar; solo si un guardado fue rechazado
+ * y el cambio sigue en pantalla, lo pregunta. */
+async function puedeDejar(que) {
+  if (st.pestana) await vaciarGuardados(st.pestana);
   if (!st.pestana || !sucia(st.pestana)) return true;
   return confirm(`Hay cambios sin guardar en ${NOMBRE_PESTANA[st.pestana]}. ¿${que} y perderlos?`);
 }
 
 /** Olvida los cambios sin guardar de la pestaña `p` (al dejarla: se recarga del servidor al volver). */
 function descartarCambios(p) {
+  if (AUTO[p]) { clearTimeout(AUTO[p].timer); AUTO[p].timer = null; AUTO[p].pendiente = false; }
   if (p === "escenas") { st.esc.sucio = false; clearTimeout(st.esc.timerVista); st.esc.seqVista++; }
-  if (p === "frases") for (const f of st.fra.frases) f._sucia = false;
+  if (p === "frases") for (const f of st.fra.frases) { f._sucia = false; f._estadoPend = undefined; }
   if (p === "fotos") st.fot.sucio = false;
   if (p === "musica") st.mus.sucio = false;
 }
@@ -269,7 +457,9 @@ async function irA(p, sid, { preguntar = true, alCargar } = {}) {
     $("#claude-estado").textContent = AVISO_ENCARGO;
     return false;
   }
-  if (preguntar && p !== st.pestana && !puedeDejar(`Cambiar a ${NOMBRE_PESTANA[p]}`)) return false;
+  if (st.pestana === "linea" && p !== "linea" && typeof insVaciar === "function") await insVaciar();   // un valor por guardar no se pierde
+  if (preguntar && p !== st.pestana && !(await puedeDejar(`Cambiar a ${NOMBRE_PESTANA[p]}`))) return false;
+  if (st.pestana) await vaciarGuardados(st.pestana);
   const nav = ++st.seqNav;
   desactivar();
   pararLinea();
@@ -457,6 +647,7 @@ async function cargarEscenas(sid, nav) {
   cerrarAnadir();
   E.seqVista++;                                       // una vista del segmento anterior ya no vale
   E.sid = sid; E.datos = d; E.catalogo = null;
+  adoptarRev("escenas", d);
   E.trozos = d.trozos.map(t => ({ ...t, _id: st.sigId++ }));
   ordenar();
   pintarInfoEscenas();
@@ -585,7 +776,8 @@ function crearTarjeta(tz) {
   com.addEventListener("input", () => {
     tz.comentario = com.value;
     E.ediciones++;
-    marcarGuardado("Cambios sin guardar", true);
+    marcarGuardado("Guardando…", true);
+    programarGuardado("escenas");
   });
 
   // barra de tiempo: franjas de las frases (lo que el trozo debe cubrir, con lead y cola)
@@ -618,7 +810,7 @@ function crearTarjeta(tz) {
   for (const inp of $$("input[data-campo]", el)) {
     inp.addEventListener("change", () => {
       const v = inp.valueAsNumber;
-      if (Number.isFinite(v)) ajustar(tz, inp.dataset.campo, v); else pintar(tz);
+      if (Number.isFinite(v)) ajustar(tz, inp.dataset.campo, v, true, false); else pintar(tz);
     });
   }
   for (const b of $$("[data-aqui]", el)) {
@@ -680,10 +872,10 @@ function aplicarFiltro(solo) {
 function cambiar(tz, cambios) {
   Object.assign(tz, cambios);
   pintar(tz);
-  tocado();
+  tocado(true);
 }
 
-function ajustar(tz, campo, valor, mover = true) {
+function ajustar(tz, campo, valor, mover = true, inmediato = true) {
   valor = redondear(limitar(valor, 0, tz.duracion_clip_s || Infinity));
   tz[campo] = valor;
   pintar(tz);
@@ -691,7 +883,7 @@ function ajustar(tz, campo, valor, mover = true) {
     // enseña el cambio: el principio del rango, o el último segundo y medio antes del fin
     st.activo.video.currentTime = campo === "entrada_s" ? tz.entrada_s : Math.max(tz.entrada_s, tz.salida_s - 1.5);
   }
-  tocado();
+  tocado(inmediato);
 }
 
 /** Como mucho un trozo con cada ancla: al ponerla en uno se quita de los demás. */
@@ -707,20 +899,18 @@ function fijarAncla(tz, ancla) {
 // Contadores de ediciones (E/P/M.ediciones y f._ediciones): un guardado anota el valor al empezar y, al volver la
 // respuesta, solo marca como guardado si no se ha tocado nada mientras tanto (si no, sigue «sin guardar» y no pisa
 // los valores locales más nuevos con los de la respuesta).
-const CAMBIOS_NUEVOS = "pero hay cambios más nuevos sin guardar";
 
-function tocado() {
+function tocado(inmediato = false) {
   E.ediciones++;
-  marcarGuardado("Cambios sin guardar", true);
+  marcarGuardado("Guardando…", true);
+  programarGuardado("escenas", inmediato);
   clearTimeout(E.timerVista);
   E.timerVista = setTimeout(pedirVista, RETARDO_VISTA);
 }
 
 function marcarGuardado(texto, sucio) {
   E.sucio = sucio;
-  const e = $("#esc-estado-guardado");
-  e.textContent = texto;
-  e.classList.toggle("sucio", sucio);
+  estadoPestana("escenas", texto);
   pintarPestanas();
 }
 
@@ -843,31 +1033,34 @@ function listaDesplegable(caja, mensajes) {
 }
 
 async function guardarEscenas() {
-  if (E.sid === null || E.guardando) return;            // también Ctrl+S con un guardado en curso
-  const boton = $("#esc-guardar"), sid = E.sid, ed = E.ediciones;
-  E.guardando = true; boton.disabled = true;
+  if (E.sid === null || E.guardando) return;
+  const sid = E.sid, ed = E.ediciones;
+  E.guardando = true;
   try {
-    const { status, d } = await pedir("POST", `/api/segmento/${encodeURIComponent(sid)}`, { trozos: paraServidor() });
+    const cuerpo = conRev("escenas", { trozos: paraServidor() });
+    if (!cuerpo) { marcarGuardado(SIN_REV, true); return; }
+    const { status, d } = await pedir("POST", `/api/segmento/${encodeURIComponent(sid)}`, cuerpo);
     if (sid !== E.sid) return;
+    if (tratarRev("escenas", status, d)) return;                 // cambió fuera: nada se pierde, Arturo elige
     if (status === 200) {
-      if (E.ediciones === ed) marcarGuardado(`Guardado a las ${ahora()}`, false);
-      else marcarGuardado(`Guardado a las ${ahora()}, ${CAMBIOS_NUEVOS}`, true);
+      if (E.ediciones === ed) marcarGuardado("Guardado", false);
+      else marcarGuardado("Guardando…", true);                 // lo tocado mientras tanto sale en el siguiente guardado
       E.datos.guardado = true;
       const s = st.proyecto && st.proyecto.segmentos.find(x => x.id === sid);
       if (s) s.guardado = true;
       pintarInfoEscenas();
       pedirVista();
     } else {
-      marcarGuardado("No se ha guardado: corrige los errores", true);
+      marcarGuardado("No guardado: corrige los errores marcados", true);
       E.seqVista++;                                       // que una vista en curso no tape los errores
       repartirMensajes(errores(d, status), []);
       const primero = E.trozos.find(t => t._el && t._el.classList.contains("con-error"));
       if (primero) primero._el.scrollIntoView({ behavior: "smooth", block: "center" });
     }
   } catch (e) {
-    marcarGuardado("No se ha guardado: sin conexión con el servidor", true);
+    marcarGuardado("No guardado: sin conexión con el servidor", true);
   } finally {
-    E.guardando = false; boton.disabled = false;
+    E.guardando = false;
   }
 }
 
@@ -959,7 +1152,7 @@ function anadirAqui() {
   ordenar();
   pintarListaEscenas();
   tz._el.scrollIntoView({ behavior: "smooth", block: "center" });
-  tocado();
+  tocado(true);
 }
 
 function nuevoTrozo(c, ent, sal, { voz, origen }) {
@@ -995,6 +1188,7 @@ async function cargarFrases(sid, nav) {
     return;
   }
   F.sid = sid; F.datos = r.d;
+  adoptarRev("frases", r.d);
   F.frases = r.d.frases.map(f => ({ ...f, _id: st.sigId++, _ini: f.inicio_s, _fin: f.fin_s, _sucia: false,
                                     _lead: f.inicio_s - f.desde_s, _cola: f.hasta_s - f.fin_s }));
   pintarInfoFrases();
@@ -1062,7 +1256,7 @@ function crearTarjetaFrase(f, i) {
   $(".escuchar", el).addEventListener("click", () => escucharFrase(f));
   for (const b of $$("[data-estado]", el)) b.addEventListener("click", () => estadoFrase(f, b.dataset.estado));
   for (const b of $$("[data-paso]", el)) {
-    b.addEventListener("click", () => limiteFrase(f, b.dataset.lado, (b.dataset.lado === "inicio_s" ? f._ini : f._fin) + Number(b.dataset.paso)));
+    b.addEventListener("click", () => limiteFrase(f, b.dataset.lado, (b.dataset.lado === "inicio_s" ? f._ini : f._fin) + Number(b.dataset.paso), true));
   }
   for (const inp of $$("input[data-campo]", el)) {
     inp.addEventListener("change", () => {
@@ -1071,9 +1265,8 @@ function crearTarjetaFrase(f, i) {
     });
   }
   $(".automaticos", el).addEventListener("click", () => {
-    f._ini = f.inicio_auto_s; f._fin = f.fin_auto_s; tocadaFrase(f);
+    f._ini = f.inicio_auto_s; f._fin = f.fin_auto_s; tocadaFrase(f, true);
   });
-  $(".guardar-frase", el).addEventListener("click", () => guardarFrase(f));
   $(".llevar", el).addEventListener("click", () => llevarAEscena(f));
   return el;
 }
@@ -1113,10 +1306,10 @@ function pintarFrase(f) {
   const auto = f._ini !== f.inicio_auto_s || f._fin !== f.fin_auto_s;
   $(".automaticos", el).disabled = !auto;
   $(".automaticos", el).title = `Vuelve a ${num(f.inicio_auto_s, 2)}–${num(f.fin_auto_s, 2)} s`;
-  $(".guardar-frase", el).disabled = !f._sucia || F.guardando.has(f);
   const ef = $(".estado-fila", el);
   ef.classList.toggle("sucio", f._sucia);
-  if (f._sucia) ef.textContent = "Límites sin guardar";
+  ef.classList.toggle("error", !!(f._sucia && f._error));
+  if (f._sucia) ef.textContent = f._error ? `No guardado: ${f._error}` : "Guardando…";
   else if (!F.guardando.has(f) && !ef.dataset.fijo) ef.textContent = "";
   const llevar = $(".llevar", el);
   llevar.disabled = f.estado === "descartada";
@@ -1146,28 +1339,28 @@ function escucharFrase(f, desde) {
   a.frase = f;
 }
 
-function limiteFrase(f, campo, valor) {
+function limiteFrase(f, campo, valor, inmediato = false) {
   valor = redondear(limitar(valor, 0, f.duracion_clip_s || Infinity));
   if (campo === "inicio_s") f._ini = valor; else f._fin = valor;
   if (st.activo && st.activo.frase === f) {
     st.activo.video.currentTime = campo === "inicio_s" ? Math.max(0, f._ini - f._lead) : Math.max(f._ini, f._fin - 1.5);
   }
-  tocadaFrase(f);
+  tocadaFrase(f, inmediato);
 }
 
-function tocadaFrase(f) {
+function tocadaFrase(f, inmediato = false) {
   f._ediciones = (f._ediciones || 0) + 1;
   f._sucia = f._ini !== f.inicio_s || f._fin !== f.fin_s;
   delete f._el.querySelector(".estado-fila").dataset.fijo;
   pintarFrase(f);
   marcarFrasesGuardadas();
+  if (f._sucia) programarGuardado("frases", inmediato);
 }
 
 function marcarFrasesGuardadas(texto) {
-  const n = F.frases.filter(f => f._sucia).length, e = $("#fra-estado-guardado");
-  e.textContent = n ? `${plural(n, "frase", "frases")} con límites sin guardar` : (texto || "");
-  e.classList.toggle("sucio", n > 0);
-  $("#fra-guardar").disabled = n === 0;
+  const sucias = F.frases.filter(f => f._sucia || f._estadoPend !== undefined);
+  const fallida = sucias.find(f => f._error);
+  estadoPestana("frases", !sucias.length ? (texto || "") : fallida ? `No guardado: ${fallida._error}` : "Guardando…");
   pintarPestanas();
 }
 
@@ -1177,15 +1370,47 @@ function mensajeFrase(f, errs, texto) {
   if (texto !== undefined) { ef.textContent = texto; ef.dataset.fijo = "1"; }
 }
 
-/** POST /api/frases/<id>; actualiza la frase con la respuesta. -> true si se guardó. */
+/** Los guardados de frases van de uno en uno en toda la pestaña: frases.json es un solo fichero con una sola `rev`, y
+ * dos en vuelo a la vez harían que el segundo llegara con la `rev_base` del primero. */
 async function enviarFrase(f, cuerpo) {
-  if (F.guardando.has(f)) return false;               // doble clic: un envío a la vez por frase
-  F.guardando.add(f); pintarFrase(f);
-  const ed = f._ediciones || 0;
+  const ed = f._ediciones || 0;                    // lo tocado desde aquí (ya se armó `cuerpo`) no está en el envío
+  const espera = (F.enCola || 0) > 0 ? F.cadena : null;     // sin otro en vuelo, sale en el acto
+  F.enCola = (F.enCola || 0) + 1;
+  let soltar;
+  F.cadena = new Promise(r => { soltar = r; });
   try {
-    const { status, d } = await pedir("POST", `/api/frases/${encodeURIComponent(f.id)}`, cuerpo);
+    if (espera) await espera;
+    return await enviarFraseYa(f, cuerpo, ed);
+  } finally {
+    F.enCola--;
+    soltar();
+  }
+}
+
+/** POST /api/frases/<id>; actualiza la frase con la respuesta. -> true si se guardó. */
+async function enviarFraseYa(f, cuerpo, ed) {
+  if (F.conflicto && !F.forzar) {                     // cambió fuera: se espera la decisión de Arturo
+    if (cuerpo.estado !== undefined) f._estadoPend = cuerpo.estado;
+    return false;
+  }
+  const conrev = conRev("frases", cuerpo);
+  if (!conrev) {                                      // sin `rev` no se guarda sin protección
+    if (cuerpo.estado !== undefined) f._estadoPend = cuerpo.estado;
+    f._error = SIN_REV; mensajeFrase(f, [SIN_REV]);
+    return false;
+  }
+  F.guardando.add(f); pintarFrase(f);
+  try {
+    const { status, d } = await pedir("POST", `/api/frases/${encodeURIComponent(f.id)}`, conrev);
     if (!F.frases.includes(f)) return false;          // se recargó la lista mientras tanto
-    if (status !== 200) { mensajeFrase(f, errores(d, status)); return false; }
+    if (tratarRev("frases", status, d)) {
+      f._error = CAMBIADO_FUERA;
+      if (cuerpo.estado !== undefined) f._estadoPend = cuerpo.estado;      // sigue pendiente: «Guardar de todos modos» lo reenvía
+      mensajeFrase(f, [CAMBIADO_FUERA]);
+      return false;
+    }
+    if (status !== 200) { const es = errores(d, status); f._error = es.join("; "); mensajeFrase(f, es); return false; }
+    f._error = null;
     const r = d.frase;
     f.estado = r.estado || "propuesta";
     const tocadaEntretanto = (f._ediciones || 0) !== ed;
@@ -1198,10 +1423,11 @@ async function enviarFrase(f, cuerpo) {
       f.ajustada = true;
       f._sucia = f._ini !== f.inicio_s || f._fin !== f.fin_s;
     }
-    mensajeFrase(f, [], f._sucia ? `Guardado a las ${ahora()}, ${CAMBIOS_NUEVOS}` : `Guardado a las ${ahora()}`);
+    mensajeFrase(f, [], f._sucia ? "Guardando…" : "Guardado");
     return true;
   } catch (e) {
-    mensajeFrase(f, ["sin conexión con el servidor"]);
+    f._error = "sin conexión con el servidor";
+    mensajeFrase(f, [f._error]);
     return false;
   } finally {
     F.guardando.delete(f);
@@ -1211,30 +1437,51 @@ async function enviarFrase(f, cuerpo) {
   }
 }
 
+/** Cola por frase: estado y límites van de uno en uno; cada turno toma lo último (estado pedido y límites en pantalla). */
+function colaFrase(f, estado) {
+  if (estado !== undefined) f._estadoPend = estado;
+  const previo = f._turno;
+  const turno = (previo ? previo.then(() => turnoFrase(f)) : new Promise(r => r(turnoFrase(f)))).catch(() => false);
+  f._turno = turno;
+  turno.then(() => { if (f._turno === turno) f._turno = null; });
+  return turno;
+}
+
+function turnoFrase(f) {
+  const cuerpo = {};
+  if (f._estadoPend !== undefined) {
+    if (f._estadoPend !== f.estado) cuerpo.estado = f._estadoPend;
+    f._estadoPend = undefined;
+  }
+  if (f._sucia) {
+    if (!(f._fin > f._ini)) {
+      f._error = "el fin tiene que ir después del inicio";
+      mensajeFrase(f, [f._error]); pintarFrase(f); marcarFrasesGuardadas();
+      return false;
+    }
+    cuerpo.inicio_s = f._ini; cuerpo.fin_s = f._fin;
+  }
+  if (!Object.keys(cuerpo).length) return true;
+  return enviarFrase(f, cuerpo);
+}
+
 function estadoFrase(f, estado) {
-  if (estado === f.estado) return;
-  enviarFrase(f, { estado });
+  if (estado === f.estado && f._estadoPend === undefined) return;
+  colaFrase(f, estado);
 }
 
 function guardarFrase(f) {
-  if (!f._sucia) return Promise.resolve(true);
-  if (!(f._fin > f._ini)) { mensajeFrase(f, ["el fin tiene que ir después del inicio"]); return Promise.resolve(false); }
-  return enviarFrase(f, { inicio_s: f._ini, fin_s: f._fin });
+  if (!f._sucia && f._estadoPend === undefined) return f._turno || Promise.resolve(true);
+  return colaFrase(f);
 }
 
 async function guardarFrases() {
-  const boton = $("#fra-guardar");
-  if (boton.dataset.ocupado || !F.frases.some(f => f._sucia)) return;
-  boton.dataset.ocupado = "1"; boton.disabled = true;
-  try {
-    let fallos = 0;
-    for (const f of F.frases.filter(x => x._sucia)) if (!(await guardarFrase(f))) fallos++;
-    marcarFrasesGuardadas(fallos ? "" : `Guardado a las ${ahora()}`);
-    lista($("#fra-errores"), fallos ? [`${plural(fallos, "frase no se ha guardado", "frases no se han guardado")}: mira los mensajes en rojo`] : []);
-  } finally {
-    delete boton.dataset.ocupado;
-    marcarFrasesGuardadas($("#fra-estado-guardado").textContent);
-  }
+  const sucias = F.frases.filter(f => f._sucia || f._estadoPend !== undefined);
+  if (!sucias.length) return;
+  let fallos = 0;
+  for (const f of sucias) if (!(await guardarFrase(f))) fallos++;
+  marcarFrasesGuardadas(fallos ? "" : "Guardado");
+  lista($("#fra-errores"), []);
 }
 
 /** Trozo de voz que cubre la frase (y las que solape) con los compases justos, como propuesta._rango_voz.
@@ -1263,8 +1510,9 @@ function rangoVoz(f, d) {
 /** Crea en el segmento un trozo con voz que cubre la frase y lo muestra en Escenas (sin guardar: el contador dice
  * cómo queda y se guarda allí). Si ya hay uno, solo lo muestra. */
 async function llevarAEscena(f) {
-  if (f._sucia && !(await guardarFrase(f))) return;   // los límites retocados, antes
-  if (!puedeDejar("Ir a Escenas")) return;
+  await vaciarGuardados("frases");                    // los límites retocados, antes
+  if (f._sucia && !(await guardarFrase(f))) return;
+  if (!(await puedeDejar("Ir a Escenas"))) return;
   const sid = F.sid;
   await irA("escenas", sid, {
     preguntar: false,
@@ -1282,8 +1530,7 @@ async function llevarAEscena(f) {
         E.trozos.push(tz);
         ordenar();
         pintarListaEscenas();
-        tocado();
-        marcarGuardado("Trozo de la frase añadido: guarda para conservarlo", true);
+        tocado(true);
       }
       tz._el.classList.add("resaltado");                 // resalta un momento la tarjeta
       setTimeout(() => tz._el && tz._el.classList.remove("resaltado"), 2000);
@@ -1317,6 +1564,7 @@ async function cargarFotos(sid, nav) {
   }
   const d = r.d;
   P.sid = sid; P.datos = d;
+  adoptarRev("fotos", d);
   P.porNombre = new Map(d.candidatas.map(c => [c.archivo, c]));
   P.fotos = d.fotos.slice(); P.final = d.final; P.cpf = d.compases_por_foto || 2;
   P.giros = Object.assign({}, d.giros || {});
@@ -1336,15 +1584,15 @@ function fijarFinal() {
 
 function marcarFotos(texto, sucio) {
   P.sucio = sucio;
-  const e = $("#fot-estado-guardado");
-  e.textContent = texto; e.classList.toggle("sucio", sucio);
+  estadoPestana("fotos", texto);
   pintarPestanas();
 }
 
-function tocadoFotos() {
+function tocadoFotos(inmediato = true) {
   P.ediciones++;
   fijarFinal();
-  marcarFotos("Cambios sin guardar", true);
+  marcarFotos("Guardando…", true);
+  programarGuardado("fotos", inmediato);
   lista($("#fot-errores"), []);
   pintarFotos();
 }
@@ -1585,25 +1833,29 @@ function pintarFotos() {
 
 async function guardarFotos() {
   if (P.sid === null || P.guardando) return;
-  const sid = P.sid, boton = $("#fot-guardar"), ed = P.ediciones;
-  P.guardando = true; boton.disabled = true;
+  const sid = P.sid, ed = P.ediciones;
+  P.guardando = true;
   try {
     const giros = Object.fromEntries(Object.entries(P.giros || {}).filter(([, g]) => g));
     const cuerpo = { fotos: P.fotos.slice(), final: P.fotos.length ? P.final : null, compases_por_foto: P.cpf, giros };
-    const { status, d } = await pedir("POST", `/api/fotos/${encodeURIComponent(sid)}`, cuerpo);
+    const conrev = conRev("fotos", cuerpo);
+    if (!conrev) { marcarFotos(SIN_REV, true); return; }
+    const { status, d } = await pedir("POST", `/api/fotos/${encodeURIComponent(sid)}`, conrev);
     if (sid !== P.sid) return;
+    if (tratarRev("fotos", status, d)) return;
     if (status === 200) {
-      if (P.ediciones === ed) marcarFotos(`Guardado a las ${ahora()}`, false);
-      else marcarFotos(`Guardado a las ${ahora()}, ${CAMBIOS_NUEVOS}`, true);
+      if (P.ediciones === ed) marcarFotos("Guardado", false);
+      else marcarFotos("Guardando…", true);
       lista($("#fot-errores"), []); lista($("#fot-avisos"), d.avisos || []);
     } else {
-      marcarFotos("No se ha guardado: corrige los errores", true);
-      lista($("#fot-errores"), errores(d, status));
+      const es = errores(d, status);
+      marcarFotos(`No guardado: ${es[0] || "corrige los errores"}`, true);
+      lista($("#fot-errores"), es);
     }
   } catch (e) {
-    marcarFotos("No se ha guardado: sin conexión con el servidor", true);
+    marcarFotos("No guardado: sin conexión con el servidor", true);
   } finally {
-    P.guardando = false; boton.disabled = false;
+    P.guardando = false;
   }
 }
 
@@ -1613,20 +1865,49 @@ async function guardarFotos() {
 
 const L = { datos: null, items: [], total: 0, t: 0, jugando: false, t0: 0, reloj0: 0, raf: 0, cargado: new Map(),
             audioSeg: null, seqCarga: 0, seleccion: new Set(), ancla: null,
-            delante: null, cambio: null, gracia: 0, forzar: false };
+            delante: null, cambio: null, gracia: 0, forzar: false,
+            ajustado: true };       // «Ajustar» es el zoom por defecto: todo el montaje cabe en el ancho
 const DUCK = Math.pow(10, -14 / 20);   // la música baja 14 dB bajo las voces (como el render)
 const FUNDIDO_ENTRADA = 0.4, FUNDIDO_SALIDA = 3.0, DERIVA_MAX = 0.3;
 const DERIVA_VIDEO = 0.5, GRACIA_MS = 1000, CAMBIO_MAX_MS = 1500;   // vídeo: deriva tolerada, arranque sin seeks, tope de espera del cambio
+
+/** Ganancia lineal de un clip con el sonido en `db` (de −30 a 0; −30 es «Silencio»). */
+function gananciaDb(db) { return db <= -30 ? 0 : Math.pow(10, db / 20); }
+
+/** El volumen del sonido propio de una toma en el instante `desde` (s del clip original): su volumen_db con los
+ * fundidos como rampas lineales, sobre lo que suena de verdad en el render: el rango de la voz (`voz_inicio_s`–
+ * `voz_fin_s`) o, en la apertura (o sin rango de voz), toda la toma. Con el fundido en 0 («Automático») valen los de
+ * siempre del render: 0,1 s al entrar y 0,4 al salir en la apertura, 0,05 s en la voz. Solo aritmética. */
+function volumenToma(tm, desde) {
+  const db = tm.volumen_db || 0;
+  if (tm._db !== db) { tm._db = db; tm._g = gananciaDb(db); }
+  const ap = tm.ancla === "apertura";
+  const a = ap || tm.voz_inicio_s == null ? tm.entrada_s : tm.voz_inicio_s;
+  const b = ap || tm.voz_fin_s == null ? tm.salida_s : tm.voz_fin_s;
+  const dur = b - a;
+  if (!(dur > 0)) return tm._g;
+  const fe = Math.min(tm.fundido_entrada_s > 0 ? tm.fundido_entrada_s : ap ? 0.1 : 0.05, dur);
+  const fs = Math.min(tm.fundido_salida_s > 0 ? tm.fundido_salida_s : ap ? 0.4 : 0.05, dur);
+  return tm._g * Math.min(1, Math.max(0, (desde - a) / fe), Math.max(0, (b - desde) / fs));
+}
+
+/** Cuánto baja la música mientras habla esta toma: su duck_db (−14 por defecto, como el render). */
+function duckToma(tm) {
+  const db = tm.duck_db == null ? -14 : tm.duck_db;
+  if (tm._dk !== db) { tm._dk = db; tm._dg = Math.pow(10, db / 20); }
+  return tm._dg;
+}
 
 function tiempoLinea() { return L.jugando ? L.t0 + (performance.now() - L.reloj0) / 1000 : L.t; }
 
 async function cargarLinea(sid, nav) {
   const seq = ++L.seqCarga;
   lista($("#lin-errores"), []);
-  $("#lin-info").textContent = "Cargando el montaje…";
+  estadoLinea("Cargando el montaje…");
   const { status, d } = await pedirSeguro("GET", "/api/linea");
   if (seq !== L.seqCarga || !vigente(nav)) return;
-  if (status !== 200) { $("#lin-info").textContent = ""; lista($("#lin-errores"), errores(d, status)); return; }
+  if (status !== 200) { estadoLinea(errores(d, status).join(" · "), true); return; }
+  estadoLinea("");
   L.datos = d; L.total = d.duracion_s; L.items = [];
   for (const s of d.segmentos) {
     const fin = s.inicio_s + s.duracion_s;
@@ -1638,16 +1919,21 @@ async function cargarLinea(sid, nav) {
   }
   const errs = d.segmentos.flatMap(s => s.errores.map(e => `${s.titulo || s.id}: ${e}`));
   lista($("#lin-errores"), errs);
-  $("#lin-info").textContent = `${d.titulo} · ${seg(L.total)} · `
-    + d.segmentos.map(s => `${s.titulo || s.id} ${seg(s.duracion_s)}${s.musica ? ` («${s.musica.cancion}»)` : ""}`).join(" · ")
-    + " · con lo guardado en el estudio; los cambios sin guardar no salen";
   for (const k of [...L.seleccion]) if (!L.items.some(x => x.clave === k)) L.seleccion.delete(k);
   if (L.ancla && !L.seleccion.has(L.ancla)) L.ancla = null;
   pintarPista();
   pintarSeleccion();
   pintarListaSegmentos();
+  lanzarLigeros();
   const s = d.segmentos.find(x => x.id === sid);
   buscarLinea(s && sid !== d.segmentos[0].id ? s.inicio_s : Math.min(L.t, L.total));
+}
+
+/** La barra de estado de la pestaña Línea: «Cargando el montaje…» y los errores de carga (antes iban en el resumen). */
+function estadoLinea(texto, error = false) {
+  const el = $("#lin-estado");
+  el.textContent = texto;
+  el.classList.toggle("error", error);
 }
 
 /** La lista de segmentos de la columna izquierda: nombre, canción y duración; un clic lleva el cabezal al principio. */
@@ -1667,15 +1953,14 @@ function pintarListaSegmentos() {
   }
 }
 
-/** Contador grande, línea «de 6:31.6 · segmento · toma i de n» y el segmento activo de la lista. */
+/** El tiempo actual y el total junto a los controles del visor, y el segmento activo de la lista. */
 function pintarMarcoLinea(t, x) {
-  const r = relojLinea(t), total = relojLinea(L.total);
-  const cifras = $("#lin-contador .d"), decima = $("#lin-contador .f");
+  const r = relojLinea(t);
+  const cifras = $("#lin-tiempo .d"), decima = $("#lin-tiempo .f");
   if (L.relojCifras !== r.cifras) { L.relojCifras = r.cifras; cifras.textContent = r.cifras; }
   if (L.relojDecima !== r.decima) { L.relojDecima = r.decima; decima.textContent = `.${r.decima}`; }
+  if (L.relojTotal !== L.total) { const o = relojLinea(L.total); L.relojTotal = L.total; $("#lin-tiempo .t").textContent = ` de ${o.cifras}.${o.decima}`; }
   const s = x ? x.seg : null;
-  const sub = `de ${total.cifras}.${total.decima}` + (x ? ` · ${s.titulo || s.id} · toma ${x.k} de ${x.n}` : "");
-  if (L.relojSub !== sub) { L.relojSub = sub; $("#lin-sub").textContent = sub; }
   const sid = s ? s.id : null;
   if (L.segActivo !== sid) {
     L.segActivo = sid;
@@ -1806,6 +2091,8 @@ function pintarPista() {
     }
   });
 
+  const nums = numerosSeleccion();
+  MINIS_FOTO.length = 0;
   for (const x of L.items) {
     const ancho = x_(x.fin) - x_(x.ini);
     if (x.tipo === "video") {
@@ -1815,10 +2102,14 @@ function pintarPista() {
         + (ap ? "\nApertura: antes de la música, con su sonido" : "") + (tm.ancla === "final" ? "\nAncla: final" : "")
         + (tm.descripcion ? `\n${tm.descripcion}` : ""));
       tiraVideo(b, x, ancho);
-      if (L.seleccion.has(x.clave)) b.classList.add("sel");
+      b.dataset.clave = x.clave;
+      marcarSel(b, nums);
       const marcas = (ap ? "♪̸ " : "") + (tm.ancla === "final" ? "⚑ " : "");
       etiqueta(b, marcas + tm.archivo.replace(/\.[^.]+$/, ""), seg(x.fin - x.ini, 1));
       b.dataset.clave = x.clave;
+      if (!ap) for (const lado of ["izq", "der"]) {            // asas de recorte (cursor ↔, 6 px)
+        const a = document.createElement("div"); a.className = `tl-asa ${lado}`; a.dataset.lado = lado; b.append(a);
+      }
       pVid.append(b);
       // voces
       if (ap) pVoz.append(Object.assign(bloque("tl-voz apertura", x.ini, x.fin, "Sonido de la apertura"), {}));
@@ -1832,16 +2123,16 @@ function pintarPista() {
       const f = x.foto;
       const b = bloque("tl-clip foto", x.ini, x.fin, `${f.archivo} · ${seg(x.fin - x.ini, 2)}`
         + (f.giro ? ` · girada ${f.giro}°` : "") + (f.descripcion ? `\n${f.descripcion}` : ""));
-      if (f.hoja && f.celda) {
-        const m = document.createElement("div"); m.className = "tl-mini foto";
-        celdaFondo(m, f.hoja, f.celda.col, f.celda.fila, f.celda.cols, f.celda.filas);
-        if (f.giro) m.style.transform = `rotate(${f.giro}deg) scale(${f.giro % 180 ? 9 / 16 : 1})`;
-        const tira = document.createElement("div"); tira.className = "tl-tira"; tira.append(m);
-        b.append(tira);
+      if (f.id) {                                       // la miniatura es la vista de la foto, pintada en un lienzo
+        const cv = document.createElement("canvas"); cv.className = "tl-foto-img";
+        b.append(cv);
+        MINIS_FOTO.push({ cv, x, pintado: false });
       }
+      const banda = document.createElement("div"); banda.className = "tl-banda-foto";   // la banda propia de las fotos
+      b.append(banda);
       etiqueta(b, f.archivo.split("/").pop().replace(/\.[^.]+$/, ""), seg(x.fin - x.ini, 1));
-      if (L.seleccion.has(x.clave)) b.classList.add("sel");
       b.dataset.clave = x.clave;
+      marcarSel(b, nums);
       pVid.append(b);
     }
   }
@@ -1849,6 +2140,58 @@ function pintarPista() {
   const mango = document.createElement("div"); mango.className = "tl-mango"; c.append(mango);
   lienzo.append(c);
   moverCabezalLinea(tiempoLinea());
+  pintarFotosVisibles();
+}
+
+// --- miniaturas de las fotos: un Image por foto (una sola carga), pintado solo si está a la vista ----------------------
+
+const MINIS_FOTO = [];                  // {cv, x, pintado} de la pista actual
+const IMGS_FOTO = new Map();            // id de foto -> {img, listo}
+let rafMinis = 0;
+
+function imagenFoto(id) {
+  let e = IMGS_FOTO.get(id);
+  if (!e && typeof Image === "function") {
+    e = { img: new Image(), listo: false };
+    e.img.onload = () => { e.listo = true; programarMinis(); };
+    e.img.src = url(`vistas/mini/${id}.jpg`);       // la miniatura de ~96 px, no la vista grande
+    IMGS_FOTO.set(id, e);
+  }
+  return e;
+}
+
+function programarMinis() {
+  if (rafMinis || typeof requestAnimationFrame !== "function") return;
+  rafMinis = requestAnimationFrame(() => { rafMinis = 0; pintarFotosVisibles(); });
+}
+
+/** Dibuja la foto `img` en el lienzo `cv` recortada a cubrir (centrada) y con su giro. */
+function dibujarMiniFoto(cv, img, giro, ancho) {
+  const w = Math.max(Math.round(ancho), 1), h = ALTO_MINI;
+  if (typeof cv.getContext !== "function") return false;
+  const g = cv.getContext("2d");
+  if (!g) return false;
+  cv.width = w; cv.height = h;
+  const vuelta = giro % 180 !== 0, bw = vuelta ? h : w, bh = vuelta ? w : h;
+  const e = Math.max(bw / img.naturalWidth, bh / img.naturalHeight);
+  g.save();
+  g.translate(w / 2, h / 2); g.rotate(giro * Math.PI / 180);
+  g.drawImage(img, -img.naturalWidth * e / 2, -img.naturalHeight * e / 2, img.naturalWidth * e, img.naturalHeight * e);
+  g.restore();
+  return true;
+}
+
+/** Pinta las miniaturas de las fotos que están a la vista y aún no se han pintado (la imagen se carga la primera vez). */
+function pintarFotosVisibles() {
+  const sc = $("#tl-scroll"), a = sc.scrollLeft - 200, b = sc.scrollLeft + (sc.clientWidth || 0) + 200;
+  for (const m of MINIS_FOTO) {
+    if (m.pintado) continue;
+    const x = m.x;
+    if (x_(x.fin) < a || x_(x.ini) > b) continue;
+    const e = imagenFoto(x.foto.id);
+    if (!e || !e.listo) continue;
+    m.pintado = dibujarMiniFoto(m.cv, e.img, ((x.foto.giro || 0) % 360 + 360) % 360, x_(x.fin) - x_(x.ini));
+  }
 }
 
 function colorVar(nombre) { return getComputedStyle(document.documentElement).getPropertyValue(nombre).trim() || "#888"; }
@@ -1870,10 +2213,10 @@ function dibujarOndaLinea(cv, s) {
   for (const x of L.items) {
     if (x.seg !== s || x.tipo !== "video" || !x.toma.voz || x.toma.voz_inicio_s == null) continue;
     const a = x.ini - s.inicio_s - s.apertura_s + (x.toma.voz_inicio_s - x.toma.entrada_s);
-    voces.push([a, a + (x.toma.voz_fin_s - x.toma.voz_inicio_s)]);
+    voces.push([a, a + (x.toma.voz_fin_s - x.toma.voz_inicio_s), Math.min(1, duckToma(x.toma) * 2.2)]);
   }
   const env = t => Math.max(0, Math.min(1, t / FUNDIDO_ENTRADA, (m.duracion_s - t) / FUNDIDO_SALIDA))
-    * (voces.some(([a, b]) => t >= a && t <= b) ? DUCK * 2.2 : 1);
+    * (voces.find(([a, b]) => t >= a && t <= b) || [0, 0, 1])[2];
   const en = m.energia || [], max = Math.max(...en.map(p => p.rms), 1e-6), mid = h / 2;
   g.fillStyle = colorVar("--onda-tramo");
   g.globalAlpha = 0.75;
@@ -1918,10 +2261,96 @@ function itemEn(t) {
 
 function videosLinea() { return [$("#lin-va"), $("#lin-vb")]; }
 
+// --- calidad de previsualización: «normal» (proxies 768×432) o «ligera» (426×240, si existen) ---
+const CLAVE_CALIDAD = "montador.calidad_previa";
+const CAL = { actual: "normal", generando: false, intentado: false, instalado: false };
+
+/** El proxy que se reproduce de una toma: el ligero si la calidad es «ligera» y existe; si no, el normal. */
+function proxyDe(tm) { return (CAL.actual === "ligera" && tm.proxy_ligero) || tm.proxy; }
+
+/** Los ligeros viven en `.cache/proxies-240/` pero se sirven como `proxies-240/` (no se expone `.cache`). */
+function rutaMedio(ruta) { return String(ruta).replace(/^\.cache\/proxies-240\//, "proxies-240/"); }
+
+function faltanLigeros() { return L.items.some(x => x.tipo === "video" && x.toma.proxy && !x.toma.proxy_ligero); }
+
+function textoCalidad(t, error = false) {
+  const e = $("#tl-calidad-estado");
+  if (!e) return;
+  e.textContent = t; e.hidden = !t; e.classList.toggle("error", error);
+}
+
+/** Genera (solo en la app, una vez por elección) los ligeros que faltan; en la web solo avisa de que faltan; se avisa con `tarea-progreso`/`tarea-fin`. */
+async function lanzarLigeros() {
+  if (!EN_APP) {
+    // el estudio web no los genera: usa los que haya y avisa de que faltan
+    if (CAL.actual === "ligera") textoCalidad(faltanLigeros()
+      ? "Faltan proxies ligeros: esta vista usa los que haya y no los genera (créalos con la app o con «montador proxies --ligeros»)." : "");
+    return;
+  }
+  if ( CAL.generando || CAL.intentado || CAL.actual !== "ligera" || !faltanLigeros()) return;
+  CAL.generando = true; CAL.intentado = true;
+  textoCalidad("Preparando la vista ligera…");
+  try { await window.__TAURI__.core.invoke("generar_ligeros"); }
+  catch (e) { CAL.generando = false; textoCalidad(`No se pudo preparar la vista ligera: ${e}`, true); }
+}
+
+async function fijarCalidad(c) {
+  if (c !== "normal" && c !== "ligera") return;
+  CAL.actual = c; CAL.intentado = false;
+  if (!EN_APP) { try { localStorage.setItem(CLAVE_CALIDAD, c); } catch (e) { /* sin almacenamiento */ } }
+  const sel = $("#tl-calidad");
+  if (sel) sel.value = c;
+  if (c === "normal") textoCalidad("");
+  await lanzarLigeros();
+}
+
+/** Tras generar los ligeros, pone `proxy_ligero` en las tomas ya cargadas sin recargar la línea (no corta la reproducción). */
+async function refrescarLigeros() {
+  const { status, d } = await pedirSeguro("GET", "/api/linea");
+  if (status !== 200 || !d || !L.datos) return;
+  d.segmentos.forEach((s, i) => {
+    const mio = L.datos.segmentos[i];
+    if (!mio || mio.tipo === "fotos") return;
+    (s.tomas || []).forEach((tm, j) => { const m = mio.tomas[j]; if (m && m.archivo === tm.archivo) m.proxy_ligero = tm.proxy_ligero; });
+  });
+}
+
+function instalarCalidad(estado) {
+  if (CAL.instalado) return;
+  CAL.instalado = true;
+  if (EN_APP) {
+    if (estado && estado.calidad_previa === "ligera") CAL.actual = "ligera";
+  } else {
+    try { if (localStorage.getItem(CLAVE_CALIDAD) === "ligera") CAL.actual = "ligera"; } catch (e) { /* sin almacenamiento */ }
+  }
+  const etq = $("#tl-calidad-etq"), sel = $("#tl-calidad");
+  if (etq) etq.hidden = EN_APP;           // en la app se elige en el menú Ver
+  if (sel) { sel.value = CAL.actual; sel.addEventListener("change", () => fijarCalidad(sel.value)); }
+  const ev = EN_APP && window.__TAURI__.event;
+  if (ev && typeof ev.listen === "function") {
+    ev.listen("calidad-previa", e => fijarCalidad(e.payload));
+    ev.listen("tarea-progreso", e => {
+      const c = e.payload;
+      if (!c || c.tipo !== "ligeros") return;
+      CAL.generando = true;
+      const p = c.evento || {};
+      if (p.n) textoCalidad(`Preparando la vista ligera: ${p.i} de ${p.n}`);
+    });
+    ev.listen("tarea-fin", async e => {
+      const c = e.payload;
+      if (!c || c.tipo !== "ligeros") return;
+      CAL.generando = false;
+      if (c.ok) { await refrescarLigeros(); textoCalidad(""); }
+      else textoCalidad(c.error === "cancelado" ? "Vista ligera cancelada" : `No se pudo preparar la vista ligera: ${c.error}`, c.error !== "cancelado");
+    });
+  }
+}
+
 /** Carga en `v` el proxy de `x` en su entrada (si no lo tiene ya). */
 function cargarEn(v, x) {
-  if (L.cargado.get(v) === x.clave) return;
-  const src = url(x.toma.proxy);
+  const src = url(rutaMedio(proxyDe(x.toma)));
+  // el de delante sigue con lo que tiene aunque cambie la calidad (no se corta); un precargado se recarga si cambió
+  if (L.cargado.get(v) === x.clave && (v === L.delante || v.dataset.src === src)) return;
   L.cargado.set(v, x.clave);
   if (v.dataset.src !== src) { v.dataset.src = src; v.src = src; }
   const fijar = () => { if (L.cargado.get(v) === x.clave) v.currentTime = x.toma.entrada_s; };
@@ -2011,7 +2440,9 @@ function pintarLinea() {
       // el entrante se coloca una sola vez (suele estar ya en su entrada, precargado)
       if (!cambio.alineado && v.readyState >= 1 && !v.seeking) {
         cambio.alineado = true;
-        if (Math.abs(v.currentTime - desde) > DERIVA_VIDEO) { v.currentTime = desde; reiniciarCambio(cambio); }
+        // en pausa, el cabezal manda con precisión (no el fotograma de la entrada, que puede estar a casi 0,5 s)
+        const tol = L.jugando ? DERIVA_VIDEO : 0.05;
+        if (Math.abs(v.currentTime - desde) > tol) { v.currentTime = desde; reiniciarCambio(cambio); }
       }
     } else if (v.readyState >= 1) {
       // deriva en mitad de la toma: no durante el arranque (su latencia no es deriva), ni si ya está buscando; un
@@ -2025,6 +2456,10 @@ function pintarLinea() {
     vozActiva = x.toma.ancla === "apertura"
       || (x.toma.voz && x.toma.voz_inicio_s != null && desde >= x.toma.voz_inicio_s && desde <= x.toma.voz_fin_s);
     v.muted = !vozActiva;
+    if (vozActiva) {
+      const vol = volumenToma(x.toma, desde);
+      if (Math.abs(v.volume - vol) > 0.004) v.volume = vol;
+    }
     if (L.jugando && v.paused) v.play().catch(() => {});
     if (!L.jugando && !v.paused) v.pause();
     if (cambio && L.jugando && !v.paused && !cambio.armado) armarCambio(cambio);
@@ -2063,7 +2498,9 @@ function pintarLinea() {
     + (x.toma.ancla === "apertura" ? " · apertura sin música" : "")}` : "";
   moverCabezalLinea(t);
   $("#lin-play").textContent = L.jugando ? "Pausa" : "Reproducir";
-  if (L.jugando) L.raf = requestAnimationFrame(pintarLinea);
+  // en pausa, un cambio de toma pendiente (seek del entrante sin acabar) se resuelve en los fotogramas siguientes; si no,
+  // el visor se quedaría con la toma anterior hasta el siguiente gesto. Acaba al resolverse o al vencer CAMBIO_MAX_MS.
+  if (L.jugando || L.cambio) { cancelAnimationFrame(L.raf); L.raf = requestAnimationFrame(pintarLinea); }
 }
 
 function pintarMusicaLinea(t, x, voz) {
@@ -2075,7 +2512,7 @@ function pintarMusicaLinea(t, x, voz) {
   const desde = m.desde_s + tm;
   if (a.readyState >= 1 && Math.abs(a.currentTime - desde) > DERIVA_MAX) a.currentTime = desde;
   const fundido = Math.min(1, tm / FUNDIDO_ENTRADA, (m.duracion_s - tm) / FUNDIDO_SALIDA);
-  a.volume = limitar(Math.min(1, Math.pow(10, (m.ganancia_db || 0) / 20)) * Math.max(fundido, 0) * (voz ? DUCK : 1), 0, 1);
+  a.volume = limitar(Math.min(1, Math.pow(10, (m.ganancia_db || 0) / 20)) * Math.max(fundido, 0) * (voz && x && x.toma ? duckToma(x.toma) : voz ? DUCK : 1), 0, 1);
   if (L.jugando && a.paused) a.play().catch(() => {});
   if (!L.jugando && !a.paused) a.pause();
 }
@@ -2114,12 +2551,20 @@ function escribiendoEn(el) {
 document.addEventListener("keydown", ev => {
   if (st.pestana !== "linea" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
   if (escribiendoEn(ev.target)) return;
-  if (ev.key === "Escape") { limpiarSeleccion(); return; }
+  if (ev.key === "Escape" && typeof MENU_FOTO !== "undefined" && MENU_FOTO.el) { cerrarMenuFoto(); return; }
+  if (ev.key === "Escape") { if (typeof edicionCancelar === "function" && edicionCancelar()) return; limpiarSeleccion(); return; }
   if (ev.key === " ") L.jugando ? pausarLinea() : reproducirLinea();
   else if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") buscarLinea(tiempoLinea() + (ev.key === "ArrowLeft" ? -5 : 5));
   else return;
   ev.preventDefault(); ev.stopPropagation();
 }, true);
+
+document.addEventListener("keydown", ev => {
+  if (st.pestana !== "linea" || !(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.shiftKey) return;
+  if (String(ev.key).toLowerCase() !== "z" || escribiendoEn(ev.target)) return;
+  ev.preventDefault();
+  deshacerUltimo();
+});
 
 // --- selección de fragmentos en la línea ----------------------------------------------------------------------------
 
@@ -2146,24 +2591,105 @@ function limpiarSeleccion() {
   pintarSeleccion();
 }
 
-/** Marca `.sel` en los bloques elegidos y reescribe el resumen del panel. */
+/** Clave -> número (desde 1) de cada fragmento elegido, en el orden de la línea: el mismo de las fichas. */
+function numerosSeleccion() { return new Map(itemsSeleccionados().map((x, i) => [x.clave, i + 1])); }
+
+/** Marca `.sel` y el número (`--n`, que el CSS pinta como insignia) de un bloque de la línea. */
+function marcarSel(b, nums) {
+  const n = nums.get(b.dataset.clave);
+  b.classList.toggle("sel", !!n);
+  if (n) b.style.setProperty("--n", n); else b.style.removeProperty("--n");
+}
+
+/** Repinta los bloques elegidos (marca y número) y la franja «Claude verá:». */
 function pintarSeleccion() {
-  for (const b of $$(".tl-clip")) b.classList.toggle("sel", L.seleccion.has(b.dataset.clave));
-  pintarResumenClaude();
+  const nums = numerosSeleccion();
+  for (const b of $$(".tl-clip")) marcarSel(b, nums);
+  pintarFichas();
+  if (typeof pintarInspector === "function") pintarInspector();
 }
 
 function itemsSeleccionados() { return L.items.filter(x => L.seleccion.has(x.clave)); }
 
+// --- el contexto, a la vista: las fichas de «Claude verá:» -------------------------------------------------------------
+
+/** Minutos:segundos (redondeado) de un instante dentro del clip. */
+function mss(t) { const s = Math.round(t); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }
+
+/** La ref de un fragmento: `<sid>/<archivo>@<entrada del trozo>` para un clip (la de `edicion.ref_de`; la entrada del
+ * trozo, no la de la toma recortada y centrada) y `<sid>/<archivo>` para una foto. */
+function refDe(x) {
+  if (x.tipo === "foto") return `${x.seg.id}/${x.foto.archivo}`;
+  const tm = x.toma, entrada = tm.trozo_entrada_s != null ? tm.trozo_entrada_s : tm.entrada_s;
+  return `${x.seg.id}/${tm.archivo}@${Number(entrada).toFixed(1)}`;
+}
+
+/** Una ficha por fragmento del contexto que se envía (los mismos, en el mismo orden): {n, clave, ref, texto},
+ * p. ej. «1 · Día 1 · GX011193 0:12–0:15». */
+function fichasSeleccion() {
+  const xs = itemsSeleccionados();
+  return contextoSeleccion().fragmentos.map((f, i) => {
+    const nombre = f.archivo.split("/").pop().replace(/\.[^.]+$/, "");
+    const tramo = f.tipo === "foto" ? "" : ` ${mss(f.entrada_s)}–${mss(f.salida_s)}`;
+    return { n: f.n, clave: xs[i].clave, ref: f.ref, texto: `${f.n} · ${xs[i].seg.titulo || f.sid} · ${nombre}${tramo}` };
+  });
+}
+
+function quitarFicha(clave) {
+  L.seleccion.delete(clave);
+  if (L.ancla === clave) L.ancla = null;
+  if (L.resalta === clave) L.resalta = null;
+  pintarSeleccion();
+}
+
+/** Resalta a la vez la ficha y el clip de `clave` (o ninguno, con null): el ratón sobre uno marca el otro. */
+function resaltar(clave) {
+  if ((L.resalta ?? null) === (clave ?? null)) return;          // sin cambios: ni un solo recorrido
+  const antes = L.resalta;
+  L.resalta = clave ?? null;
+  const toca = (k, on) => {
+    if (k == null) return;
+    for (const b of $$(`.tl-clip[data-clave="${k}"]`)) b.classList.toggle("resalta", on);
+    for (const f of $$(`.ficha[data-clave="${k}"]`)) f.classList.toggle("resalta", on);
+  };
+  toca(antes, false); toca(L.resalta, true);
+}
+
+/** Reescribe la franja «Claude verá:»: una ficha por fragmento, o «Ningún fragmento…» si no hay selección. */
+function pintarFichas() {
+  const caja = $("#claude-fichas"), vacio = $("#claude-vacio"), todos = $("#claude-quitar-todos");
+  const fs = fichasSeleccion();
+  caja.textContent = "";
+  for (const f of fs) {
+    const el = document.createElement("span"), txt = document.createElement("span"), x = document.createElement("button");
+    el.className = "ficha"; el.dataset.clave = f.clave;
+    txt.textContent = f.texto;
+    x.className = "ficha-x"; x.type = "button"; x.textContent = "×"; x.title = "Quitar de la selección";
+    x.addEventListener("click", () => quitarFicha(f.clave));
+    el.addEventListener("mouseenter", () => resaltar(f.clave));
+    el.addEventListener("mouseleave", () => resaltar(null));
+    el.append(txt, x);
+    caja.append(el);
+  }
+  vacio.textContent = "Ningún fragmento: Claude verá todo el montaje";
+  vacio.hidden = fs.length > 0;
+  todos.hidden = !fs.length;
+  if (L.resalta != null) {              // las fichas son nuevas: se marca la que sigue resaltada (o se olvida)
+    const k = L.resalta; L.resalta = null;
+    if (fs.some(f => f.clave === k)) resaltar(k);
+  }
+}
+
 /** Lo que Claude necesita saber de la selección: cada fragmento con su ref (`<sid>/<archivo>@<entrada del trozo>`,
  * la misma que `edicion.ref_de`; la entrada del trozo, no la de la toma recortada y centrada). */
 function contextoSeleccion() {
-  const fragmentos = itemsSeleccionados().map(x => {
+  const fragmentos = itemsSeleccionados().map((x, i) => {
     const base = { sid: x.seg.id, duracion_linea_s: r3(x.fin - x.ini), inicio_linea_s: r3(x.ini), fin_linea_s: r3(x.fin) };
     if (x.tipo === "foto") {
-      return { sid: base.sid, archivo: x.foto.archivo, ...base, descripcion: x.foto.descripcion || "", tipo: "foto" };
+      return { n: i + 1, ref: refDe(x), sid: base.sid, archivo: x.foto.archivo, ...base, descripcion: x.foto.descripcion || "", tipo: "foto" };
     }
-    const tm = x.toma, entrada = tm.trozo_entrada_s != null ? tm.trozo_entrada_s : tm.entrada_s;
-    return { ref: `${x.seg.id}/${tm.archivo}@${Number(entrada).toFixed(1)}`, sid: base.sid, archivo: tm.archivo,
+    const tm = x.toma;
+    return { n: i + 1, ref: refDe(x), sid: base.sid, archivo: tm.archivo,
              entrada_s: tm.entrada_s, salida_s: tm.salida_s, ...base, voz: !!tm.voz, ancla: tm.ancla || null,
              tras: tm.tras || null, descripcion: tm.descripcion || "", tipo: "video" };
   });
@@ -2176,27 +2702,23 @@ function r3(x) { return Math.round(x * 1000) / 1000; }
 
 const CL = { enCurso: false, deshecho: null, burbuja: null, instalado: false };
 
-function pintarResumenClaude() {
-  const el = $("#claude-resumen");
-  if (!el) return;
-  const xs = itemsSeleccionados();
-  if (!xs.length) { el.textContent = "Sin selección: el encargo vale para todo el montaje"; return; }
-  const dias = [...new Set(xs.map(x => x.seg.titulo || x.seg.id))];
-  el.textContent = `${plural(xs.length, "fragmento", "fragmentos")} · ${dias.join(", ")} · ${seg(xs.reduce((a, x) => a + x.fin - x.ini, 0))}`;
-}
-
 function pintarEstadoClaude() {
   $("#claude-enviar").disabled = CL.enCurso;
   $("#claude-parar").disabled = !CL.enCurso;
-  $("#claude-deshacer").disabled = CL.enCurso;
   $("#claude-nueva").disabled = CL.enCurso;
   $("#claude-terminal").disabled = CL.enCurso;
 }
 
-function mensajeClaude(rol, texto) {
+function mensajeClaude(rol, texto, fichas) {
   const m = document.createElement("div"), t = document.createElement("div");
   m.className = `claude-msg ${rol}`; t.className = "claude-texto"; t.textContent = texto || "";
   m.append(t);
+  if (fichas && fichas.length) {          // el contexto que llevó este encargo
+    const f = document.createElement("div");
+    f.className = "claude-fichas";
+    f.textContent = `con ${plural(fichas.length, "fragmento", "fragmentos")}: ${fichas.map(x => x.texto).join("; ")}`;
+    m.append(f);
+  }
   $("#claude-hist").append(m);
   avanzarHistorial();
   return { m, t };
@@ -2213,7 +2735,8 @@ function accionClaude(m, a) {
 function pintarHistorialClaude(h) {
   $("#claude-hist").textContent = "";
   for (const e of h || []) {
-    const { m, t } = mensajeClaude(e.rol === "arturo" ? "arturo" : e.rol === "app" ? "app" : "claude", e.texto);
+    const { m, t } = mensajeClaude(e.rol === "arturo" ? "arturo" : e.rol === "app" ? "app" : "claude", e.texto,
+                                 e.rol === "arturo" ? e.fichas : null);
     for (const a of e.acciones || []) accionClaude(m, a);
     if (e.rol === "claude" && e.ok === false) {
       const er = document.createElement("div"); er.className = "claude-error"; er.textContent = e.mensaje || "El encargo no terminó bien";
@@ -2223,19 +2746,9 @@ function pintarHistorialClaude(h) {
   }
 }
 
-/** Antes de lanzar un encargo, lo sin guardar de las pestañas se guarda o se descarta (Claude edita lo guardado). */
-async function resolverCambiosAntesDeEnviar() {
-  const sucias = PESTANAS.filter(sucia);
-  if (!sucias.length) return true;
-  const nombres = sucias.map(p => NOMBRE_PESTANA[p]).join(", ");
-  if (confirm(`Hay cambios sin guardar en ${nombres}. Claude trabaja con lo guardado: ¿guardarlos antes de enviar?`)) {
-    try { await guardarActual(); } catch (e) { /* el error ya se ve en la pestaña */ }
-    return !PESTANAS.some(sucia);
-  }
-  if (!confirm(`¿Descartar los cambios sin guardar de ${nombres} y enviar?`)) return false;
-  for (const p of sucias) descartarCambios(p);
-  pintarPestanas();
-  return true;
+/** Antes de lanzar un encargo solo se espera a los guardados en curso (Claude edita lo guardado). */
+async function esperarGuardados() {
+  await Promise.all(PESTANAS.map(vaciarGuardados));
 }
 
 async function enviarClaude() {
@@ -2245,15 +2758,16 @@ async function enviarClaude() {
   CL.enCurso = true; pintarEstadoClaude();     // antes de cualquier await: un segundo clic no se cuela
   let burbuja = null, usuario = null;
   try {
-    if (!(await resolverCambiosAntesDeEnviar())) { CL.enCurso = false; pintarEstadoClaude(); return; }
+    await esperarGuardados();
     const contexto = contextoSeleccion();
+    const fichas = fichasSeleccion().map(({ n, ref, texto }) => ({ n, ref, texto }));
     // los mensajes, antes del invoke: los eventos de Rust pueden llegar antes de que este vuelva
-    usuario = mensajeClaude("arturo", texto);
+    usuario = mensajeClaude("arturo", texto, fichas);
     burbuja = CL.burbuja = mensajeClaude("claude", "");
     burbuja.m.classList.add("pensando");
     CL.deshecho = null;
     $("#claude-estado").textContent = "Claude está trabajando…";
-    await window.__TAURI__.core.invoke("claude_enviar", { texto, contexto });
+    await window.__TAURI__.core.invoke("claude_enviar", { texto, contexto, fichas });
     caja.value = "";
   } catch (e) {
     if (usuario) usuario.m.remove();
@@ -2298,22 +2812,54 @@ function claudeFin(p) {
   }
 }
 
-async function deshacerClaude() {
+const ESPERA_EDICION_MS = 10000;     // tope de la espera a que acabe una edición de la línea en vuelo
+
+/** Antes de compilar o deshacer: manda lo que esté por guardar (pestañas y deslizadores del inspector) y espera a que
+ *  acabe la edición de la línea en vuelo (`EDL.ocupado`), con un tope. -> null si todo está en disco, o el motivo
+ *  (texto) si no se pudo y no hay que seguir. */
+async function vaciarPendiente() {
+  try {
+    await Promise.all(PESTANAS.map(vaciarGuardados));
+    if (typeof insVaciar === "function") await insVaciar();
+  } catch (e) { /* el error ya se ve en la pestaña */ }
+  if (typeof EDL === "undefined") return null;
+  for (let t = 0; EDL.ocupado && t < ESPERA_EDICION_MS; t += 50) await new Promise(r => setTimeout(r, 50));
+  if (EDL.ocupado) return "Hay una edición sin terminar de guardar; espera un momento y vuelve a intentarlo.";
+  if (typeof insVaciar === "function") await insVaciar();      // lo que se tocó mientras esperaba
+  return null;
+}
+
+/** Deshace el último lote (de la línea, de otra pestaña o de Claude) y recarga la línea. Lo usan Ctrl+Z y, más
+ * adelante, el botón «Deshacer» de la barra. En la app va por Rust (`claude_deshacer`), que deja a Claude la nota «se
+ * deshizo el lote…» y la entrada del historial; en el estudio web (sin Claude), por `/api/deshacer`. */
+async function deshacerUltimo() {
   if (CL.enCurso) return;
-  const invocar = forzar => window.__TAURI__.core.invoke("claude_deshacer", { forzar });
+  const invocar = async forzar => {
+    if (EN_APP) return window.__TAURI__.core.invoke("claude_deshacer", { forzar });
+    const { status, d } = await pedirSeguro("POST", "/api/deshacer", forzar ? { forzar: true } : {});
+    return status === 200 ? d : { ...(d || {}), errores: errores(d, status) };
+  };
+  const aviso = (txt, error) => {
+    if (EN_APP) mensajeClaude("app", txt).m.classList.toggle("error", error);
+    else estadoLinea(txt, error);
+  };
+  const motivo = await vaciarPendiente();
+  if (motivo) { aviso(`No se deshizo nada: ${motivo}`, true); return; }
   try {
     let r = await invocar(false);
     if (r && r.necesita_forzar) {
       if (!confirm(`${(r.errores || []).join("\n")}\n\nSi sigues, se pisan esos cambios. ¿Deshacer igualmente?`)) return;
       r = await invocar(true);
     }
-    if (r && r.errores && !r.lote) { mensajeClaude("app", r.errores.join("\n")).m.classList.add("error"); return; }
-    CL.deshecho = r && r.lote ? { lote: r.lote, ficheros: r.ficheros || [] } : null;
-    limpiarSeleccion();
-    mensajeClaude("app", `Se deshizo el lote ${r && r.lote ? r.lote : ""}`.trim());
+    if (r && r.errores && !r.lote) { aviso(r.errores.join("\n"), true); return; }
+    if (EN_APP) {
+      CL.deshecho = r && r.lote ? { lote: r.lote, ficheros: r.ficheros || [] } : null;
+      aviso(`Se deshizo el lote ${r && r.lote ? r.lote : ""}`.trim(), false);
+    }
+    limpiarSeleccion();                                // las claves son posicionales
     await cargarLinea(st.seg.todos, st.seqNav);
   } catch (e) {
-    mensajeClaude("app", String(e)).m.classList.add("error");
+    aviso(String(e), true);
   }
 }
 
@@ -2339,9 +2885,16 @@ async function instalarPanelClaude() {
   CL.instalado = true;
   $("#claude-enviar").addEventListener("click", enviarClaude);
   $("#claude-parar").addEventListener("click", () => window.__TAURI__.core.invoke("claude_parar"));
-  $("#claude-deshacer").addEventListener("click", deshacerClaude);
-  $("#claude-nueva").addEventListener("click", nuevaConversacionClaude);
-  $("#claude-terminal").addEventListener("click", terminalClaude);
+  $("#claude-quitar-todos").addEventListener("click", limpiarSeleccion);
+  // el menú «⋯»: Nueva conversación y Terminal
+  const menu = $("#claude-menu");
+  $("#claude-mas").addEventListener("click", () => { menu.hidden = !menu.hidden; });
+  $("#claude-nueva").addEventListener("click", () => { menu.hidden = true; nuevaConversacionClaude(); });
+  $("#claude-terminal").addEventListener("click", () => { menu.hidden = true; terminalClaude(); });
+  document.addEventListener("click", e => {
+    if (!(e.target && typeof e.target.closest === "function" && e.target.closest(".claude-mas-caja"))) menu.hidden = true;
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") menu.hidden = true; });
   $("#claude-texto").addEventListener("keydown", ev => {
     if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); enviarClaude(); }
   });
@@ -2352,7 +2905,7 @@ async function instalarPanelClaude() {
     ev.listen("claude-fin", e => claudeFin(e.payload));
   }
   pintarEstadoClaude();
-  pintarResumenClaude();
+  pintarFichas();
   try { pintarHistorialClaude(await window.__TAURI__.core.invoke("claude_historial")); } catch (e) { /* sin historial */ }
 }
 
@@ -2440,6 +2993,7 @@ async function cargarMusica(sid, nav) {
   }
   M.datos = r.d;
   M.sid = sid;
+  adoptarRev("musica", r.d);
   const s = st.proyecto.segmentos.find(x => x.id === sid);
   const elegido = (sid !== null && r.d.segmentos[sid]) || null;
   M.cancion = (elegido && elegido.cancion) || (s && s.cancion) || null;
@@ -2482,8 +3036,7 @@ function pintarSelectorCanciones() {
 
 function marcarMusica(texto, sucio) {
   M.sucio = sucio;
-  const e = $("#mus-estado-guardado");
-  e.textContent = texto; e.classList.toggle("sucio", sucio);
+  estadoPestana("musica", texto);
   pintarPestanas();
 }
 
@@ -2520,7 +3073,6 @@ function pintarMusica() {
   $("#mus-escuchar").disabled = !(hayTr && c.audio);
   $("#mus-metronomo").disabled = !(hayTr && c.audio && c.pulsos.length);
   $("#mus-parar").disabled = !(st.activo && st.activo.musica);
-  $("#mus-guardar").disabled = !(hayTr && M.sid !== null) || M.guardando;
   $("#mus-sin-estribillo").disabled = !(c && c.estribillo_s != null);
   dibujarOnda();
 }
@@ -2655,9 +3207,10 @@ function instalarOnda() {
     if (g.movido) {
       desactivar();
       M.ediciones++;
-      marcarMusica("Tramo sin guardar", true);
+      marcarMusica("Guardando…", true);
       lista($("#mus-avisos"), []);
       pintarMusica();
+      programarGuardado("musica", true);                // al soltar el recorte
     } else if (st.activo && st.activo.musica && st.activo.saltar) {
       st.activo.saltar(g.t0);                           // clic durante la escucha: salta ahí (dentro del tramo)
     }
@@ -2684,9 +3237,10 @@ function cambiarCancion(nombre) {
     M.ini = tr ? tr.ini : null; M.fin = tr ? tr.fin : null;
   } else { M.ini = null; M.fin = null; }
   M.ediciones++;
-  marcarMusica("Canción y tramo sin guardar", true);
+  marcarMusica("Guardando…", true);
   lista($("#mus-avisos"), []);
   pintarMusica();
+  programarGuardado("musica", true);
 }
 
 async function marcarEstribillo(t, quitar = false) {
@@ -2697,7 +3251,14 @@ async function marcarEstribillo(t, quitar = false) {
   if (!confirm(`${que}\nVale para todos los segmentos que usan esta canción.`)) return;
   M.marcando = true;
   try {
-    const { status, d } = await pedir("POST", "/api/musica/ajustar", { cancion: c.cancion, estribillo_s: quitar ? null : redondear(t) });
+    const conrev = conRev("musica", { cancion: c.cancion, estribillo_s: quitar ? null : redondear(t) });
+    if (!conrev) { lista($("#mus-errores"), [`${SIN_REV}: no se ${quitar ? "quitó" : "marcó"} el estribillo.`]); return; }
+    const { status, d } = await pedir("POST", "/api/musica/ajustar", conrev);
+    if (tratarRev("musica", status, d)) {
+      M.soloRecargar = true; pintarConflicto("musica");     // «Guardar de todos modos» guardaría el tramo, no el estribillo
+      lista($("#mus-errores"), [`${CAMBIADO_FUERA}: no se ${quitar ? "quitó" : "marcó"} el estribillo. Recarga y vuelve a intentarlo.`]);
+      return;
+    }
     if (status !== 200) { lista($("#mus-errores"), errores(d, status)); return; }
     const i = M.datos.canciones.findIndex(x => x.cancion === c.cancion);
     if (i >= 0) M.datos.canciones[i] = d.cancion;
@@ -2716,28 +3277,31 @@ async function guardarMusica() {
   const c = cancionActual();
   if (M.sid === null || M.guardando || !c || M.ini == null || M.fin == null) return;
   const sid = M.sid, ed = M.ediciones;
-  M.guardando = true; $("#mus-guardar").disabled = true;
+  M.guardando = true;
   try {
-    const { status, d } = await pedir("POST", `/api/musica/${encodeURIComponent(sid)}`,
-      { cancion: c.cancion, inicio_s: redondear(M.ini), fin_s: redondear(M.fin) });
+    const conrev = conRev("musica", { cancion: c.cancion, inicio_s: redondear(M.ini), fin_s: redondear(M.fin) });
+    if (!conrev) { marcarMusica(SIN_REV, true); return; }
+    const { status, d } = await pedir("POST", `/api/musica/${encodeURIComponent(sid)}`, conrev);
     if (sid !== M.sid) return;
+    if (tratarRev("musica", status, d)) return;
     if (status === 200) {
       M.datos.segmentos[sid] = { cancion: d.cancion, tramo: { inicio_s: d.inicio_s, fin_s: d.fin_s }, auto: false };
       if (M.ediciones === ed) {
         M.ini = d.inicio_s; M.fin = d.fin_s; M.auto = false;
-        marcarMusica(`Guardado a las ${ahora()}`, false);
+        marcarMusica("Guardado", false);
       } else {
-        marcarMusica(`Guardado a las ${ahora()}, ${CAMBIOS_NUEVOS}`, true);   // lo tocado después se queda
+        marcarMusica("Guardando…", true);               // lo tocado después sale en el siguiente guardado
       }
       lista($("#mus-errores"), []);
       lista($("#mus-avisos"), (d.avisos || []).map(a => `Con lo elegido del segmento: ${a}`));
       if (await cargarProyecto()) pintarSelectorSegmentos();
     } else {
-      marcarMusica("No se ha guardado: corrige los errores", true);
-      lista($("#mus-errores"), errores(d, status));
+      const es = errores(d, status);
+      marcarMusica(`No guardado: ${es[0] || "corrige los errores"}`, true);
+      lista($("#mus-errores"), es);
     }
   } catch (e) {
-    marcarMusica("No se ha guardado: sin conexión con el servidor", true);
+    marcarMusica("No guardado: sin conexión con el servidor", true);
   } finally {
     M.guardando = false;
     pintarMusica();
@@ -2837,13 +3401,13 @@ async function escucharTramo(conMetronomo, desde) {
 // =================================================================================================================
 
 /** Guarda la pestaña activa; la promesa acaba cuando acaba el guardado (salga bien o no). */
-function guardarActual() {
-  if (st.pestana === "escenas") return guardarEscenas();
-  if (st.pestana === "frases") return guardarFrases();
-  if (st.pestana === "fotos") return guardarFotos();
-  if (st.pestana === "musica") return guardarMusica();
-  return Promise.resolve();
+async function guardarActual() {
+  const p = st.pestana;
+  if (!GUARDAR_DE[p]) return;
+  programarGuardado(p, true);
+  await vaciarGuardados(p);
 }
+Object.assign(GUARDAR_DE, { escenas: guardarEscenas, frases: guardarFrases, fotos: guardarFotos, musica: guardarMusica });
 
 // --- app de escritorio: cierre, cambios de fuera y pantalla de inicio -----------------------------------------------
 
@@ -2852,9 +3416,9 @@ function hayCambiosSinGuardar() { return sucia(st.pestana); }
 
 /** Contesta a Rust (`cambios_respuesta`) si quedan cambios sin guardar; con `guardar`, antes intenta guardarlos. */
 async function responderCambios(seq, guardar) {
-  if (guardar && hayCambiosSinGuardar()) {
-    try { await guardarActual(); } catch (e) { /* el error ya se ve en la pestaña */ }
-  }
+  // Con guardado automático no hay nada «por guardar»: se acaba lo en curso (también el temporizador) y solo queda
+  // sucia un guardado rechazado.
+  try { await Promise.all(PESTANAS.map(vaciarGuardados)); } catch (e) { /* el error ya se ve en la pestaña */ }
   await window.__TAURI__.core.invoke("cambios_respuesta",
     { seq, sucia: hayCambiosSinGuardar(), pestana: NOMBRE_PESTANA[st.pestana] || "" });
 }
@@ -2868,7 +3432,7 @@ function escucharCambiosDeFuera() {
 
 /** «Recargar» de la barra: vuelve a leer los datos de la pestaña activa (preguntando si hay cambios sin guardar). */
 async function recargarDatos() {
-  if (!st.pestana || !puedeDejar("Recargar")) return;
+  if (!st.pestana || !(await puedeDejar("Recargar"))) return;
   descartarCambios(st.pestana);
   limpiarSeleccion();                       // las claves de la selección son posicionales: tras recargar ya no valen
   $("#aviso-fuera").hidden = true;
@@ -3013,15 +3577,14 @@ async function iniciar() {
   for (const b of $$(".pestanas button")) {
     b.addEventListener("click", () => { if (b.dataset.pestana !== st.pestana) irA(b.dataset.pestana); });
   }
-  $("#segmento").addEventListener("change", ev => {
-    const sid = ev.target.value;
-    if (!puedeDejar("Cambiar de segmento")) { ev.target.value = st.seg[clase(st.pestana)]; return; }
+  $("#segmento").addEventListener("change", async ev => {
+    const sid = ev.target.value, previo = st.seg[clase(st.pestana)];
+    if (!(await puedeDejar("Cambiar de segmento"))) { ev.target.value = previo; return; }
     descartarCambios(st.pestana);
     st.seg[clase(st.pestana)] = sid;
     irA(st.pestana, sid, { preguntar: false });
   });
   // Escenas
-  $("#esc-guardar").addEventListener("click", guardarEscenas);
   $("#anadir").addEventListener("click", abrirAnadir);
   $("#anadir-cerrar").addEventListener("click", cerrarAnadir);
   $("#anadir-video").addEventListener("change", elegirVideoAnadir);
@@ -3030,25 +3593,48 @@ async function iniciar() {
     if (st.activo && st.activo.cont === $("#anadir-reproductor")) st.activo.video.currentTime = $("#anadir-pos").valueAsNumber || 0;
   });
   // Frases
-  $("#fra-guardar").addEventListener("click", guardarFrases);
   // Fotos
-  $("#fot-guardar").addEventListener("click", guardarFotos);
   // Línea de tiempo
   $("#lin-play").addEventListener("click", () => (L.jugando ? pausarLinea() : reproducirLinea()));
   $("#lin-atras").addEventListener("click", () => buscarLinea(tiempoLinea() - 5));
   $("#lin-adelante").addEventListener("click", () => buscarLinea(tiempoLinea() + 5));
+  $("#lin-deshacer").addEventListener("click", deshacerUltimo);
   $("#lin-recargar").addEventListener("click", () => cargarLinea(st.seg.todos, st.seqNav));
   const sc = $("#tl-scroll");
   sc.addEventListener("pointerdown", ev => {
     if (ev.button !== 0 || !L.total) return;
     if (ev.target === sc) return;                      // la barra de desplazamiento
     const clip = ev.target && typeof ev.target.closest === "function" ? ev.target.closest(".tl-clip") : null;
-    if (clip && clip.dataset.clave) seleccionar(clip.dataset.clave, { aditivo: ev.ctrlKey || ev.metaKey, rango: ev.shiftKey });
-    L.arrastrando = true; sc.setPointerCapture(ev.pointerId); scrubLinea(ev);
+    const gesto = clip && typeof edicionPulsar === "function" ? edicionPulsar(ev, clip) : null;   // recortar o mover (edicion_linea.js)
+    if (clip && clip.dataset.clave && !(gesto && gesto.diferirSel))
+      seleccionar(clip.dataset.clave, gesto && gesto.borde ? {} : { aditivo: ev.ctrlKey || ev.metaKey, rango: ev.shiftKey });
+    sc.setPointerCapture(ev.pointerId);
+    if (gesto && gesto.borde) return;                  // recortar un borde no mueve el cabezal
+    L.arrastrando = true; scrubLinea(ev);
   });
-  sc.addEventListener("pointermove", ev => { if (L.arrastrando) scrubLinea(ev); });
-  sc.addEventListener("pointerup", () => { L.arrastrando = false; });
-  sc.addEventListener("pointercancel", () => { L.arrastrando = false; });
+  // el ratón sobre un clip elegido resalta su ficha (y al revés, desde la ficha)
+  const clipDe = ev => (ev.target && typeof ev.target.closest === "function" ? ev.target.closest(".tl-clip") : null);
+  sc.addEventListener("mouseover", ev => { const c = clipDe(ev); if (c && L.seleccion.has(c.dataset.clave)) resaltar(c.dataset.clave); });
+  sc.addEventListener("mouseout", ev => {
+    const c = clipDe(ev);
+    if (!c) return;
+    if (ev.relatedTarget && typeof c.contains === "function" && c.contains(ev.relatedTarget)) return;   // sigue dentro del clip
+    resaltar(null);
+  });
+  sc.addEventListener("pointermove", ev => {
+    if (typeof edicionMover === "function" && edicionMover(ev)) return;
+    if (L.arrastrando) scrubLinea(ev);
+  });
+  sc.addEventListener("pointerup", ev => { if (typeof edicionSoltar === "function") edicionSoltar(ev); L.arrastrando = false; });
+  sc.addEventListener("pointercancel", () => { if (typeof edicionCancelar === "function") edicionCancelar(); L.arrastrando = false; });
+  sc.addEventListener("scroll", () => { programarMinis(); if (typeof cerrarMenuFoto === "function") cerrarMenuFoto(); });
+  sc.addEventListener("contextmenu", ev => {
+    const clip = clipDe(ev);
+    if (clip && typeof menuFotoAbrir === "function" && menuFotoAbrir(ev, clip)) ev.preventDefault();
+  });
+  document.addEventListener("pointerdown", ev => {          // un clic fuera cierra el menú de la foto
+    if (typeof MENU_FOTO !== "undefined" && MENU_FOTO.el && !(ev.target && typeof ev.target.closest === "function" && ev.target.closest(".tl-menu"))) cerrarMenuFoto();
+  }, true);
   sc.addEventListener("wheel", ev => {
     if (!(ev.ctrlKey || ev.metaKey) || !L.total) return;
     ev.preventDefault();
@@ -3059,7 +3645,10 @@ async function iniciar() {
   $("#tl-mas").addEventListener("click", () => fijarZoom(L.pps * 1.6, centro()));
   $("#tl-menos").addEventListener("click", () => fijarZoom(L.pps / 1.6, centro()));
   $("#tl-ajustar").addEventListener("click", () => { L.ajustado = true; fijarZoom(0); });
-  window.addEventListener("resize", () => { if (st.pestana === "linea") aplicarPaneles({}, false); });   // reajusta a la ventana y repinta
+  window.addEventListener("resize", () => {
+    if (typeof cerrarMenuFoto === "function") cerrarMenuFoto();
+    if (st.pestana === "linea") aplicarPaneles({}, false);
+  });   // reajusta a la ventana y repinta
   $("#zoom-cerrar").addEventListener("click", cerrarZoom);
   $("#zoom-izq").addEventListener("click", () => girar(P.zoom, -90));
   $("#zoom-der").addEventListener("click", () => girar(P.zoom, 90));
@@ -3070,7 +3659,7 @@ async function iniciar() {
     const v = Math.round(ev.target.valueAsNumber);
     if (!Number.isFinite(v) || v < 1) { ev.target.value = P.cpf; return; }
     P.cpf = v; ev.target.value = v;
-    tocadoFotos();
+    tocadoFotos(false);
   });
   // Música
   instalarOnda();
@@ -3078,7 +3667,6 @@ async function iniciar() {
   $("#mus-escuchar").addEventListener("click", () => escucharTramo(false));
   $("#mus-metronomo").addEventListener("click", () => escucharTramo(true));
   $("#mus-parar").addEventListener("click", () => { M.seqAudio++; desactivar(); $("#mus-estado-audio").textContent = ""; });
-  $("#mus-guardar").addEventListener("click", guardarMusica);
   $("#mus-sin-estribillo").addEventListener("click", () => marcarEstribillo(null, true));
 
   // en la app pregunta Rust (con «Guardar / Descartar / Cancelar») antes de cerrar o de recargar la página
@@ -3099,9 +3687,13 @@ async function iniciar() {
   instalarDivisores();
   instalarPanelClaude();
   cargarPaneles();
+  $("#aviso-fuera-recargar").addEventListener("click", recargarDatos);
+  if (!EN_APP) {
+    instalarCalidad(null);
+    window.setInterval(sondearCambios, SONDEO_MS);       // en la app avisa el vigilante de Rust
+  }
   if (EN_APP) {
     $("#inicio-abrir").addEventListener("click", () => window.__TAURI__.core.invoke("abrir_proyecto"));
-    $("#aviso-fuera-recargar").addEventListener("click", recargarDatos);
     escucharCambiosDeFuera();
     let estado = null;
     try { estado = await window.__TAURI__.core.invoke("estado_app"); } catch (e) { estado = null; }
@@ -3111,6 +3703,7 @@ async function iniciar() {
       if (estado.version) { const el = $("#version-app"); el.textContent = `v${estado.version} · ${estado.commit || "?"}`; el.hidden = false; }
     }
     instalarZoomInterfaz();   // en la app manda el tema de los ajustes
+    instalarCalidad(estado);
     st.recientes = (estado && estado.recientes) || [];
     if (!estado || !estado.proyecto) { mostrarInicio(); return; }
     // si el motor no arranca, el error queda en #errores-globales y se puede abrir otro proyecto o reintentar

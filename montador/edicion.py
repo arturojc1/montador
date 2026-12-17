@@ -15,9 +15,14 @@ ficheros tal como estaban antes de la primera, en .cache/deshacer/<lote>/ (con l
 de cada fichero). `deshacer` los devuelve a ese estado; si alguien los tocó después, avisa (y con `forzar` los pisa).
 Se guardan los MAX_LOTES últimos.
 """
+import contextlib
+import collections
+import contextvars
 import hashlib
 import json
+import math
 import os
+import re
 import secrets
 import shutil
 import tempfile
@@ -25,12 +30,13 @@ import time
 
 from . import catalogo as cat
 from . import elecciones
-from .api import Api
+from .api import Api, ErrorApi
+from .revision import con_cerrojo
 
 TOLERANCIA_S = 0.6       # s: lo que puede errar la entrada de una ref (llevan 1 decimal); más lejos no es esa ref
 EXACTA_S = 0.05          # s: desempate: si un solo trozo está a menos de esto de la ref, gana aunque otros estén
                          # dentro de TOLERANCIA_S; si no, con varios dentro de la tolerancia la ref es ambigua
-MAX_LOTES = 20
+MAX_LOTES = 200          # con el autoguardado cada cambio es un lote (~10 KB cada uno, ≤ 150 KB por fichero)
 DIR_DESHACER = os.path.join(".cache", "deshacer")
 LOTE_JSON = "lote.json"
 ANCLAJES = ("inicio", "centro", "fin")
@@ -94,8 +100,22 @@ def resolver_ref(d, ref):
 
 # --- lotes y deshacer ----------------------------------------------------------------------------------------------
 
+_sin_env = contextvars.ContextVar("montador_lote_sin_env", default=False)
+
+
+@contextlib.contextmanager
+def lote_propio():
+    """Dentro, `lote_actual` ignora $MONTADOR_LOTE y da un id nuevo cada vez: lo usa la API (autoguardado y `editar`),
+    para que un entorno heredado no junte toda la sesión en un solo lote. Solo la CLI respeta la variable."""
+    t = _sin_env.set(True)
+    try:
+        yield
+    finally:
+        _sin_env.reset(t)
+
+
 def lote_actual():
-    return os.environ.get("MONTADOR_LOTE") or (time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(2))
+    return (None if _sin_env.get() else os.environ.get("MONTADOR_LOTE")) or (time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(2))
 
 
 def _hash(ruta):
@@ -179,6 +199,59 @@ def _anotar_despues(d, lote, ficheros):
     elecciones._escribir_json(os.path.join(carpeta, LOTE_JSON), datos)
 
 
+def _revertir_lote(carpeta, previo, ficheros):
+    """Deja el lote como estaba antes de añadirle `ficheros` (`previo` = su lote.json de entonces, o None si no existía)."""
+    if previo is None:
+        shutil.rmtree(carpeta, ignore_errors=True)
+        return
+    for rel in ficheros:
+        if rel not in previo["ficheros"]:
+            try:
+                os.unlink(os.path.join(carpeta, "ficheros", rel))
+            except OSError:
+                pass
+    elecciones._escribir_json(os.path.join(carpeta, LOTE_JSON), previo)
+
+
+@con_cerrojo
+def con_lote(d, ficheros, fn, lote=None):
+    """Ejecuta `fn()` guardando antes una instantánea de `ficheros` (rutas relativas a `d`) en el lote de esta llamada
+    (`$MONTADOR_LOTE` o uno nuevo). -> lo que devuelva `fn`. Si `fn` falla, los ficheros vuelven a como estaban y no
+    queda lote; si `fn` no cambia ninguno, tampoco. Va bajo el cerrojo del proyecto (reentrante). `lote`: el id, si
+    quien llama ya lo ha dado a conocer."""
+    lote = lote or lote_actual()
+    carpeta = _dir_lote(d, lote)
+    previo = _leer_lote(carpeta)
+    contenido = {}
+    for rel in ficheros:
+        try:
+            with open(os.path.join(d, rel), "rb") as f:
+                contenido[rel] = f.read()
+        except FileNotFoundError:
+            contenido[rel] = None
+    hashes = {rel: _hash(os.path.join(d, rel)) for rel in ficheros}
+    _instantanea(d, lote, ficheros)
+    try:
+        r = fn()
+        if all(_hash(os.path.join(d, rel)) == hashes[rel] for rel in ficheros):
+            _revertir_lote(carpeta, previo, ficheros)
+            return r
+        _anotar_despues(d, lote, ficheros)
+    except BaseException:
+        for rel in ficheros:
+            ruta = os.path.join(d, rel)
+            if _hash(ruta) != hashes[rel]:
+                if contenido[rel] is None:
+                    os.unlink(ruta)
+                else:
+                    _escribir_atomico(ruta, contenido[rel])
+        _revertir_lote(carpeta, previo, ficheros)
+        raise
+    _podar(d, lote)
+    return r
+
+
+@con_cerrojo
 def deshacer(d, lote=None, forzar=False):
     """Devuelve los ficheros del lote (el último si no se dice) a como estaban antes. -> {"lote", "ficheros",
     "pisados"}; `pisados` son los que alguien había cambiado después de la edición (ErrorEdicion si no hay forzar)."""
@@ -221,21 +294,27 @@ def _rel(sid):
     return os.path.join(elecciones.DIR_ESTUDIO, f"{sid}.json")
 
 
-def _vista(api, sid, trozos):
+def _vista_sin_lanzar(api, sid, trozos):
+    """El cuerpo de la vista tal cual (con sus `errores`, que puede haber). Solo lanza si la llamada misma falla."""
     estado, cuerpo = api.llamar("vista", {"sid": sid, "trozos": trozos})
     if estado != 200:
         raise ErrorEdicion(cuerpo.get("errores") or [f"error {estado}"])
-    if cuerpo.get("errores"):
-        raise ErrorEdicion(cuerpo["errores"])
     return cuerpo
 
 
+def _sin_numero(error):
+    """El error sin «trozo N»: un `mover` o un descarte cambian el número del trozo, no su error."""
+    return re.sub(r"^trozo \d+ ", "", error)
+
+
+@con_cerrojo
 def _editar(d, refs, mutar):
     """Resuelve `refs`, aplica `mutar(k, trozo, ctx, avisos)` (devuelve {campo: nuevo valor} o None) al k-ésimo,
     reescribe los `tras` que apuntaban a trozos cambiados y guarda todo (o nada). `ctx` = [(sid, índice, trozo)] de las refs."""
     if not refs:
         raise ErrorEdicion("no se ha dado ninguna ref")
     api = Api(d)
+    api.lotes = False       # el lote lo lleva esta función: que `guardar` no abra otro
     antes, datos, ctx = {}, {}, []
     for ref in refs:
         sid, archivo, entrada = _partir(ref)
@@ -260,7 +339,7 @@ def _editar(d, refs, mutar):
         t = datos[sid][i]
         nuevos = mutar(k, t, ctx, avisos) or {}
         for campo, v in nuevos.items():
-            if v is None and campo in ("tras", "comentario"):
+            if v is None and campo in ("tras", "comentario", *elecciones.SONIDO):
                 t.pop(campo, None)
             else:
                 t[campo] = v
@@ -287,8 +366,18 @@ def _editar(d, refs, mutar):
     if not cambios:
         return {"lote": lote, "cambios": [], "avisos": avisos}
     for sid in cambios:
-        previos = set(_vista(api, sid, antes[sid]).get("avisos", ()))
-        avisos += [x for x in _vista(api, sid, datos[sid]).get("avisos", ()) if x not in previos]
+        # un segmento que ya tenía errores no bloquea su reparación: solo cuentan los errores NUEVOS
+        v_antes = _vista_sin_lanzar(api, sid, antes[sid])
+        v_despues = _vista_sin_lanzar(api, sid, datos[sid])
+        # regla: se rechaza si crece el número de algún error (texto sin «trozo N»); un duplicado de uno existente cuenta
+        # como nuevo y los que desaparecen o se repiten menos no molestan
+        previos_err = collections.Counter(_sin_numero(e) for e in v_antes.get("errores", ()))
+        ahora_err = collections.Counter(_sin_numero(e) for e in v_despues.get("errores", ()))
+        crecidos = {e for e, n in ahora_err.items() if n > previos_err[e]}
+        if crecidos:
+            raise ErrorEdicion([e for e in v_despues["errores"] if _sin_numero(e) in crecidos])
+        previos = set(v_antes.get("avisos", ()))
+        avisos += [x for x in v_despues.get("avisos", ()) if x not in previos]
     ficheros = [_rel(sid) for sid in cambios]
     carpeta = _dir_lote(d, lote)
     lote_previo = _leer_lote(carpeta)
@@ -309,19 +398,127 @@ def _editar(d, refs, mutar):
         # todo o nada: lo ya escrito vuelve a como estaba y el lote queda como antes de esta llamada
         for rel in escritos:
             _escribir_atomico(os.path.join(d, rel), contenido[rel])
-        if lote_previo is None:
-            shutil.rmtree(carpeta, ignore_errors=True)
-        else:
-            for rel in ficheros:
-                if rel not in lote_previo["ficheros"]:
-                    try:
-                        os.unlink(os.path.join(carpeta, "ficheros", rel))
-                    except OSError:
-                        pass
-            elecciones._escribir_json(os.path.join(carpeta, LOTE_JSON), lote_previo)
+        _revertir_lote(carpeta, lote_previo, ficheros)
         raise
     _podar(d, lote)
     return {"lote": lote, "cambios": resultado, "avisos": avisos}
+
+
+# --- fotos ---------------------------------------------------------------------------------------------------------
+
+@con_cerrojo
+def _editar_fotos(d, sid, mutar):
+    """Aplica `mutar(datos, idx)` a la elección de fotos de `sid` ({fotos, final, compases_por_foto, giros}), la
+    guarda con la misma validación que `Api.guardar_fotos` y devuelve {lote, cambios, avisos}. Una foto se nombra
+    por su ref `<sid>/<archivo>`."""
+    api = Api(d)
+    api.lotes = False       # el lote lo lleva esta función
+    try:
+        actual = api.api_fotos(sid)
+    except ErrorApi as x:
+        raise ErrorEdicion(str(x)) from None
+    antes = {"fotos": list(actual["fotos"]), "final": actual["final"],
+             "compases_por_foto": actual["compases_por_foto"], "giros": dict(actual.get("giros") or {})}
+    datos = json.loads(json.dumps(antes))
+    idx = elecciones.indice(cat.cargar(d))
+    mutar(datos, idx)
+    datos["giros"] = elecciones.giros_limpios(datos)
+    lote = lote_actual()
+    cambios = []
+    todas = sorted((set(antes["fotos"]) | set(datos["fotos"]) | set(antes["giros"]) | set(datos["giros"])
+                    | {antes["final"], datos["final"]}) - {None})
+    for f in todas:
+        campos = {}
+        for campo, a, n in (("orden", antes["fotos"].index(f) if f in antes["fotos"] else None,
+                             datos["fotos"].index(f) if f in datos["fotos"] else None),
+                            ("elegida", f in antes["fotos"], f in datos["fotos"]),
+                            ("giro", antes["giros"].get(f, 0), datos["giros"].get(f, 0)),
+                            ("final", f == antes["final"], f == datos["final"])):
+            if a != n:
+                campos[campo] = {"antes": a, "despues": n}
+        if campos:
+            cambios.append({"ref_antes": f"{sid}/{f}", "ref": f"{sid}/{f}", "campos": campos})
+    if antes["compases_por_foto"] != datos["compases_por_foto"]:
+        cambios.append({"ref_antes": sid, "ref": sid, "campos": {"compases_por_foto": {
+            "antes": antes["compases_por_foto"], "despues": datos["compases_por_foto"]}}})
+    if not cambios:
+        return {"lote": lote, "cambios": [], "avisos": []}
+    avisos = []
+
+    def escribir():
+        estado, cuerpo = api.llamar("guardar_fotos", {"sid": sid, "cuerpo": datos})
+        if estado != 200:
+            raise ErrorEdicion(cuerpo.get("errores") or [f"error {estado}"])
+        avisos.extend(cuerpo.get("avisos") or ())
+
+    con_lote(d, [_rel(sid)], escribir, lote)
+    return {"lote": lote, "cambios": cambios, "avisos": avisos}
+
+
+def _foto_del_catalogo(idx, archivo):
+    e = idx.get(archivo) if isinstance(archivo, str) else None
+    if e is None:
+        raise ErrorEdicion(f"la foto «{archivo}» no está en el catálogo")
+    if e.get("tipo") != "foto":
+        raise ErrorEdicion(f"«{archivo}» no es una foto")
+
+
+def _arreglar_final(datos):
+    """Tras quitar o poner fotos: la del cierre sigue siendo una elegida (la última, si la suya ya no está)."""
+    if not datos["fotos"]:
+        datos["final"] = None
+    elif datos["final"] not in datos["fotos"]:
+        datos["final"] = datos["fotos"][-1]
+
+
+def fotos_ordenar(d, sid, archivos):
+    """Reordena las fotos elegidas: `archivos` es una permutación de las que ya hay."""
+    def mutar(datos, idx):
+        if not isinstance(archivos, list) or sorted(map(str, archivos)) != sorted(datos["fotos"]):
+            raise ErrorEdicion("el nuevo orden debe tener exactamente las fotos elegidas del segmento, cada una una vez")
+        datos["fotos"] = list(archivos)
+    return _editar_fotos(d, sid, mutar)
+
+
+def foto_estado(d, sid, archivo, elegida):
+    """Elige (al final de la lista) o quita una foto del montaje."""
+    def mutar(datos, idx):
+        _foto_del_catalogo(idx, archivo)
+        if elegida and archivo not in datos["fotos"]:
+            datos["fotos"].append(archivo)
+        elif not elegida and archivo in datos["fotos"]:
+            datos["fotos"].remove(archivo)
+        _arreglar_final(datos)
+    return _editar_fotos(d, sid, mutar)
+
+
+def foto_girar(d, sid, archivo, grados):
+    """Gira la foto 90° a la derecha (90) o a la izquierda (-90), sumando a su giro actual módulo 360."""
+    def mutar(datos, idx):
+        if grados not in (-90, 90) or isinstance(grados, bool):
+            raise ErrorEdicion("grados debe ser -90 o 90")
+        _foto_del_catalogo(idx, archivo)
+        datos["giros"][archivo] = (datos["giros"].get(archivo, 0) + grados) % 360
+    return _editar_fotos(d, sid, mutar)
+
+
+def foto_final(d, sid, archivo):
+    """La foto del cierre (una sola; debe estar elegida)."""
+    def mutar(datos, idx):
+        _foto_del_catalogo(idx, archivo)
+        if archivo not in datos["fotos"]:
+            raise ErrorEdicion(f"«{archivo}» no está entre las fotos elegidas del segmento {sid}")
+        datos["final"] = archivo
+    return _editar_fotos(d, sid, mutar)
+
+
+def fotos_compases(d, sid, n):
+    """Compases por foto de todo el segmento (≥ 1)."""
+    def mutar(datos, idx):
+        if not isinstance(n, int) or isinstance(n, bool) or n < 1:
+            raise ErrorEdicion("los compases por foto deben ser un entero ≥ 1")
+        datos["compases_por_foto"] = n
+    return _editar_fotos(d, sid, mutar)
 
 
 def _num(x, nombre):
@@ -429,6 +626,44 @@ def fijar_comentario(d, ref, texto):
     return _editar(d, [ref], lambda k, t, c, a: {"comentario": texto or None})
 
 
+def _numero(x, que):
+    if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x):
+        raise ErrorEdicion(f"{que}: debe ser un número, no {x!r}")
+    return x
+
+
+def fijar_volumen(d, refs, db):
+    """Volumen del sonido propio de los trozos, de −30 a 0 dB (0 = sin cambio: se quita el campo)."""
+    db = _numero(db, "volumen")
+    if not elecciones.VOLUMEN_MIN_DB <= db <= 0:
+        raise ErrorEdicion(f"volumen: {db:g} dB fuera de rango (de {elecciones.VOLUMEN_MIN_DB:g} a 0)")
+    return _editar(d, refs, lambda k, t, c, a: {"volumen_db": db or None})
+
+
+def fijar_duck(d, refs, db):
+    """Cuánto baja la música bajo la voz de los trozos: −20, −14 (el de siempre: se quita el campo) o 0."""
+    db = _numero(db, "duck")
+    if db not in elecciones.DUCKS_DB:
+        raise ErrorEdicion(f"duck: {db:g} dB no válido (uno de {', '.join(str(x) for x in elecciones.DUCKS_DB)})")
+    return _editar(d, refs, lambda k, t, c, a: {"duck_db": None if db == -14 else db})
+
+
+def fijar_fundidos(d, refs, entrada_s=None, salida_s=None):
+    """Fundido del sonido propio al entrar y/o al salir, de 0 a 1 s (0 = el de siempre: se quita el campo).
+    Lo que no se da no se toca."""
+    if entrada_s is None and salida_s is None:
+        raise ErrorEdicion("fundidos: da entrada_s, salida_s o los dos")
+    nuevos = {}
+    for campo, v in (("fundido_entrada_s", entrada_s), ("fundido_salida_s", salida_s)):
+        if v is None:
+            continue
+        v = _numero(v, campo)
+        if not 0 <= v <= elecciones.FUNDIDO_MAX_S:
+            raise ErrorEdicion(f"{campo}: {v:g} s fuera de rango (de 0 a {elecciones.FUNDIDO_MAX_S:g})")
+        nuevos[campo] = round(v, 3) or None
+    return _editar(d, refs, lambda k, t, c, a: dict(nuevos))
+
+
 # --- consulta ------------------------------------------------------------------------------------------------------
 
 def _ref_toma(sid, tm):
@@ -454,12 +689,17 @@ def resumen_linea(d):
     segmentos = []
     for s in cuerpo["segmentos"]:
         x = {k: s.get(k) for k in ("id", "tipo", "titulo", "inicio_s", "duracion_s", "apertura_s", "errores")}
+        if s.get("tipo") == "clips" and x.get("errores"):
+            try:
+                x["trozos"] = trozos_del_segmento(d, s["id"])["trozos"]      # para repararlo: refs y error de cada trozo
+            except ErrorEdicion:
+                pass
         if s.get("tipo") == "clips":
             x["tomas"] = [{"ref": _ref_toma(s["id"], tm), "archivo": tm["archivo"], "t_segmento_s": tm["t_segmento_s"],
                            "entrada_s": tm["entrada_s"], "salida_s": tm["salida_s"], "voz": tm["voz"],
                            "ancla": tm.get("ancla"), "descripcion": _descripcion_corta(idx, tm["archivo"])} for tm in s.get("tomas", ())]
         else:
-            x["fotos"] = [{"archivo": f["archivo"], "t_segmento_s": f["t_segmento_s"], "dur_s": f["dur_s"],
+            x["fotos"] = [{"ref": f"{s['id']}/{f['archivo']}", "archivo": f["archivo"], "t_segmento_s": f["t_segmento_s"], "dur_s": f["dur_s"],
                            "descripcion": _descripcion_corta(idx, f["archivo"])}
                           for f in s.get("fotos", ())]
         segmentos.append(x)
@@ -480,9 +720,35 @@ def ver_trozos(d, refs):
 
 
 def comprobar(d, sid):
-    """Lo guardado del segmento, compuesto: falta_s, sobra_s, avisos, errores y tomas."""
+    """Lo guardado del segmento, compuesto: falta_s, sobra_s, avisos, errores y tomas. Si el segmento no se puede montar,
+    `errores` dice por qué y `tomas` va vacía (no es un fallo de la orden)."""
     api = Api(d)
-    v = _vista(api, sid, _trozos(d, sid))
+    v = _vista_sin_lanzar(api, sid, _trozos(d, sid))
     tomas = [dict(tm, ref=_ref_toma(sid, tm)) for tm in v.get("tomas", ())]
     return {"falta_s": v["falta_s"], "sobra_s": v["sobra_s"], "avisos": v["avisos"], "errores": v["errores"],
             "tomas": tomas}
+
+
+def _trozos_con_error(sid, trozos, errores):
+    """Cada trozo con su ref, su rango y el error que le toca (None si ninguno): `validar` nombra «trozo N (…)»."""
+    por_n = {}
+    for e in errores:
+        m = re.match(r"trozo (\d+) ", e)
+        if m:
+            por_n.setdefault(int(m.group(1)), []).append(e)
+    res = []
+    for i, t in enumerate(trozos):
+        ref = None
+        if isinstance(t, dict) and isinstance(t.get("entrada_s"), (int, float)) and t.get("archivo"):
+            ref = ref_de(sid, t)
+        res.append({"ref": ref, "archivo": t.get("archivo"), "entrada_s": t.get("entrada_s"), "salida_s": t.get("salida_s"),
+                    "estado": t.get("estado"), "error": "; ".join(por_n[i + 1]) if (i + 1) in por_n else None})
+    return res
+
+
+def trozos_del_segmento(d, sid):
+    """Todos los trozos de un segmento con su ref y su error (`trozo ver SID --todos`): sirve para reparar uno roto."""
+    api = Api(d)
+    trozos = _trozos(d, sid)
+    errores = _vista_sin_lanzar(api, sid, trozos)["errores"]
+    return {"sid": sid, "errores": errores, "trozos": _trozos_con_error(sid, trozos, errores)}

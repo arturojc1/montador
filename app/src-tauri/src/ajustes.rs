@@ -16,6 +16,8 @@ pub const ZOOM_MAX: f64 = 2.0;
 pub const ZOOM_PASO: f64 = 0.1;
 /// Acciones (llamadas a herramientas) por encargo a Claude, si no se dice otra cosa.
 pub const PASOS_CLAUDE: u32 = 25;
+/// Calidades de previsualización que ofrece Ver › Calidad de previsualización.
+pub const CALIDADES: [&str; 2] = ["normal", "ligera"];
 
 /// Deja `z` entre `ZOOM_MIN` y `ZOOM_MAX`, con 2 decimales; lo que no es un número da 1.0.
 pub fn limitar_zoom(z: f64) -> f64 {
@@ -51,6 +53,8 @@ pub struct Ajustes {
     pub pasos_claude: u32,
     /// La conversación de Claude de cada proyecto: `{ruta de montaje/: uuid}`.
     pub sesiones_claude: BTreeMap<String, String>,
+    /// Calidad de los proxies de previsualización: «normal» o «ligera».
+    pub calidad_previa: String,
 }
 
 /// `claude` del PATH si está; si no, `~/.local/bin/claude`.
@@ -71,6 +75,7 @@ impl Default for Ajustes {
             claude: claude_por_defecto(),
             pasos_claude: PASOS_CLAUDE,
             sesiones_claude: BTreeMap::new(),
+            calidad_previa: "normal".into(),
         }
     }
 }
@@ -97,6 +102,9 @@ pub fn cargar_de(ruta: &Path) -> Ajustes {
         a.zoom = 1.0;
     }
     a.recientes.truncate(MAX_RECIENTES);
+    if !CALIDADES.contains(&a.calidad_previa.as_str()) {
+        a.calidad_previa = "normal".into();
+    }
     if a.pasos_claude == 0 {
         a.pasos_claude = PASOS_CLAUDE;
     }
@@ -241,6 +249,24 @@ mod tests {
         a.sesiones_claude.insert("/v/montaje".into(), "u-1".into());
         guardar_en(&f, &a).unwrap();
         assert_eq!(cargar_de(&f), a);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn calidad_por_defecto_y_guardada() {
+        let d = carpeta("calidad");
+        let f = d.join("ajustes.json");
+        assert_eq!(Ajustes::default().calidad_previa, "normal");
+        // un ajustes.json de antes: normal
+        fs::write(&f, r#"{"tema": "claro"}"#).unwrap();
+        assert_eq!(cargar_de(&f).calidad_previa, "normal");
+        // un valor raro: normal, sin tirar los demás ajustes
+        fs::write(&f, r#"{"calidad_previa": "ultra", "tema": "oscuro"}"#).unwrap();
+        let a = cargar_de(&f);
+        assert_eq!((a.calidad_previa.as_str(), a.tema.as_str()), ("normal", "oscuro"));
+        let a = Ajustes { calidad_previa: "ligera".into(), ..Ajustes::default() };
+        guardar_en(&f, &a).unwrap();
+        assert_eq!(cargar_de(&f).calidad_previa, "ligera");
         let _ = fs::remove_dir_all(&d);
     }
 

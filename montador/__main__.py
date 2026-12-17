@@ -2,10 +2,11 @@
 import argparse
 import json
 import os
+import signal
 import subprocess
 import sys
 
-from . import catalogo, edicion, estudio, montaje, musica, propuesta, proyecto, rpc, voces
+from . import catalogo, edicion, estudio, montaje, musica, propuesta, proxies, proyecto, rpc, voces
 
 
 def cmd_nuevo(args):
@@ -13,8 +14,24 @@ def cmd_nuevo(args):
     print(f"Proyecto creado en {d}")
 
 
+ENCERRADO = "este Claude solo puede trabajar en el proyecto abierto"
+
+
+def _canonica(ruta):
+    return os.path.realpath(os.path.expanduser(ruta))
+
+
 def _dir_proyecto(args):
-    """--proyecto, o el directorio actual, o su montaje/."""
+    """--proyecto, o el directorio actual, o su montaje/. Con `MONTADOR_PROYECTO_FIJO` (el Claude de la app) solo vale ese
+    proyecto: no se mira el directorio actual y cualquier `--proyecto` de otra ruta canónica se rechaza (código 2)."""
+    fijo = os.environ.get("MONTADOR_PROYECTO_FIJO")
+    if fijo:
+        fijo = _canonica(fijo)
+        if args.proyecto and _canonica(args.proyecto) != fijo:
+            raise edicion.ErrorEdicion(ENCERRADO)
+        if not os.path.exists(os.path.join(fijo, "proyecto.json")):
+            raise FileNotFoundError(f"no hay proyecto.json en {fijo}")
+        return fijo
     for d in ([args.proyecto] if args.proyecto else [os.getcwd(), os.path.join(os.getcwd(), "montaje")]):
         d = os.path.abspath(os.path.expanduser(d))
         if os.path.exists(os.path.join(d, "proyecto.json")):
@@ -128,10 +145,36 @@ def _lineas_segmentos(d, segmentos):
             print(f"    AVISO: {a}")
 
 
+def _evento(obj):
+    print(json.dumps(obj, ensure_ascii=False), flush=True)
+
+
+def _con_progreso(args, tarea):
+    """Con --progreso: una línea JSON por evento en stdout y, al final, {"resultado": …} o {"error": …} (salida 1).
+    SIGTERM cancela: se corta el ffmpeg en curso y se da el error «cancelado»."""
+    def cancelar(*_):
+        raise KeyboardInterrupt
+    anterior = signal.signal(signal.SIGTERM, cancelar)
+    try:
+        _evento({"resultado": tarea(_evento)})
+        return 0
+    except (KeyboardInterrupt, Exception) as e:
+        msg = "cancelado" if isinstance(e, KeyboardInterrupt) else str(e)
+        linea = {"error": msg}
+        if getattr(e, "incompleta", None):
+            linea["incompleta"] = e.incompleta
+        _evento(linea)
+        return 1
+    finally:
+        signal.signal(signal.SIGTERM, anterior)
+
+
 def cmd_montar(args):
     if not args.baja:
         raise ValueError("montar solo hace la versión en baja: usa «montador montar --baja» "
                          "(la final es «montador final --confirmado»)")
+    if args.progreso:
+        return _con_progreso(args, lambda ev: montaje.montar(_dir_proyecto(args), baja=True, progreso=ev))
     d = _dir_proyecto(args)
     print("Segmentos (540p):", flush=True)
     r = montaje.montar(d, baja=True)
@@ -143,6 +186,8 @@ def cmd_final(args):
     if not args.confirmado:
         raise ValueError("la versión final solo se renderiza con --confirmado, "
                          "después de revisar la versión en baja (montador montar --baja)")
+    if args.progreso:
+        return _con_progreso(args, lambda ev: montaje.final(_dir_proyecto(args), confirmado=True, progreso=ev))
     d = _dir_proyecto(args)
     print("Segmentos (1080p) y unión; puede tardar…", flush=True)
     r = montaje.final(d, confirmado=True)
@@ -154,6 +199,18 @@ def cmd_final(args):
         print("El .mlt se ha validado con melt.")
     else:
         print("AVISO: no está el melt de Shotcut (/snap/shotcut/current): el .mlt no se ha validado.")
+
+
+def cmd_proxies(args):
+    if not args.ligeros:
+        raise ValueError("de momento solo hay «montador proxies --ligeros»")
+    if args.progreso:
+        return _con_progreso(args, lambda ev: proxies.ligeros(_dir_proyecto(args), progreso=ev))
+    d = _dir_proyecto(args)
+    r = proxies.ligeros(d)
+    print(f"Proxies ligeros: {r['hechos']} hechos, {r['saltados']} al día.")
+    for f in r["fallos"]:
+        print(f"  FALLO: {f}")
 
 
 def cmd_rpc(args):
@@ -200,15 +257,26 @@ def cmd_linea(args):
     for s in r["segmentos"]:
         lineas.append(f"{s['id']} [{s['tipo']}] {s.get('titulo') or ''} desde {_s(s['inicio_s'])}, {_s(s['duracion_s'])}")
         lineas += [f"  ! {e}" for e in s.get("errores") or ()]
+        lineas += [f"  {t['ref']}  {_s(t['salida_s'])}  ERROR: {t['error']}" if t.get("error") else f"  {t['ref']}"
+                   for t in s.get("trozos", ())]
         for t in s.get("tomas", ()):
             lineas.append(f"  {t['ref']}  {_s(t['salida_s'] - t['entrada_s'])}"
                           + ("  con voz" if t["voz"] else "") + (f"  ancla {t['ancla']}" if t.get("ancla") else ""))
         for f in s.get("fotos", ()):
-            lineas.append(f"  foto {f['archivo']}  {_s(f['dur_s'])}")
+            lineas.append(f"  {f['ref']}  {_s(f['dur_s'])}")
     _salida(args, r, "\n".join(lineas))
 
 
 def cmd_trozo_ver(args):
+    if args.todos:
+        if len(args.refs) != 1 or "/" in args.refs[0]:
+            raise edicion.ErrorEdicion("con --todos se da un solo id de segmento (SID), no refs")
+        r = edicion.trozos_del_segmento(_dir_proyecto(args), args.refs[0])
+        lineas = [f"! {e}" for e in r["errores"]]
+        lineas += [f"{t['ref']}  {_s(t['entrada_s'])}-{_s(t['salida_s'])}  {t['estado']}"
+                   + (f"  ERROR: {t['error']}" if t["error"] else "") for t in r["trozos"]]
+        _salida(args, r, "\n".join(lineas))
+        return
     r = edicion.ver_trozos(_dir_proyecto(args), args.refs)
     lineas = []
     for t in r:
@@ -256,6 +324,18 @@ def cmd_trozo_comentario(args):
     _editar(args, lambda d: edicion.fijar_comentario(d, args.ref, args.texto))
 
 
+def cmd_trozo_volumen(args):
+    _editar(args, lambda d: edicion.fijar_volumen(d, args.refs, args.db))
+
+
+def cmd_trozo_duck(args):
+    _editar(args, lambda d: edicion.fijar_duck(d, args.refs, args.db))
+
+
+def cmd_trozo_fundidos(args):
+    _editar(args, lambda d: edicion.fijar_fundidos(d, args.refs, entrada_s=args.entrada, salida_s=args.salida))
+
+
 def cmd_segmento_comprobar(args):
     r = edicion.comprobar(_dir_proyecto(args), args.sid)
     lineas = [f"{args.sid}: falta {_s(r['falta_s'])}, sobra {_s(r['sobra_s'])}"]
@@ -264,7 +344,39 @@ def cmd_segmento_comprobar(args):
     _salida(args, r, "\n".join(lineas))
 
 
+def _foto_de_ref(ref):
+    sid, _, archivo = ref.partition("/")
+    if not sid or not archivo:
+        raise edicion.ErrorEdicion(f"ref de foto no válida: {ref!r} (formato <sid>/<archivo>)")
+    return sid, archivo
+
+
+def cmd_foto_orden(args):
+    _editar(args, lambda d: edicion.fotos_ordenar(d, args.sid, args.archivos))
+
+
+def cmd_foto_estado(args):
+    sid, archivo = _foto_de_ref(args.ref)
+    _editar(args, lambda d: edicion.foto_estado(d, sid, archivo, args.estado == "elegida"))
+
+
+def cmd_foto_girar(args):
+    sid, archivo = _foto_de_ref(args.ref)
+    _editar(args, lambda d: edicion.foto_girar(d, sid, archivo, args.grados))
+
+
+def cmd_foto_final(args):
+    sid, archivo = _foto_de_ref(args.ref)
+    _editar(args, lambda d: edicion.foto_final(d, sid, archivo))
+
+
+def cmd_foto_compases(args):
+    _editar(args, lambda d: edicion.fotos_compases(d, args.sid, args.n))
+
+
 def cmd_deshacer(args):
+    if args.forzar and os.environ.get("MONTADOR_SIN_FORZAR"):
+        raise edicion.ErrorEdicion("forzar solo se puede desde el botón Deshacer")
     r = edicion.deshacer(_dir_proyecto(args), lote=args.lote, forzar=args.forzar)
     texto = f"Deshecho el lote {r['lote']}: {len(r['ficheros'])} fichero(s) restaurados."
     if r.get("pisados"):
@@ -329,6 +441,7 @@ def construir_parser():
     p = sub.add_parser("montar", help="versión en baja (540p) en previas/: segmentos, hojas y montaje «vN (baja)»")
     p.add_argument("--proyecto", help="carpeta del proyecto (montaje/); por defecto, la actual")
     p.add_argument("--baja", action="store_true", help="obligatorio: solo se monta en baja (la final es «final»)")
+    p.add_argument("--progreso", action="store_true", help="una línea JSON por evento en stdout y, al final, el resultado")
     p.set_defaults(func=cmd_montar)
 
     p = sub.add_parser("final", help="versión final en Montajes/<título>/ (1080p, 540p, móvil y .mlt); "
@@ -336,7 +449,14 @@ def construir_parser():
     p.add_argument("--proyecto", help="carpeta del proyecto (montaje/); por defecto, la actual")
     p.add_argument("--confirmado", action="store_true",
                    help="el autor ha visto la versión en baja y ha dado el visto bueno al render en alta")
+    p.add_argument("--progreso", action="store_true", help="una línea JSON por evento en stdout y, al final, el resultado")
     p.set_defaults(func=cmd_final)
+
+    p = sub.add_parser("proxies", help="proxies ligeros de 240p en .cache/proxies-240/ (los que falten)")
+    p.add_argument("--proyecto", help="carpeta del proyecto (montaje/); por defecto, la actual")
+    p.add_argument("--ligeros", action="store_true", help="hace los proxies ligeros (426×240)")
+    p.add_argument("--progreso", action="store_true", help="una línea JSON por evento en stdout y, al final, el resultado")
+    p.set_defaults(func=cmd_proxies)
 
     # Edición. Los nombres de estos cuatro comandos son los que la app permite a Claude: no añadir aquí nada que renderice.
     def comun(q):
@@ -351,6 +471,7 @@ def construir_parser():
     st = p.add_subparsers(dest="accion", required=True, metavar="accion")
     q = comun(st.add_parser("ver", help="detalle de uno o varios trozos"))
     q.add_argument("refs", nargs="+", metavar="REF")
+    q.add_argument("--todos", action="store_true", help="REF es un id de segmento: lista todos sus trozos con su ref y su error")
     q.set_defaults(func=cmd_trozo_ver)
     q = comun(st.add_parser("ajustar", help="cambia el rango (--entrada/--salida) o la duración"))
     q.add_argument("refs", nargs="+", metavar="REF")
@@ -380,6 +501,42 @@ def construir_parser():
     q.add_argument("ref", metavar="REF")
     q.add_argument("texto")
     q.set_defaults(func=cmd_trozo_comentario)
+    q = comun(st.add_parser("volumen", help="volumen del sonido propio (de -30 a 0 dB)"))
+    q.add_argument("refs", nargs="+", metavar="REF")
+    q.add_argument("--db", type=float, required=True, metavar="DB", help="de -30 a 0 (0 = sin cambio)")
+    q.set_defaults(func=cmd_trozo_volumen)
+    q = comun(st.add_parser("duck", help="cuánto baja la música bajo la voz del trozo"))
+    q.add_argument("refs", nargs="+", metavar="REF")
+    q.add_argument("--db", type=float, required=True, choices=[-20.0, -14.0, 0.0],
+                   help="-14 normal, -20 más baja, 0 sin bajar")
+    q.set_defaults(func=cmd_trozo_duck)
+    q = comun(st.add_parser("fundidos", help="fundido del sonido al entrar y al salir (0 a 1 s)"))
+    q.add_argument("refs", nargs="+", metavar="REF")
+    q.add_argument("--entrada", type=float, metavar="S")
+    q.add_argument("--salida", type=float, metavar="S")
+    q.set_defaults(func=cmd_trozo_fundidos)
+
+    p = sub.add_parser("foto", help="editar las fotos de un segmento de fotos (ref <sid>/<archivo>)")
+    st = p.add_subparsers(dest="accion", required=True, metavar="accion")
+    q = comun(st.add_parser("orden", help="nuevo orden de las fotos elegidas (todas, una vez cada una)"))
+    q.add_argument("sid", metavar="SID")
+    q.add_argument("archivos", nargs="+", metavar="ARCHIVO")
+    q.set_defaults(func=cmd_foto_orden)
+    q = comun(st.add_parser("estado", help="elegida (al final) o quitada del montaje"))
+    q.add_argument("ref", metavar="REF")
+    q.add_argument("estado", choices=["elegida", "quitada"])
+    q.set_defaults(func=cmd_foto_estado)
+    q = comun(st.add_parser("girar", help="gira 90 (derecha) o -90 (izquierda) grados"))
+    q.add_argument("ref", metavar="REF")
+    q.add_argument("grados", type=int, choices=[-90, 90])
+    q.set_defaults(func=cmd_foto_girar)
+    q = comun(st.add_parser("final", help="la foto del cierre"))
+    q.add_argument("ref", metavar="REF")
+    q.set_defaults(func=cmd_foto_final)
+    q = comun(st.add_parser("compases", help="compases por foto de todo el segmento (≥ 1)"))
+    q.add_argument("sid", metavar="SID")
+    q.add_argument("n", type=int)
+    q.set_defaults(func=cmd_foto_compases)
 
     p = sub.add_parser("segmento", help="comprobar un segmento sin guardar nada")
     st = p.add_subparsers(dest="accion", required=True, metavar="accion")
@@ -397,7 +554,7 @@ def construir_parser():
 def main(argv=None):
     args = construir_parser().parse_args(argv)
     try:
-        args.func(args)
+        return args.func(args) or 0
     except (FileExistsError, FileNotFoundError, NotADirectoryError, ValueError, RuntimeError) as e:
         print(f"montador: error: {e}", file=sys.stderr)
         return 1

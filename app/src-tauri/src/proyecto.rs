@@ -50,7 +50,10 @@ pub struct Vigilancia {
 /// `montador musica ajustar`), `frases.json` y `catalogo.json`.
 pub const VIGILADOS: [&str; 4] = ["proyecto.json", "musica.json", "frases.json", "catalogo.json"];
 
-/// ¿Es `ev` un cambio de uno de los `VIGILADOS` de `montaje/` o de algo de `montaje/estudio/`?
+/// El cerrojo de fichero del montador (`estudio/.cerrojo`): crearlo o abrirlo no es un cambio de datos.
+pub const CERROJO: &str = ".cerrojo";
+
+/// ¿Es `ev` un cambio de uno de los `VIGILADOS` de `montaje/` o de algo de `montaje/estudio/` (salvo el `.cerrojo`)?
 pub fn cuenta(ev: &notify::Event, montaje: &Path) -> bool {
     let cambio = match ev.kind {
         EventKind::Create(_) | EventKind::Remove(_) => true,
@@ -62,7 +65,7 @@ pub fn cuenta(ev: &notify::Event, montaje: &Path) -> bool {
     cambio
         && ev.paths.iter().any(|p| {
             (p.parent() == Some(montaje) && p.file_name().is_some_and(|n| VIGILADOS.iter().any(|v| n == *v)))
-                || (p.starts_with(&estudio) && p != &estudio)
+                || (p.starts_with(&estudio) && p != &estudio && p.file_name().is_some_and(|n| n != CERROJO))
         })
 }
 
@@ -148,6 +151,19 @@ mod tests {
         assert_eq!(carpeta_montaje(&d), None);
         assert_eq!(carpeta_montaje(&d.join("no-esta")), None);
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn el_cerrojo_de_estudio_no_cuenta_como_cambio() {
+        use notify::event::CreateKind;
+        let m = Path::new("/p/montaje");
+        let ev = |ruta: &str| notify::Event::new(EventKind::Create(CreateKind::File)).add_path(PathBuf::from(ruta));
+        assert!(cuenta(&ev("/p/montaje/estudio/s1.json"), m));
+        assert!(cuenta(&ev("/p/montaje/proyecto.json"), m));
+        assert!(!cuenta(&ev("/p/montaje/estudio/.cerrojo"), m));
+        let modif = notify::Event::new(EventKind::Modify(ModifyKind::Data(notify::event::DataChange::Any)))
+            .add_path(PathBuf::from("/p/montaje/estudio/.cerrojo"));
+        assert!(!cuenta(&modif, m));
     }
 
     #[test]

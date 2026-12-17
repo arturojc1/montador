@@ -147,16 +147,22 @@ Para compilar:
   También funciona con **Ctrl+Z** en la pestaña Línea, salvo cuando se está escribiendo en un campo. *(Decisión de
   Claude: Ctrl+Z no estaba en la lista elegida, pero sin él el arrastre se hace incómodo.)*
 - **Las ediciones propias no levantan el aviso de «cambiado fuera».** Se reutiliza la guarda `Propia` de la app.
-  En el estudio web, el servidor ya distingue sus propias escrituras.
+  En el estudio web el servidor **no** distingue sus escrituras (no hay equivalente a `Propia`): el sondeo de
+  `GET /api/estado` compara la `rev` que leyó la pestaña con la actual, y un guardado propio adopta la `rev` nueva de
+  su respuesta, así que solo avisa lo que cambió por fuera. Cada lectura trae `rev` (sha256 corto de los ficheros que
+  la respaldan) y cada guardado manda `rev_base`: si ya no coincide, 409 `cambiado_fuera` sin escribir, y la pestaña
+  ofrece «Recargar (perder mis cambios)» o «Guardar de todos modos» (`forzar`). Entre procesos, `estudio/.cerrojo`
+  (`flock`, reentrante en el mismo hilo) serializa leer-modificar-escribir del estudio, del CLI y de la app.
 
 ### 9. Calidad de previsualización
 
 - En el menú Ver: **«Calidad de previsualización: Normal | Ligera»**. La opción se guarda en los ajustes de la
   app, y en el estudio web en `localStorage`.
   - **Normal:** los proxies de hoy, 768×432.
-  - **Ligera:** proxies de 426×240, `crf 30`, sin B-frames y con keyframe cada 12 fotogramas. Pesan poco, se
-    decodifican con muy poca CPU y se saltan rápido de un punto a otro (scrub y cambios de toma), que es lo que
-    más cuesta en un equipo lento.
+  - **Ligera:** proxies de 426×240, `crf 30`, sin B-frames y con keyframe cada 12 fotogramas. Ocupan en
+    disco ~60 % de los normales (medido en Picos: 79,5 MB frente a 132,9 MB). Se espera que decodifiquen
+    con menos CPU y se salten más rápido (scrub y cambios de toma), pero no está medido. En el estudio web «Ligera»
+    usa los que existan y no los genera (la interfaz avisa cuando faltan).
 - **Los proxies ligeros se generan bajo demanda**, la primera vez que se elige «Ligera»:
   - se usa una orden nueva, `montador proxies --ligeros`, en segundo plano y con `nice`;
   - hay progreso en la barra de estado;
@@ -186,8 +192,8 @@ Para compilar:
 
 - **El cuadre al compás puede rechazar la duración elegida** en ciertos sitios (se vio en Día 1 con 2 s). El imán
   ayuda, pero el motor manda. El rechazo tiene que ser claro y no dejar nada a medias.
-- **Los proxies ligeros ocupan disco.** Calculo un 25 % de los normales; hay que medirlo en el proyecto de Picos
-  antes de darlo por bueno.
+- **Los proxies ligeros ocupan disco.** Se calculó un 25 % de los normales; medido en Picos
+  de Europa son 79,5 MB frente a 132,9 MB: un **60 %**, no un 25 %.
 - **La compilación final puede tardar mucho en un equipo lento.** Con prioridad baja tarda más, pero la app sigue
   usable, y eso es lo que pide Arturo.
 
@@ -288,3 +294,32 @@ Para compilar:
   con lo guardado en el estudio; los cambios sin guardar no salen»). Los segmentos y sus canciones ya se ven en la
   columna izquierda y en la línea de tiempo, y con el guardado automático la nota sobra. Los mensajes de carga y
   de error que usaban ese hueco pasan a la barra de estado.
+
+## Añadido de Arturo (08-12, tercera ronda): el inspector en el lateral izquierdo, con volumen
+
+- **Sustituye al contador de tiempo** (`#lin-contador`) en lo alto de la columna izquierda de la pestaña Línea.
+  - El tiempo actual pasa a la fila de controles del visor, junto a «Reproducir», en tamaño normal.
+  - La lista de segmentos sigue debajo del inspector.
+  - **Esto corrige la sección «4. Inspector»:** ya no va en pestañas con Claude. La columna derecha queda solo
+    para Claude, y en el estudio web no hay columna derecha.
+- **Volumen del clip** (nuevo campo opcional del trozo, `volumen_db`):
+  - Es un deslizador de −30 a 0 dB, a pasos de 1 dB, con «Silencio» al fondo. Por defecto vale 0, es decir, sin
+    cambio.
+  - Solo atenúa: el reproductor de la app no puede subir por encima del 100 % sin procesar audio, y la vista
+    previa tiene que sonar como el render. *(Decisión de Claude.)*
+  - Afecta al sonido propio del clip, cuando suena (voz activa o apertura).
+- **Otras opciones del inspector** *(decisión de Claude)*:
+  - **Música bajo el clip:** «Normal» (el ducking automático de −14 dB cuando habla), «Más baja» (−20 dB) o
+    «Sin bajar» (0 dB). Es el nuevo campo opcional del trozo `duck_db`, con −14 por defecto.
+  - **Fundido del sonido del clip:** al entrar y al salir, de 0 a 1 s cada uno (campos opcionales
+    `fundido_entrada_s` y `fundido_salida_s`). Evita golpes al cortar una voz.
+  - Lo que ya estaba previsto: archivo y descripción, miniatura, entrada, salida y duración, duración en el
+    montaje, sonido sí/no, estado, ancla, posición (con «Volver a su hora») y comentario.
+  - **«Ver en Escenas»:** abre la pestaña Escenas con ese trozo a la vista.
+- **Todo se aplica y guarda al momento, con deshacer.**
+  - Los deslizadores guardan 400 ms después del último movimiento.
+  - La vista previa aplica el volumen al instante (`video.volume`) y lo mantiene mientras se reproduce. Los
+    fundidos y el ducking se aproximan con rampas de volumen en el JS, sin Web Audio, para no cargar equipos
+    modestos.
+  - El render los aplica de verdad con ffmpeg.
+- **Con varios clips seleccionados:** el volumen y la música bajo el clip se aplican a todos.

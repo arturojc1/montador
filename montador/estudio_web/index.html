@@ -28,6 +28,20 @@ try {
     <label class="seg-sel">Segmento
       <select id="segmento"></select>
     </label>
+    <div id="compilar" class="compilar" hidden>
+      <div id="compilar-barra" class="compilar-barra" role="progressbar" hidden>
+        <div class="compilar-pista"><div id="compilar-relleno" class="compilar-relleno"></div></div>
+        <span id="compilar-texto" class="compilar-texto"></span>
+      </div>
+      <button id="compilar-cancelar" type="button" hidden>Cancelar</button>
+      <div class="compilar-selector">
+        <button id="compilar-boton" type="button" aria-haspopup="true">Compilar ▾</button>
+        <div id="compilar-menu" class="compilar-menu" hidden>
+          <button id="compilar-previa" type="button">Previa (540p)</button>
+          <button id="compilar-final" type="button">Final…</button>
+        </div>
+      </div>
+    </div>
     <label id="tema-etq" class="selector-tema">Tema
       <select id="tema">
         <option value="sistema">Sistema</option>
@@ -36,9 +50,15 @@ try {
       </select>
     </label>
   </div>
+  <div id="compilar-fin" class="compilar-fin" role="status" hidden>
+    <span id="compilar-fin-texto"></span>
+    <button id="compilar-carpeta" type="button" hidden>Abrir carpeta</button>
+    <button id="compilar-fin-cerrar" type="button" aria-label="Cerrar">×</button>
+    <pre id="compilar-fin-detalle" class="compilar-fin-detalle" hidden></pre>
+  </div>
   <ul id="errores-globales" class="mensajes errores"></ul>
   <div id="aviso-fuera" class="aviso-fuera" role="status" hidden>
-    Han cambiado los datos fuera de la app · <button id="aviso-fuera-recargar" type="button">Recargar</button>
+    Han cambiado los datos fuera del estudio · <button id="aviso-fuera-recargar" type="button">Recargar</button>
   </div>
 </header>
 
@@ -56,15 +76,14 @@ try {
 <section id="p-linea" class="panel" role="tabpanel" hidden>
   <div class="barra">
     <div class="fila">
-      <div id="lin-info" class="info-bloque"></div>
+      <div id="lin-estado" class="info-bloque" role="status"></div>
       <div class="acciones"><button id="lin-recargar" type="button" title="Vuelve a leer lo guardado en las demás pestañas">Recargar</button></div>
     </div>
     <ul id="lin-errores" class="mensajes errores"></ul>
   </div>
   <div class="lin-d1">
     <aside class="lin-lateral">
-      <div id="lin-contador" class="lin-contador" aria-live="off"><span class="d">0:00</span><span class="f">.0</span></div>
-      <div id="lin-sub" class="lin-sub"></div>
+      <div id="inspector" class="inspector"></div>
       <ul id="lin-segs" class="lin-segs"></ul>
     </aside>
     <div id="div-izq" class="divisor v" role="separator" aria-orientation="vertical" tabindex="0" title="Arrastra para cambiar el ancho; doble clic para restablecer"></div>
@@ -79,27 +98,32 @@ try {
         <button id="lin-atras" type="button" title="Cinco segundos atrás (←)">←</button>
         <button id="lin-play" type="button" class="primario">Reproducir</button>
         <button id="lin-adelante" type="button" title="Cinco segundos adelante (→)">→</button>
+        <span id="lin-tiempo" class="lin-tiempo" aria-live="off"><span class="d">0:00</span><span class="f">.0</span><span class="t"></span></span>
         <span id="lin-actual" class="lin-actual"></span>
       </div>
       <span class="nota">Espacio: reproducir o parar · ← →: 5 s · clic o arrastrar en la línea: mover el cabezal · Ctrl + rueda: zoom</span>
     </div>
     <div id="div-claude" class="divisor v" role="separator" aria-orientation="vertical" tabindex="0" hidden title="Arrastra para cambiar el ancho; doble clic para restablecer"></div>
     <aside id="claude-panel" class="claude-panel" aria-label="Claude" hidden>
-      <div class="claude-cab">
-        <b>Claude</b>
-        <span id="claude-resumen" class="claude-resumen"></span>
-        <span class="claude-botones">
-          <button id="claude-deshacer" type="button" title="Deshace el último encargo de Claude">Deshacer</button>
-          <button id="claude-nueva" type="button" title="Empieza una conversación nueva">Nueva conversación</button>
-          <button id="claude-terminal" type="button" title="Abre esta conversación en una terminal, con las mismas restricciones">Terminal</button>
-        </span>
-      </div>
       <div id="claude-hist" class="claude-hist" aria-live="polite"></div>
       <div class="claude-entrada">
+        <div id="claude-contexto" class="claude-contexto">
+          <span class="claude-vera">Claude verá:</span>
+          <span id="claude-fichas" class="claude-fichas-lista"></span>
+          <span id="claude-vacio" class="claude-vacio"></span>
+          <button id="claude-quitar-todos" type="button" class="claude-quitar-todos" hidden title="Quita todos los fragmentos de la selección">Quitar todos</button>
+        </div>
         <textarea id="claude-texto" rows="2" placeholder="Pídele algo sobre los fragmentos elegidos… (Ctrl+Intro envía)"></textarea>
         <div class="claude-acciones">
           <button id="claude-enviar" type="button" class="primario">Enviar</button>
           <button id="claude-parar" type="button" disabled>Parar</button>
+          <span class="claude-mas-caja">
+            <button id="claude-mas" type="button" class="claude-mas" title="Más" aria-haspopup="true">⋯</button>
+            <div id="claude-menu" class="claude-menu" hidden>
+              <button id="claude-nueva" type="button" title="Empieza una conversación nueva">Nueva conversación</button>
+              <button id="claude-terminal" type="button" title="Abre esta conversación en una terminal, con las mismas restricciones">Terminal</button>
+            </div>
+          </span>
           <span id="claude-estado" class="nota"></span>
         </div>
       </div>
@@ -113,7 +137,15 @@ try {
         <span id="tl-zoom" class="tl-zoom">Todo</span>
         <button id="tl-mas" type="button" title="Acercar (Ctrl + rueda)">+</button>
         <button id="tl-ajustar" type="button" title="Ver todo el montaje">Ajustar</button>
+        <button id="lin-deshacer" type="button" title="Deshace el último cambio, venga de donde venga (Ctrl+Z)">Deshacer</button>
         <label class="casilla"><input type="checkbox" id="tl-seguir" checked> Seguir el cabezal</label>
+        <label id="tl-calidad-etq" class="casilla">Calidad
+          <select id="tl-calidad" title="Calidad de la previsualización">
+            <option value="normal">Normal</option>
+            <option value="ligera">Ligera</option>
+          </select>
+        </label>
+        <span id="tl-calidad-estado" class="tl-calidad-estado" role="status" hidden></span>
       </div>
       <div class="tl-cuerpo">
         <div class="tl-nombres">
@@ -137,7 +169,6 @@ try {
       <div class="acciones">
         <label class="casilla"><input type="checkbox" id="ocultar-descartados"> Ocultar descartados</label>
         <button id="anadir" type="button">Añadir trozo</button>
-        <button id="esc-guardar" type="button" class="primario">Guardar</button>
       </div>
     </div>
     <div class="fila contador">
@@ -186,7 +217,6 @@ try {
       <div id="fra-info" class="info-bloque"></div>
       <div class="acciones">
         <label class="casilla"><input type="checkbox" id="ocultar-descartadas"> Ocultar descartadas</label>
-        <button id="fra-guardar" type="button" class="primario">Guardar límites</button>
       </div>
     </div>
     <div class="fila">
@@ -207,7 +237,6 @@ try {
         <label class="casilla">Compases por foto
           <input id="fot-cpf" type="number" min="1" step="1" value="2" class="corto">
         </label>
-        <button id="fot-guardar" type="button" class="primario">Guardar</button>
       </div>
     </div>
     <div class="fila contador">
@@ -238,7 +267,6 @@ try {
         <button id="mus-escuchar" type="button">▶ Escuchar el tramo</button>
         <button id="mus-metronomo" type="button">▶ Con metrónomo</button>
         <button id="mus-parar" type="button">■ Parar</button>
-        <button id="mus-guardar" type="button" class="primario">Guardar tramo</button>
       </div>
     </div>
     <div class="fila contador">
@@ -401,7 +429,6 @@ try {
       <div class="fila-opciones">
         <span class="largo"></span>
         <button type="button" class="automaticos">Límites automáticos</button>
-        <button type="button" class="guardar-frase">Guardar límites</button>
         <span class="estado-fila"></span>
       </div>
       <ul class="mensajes errores trozo-errores"></ul>
@@ -412,5 +439,8 @@ try {
 <div id="version-app" class="version-app" hidden></div>
 
 <script src="estudio.js"></script>
+<script src="compilar.js"></script>
+<script src="edicion_linea.js"></script>
+<script src="inspector.js"></script>
 </body>
 </html>

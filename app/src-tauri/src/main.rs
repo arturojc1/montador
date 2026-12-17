@@ -9,6 +9,7 @@ use std::time::Duration;
 use montador_app::ajustes::{self, Ajustes};
 use montador_app::claude::{Claude, Emisor};
 use montador_app::proyecto::{self, Vigilancia};
+use montador_app::tareas::{self, Tareas};
 use montador_app::puente::{Cambio, Puente};
 use montador_app::{medios, navegacion};
 use serde_json::{json, Value};
@@ -97,6 +98,8 @@ struct Menus {
     temas: Vec<(String, CheckMenuItem<tauri::Wry>)>,
     /// Los topes de pasos de Claude que se ofrecen, con su marca.
     pasos: Vec<(u32, CheckMenuItem<tauri::Wry>)>,
+    /// Las calidades de previsualización (Ver), con su marca.
+    calidades: Vec<(String, CheckMenuItem<tauri::Wry>)>,
 }
 
 /// Topes de acciones por encargo a Claude que ofrece Archivo › Pasos de Claude.
@@ -129,8 +132,16 @@ fn construir_menu(app: &AppHandle) -> tauri::Result<(Menu<tauri::Wry>, Menus)> {
         tema = tema.item(&item);
         temas.push((id.to_string(), item));
     }
+    let mut calidades = Vec::new();
+    let mut calidad = SubmenuBuilder::new(app, "Calidad de previsualización");
+    for (id, texto) in [("normal", "Normal"), ("ligera", "Ligera")] {
+        let item = CheckMenuItemBuilder::with_id(format!("calidad:{id}"), texto).build(app)?;
+        calidad = calidad.item(&item);
+        calidades.push((id.to_string(), item));
+    }
     let ver = SubmenuBuilder::new(app, "Ver")
         .item(&tema.build()?)
+        .item(&calidad.build()?)
         .separator()
         .item(&MenuItemBuilder::with_id("zoom:1", "Acercar (Ctrl++)").build(app)?)
         .item(&MenuItemBuilder::with_id("zoom:-1", "Alejar (Ctrl+−)").build(app)?)
@@ -140,7 +151,7 @@ fn construir_menu(app: &AppHandle) -> tauri::Result<(Menu<tauri::Wry>, Menus)> {
         .item(&MenuItemBuilder::with_id("pantalla_completa", "Pantalla completa").accelerator("F11").build(app)?)
         .build()?;
     let menu = MenuBuilder::new(app).items(&[&archivo, &ver]).build()?;
-    Ok((menu, Menus { recientes, temas, pasos }))
+    Ok((menu, Menus { recientes, temas, pasos, calidades }))
 }
 
 /// Pone en el menú los recientes y la marca del tema de los ajustes.
@@ -167,6 +178,9 @@ fn rehacer_menu(app: &AppHandle) {
             }
             for (n, item) in &m.pasos {
                 item.set_checked(*n == a.pasos_claude)?;
+            }
+            for (id, item) in &m.calidades {
+                item.set_checked(*id == a.calidad_previa)?;
             }
             Ok(())
         })();
@@ -199,6 +213,8 @@ fn al_menu(app: &AppHandle, id: &str) {
                 aplicar_zoom(app, ajustes::paso_zoom(actual, d), true);
             } else if let Some(n) = id.strip_prefix("pasos:").and_then(|n| n.parse::<u32>().ok()) {
                 fijar_pasos_claude(app, n);
+            } else if let Some(c) = id.strip_prefix("calidad:") {
+                fijar_calidad(app, c);
             } else if let Some(t) = id.strip_prefix("tema:") {
                 fijar_tema(app, t);
             } else if let Some(i) = id.strip_prefix("reciente:").and_then(|i| i.parse::<usize>().ok()) {
@@ -225,6 +241,23 @@ fn fijar_tema(app: &AppHandle, tema: &str) {
     rehacer_menu(app);
     if let Some(w) = ventana(app) {
         let _ = w.eval(format!("typeof aplicarTema === 'function' && aplicarTema({})", json!(tema)));
+    }
+}
+
+/// Ver › Calidad de previsualización: se guarda, se marca en el menú y la página recibe `calidad-previa`.
+fn fijar_calidad(app: &AppHandle, calidad: &str) {
+    if !ajustes::CALIDADES.contains(&calidad) {
+        return;
+    }
+    {
+        let est = estado(app);
+        let mut a = est.ajustes.lock().unwrap();
+        a.calidad_previa = calidad.to_string();
+        guardar_ajustes(&a);
+    }
+    rehacer_menu(app);
+    if let Err(e) = app.emit("calidad-previa", calidad) {
+        eprintln!("[calidad] {e}");
     }
 }
 
@@ -511,6 +544,25 @@ fn responder_dialogo(app: &AppHandle, seq: u64, boton: &str) {
 /// Hace la acción ya sin preguntar. Bloquea (cierra el motor): no se llama desde el hilo principal.
 fn ejecutar(app: &AppHandle, accion: Accion) {
     let est = estado(app);
+    // Cerrar, abrir otro proyecto o cambiar de montador acaban con la tarea de fondo: se pregunta antes.
+    if !matches!(accion, Accion::Recargar) {
+        let tareas = app.state::<Arc<Tareas>>().inner().clone();
+        if tareas.en_curso().is_some() {
+            let mut d = app
+                .dialog()
+                .message("Hay una compilación en curso: ¿cancelarla y salir?")
+                .title("Compilación en curso")
+                .kind(MessageDialogKind::Warning)
+                .buttons(MessageDialogButtons::OkCancelCustom("Sí".into(), "No".into()));
+            if let Some(w) = ventana(app) {
+                d = d.parent(&w);
+            }
+            if !d.blocking_show() {
+                return;
+            }
+            tareas.cancelar();
+        }
+    }
     if !matches!(accion, Accion::Cerrar) {
         // La página saliente deja de pedir nada antes del cambio (y aunque llegara a pedir, el cambio de
         // generación del puente la rechaza): no puede escribir en el proyecto nuevo.
@@ -560,8 +612,14 @@ fn emisor(app: &AppHandle) -> Emisor {
 
 /// Enviar: lanza el encargo (vuelve enseguida; lo demás llega por eventos). Error si ya hay uno en curso.
 #[tauri::command]
-fn claude_enviar(texto: String, contexto: Value, app: AppHandle, claude: State<'_, Arc<Claude>>) -> Result<(), String> {
-    claude.enviar(emisor(&app), texto, contexto)
+fn claude_enviar(
+    texto: String,
+    contexto: Value,
+    fichas: Option<Value>,
+    app: AppHandle,
+    claude: State<'_, Arc<Claude>>,
+) -> Result<(), String> {
+    claude.enviar(emisor(&app), texto, contexto, fichas.unwrap_or(Value::Null))
 }
 
 /// Parar: mata el encargo en curso (en otro hilo: espera a que acabe). Llega `claude-fin`.
@@ -596,6 +654,88 @@ fn claude_historial(claude: State<'_, Arc<Claude>>) -> Value {
     claude.historial()
 }
 
+// --- tareas de fondo: compilar y proxies ligeros --------------------------------------------------------------------
+
+/// Los eventos de la tarea (`tarea-progreso`, `tarea-fin`) van a la página.
+fn emisor_tarea(app: &AppHandle) -> Emisor {
+    let app = app.clone();
+    Arc::new(move |nombre: &str, carga: Value| {
+        if let Err(e) = app.emit(nombre, carga) {
+            eprintln!("[tareas] {nombre}: {e}");
+        }
+    })
+}
+
+/// Compila la previa (540p) o la final. La final la confirma aquí mismo el diálogo nativo (solo sigue con «Sí,
+/// renderiza»); `aviso_previa` es informativo (la página sabe si hay previa al día) y solo añade texto al diálogo.
+/// Es `async` para poder esperar al diálogo sin bloquear el hilo principal. Vuelve en cuanto la tarea arranca.
+#[tauri::command]
+async fn compilar(
+    tipo: String,
+    aviso_previa: Option<bool>,
+    app: AppHandle,
+    tareas: State<'_, Arc<Tareas>>,
+) -> Result<(), String> {
+    if tipo != "previa" && tipo != "final" {
+        return Err(format!("tipo de compilación desconocido: {tipo}"));
+    }
+    // sin proyecto abierto, error antes de cualquier diálogo
+    let montaje = estado(&app).puente.proyecto().ok_or("no hay ningún proyecto abierto")?;
+    let titulo = tareas::titulo_del_proyecto(&montaje);
+    let preguntar = |texto: &str| {
+        let mut d = app
+            .dialog()
+            .message(texto)
+            .title("Versión final")
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom("Sí, renderiza".into(), "No".into()));
+        if let Some(w) = ventana(&app) {
+            d = d.parent(&w);
+        }
+        d.blocking_show()
+    };
+    tareas.iniciar_confirmado(emisor_tarea(&app), &tipo, &titulo, aviso_previa.unwrap_or(false), &preguntar)
+}
+
+/// Genera los proxies ligeros (426×240) que faltan. Vuelve enseguida.
+#[tauri::command]
+fn generar_ligeros(app: AppHandle, tareas: State<'_, Arc<Tareas>>) -> Result<(), String> {
+    tareas.iniciar(emisor_tarea(&app), "ligeros")
+}
+
+/// Cancela la tarea en curso (en otro hilo: espera a que acabe). Llega `tarea-fin`.
+#[tauri::command]
+fn cancelar_tarea(tareas: State<'_, Arc<Tareas>>) {
+    let t = tareas.inner().clone();
+    std::thread::spawn(move || t.cancelar());
+}
+
+/// El tipo de la tarea en curso, si hay una.
+#[tauri::command]
+fn tarea_en_curso(tareas: State<'_, Arc<Tareas>>) -> Option<String> {
+    tareas.en_curso()
+}
+
+/// «Abrir carpeta»: `xdg-open` solo para rutas dentro del proyecto abierto o de la carpeta de Montajes.
+#[tauri::command]
+fn abrir_carpeta(ruta: String, app: AppHandle) -> Result<(), String> {
+    let montaje = estado(&app).puente.proyecto().ok_or("no hay ningún proyecto abierto")?;
+    let ruta = tareas::ruta_permitida(&montaje, &tareas::carpeta_montajes(), Path::new(&ruta))
+        .ok_or("esa ruta no está en el proyecto ni en Montajes")?;
+    let mut hijo = std::process::Command::new("xdg-open")
+        .arg(&ruta)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("no se pudo abrir {}: {e}", ruta.display()))?;
+    // se recoge para no dejar un zombi
+    std::thread::spawn(move || {
+        let _ = hijo.wait();
+    });
+    Ok(())
+}
+
 // --- órdenes de la página ------------------------------------------------------------------------------------------
 
 /// Lo que la página pide con `invoke("api", {op, args})`; devuelve `{estado, cuerpo}` (nunca un error de Tauri).
@@ -620,6 +760,7 @@ fn estado_app(app: AppHandle) -> Value {
     json!({
         "tema": a.tema,
         "zoom": a.zoom,
+        "calidad_previa": a.calidad_previa,
         "version": env!("CARGO_PKG_VERSION"),
         "commit": env!("MONTADOR_COMMIT"),
         "proyecto": est.puente.proyecto().map(|p| p.to_string_lossy().into_owned()),
@@ -654,12 +795,15 @@ fn main() {
     let ajustes = Arc::new(Mutex::new(ajustes));
     // Se para al cambiar de proyecto o de montador y al salir (`Puente::cambiar` y `Puente::cerrar`).
     let claude = Claude::new(puente.clone(), ajustes.clone(), ajustes::ruta());
+    // Igual con las tareas de fondo (compilar, proxies ligeros).
+    let tareas = Tareas::new(puente.clone());
     let medios_proyecto = Arc::new(medios::Proyecto::new(None));
     let p = puente.clone();
-    let pedir_vista: medios::PedirVista = Arc::new(move |fid: &str| {
-        let (estado, cuerpo) = tauri::async_runtime::block_on(p.llamar_interna("vista_foto", json!({"fid": fid})));
+    let pedir_vista: medios::PedirVista = Arc::new(move |fid: &str, mini: bool| {
+        let op = if mini { "vista_mini" } else { "vista_foto" };
+        let (estado, cuerpo) = tauri::async_runtime::block_on(p.llamar_interna(op, json!({"fid": fid})));
         if estado != 200 {
-            eprintln!("[medios] vista_foto {fid}: {estado} {cuerpo}");
+            eprintln!("[medios] {op} {fid}: {estado} {cuerpo}");
         }
     });
     let servidor =
@@ -698,6 +842,7 @@ fn main() {
         .manage(puente.clone())
         .manage(estado_app_)
         .manage(claude)
+        .manage(tareas)
         .invoke_handler(tauri::generate_handler![
             api,
             estado_app,
@@ -710,7 +855,12 @@ fn main() {
             claude_nueva,
             claude_terminal,
             claude_deshacer,
-            claude_historial
+            claude_historial,
+            compilar,
+            generar_ligeros,
+            cancelar_tarea,
+            tarea_en_curso,
+            abrir_carpeta
         ])
         .on_menu_event(|app, ev| al_menu(app, ev.id().as_ref()))
         .on_window_event(|w, ev| {

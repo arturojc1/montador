@@ -1,0 +1,408 @@
+// Editar con el ratón en la línea de tiempo: recortar un clip arrastrando su borde (con imán al compás) y reordenar
+// clips arrastrándolos a otro hueco del mismo segmento. Va después de estudio.js y usa sus globales (L, st, $, x_,
+// refDe, pedirSeguro, cargarLinea…). El «Deshacer» común (`deshacerUltimo`) vive en estudio.js: el botón y Ctrl+Z lo llaman.
+//
+// Rendimiento: durante un arrastre no se llama al motor ni se repinta la línea; solo se mueve una capa «fantasma»
+// (`.tl-fantasma`, dentro de la pista V1), una vez por fotograma (`requestAnimationFrame`, coalescido). Al soltar:
+// una sola llamada a `/api/editar` y una sola recarga de la línea.
+"use strict";
+
+const EDL = {
+  gesto: null,        // el arrastre en curso: {tipo: "borde"|"mover", item, x0, y0, activo, ultimo, …}
+  raf: 0,             // fotograma pendiente (0 = ninguno)
+  pinturas: 0,        // veces que se ha pintado el fantasma (lo comprueban los tests)
+  capa: null,         // {raiz, bloque, etq, hueco}
+  ocupado: false,     // hay una edición enviada y aún sin recargar
+  UMBRAL_PX: 6,       // por debajo de esto, un clic
+};
+
+// --- el imán: duraciones de n compases en su sitio del tramo --------------------------------------------------------
+
+/** La rejilla de compases del tramo de un segmento (tiempos desde el inicio del tramo), con la forma que esperan
+ * `compasesDe` y `tCompasDe`: un pulso por compás. */
+function tramoDeCompases(s) {
+  const c = s && s.musica && s.musica.compases;
+  return c && c.length > 1 ? { pulsos: c, tiempos_compas: 1 } : null;
+}
+
+/** Índice del compás en el que empieza el clip dentro de la rejilla de su tramo (el más cercano a su inicio), o -1. */
+function compasInicio(item) {
+  const t = tramoDeCompases(item.seg);
+  if (!t) return -1;
+  const t0 = item.ini - item.seg.inicio_s - (item.seg.apertura_s || 0);
+  let k = 0;
+  for (let i = 1; i < t.pulsos.length; i++) if (Math.abs(t.pulsos[i] - t0) < Math.abs(t.pulsos[k] - t0)) k = i;
+  return k;
+}
+
+/** Lo que duran n compases seguidos desde el sitio del clip; Infinity si no caben en el tramo. */
+function duracionDeCompases(item, n) {
+  const t = tramoDeCompases(item.seg), k = compasInicio(item);
+  if (!t || k < 0 || k + n > compasesDe(t)) return Infinity;
+  return tCompasDe(t, k + n) - tCompasDe(t, k);
+}
+
+/** Límites de la duración de un trozo al recortar: un compás como mínimo y, como máximo, lo que queda de fichero
+ * original (hacia delante desde la entrada del trozo con `anclar` "inicio"; hacia atrás desde la salida con "fin"). */
+function limitesRecorte(item, anclar = "inicio") {
+  const tm = item.toma;
+  const uno = duracionDeCompases(item, 1);
+  const min_s = Number.isFinite(uno) ? uno : 0.2;
+  let max_s = Infinity;
+  if (anclar === "fin") {
+    const fin = tm.trozo_salida_s != null ? tm.trozo_salida_s : tm.salida_s;   // el final del trozo, no el de la toma centrada
+    if (fin != null) max_s = fin;
+  } else if (tm.duracion_clip_s) {
+    max_s = tm.duracion_clip_s - (tm.trozo_entrada_s != null ? tm.trozo_entrada_s : tm.entrada_s);
+  }
+  return { min_s, max_s: Math.max(max_s, min_s) };
+}
+
+/** Lo que no cambia mientras se arrastra un borde: los límites y lo que duran 1, 2, 3… compases desde el sitio del
+ * clip (los que caben en los límites). Se calcula una vez al empezar el arrastre. */
+function tablaRecorte(item, anclar = "inicio") {
+  const { min_s, max_s } = limitesRecorte(item, anclar);
+  const spans = [];
+  for (let n = 1; ; n++) {
+    const span = duracionDeCompases(item, n);
+    if (!Number.isFinite(span) || span > max_s + 1e-6) break;
+    spans.push(span);
+  }
+  return { min_s, max_s, spans };
+}
+
+/** Como `duracionImanada`, con la tabla ya calculada: solo aritmética y una búsqueda sobre un array pequeño. */
+function duracionConTabla(tabla, durDeseada, sinIman) {
+  const { min_s, max_s, spans } = tabla;
+  if (sinIman || !spans.length) {
+    const d = limitar(durDeseada, min_s, max_s);
+    return { dur_s: redondear(d), compases: null, visible_s: d };
+  }
+  let k = 0;
+  for (let i = 1; i < spans.length; i++) {
+    if (spans[i] - durDeseada >= durDeseada - spans[i - 1]) break;       // pasó la mitad entre dos: se queda el anterior
+    k = i;
+  }
+  return { dur_s: redondear(Math.min(spans[k] + MARGEN_2C, max_s)), compases: k + 1, visible_s: spans[k] };
+}
+
+/** La duración que se manda al motor para una duración deseada: la de 1, 2, 3… compases más cercana en su sitio del
+ * tramo (+ `MARGEN_2C`, como el resto del estudio), sin pasar de los límites. Con `sinIman`, la deseada tal cual (el
+ * motor la cuadrará igualmente). -> {dur_s, compases, visible_s}: `visible_s` es lo que ocupará el clip en la línea. */
+function duracionImanada(item, durDeseada, sinIman, anclar = "inicio") {
+  return duracionConTabla(tablaRecorte(item, anclar), durDeseada, sinIman);
+}
+
+// --- el hueco de destino de un traslado ----------------------------------------------------------------------------
+
+/** Los huecos de un traslado, calculados una vez al empezar a arrastrar: [{x, trasRef}] en px del lienzo (el borde de
+ * cada clip y el inicio del primero) y el rango del segmento. `trasRef` es la ref del clip que queda justo antes sin
+ * contar los que se mueven (null si va el primero). */
+function huecosDe(g) {
+  const s = g.item.seg, mueven = new Set(g.mueven.map(i => i.clave));
+  const xs = L.items.filter(i => i.seg === s && i.tipo === g.item.tipo && !(i.toma && i.toma.ancla === "apertura"));
+  const huecos = [];
+  if (xs.length) {
+    huecos.push({ x: x_(xs[0].ini), trasRef: null });
+    let ref = null;
+    for (const i of xs) {
+      if (!mueven.has(i.clave)) ref = refDe(i);
+      if (i.tipo === "foto" && i.foto.final) continue;        // la foto del cierre va siempre la última: nada tras ella
+      huecos.push({ x: x_(i.fin), trasRef: ref });
+    }
+  }
+  return { huecos, desde: x_(s.inicio_s), hasta: x_(s.inicio_s + s.duracion_s), sid: s.id };
+}
+
+/** El hueco más cercano a `x_px` (px dentro del lienzo) entre dos clips del segmento del clip arrastrado:
+ * {sid, trasRef, x}; null si `x_px` cae fuera del segmento (o no hay arrastre). Genérico por segmento: las fotos
+ * (Tarea 11) lo usarán con sus propios items. */
+function huecoDestino(x_px) { return huecoDe(EDL.gesto, x_px); }
+
+function huecoDe(g, x_px) {
+  if (!g || g.tipo !== "mover") return null;
+  const p = g.huecos || (g.huecos = huecosDe(g));
+  if (x_px < p.desde || x_px > p.hasta || !p.huecos.length) return null;
+  let mejor = p.huecos[0], d = Math.abs(mejor.x - x_px);
+  for (let i = 1; i < p.huecos.length; i++) {
+    const di = Math.abs(p.huecos[i].x - x_px);
+    if (di < d) { d = di; mejor = p.huecos[i]; }
+  }
+  return { sid: p.sid, trasRef: mejor.trasRef, x: mejor.x };
+}
+
+/** El orden nuevo de los archivos de las fotos del segmento tras soltar `g.mueven` justo después de `trasRef`
+ * (null: al principio). */
+function ordenFotosTras(g, trasRef) {
+  const mueven = new Set(g.mueven.map(i => i.clave));
+  const resto = L.items.filter(i => i.seg === g.item.seg && i.tipo === "foto" && !mueven.has(i.clave));
+  const k = trasRef == null ? 0 : resto.findIndex(i => refDe(i) === trasRef) + 1;
+  return [...resto.slice(0, k), ...g.mueven, ...resto.slice(k)].map(i => i.foto.archivo);
+}
+
+/** ¿Dejaría el traslado todo como estaba? (soltar en el mismo sitio no llama al motor). */
+function traslado_sin_efecto(g, trasRef) {
+  const orden = L.items.filter(i => i.seg === g.item.seg && i.tipo === g.item.tipo && !(i.toma && i.toma.ancla === "apertura"));
+  const mueven = new Set(g.mueven.map(i => i.clave));
+  const resto = orden.filter(i => !mueven.has(i.clave));
+  const k = trasRef == null ? 0 : resto.findIndex(i => refDe(i) === trasRef) + 1;
+  const nuevo = [...resto.slice(0, k), ...g.mueven, ...resto.slice(k)];
+  return nuevo.every((i, j) => i === orden[j]);
+}
+
+// --- el gesto ----------------------------------------------------------------------------------------------------
+
+/** Posición de un evento dentro del lienzo, con el origen (rect.left - scrollLeft) que se mide al empezar el arrastre y
+ * al desplazarse la línea, no en cada movimiento. */
+function origenLienzo() {
+  const sc = $("#tl-scroll");
+  return sc.getBoundingClientRect().left - sc.scrollLeft;
+}
+function xContenido(g, ev) { return ev.clientX - g.origen; }
+
+/** `pointerdown` sobre un clip: prepara el arrastre. -> null si ese clip no se arrastra ni se recorta;
+ * {borde: true} si es un recorte (sin scrub); {diferirSel: true} si el clic debe esperar al soltar (el clip ya
+ * estaba elegido junto a otros: arrastrarlo los mueve a todos). */
+function edicionPulsar(ev, clip) {
+  EDL.gesto = null;
+  if (EDL.ocupado) return null;
+  const x = clip && L.items.find(i => i.clave === clip.dataset.clave);
+  if (!x || (x.tipo !== "video" && x.tipo !== "foto") || (x.toma && x.toma.ancla === "apertura")) return null;
+  const base = { item: x, x0: ev.clientX, y0: ev.clientY || 0, activo: false, ultimo: ev, pointerId: ev.pointerId };
+  const asa = ev.target && typeof ev.target.closest === "function" ? ev.target.closest(".tl-asa") : null;
+  if (x.tipo === "video" && asa && asa.dataset && (asa.dataset.lado === "izq" || asa.dataset.lado === "der")) {
+    EDL.gesto = { ...base, tipo: "borde", lado: asa.dataset.lado };
+    return { borde: true };
+  }
+  if (ev.ctrlKey || ev.metaKey || ev.shiftKey) return null;           // Ctrl y Mayús son para elegir
+  const elegidos = L.seleccion.has(x.clave) ? itemsSeleccionados() : [];
+  const mueven = elegidos.length > 1
+    ? elegidos.filter(i => i.seg === x.seg && i.tipo === x.tipo && !(i.toma && i.toma.ancla === "apertura"))
+    : [x];
+  EDL.gesto = { ...base, tipo: "mover", mueven, colapsar: elegidos.length > 1 ? x.clave : null };
+  return { diferirSel: elegidos.length > 1 };
+}
+
+/** `pointermove` del contenedor. -> true si el arrastre se queda el evento (el scrub no debe verlo). */
+function edicionMover(ev) {
+  const g = EDL.gesto;
+  if (!g) return false;
+  if (!g.activo) {
+    if (Math.hypot(ev.clientX - g.x0, (ev.clientY || 0) - g.y0) < EDL.UMBRAL_PX) return g.tipo === "borde";
+    g.activo = true;
+    L.arrastrando = false;                  // ya no es un scrub
+    arrancarFantasma(g);
+  }
+  g.ultimo = ev;
+  if (!EDL.raf) EDL.raf = requestAnimationFrame(() => { EDL.raf = 0; if (EDL.gesto === g) pintarFantasma(g); });
+  return true;
+}
+
+function claseClip(clave) { return $(`.tl-clip[data-clave="${clave}"]`); }
+
+function arrancarFantasma(g) {
+  const pista = $(".tl-p-video");
+  const raiz = document.createElement("div"), bloque = document.createElement("div"),
+    etq = document.createElement("div"), hueco = document.createElement("div");
+  raiz.className = "tl-fantasma"; bloque.className = "tl-fantasma-bloque"; etq.className = "tl-fantasma-etq";
+  hueco.className = "tl-fantasma-hueco";
+  bloque.append(etq);
+  raiz.append(bloque, hueco);
+  pista.append(raiz);
+  EDL.capa = { raiz, bloque, etq, hueco, cursor: null };
+  // todo lo que el fotograma necesita, de una vez: nada de recorrer la línea ni medir el DOM mientras se arrastra
+  g.origen = origenLienzo();
+  g.alScroll = () => { g.origen = origenLienzo(); };
+  g.sc = $("#tl-scroll");
+  g.sc.addEventListener("scroll", g.alScroll);
+  if (g.tipo === "borde") {
+    g.dur0 = g.item.fin - g.item.ini;
+    g.tabla = tablaRecorte(g.item, g.lado === "der" ? "inicio" : "fin");
+  } else {
+    g.huecos = huecosDe(g);
+    g.ancho = Math.max(g.mueven.reduce((a, i) => a + x_(i.fin - i.ini), 0), 1);
+    g.etiquetaMover = g.mueven.length > 1 ? `${g.mueven.length} clips` : "";
+  }
+  if (g.tipo === "mover") for (const i of g.mueven) { const b = claseClip(i.clave); if (b) b.classList.add("arrastrado"); }
+  fijarCursor(g.tipo === "borde" ? "ew-resize" : "grabbing");
+}
+
+function fijarCursor(c) {
+  const capa = EDL.capa;
+  if (capa && capa.cursor === c) return;
+  if (capa) capa.cursor = c;
+  $("#tl-scroll").style.cursor = c || "";
+}
+
+function quitarFantasma(g) {
+  if (EDL.raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(EDL.raf);
+  EDL.raf = 0;
+  if (EDL.capa) EDL.capa.raiz.remove();
+  EDL.capa = null;
+  if (g && g.tipo === "mover") for (const i of g.mueven) { const b = claseClip(i.clave); if (b) b.classList.remove("arrastrado"); }
+  $("#tl-scroll").style.cursor = "";
+  if (g && g.sc && g.alScroll) g.sc.removeEventListener("scroll", g.alScroll);
+}
+
+/** La duración que sale de arrastrar el borde hasta el evento `ev`. */
+function recorteDe(g, ev) {
+  const dx = (ev.clientX - g.x0) / L.pps;
+  return duracionConTabla(g.tabla, g.lado === "der" ? g.dur0 + dx : g.dur0 - dx, !!ev.shiftKey);
+}
+
+function textoRecorte(r) {
+  return r.compases != null
+    ? `${r.compases} ${r.compases === 1 ? "compás" : "compases"} · ${seg(r.visible_s)}`
+    : `sin imán · ${seg(r.visible_s)} (el motor lo cuadrará a compases)`;
+}
+
+/** Lo único que se pinta mientras se arrastra: el fantasma (y su etiqueta o la línea del hueco). */
+function pintarFantasma(g) {
+  const capa = EDL.capa, ev = g.ultimo;
+  if (!capa) return;
+  EDL.pinturas++;
+  if (g.tipo === "borde") {
+    const r = recorteDe(g, ev), izq = g.lado === "izq";
+    capa.bloque.style.left = `${x_(izq ? g.item.fin - r.visible_s : g.item.ini)}px`;
+    capa.bloque.style.width = `${Math.max(x_(r.visible_s), 1)}px`;
+    capa.etq.textContent = textoRecorte(r);
+    capa.hueco.style.display = "none";
+    return;
+  }
+  const px = xContenido(g, ev), hueco = huecoDe(g, px), ancho = g.ancho;
+  capa.bloque.style.left = `${px - ancho / 2}px`;
+  capa.bloque.style.width = `${Math.max(ancho, 1)}px`;
+  capa.etq.textContent = g.etiquetaMover;
+  capa.hueco.style.display = hueco ? "block" : "none";
+  if (hueco) capa.hueco.style.left = `${hueco.x}px`;
+  fijarCursor(hueco ? "grabbing" : "not-allowed");
+}
+
+/** `pointerup`. -> true si hubo un arrastre (recorte o traslado) y no un simple clic. */
+function edicionSoltar(ev) {
+  const g = EDL.gesto;
+  if (!g) return false;
+  EDL.gesto = null;
+  quitarFantasma(g);
+  if (!g.activo) {
+    if (g.colapsar) seleccionar(g.colapsar);       // clic sin arrastrar en uno de varios elegidos: solo ese
+    return false;
+  }
+  g.ultimo = ev && ev.clientX != null ? ev : g.ultimo;
+  if (g.tipo === "borde") soltarBorde(g);
+  else soltarTraslado(g);
+  return true;
+}
+
+/** Escape o `pointercancel`: el clip vuelve a su sitio sin llamar a nada. -> true si había un arrastre. */
+function edicionCancelar() {
+  const g = EDL.gesto;
+  if (!g) return false;
+  EDL.gesto = null;
+  quitarFantasma(g);
+  return g.activo;
+}
+
+function soltarBorde(g) {
+  const r = recorteDe(g, g.ultimo);
+  if (Math.abs(r.visible_s - (g.item.fin - g.item.ini)) < 0.005) return;      // mismo largo: nada que hacer
+  const ref = refDe(g.item);
+  aplicarEdicion({ accion: "ajustar", refs: [ref], duracion: r.dur_s, anclar: g.lado === "der" ? "inicio" : "fin" }, [ref]);
+}
+
+function soltarTraslado(g) {
+  const hueco = huecoDe(g, xContenido(g, g.ultimo));
+  if (!hueco || traslado_sin_efecto(g, hueco.trasRef)) return;               // fuera del segmento o en su mismo sitio
+  const refs = g.mueven.map(refDe);
+  if (g.item.tipo === "foto" && g.mueven.some(i => i.foto.final)) {
+    estadoLinea("La foto del cierre va siempre la última; cambia cuál es con «Foto del cierre».", true);
+    return;
+  }
+  if (g.item.tipo === "foto") {                  // las fotos: se manda el orden entero de los archivos del segmento
+    aplicarEdicion({ accion: "fotos_orden", sid: hueco.sid, archivos: ordenFotosTras(g, hueco.trasRef) }, refs);
+    return;
+  }
+  aplicarEdicion(hueco.trasRef == null ? { accion: "mover", refs, inicio: true } : { accion: "mover", refs, tras: hueco.trasRef }, refs);
+}
+
+// --- el menú de una foto (clic derecho) ---------------------------------------------------------------------------
+
+/** Las entradas del menú de una foto: las mismas acciones que el inspector. */
+function entradasMenuFoto(x) {
+  const ref = refDe(x);
+  return [
+    { texto: "Quitar del montaje", cuerpo: { accion: "foto_estado", refs: [ref], elegida: false } },
+    { texto: "Girar ↺", cuerpo: { accion: "foto_giro", refs: [ref], grados: -90 } },
+    { texto: "Girar ↻", cuerpo: { accion: "foto_giro", refs: [ref], grados: 90 } },
+    { texto: "Foto del cierre", cuerpo: { accion: "foto_final", refs: [ref] } },
+  ];
+}
+
+const MENU_FOTO = { el: null, entradas: [] };
+
+function cerrarMenuFoto() {
+  if (MENU_FOTO.el) MENU_FOTO.el.remove();
+  MENU_FOTO.el = null; MENU_FOTO.entradas = [];
+}
+
+/** Elige la entrada `i` del menú abierto: manda la edición y cierra el menú. */
+function elegirMenuFoto(i) {
+  const e = MENU_FOTO.entradas[i];
+  cerrarMenuFoto();
+  if (!e) return Promise.resolve(false);
+  return aplicarEdicion(e.cuerpo, e.cuerpo.refs);
+}
+
+/** `contextmenu` sobre un clip: si es una foto, abre su menú en el puntero y devuelve true (el menú del navegador no
+ * debe salir). La foto queda elegida (sola) si no lo estaba. */
+function menuFotoAbrir(ev, clip) {
+  cerrarMenuFoto();
+  const x = clip && L.items.find(i => i.clave === clip.dataset.clave);
+  if (!x || x.tipo !== "foto" || EDL.ocupado) return false;
+  if (!L.seleccion.has(x.clave)) seleccionar(x.clave);
+  MENU_FOTO.entradas = entradasMenuFoto(x);
+  const m = document.createElement("div");
+  m.className = "tl-menu"; m.style.left = `${ev.clientX}px`; m.style.top = `${ev.clientY}px`;
+  MENU_FOTO.entradas.forEach((e, i) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = e.texto;
+    b.addEventListener("click", () => elegirMenuFoto(i));
+    m.append(b);
+  });
+  (document.body || document.documentElement).append(m);
+  MENU_FOTO.el = m;
+  const r = typeof m.getBoundingClientRect === "function" ? m.getBoundingClientRect() : null;     // una sola medida
+  const W = window.innerWidth, H = window.innerHeight;
+  if (r && typeof W === "number" && typeof H === "number") {
+    m.style.left = `${Math.max(0, Math.min(ev.clientX, W - r.width - 4))}px`;
+    m.style.top = `${Math.max(0, Math.min(ev.clientY, H - r.height - 4))}px`;
+  }
+  return true;
+}
+
+// --- aplicar y volver a la línea -----------------------------------------------------------------------------------
+
+/** Manda la edición; si el motor la rechaza, el mensaje va a la barra de estado y no se recarga nada (la línea sigue
+ * como estaba). Si la acepta, recarga la línea (una petición) y vuelve a elegir los clips por su ref nueva. */
+async function aplicarEdicion(cuerpo, refsAElegir) {
+  EDL.ocupado = true;
+  try {
+    const { status, d } = await pedirSeguro("POST", "/api/editar", cuerpo);
+    if (status !== 200) { estadoLinea(errores(d, status).join(" · "), true); return false; }
+    const nuevas = new Set(refsAElegir.map(r => { const c = (d.cambios || []).find(x => x.ref_antes === r); return c ? c.ref : r; }));
+    limpiarSeleccion();                          // las claves son posicionales: tras recargar ya no valen
+    await cargarLinea(null, st.seqNav);
+    elegirPorRefs(nuevas);
+    if (d.avisos && d.avisos.length) estadoLinea(d.avisos.join(" · "), false);
+    return true;
+  } finally {
+    EDL.ocupado = false;
+  }
+}
+
+/** Elige en la línea recién cargada los clips con esas refs. */
+function elegirPorRefs(refs) {
+  L.seleccion.clear(); L.ancla = null;
+  for (const x of L.items) if (refs.has(refDe(x))) { L.seleccion.add(x.clave); L.ancla = L.ancla || x.clave; }
+  pintarSeleccion();
+}

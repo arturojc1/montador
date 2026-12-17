@@ -351,6 +351,77 @@ class TestMusicaProyecto(unittest.TestCase):
         self.assertNotIn("ausente", canc["Otra"])
         self.assertEqual(canc["Otra"]["bpm_forzado"], 100)
 
+    # --- ajustes concurrentes durante un análisis largo (la fusión final de analizar_proyecto) ---
+
+    def _proyecto_concurrente(self):
+        a = self._carpeta("Música A", "Canción de prueba.wav", "Otra.wav", "Tercera.wav")
+        d = proyecto.nuevo("Concurrente", [self.material], carpetas_musica=[a])
+        musica.analizar_proyecto(d)
+        return a, d
+
+    def _canc(self, d):
+        return {c["cancion"]: c for c in musica.cargar(d)}
+
+    def _a_mitad(self, d, nombre, **kw):
+        """Un callback de progreso que, la primera vez que se le llama, ajusta `nombre` como si fuera el estudio."""
+        hecho = []
+
+        def progreso(msg):
+            if not hecho:
+                hecho.append(msg)
+                musica.ajustar_en_proyecto(d, nombre, **kw)
+        return progreso
+
+    def test_analisis_concurrente_cancion_reanalizada_conserva_el_ajuste(self):
+        a, d = self._proyecto_concurrente()
+        musica.analizar_proyecto(d, rehacer=True, progreso=self._a_mitad(d, "Tercera", estribillo=6))
+        t = self._canc(d)["Tercera"]
+        self.assertEqual(t["ajustes"], {"estribillo": 6.0})
+        self.assertEqual(t["estribillo_s"], 6.0)
+
+    def test_analisis_concurrente_cancion_vigente_conserva_el_ajuste(self):
+        a, d = self._proyecto_concurrente()
+        ruta = os.path.join(a, "Tercera.wav")           # solo esta cambia: se reanaliza; «Otra» queda vigente
+        os.utime(ruta, (1_700_000_000, 1_700_000_000))
+        self.analizar.reset_mock()
+        musica.analizar_proyecto(d, progreso=self._a_mitad(d, "Otra", bpm=100))
+        self.assertEqual([c.args[0] for c in self.analizar.call_args_list], [ruta])
+        o = self._canc(d)["Otra"]
+        self.assertEqual(o["ajustes"], {"bpm": 100.0})
+        self.assertEqual(o["bpm_forzado"], 100.0)
+
+    def test_analisis_sin_concurrencia_queda_igual(self):
+        a, d = self._proyecto_concurrente()
+        antes = self._canc(d)
+        musica.analizar_proyecto(d, rehacer=True, progreso=lambda m: None)
+        self.assertEqual(self._canc(d), antes)
+
+    def test_analisis_concurrente_cancion_cuyo_analisis_falla_conserva_el_ajuste(self):
+        a, d = self._proyecto_concurrente()
+
+        def falla(ruta):
+            if "Otra" in ruta:
+                raise RuntimeError("no se pudo analizar")
+            return _analizar_falso(ruta)
+        self.analizar.side_effect = falla
+        _, errores, _ = musica.analizar_proyecto(d, rehacer=True, progreso=self._a_mitad(d, "Otra", estribillo=4))
+        self.assertEqual([os.path.basename(r) for r, _ in errores], ["Otra.wav"])
+        o = self._canc(d)["Otra"]
+        self.assertEqual(o["ajustes"], {"estribillo": 4.0})
+        self.assertEqual(o["estribillo_s"], 4.0)
+
+    def test_analisis_concurrente_cancion_ausente_conserva_el_ajuste_y_sigue_ausente(self):
+        a = self._carpeta("Música A", "Canción de prueba.wav", "Tercera.wav")
+        b = self._carpeta("Música B", "Otra.wav")
+        d = proyecto.nuevo("Ausente concurrente", [self.material], carpetas_musica=[a, b])
+        musica.analizar_proyecto(d)
+        fuera = b + " (desconectado)"
+        os.rename(b, fuera)
+        musica.analizar_proyecto(d, rehacer=True, progreso=self._a_mitad(d, "Otra", estribillo=4))
+        o = self._canc(d)["Otra"]
+        self.assertEqual(o["ajustes"], {"estribillo": 4.0})
+        self.assertTrue(o["ausente"])
+
     def test_dos_canciones_con_el_mismo_nombre_tienen_copias_distintas(self):
         a = self._carpeta("Música A", "Canción de prueba.wav")
         c = self._carpeta("Música C", "Canción de prueba.wav")

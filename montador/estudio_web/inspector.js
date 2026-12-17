@@ -1,0 +1,353 @@
+// El inspector de la pestaña Línea: en lo alto de la columna izquierda, con los datos editables del clip (o de la foto)
+// elegido y lo que se puede aplicar a varios a la vez. Va después de estudio.js y edicion_linea.js y usa sus globales
+// (L, $, url, num, refDe, itemsSeleccionados, aplicarEdicion, irA, E…).
+//
+// Rendimiento: `pintarInspector` solo corre cuando cambia la selección o llega una recarga de la línea (la llama
+// `pintarSeleccion`), nunca por fotograma ni por `pointermove`. Los deslizadores solo mueven su etiqueta y el valor de la
+// toma en memoria (la vista previa lo aplica al instante) y guardan 400 ms después del último movimiento; cada campo
+// tiene como mucho una petición en vuelo y, si llegó un valor más nuevo mientras tanto, se manda después.
+"use strict";
+
+const INS = {
+  campos: {},                  // por campo con deslizador: {valor, timer, volando, sucio, refs, construir, restaurar}
+  cadena: Promise.resolve(),   // las ediciones del inspector van de una en una
+  pinturas: 0,                 // veces que se ha repintado (lo comprueban los tests)
+  ESPERA_MS: 400,
+};
+
+// --- construir el DOM --------------------------------------------------------------------------------------------
+
+function ins(tag, clase, texto) {
+  const e = document.createElement(tag);
+  if (clase) e.className = clase;
+  if (texto != null) e.textContent = texto;
+  return e;
+}
+
+/** Una fila «etiqueta · control». */
+function insFila(etiqueta, ...controles) {
+  const f = ins("div", "ins-fila"), l = ins("span", "ins-etq", etiqueta);
+  f.append(l, ...controles);
+  return f;
+}
+
+function insBoton(texto, clic, { titulo, activo = false, desactivado = false } = {}) {
+  const b = ins("button", activo ? "activo" : "", texto);
+  b.type = "button"; b.disabled = desactivado;
+  if (titulo) b.title = titulo;
+  b.addEventListener("click", clic);
+  return b;
+}
+
+function insSelect(opciones, valor, alCambiar) {
+  const s = ins("select");
+  for (const [v, t] of opciones) {
+    const o = ins("option", "", t);
+    o.value = String(v);
+    s.append(o);
+  }
+  s.value = String(valor);
+  s.addEventListener("change", () => alCambiar(s.value));
+  return s;
+}
+
+function textoSegundos(v) { return String(Math.round(v * 100) / 100).replace(".", ","); }
+function leerSegundos(t) { return Number(String(t).trim().replace(",", ".")); }
+function textoVolumen(db) { return db <= -30 ? "Silencio" : db === 0 ? "0 dB" : `${String(db).replace("-", "−")} dB`; }
+function textoFundido(s) { return s > 0 ? `${textoSegundos(s)} s` : "Automático"; }
+function nombreSinExt(a) { return String(a).split("/").pop().replace(/\.[^.]+$/, ""); }
+
+/** La miniatura: la celda de la hoja de contacto del vídeo (a la mitad del trozo) o `vistas/mini/<id>.jpg` de la foto.
+ * Siempre un `img`: nada de `<video>`. */
+function insMiniatura(x) {
+  const caja = ins("div", "ins-mini"), img = ins("img");
+  img.alt = "";
+  if (x.tipo === "foto") {
+    const f = x.foto;
+    if (!f.id) return caja;
+    img.src = url(`vistas/mini/${f.id}.jpg`);
+    img.className = "ins-foto";
+    img.style.transform = `rotate(${f.giro || 0}deg)`;
+  } else {
+    const tm = x.toma, dur = tm.duracion_clip_s;
+    if (!tm.hoja || !dur) return caja;
+    const a = tm.trozo_entrada_s != null ? tm.trozo_entrada_s : tm.entrada_s;
+    const b = tm.trozo_salida_s != null ? tm.trozo_salida_s : tm.salida_s;
+    const k = limitar(Math.floor((a + b) / 2 / dur * 12), 0, 11), c = k % HOJA_VIDEO.cols, fila = Math.floor(k / HOJA_VIDEO.cols);
+    img.src = url(tm.hoja);
+    img.className = "ins-hoja";
+    img.style.width = `${HOJA_VIDEO.cols * 100}%`; img.style.height = `${HOJA_VIDEO.filas * 100}%`;
+    img.style.left = `${-c * 100}%`; img.style.top = `${-fila * 100}%`;
+  }
+  caja.append(img);
+  return caja;
+}
+
+// --- aplicar ediciones ---------------------------------------------------------------------------------------------
+
+/** Manda una edición ya (una a una, en cola) y recarga la línea; las refs se vuelven a elegir por su ref nueva. */
+function insEditar(cuerpo, refs) {
+  const p = INS.cadena.then(() => aplicarEdicion(cuerpo, refs));
+  INS.cadena = p.catch(() => {});
+  return p;
+}
+
+/** Un valor de un deslizador: se aplica a la vista previa al momento y se guarda 400 ms después del último movimiento. */
+function insProgramar(campo, valor, refs, construir, restaurar) {
+  const f = INS.campos[campo] || (INS.campos[campo] = { volando: false, sucio: false, timer: 0 });
+  f.valor = valor; f.refs = refs; f.construir = construir; f.sucio = true;
+  if (!f.restaurar) f.restaurar = restaurar;
+  clearTimeout(f.timer);
+  f.timer = setTimeout(() => insEnviar(campo), INS.ESPERA_MS);
+}
+
+async function insEnviar(campo) {
+  const f = INS.campos[campo];
+  f.timer = 0;
+  if (f.volando) return;                    // al terminar mira si llegó otro valor
+  while (f.sucio && !f.timer) {
+    f.sucio = false; f.volando = true;
+    let ok = false;
+    try { ok = await insEditar(f.construir(f.valor), f.refs); } finally { f.volando = false; }
+    if (!ok && !f.sucio) { if (f.restaurar) f.restaurar(); f.restaurar = null; if (!f.timer) pintarInspector(); }
+    else if (ok) f.restaurar = null;
+  }
+}
+
+/** Antes de repintar (la selección cambia o llega una recarga): lo que esperaba su plazo se manda ya. */
+function insVolcar() {
+  for (const campo of Object.keys(INS.campos)) {
+    const f = INS.campos[campo];
+    if (f.timer) { clearTimeout(f.timer); insEnviar(campo); }
+  }
+}
+
+/** Manda ya lo que espera su plazo y espera a que todo lo del inspector esté guardado (antes de salir de la Línea). */
+async function insVaciar() {
+  const ocupado = () => Object.values(INS.campos).some(f => f.timer || f.volando || f.sucio);
+  for (let i = 0; i < 6 && ocupado(); i++) { insVolcar(); await INS.cadena; await Promise.resolve(); }
+  await INS.cadena;
+}
+
+/** El valor que enseña un deslizador: el que está por guardar, solo si es de estos mismos clips (`refs`). */
+function insValor(campo, real, refs) {
+  const f = INS.campos[campo];
+  return f && (f.sucio || f.volando) && f.refs.join("|") === refs.join("|") ? f.valor : real;
+}
+
+/** Un deslizador con etiqueta de valor. `local(v)` aplica el valor a las tomas en memoria y devuelve cómo deshacerlo. */
+function insRango(campo, { min, max, paso, valor, texto, refs, cuerpo, local, desactivado = false }) {
+  const r = ins("input", "ins-rango"), t = ins("span", "ins-valor");
+  r.disabled = desactivado;
+  r.type = "range"; r.min = String(min); r.max = String(max); r.step = String(paso);
+  const v0 = insValor(campo, valor, refs);
+  r.value = String(v0); t.textContent = texto(v0);
+  r.addEventListener("input", () => {
+    const v = Number(r.value);
+    t.textContent = texto(v);
+    const restaurar = local(v);
+    insProgramar(campo, v, refs, v2 => cuerpo(v2, refs), restaurar);
+  });
+  return [r, t];
+}
+
+/** Aplica a las tomas en memoria un cambio de `campo` y devuelve la función que lo deshace. */
+function insLocal(xs, campo) {
+  const antes = xs.map(x => x.toma[campo]);
+  return v => {
+    for (const x of xs) x.toma[campo] = v;
+    return () => xs.forEach((x, i) => { if (antes[i] === undefined) delete x.toma[campo]; else x.toma[campo] = antes[i]; });
+  };
+}
+
+// --- los paneles ---------------------------------------------------------------------------------------------------
+
+function insAyuda() {
+  return ins("p", "ins-ayuda", "Elige un clip o una foto en la línea de tiempo para ver y editar sus datos. Con Ctrl o Mayús eliges varios a la vez.");
+}
+
+/** Volumen, música bajo el clip y (con un solo clip) fundidos: lo que vale para uno o para varios. */
+function insSonido(xs, refs, unico) {
+  const caja = ins("div", "ins-grupo");
+  const t0 = xs[0].toma, localVol = insLocal(xs, "volumen_db");
+  // un clip sin sonido (ni voz ni apertura) no suena: su volumen y sus fundidos no hacen nada (el duck sí vale: actúa en la música)
+  const sinSonido = xs.every(x => !x.toma.voz && x.toma.ancla !== "apertura");
+  const [rv, tv] = insRango("volumen", { min: -30, max: 0, paso: 1, valor: t0.volumen_db || 0, texto: textoVolumen, refs,
+    cuerpo: (v, r) => ({ accion: "volumen", refs: r, db: v }), local: localVol, desactivado: sinSonido });
+  if (sinSonido) caja.append(ins("p", "ins-ayuda", xs.length > 1 ? "Estos clips no llevan sonido" : "Este clip no lleva sonido"));
+  caja.append(insFila("Volumen", rv, tv));
+  const duck = insSelect([[-14, "Normal"], [-20, "Más baja"], [0, "Sin bajar"]], t0.duck_db == null ? -14 : t0.duck_db, v => {
+    const db = Number(v);
+    const restaurar = insLocal(xs, "duck_db")(db);
+    // si el motor lo rechaza, el valor local vuelve a lo que había (como los deslizadores)
+    insEditar({ accion: "duck", refs, db }, refs).then(ok => { if (!ok) { restaurar(); pintarInspector(); } },
+      () => { restaurar(); pintarInspector(); });
+  });
+  duck.title = "Cuánto baja la música mientras habla este clip";
+  caja.append(insFila("Música bajo el clip", duck));
+  if (unico) {
+    const [re, te] = insRango("fundido_entrada", { min: 0, max: 1, paso: 0.05, valor: t0.fundido_entrada_s || 0, texto: textoFundido, refs,
+      cuerpo: (v, r) => ({ accion: "fundidos", refs: r, entrada_s: v }), local: insLocal(xs, "fundido_entrada_s"), desactivado: sinSonido });
+    const [rs, ts] = insRango("fundido_salida", { min: 0, max: 1, paso: 0.05, valor: t0.fundido_salida_s || 0, texto: textoFundido, refs,
+      cuerpo: (v, r) => ({ accion: "fundidos", refs: r, salida_s: v }), local: insLocal(xs, "fundido_salida_s"), desactivado: sinSonido });
+    caja.append(insFila("Fundido al entrar", re, te), insFila("Fundido al salir", rs, ts));
+  }
+  return caja;
+}
+
+/** Un campo de segundos (entrada o salida): Intro aplica, Esc deshace lo tecleado. */
+function insCampoTiempo(x, lado, ref) {
+  const tm = x.toma;
+  const orig = lado === "entrada" ? (tm.trozo_entrada_s != null ? tm.trozo_entrada_s : tm.entrada_s)
+    : (tm.trozo_salida_s != null ? tm.trozo_salida_s : tm.salida_s);
+  const i = ins("input", "ins-tiempo");
+  i.type = "text"; i.value = textoSegundos(orig); i.inputMode = "decimal";
+  let enviado = null;
+  const aplicar = () => {
+    const v = leerSegundos(i.value);
+    if (!Number.isFinite(v)) { i.value = textoSegundos(orig); return; }
+    if (Math.abs(v - orig) < 0.0005 || v === enviado) return;
+    enviado = v;
+    insEditar({ accion: "ajustar", refs: [ref], [lado]: v }, [ref]);
+  };
+  i.addEventListener("keydown", ev => {
+    if (ev.key === "Enter") { ev.preventDefault(); aplicar(); }
+    else if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); i.value = textoSegundos(orig); }
+  });
+  i.addEventListener("change", aplicar);
+  return i;
+}
+
+function insPosicion(tm) {
+  if (tm.tras === "inicio") return "Al principio del segmento";
+  if (tm.tras && typeof tm.tras === "object") return `Tras ${nombreSinExt(tm.tras.archivo)} ${mss(tm.tras.entrada_s)}`;
+  return "En su hora";
+}
+
+function insPanelClip(x) {
+  const tm = x.toma, ref = refDe(x), refs = [ref], caja = ins("div", "ins-panel");
+  const cab = ins("div", "ins-cab");
+  const datos = ins("div", "ins-datos");
+  datos.append(ins("div", "ins-archivo", tm.archivo), ins("div", "ins-desc", tm.descripcion || ""));
+  cab.append(insMiniatura(x), datos);
+  caja.append(cab);
+  const ent = tm.trozo_entrada_s != null ? tm.trozo_entrada_s : tm.entrada_s;
+  const sal = tm.trozo_salida_s != null ? tm.trozo_salida_s : tm.salida_s;
+  caja.append(insFila("Entrada", insCampoTiempo(x, "entrada", ref), ins("span", "ins-unidad", "s")),
+    insFila("Salida", insCampoTiempo(x, "salida", ref), ins("span", "ins-unidad", "s")),
+    insFila("Duración", ins("span", "ins-valor", seg(sal - ent))),
+    insFila("En el montaje", ins("span", "ins-valor", seg(x.fin - x.ini))));
+  const voz = ins("input"); voz.type = "checkbox"; voz.checked = !!tm.voz;
+  voz.addEventListener("change", () => insEditar({ accion: "voz", refs, on: voz.checked }, refs));
+  const lv = ins("label", "casilla"); lv.append(voz, ins("span", "", "con sonido"));
+  caja.append(insFila("Sonido", lv));
+  caja.append(insSonido([x], refs, true));
+  caja.append(insFila("Estado", insSelect([["elegido", "Elegido"], ["descartado", "Descartado"]], "elegido",
+    v => insEditar({ accion: "estado", refs, estado: v }, refs))));
+  caja.append(insFila("Ancla", insSelect([["ninguna", "Ninguna"], ["apertura", "Apertura"], ["estribillo", "Estribillo"], ["final", "Final"]],
+    tm.ancla || "ninguna", v => insEditar({ accion: "ancla", refs, ancla: v === "ninguna" ? null : v }, refs))));
+  caja.append(insFila("Posición", ins("span", "ins-valor", insPosicion(x.toma)),
+    insBoton("Volver a su hora", () => insEditar({ accion: "mover", refs, en_su_hora: true }, refs),
+      { desactivado: !tm.tras, titulo: "Quita el «tras» y lo deja en su hora" })));
+  const com = ins("textarea", "ins-comentario"); com.rows = 2; com.value = tm.comentario || "";
+  com.placeholder = "Comentario (no cambia el montaje)";
+  com.addEventListener("change", () => insEditar({ accion: "comentario", refs, texto: com.value }, refs));
+  caja.append(insFila("Comentario", com));
+  caja.append(insBoton("Ver en Escenas", () => insVerEnEscenas(x), { titulo: "Abre la pestaña Escenas con este trozo a la vista" }));
+  return caja;
+}
+
+function insAccionesFotos(xs) {
+  const refs = xs.map(refDe), unica = xs.length === 1 ? xs[0] : null, caja = ins("div", "ins-botones");
+  caja.append(
+    insBoton("Quitar del montaje", () => insEditar({ accion: "foto_estado", refs, elegida: false }, refs)),
+    insBoton("Girar ↺", () => insEditar({ accion: "foto_giro", refs, grados: -90 }, refs)),
+    insBoton("Girar ↻", () => insEditar({ accion: "foto_giro", refs, grados: 90 }, refs)));
+  if (unica) {
+    caja.append(insBoton(unica.foto.final ? "Es la foto del cierre" : "Foto del cierre",
+      () => insEditar({ accion: "foto_final", refs }, refs), { desactivado: !!unica.foto.final, activo: !!unica.foto.final }));
+  }
+  return caja;
+}
+
+function insCompasesPorFoto(s, refs) {
+  const i = ins("input"); i.type = "number"; i.min = "1"; i.step = "1"; i.className = "corto";
+  i.value = s.compases_por_foto != null ? String(s.compases_por_foto) : "";
+  let enviado = null;
+  const aplicar = () => {
+    const n = Math.round(Number(i.value));
+    if (!(n >= 1) || n === enviado || n === s.compases_por_foto) return;
+    enviado = n;
+    insEditar({ accion: "fotos_compases", sid: s.id, n }, refs);
+  };
+  i.addEventListener("keydown", ev => { if (ev.key === "Enter") { ev.preventDefault(); aplicar(); } });
+  i.addEventListener("change", aplicar);
+  return insFila("Compases por foto", i);
+}
+
+function insPanelFoto(xs) {
+  const caja = ins("div", "ins-panel"), refs = xs.map(refDe);
+  if (xs.length === 1) {
+    const x = xs[0], cab = ins("div", "ins-cab"), datos = ins("div", "ins-datos");
+    datos.append(ins("div", "ins-archivo", x.foto.archivo), ins("div", "ins-desc", x.foto.descripcion || ""));
+    cab.append(insMiniatura(x), datos);
+    caja.append(cab, insFila("En el montaje", ins("span", "ins-valor", seg(x.fin - x.ini))));
+  } else caja.append(ins("div", "ins-cuenta", `${xs.length} fotos elegidas`));
+  caja.append(insAccionesFotos(xs), insCompasesPorFoto(xs[0].seg, refs));
+  return caja;
+}
+
+function insPanelVarios(xs) {
+  const caja = ins("div", "ins-panel");
+  if (xs.every(x => x.tipo === "foto")) return insPanelFoto(xs);
+  if (xs.some(x => x.tipo === "foto")) {
+    caja.append(ins("div", "ins-cuenta", `${xs.length} elegidos`), ins("p", "ins-ayuda", "Hay clips y fotos mezclados: elige solo una clase para editarlos a la vez."));
+    return caja;
+  }
+  const refs = xs.map(refDe);
+  caja.append(ins("div", "ins-cuenta", `${xs.length} clips elegidos`));
+  const botones = (etq, pares) => { const c = ins("div", "ins-botones"); for (const [t, f] of pares) c.append(insBoton(t, f)); return insFila(etq, c); };
+  caja.append(botones("Sonido", [["Con sonido", () => insEditar({ accion: "voz", refs, on: true }, refs)],
+    ["Sin sonido", () => insEditar({ accion: "voz", refs, on: false }, refs)]]));
+  caja.append(botones("Estado", [["Elegidos", () => insEditar({ accion: "estado", refs, estado: "elegido" }, refs)],
+    ["Descartados", () => insEditar({ accion: "estado", refs, estado: "descartado" }, refs)]]));
+  caja.append(botones("Posición", [["Volver a su hora", () => insEditar({ accion: "mover", refs, en_su_hora: true }, refs)]]));
+  caja.append(insSonido(xs, refs, false));
+  return caja;
+}
+
+// --- Ver en Escenas -----------------------------------------------------------------------------------------------------
+
+/** Abre la pestaña Escenas en el segmento del clip y deja su trozo a la vista (resaltado y centrado). */
+async function insVerEnEscenas(x) {
+  await insVaciar();
+  const tm = x.toma, sid = x.seg.id, ent = tm.trozo_entrada_s != null ? tm.trozo_entrada_s : tm.entrada_s;
+  return irA("escenas", sid, {
+    alCargar: () => {
+      if (E.sid !== sid) return;
+      const tz = E.trozos.find(t => t.archivo === tm.archivo && Math.abs(t.entrada_s - ent) < 0.05)
+        || E.trozos.find(t => t.archivo === tm.archivo);
+      if (!tz || !tz._el) return;
+      tz._el.classList.add("resaltado");
+      setTimeout(() => tz._el && tz._el.classList.remove("resaltado"), 2000);
+      tz._el.scrollIntoView({ behavior: "smooth", block: "center" });
+    },
+  });
+}
+
+// --- pintar --------------------------------------------------------------------------------------------------------------
+
+/** Repinta el inspector: solo cuando cambia la selección o llega una recarga de la línea. */
+function pintarInspector() {
+  const cont = $("#inspector");
+  if (!cont) return;
+  insVolcar();
+  INS.pinturas++;
+  const xs = itemsSeleccionados();
+  cont.textContent = "";
+  if (!xs.length) cont.append(insAyuda());
+  else if (xs.length > 1) cont.append(insPanelVarios(xs));
+  else cont.append(xs[0].tipo === "foto" ? insPanelFoto(xs) : insPanelClip(xs[0]));
+}
+
+pintarInspector();

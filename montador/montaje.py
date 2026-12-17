@@ -161,10 +161,18 @@ def _fuentes(x):
     return res
 
 
+def _sin_comentarios(edl):
+    """El edl sin los comentarios de las tomas (no afectan al render: no deben invalidar la caché)."""
+    e = {k: v for k, v in edl.items() if k != "avisos"}
+    if isinstance(e.get("tomas"), list):
+        e["tomas"] = [{k: v for k, v in t.items() if k != "comentario"} for t in e["tomas"]]
+    return e
+
+
 def huella(x, alto):
     """sha256 del EDL, el tramo (con sus pulsos), los parámetros del render y el tamaño/mtime de las fuentes."""
     datos = {"version": render.VERSION_RENDER, "alto": alto, "fps": FPS, "codificacion": render.codificacion(alto),
-             "audio": render.AUDIO, "edl": {k: v for k, v in x["edl"].items() if k != "avisos"},
+             "audio": render.AUDIO, "edl": _sin_comentarios(x["edl"]),
              "pulsos": x["tramo"].get("pulsos"), "fuentes": _fuentes(x),
              "zoom": fotos.ZOOM_POR_S if x["edl"]["tipo"] == "fotos" else None}
     return hashlib.sha256(json.dumps(datos, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
@@ -248,10 +256,11 @@ def piezas(p, segs):
     return lista, hueco, pos
 
 
-def unir(d, p, segs, salida, alto):
+def unir(d, p, segs, salida, alto, progreso=None):
     """Une los segmentos renderizados (y las tarjetas) en `salida` con la transición de proyecto.json:
     «fundido» = el vídeo se funde a negro en sus últimos dur_s y siguen dur_s de negro en silencio; «corte» = uno
     detrás de otro. Escribe en el temporal «….en_curso.mp4» junto a `salida` (no la toca).
+    `progreso`: callable (evento: dict) -> None; recibe {"hecho_s", "total_s"}.
     -> (piezas, frames totales, ruta del temporal)."""
     W, H = render.tamano(alto)
     lista, hueco, total_f = piezas(p, segs)
@@ -305,10 +314,16 @@ def unir(d, p, segs, salida, alto):
                 f.write(";\n".join(partes) + "\n")
             extra = (["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
                      if alto == 1080 else [])
-            render.ffmpeg(cmd + ["-filter_complex_script", script, "-map", "[vout]", "-map", "[aout]",
-                                 "-r", str(FPS), *render.codificacion(alto), "-pix_fmt", "yuv420p", *extra,
-                                 *render.AUDIO, "-frames:v", str(total_f), "-map_chapters", "-1",
-                                 "-movflags", "+faststart", tmp], "unión de los segmentos")
+            try:
+                render.ffmpeg(cmd + ["-filter_complex_script", script, "-map", "[vout]", "-map", "[aout]",
+                                     "-r", str(FPS), *render.codificacion(alto), "-pix_fmt", "yuv420p", *extra,
+                                     *render.AUDIO, "-frames:v", str(total_f), "-map_chapters", "-1",
+                                     "-movflags", "+faststart", tmp], "unión de los segmentos",
+                              progreso=_avance(progreso, total_f / FPS))
+            except BaseException:               # fallo o cancelación: no dejar «….en_curso.mp4» a medias
+                if os.path.exists(tmp):
+                    os.unlink(tmp)
+                raise
         finally:
             os.unlink(script)
         return lista, total_f, tmp
@@ -328,13 +343,36 @@ def siguiente_baja(previas, titulo):
     return max((int(m.group(1)) for n in nombres if (m := rx.match(n))), default=0) + 1
 
 
+def _avance(progreso, total_s):
+    """De un callable de eventos a uno de `render.ffmpeg` (hecho_s) que emite {"hecho_s", "total_s"}; None si no hay."""
+    if progreso is None:
+        return None
+    return lambda hecho_s: progreso({"hecho_s": round(min(hecho_s, total_s), 3), "total_s": round(total_s, 3)})
+
+
+def _render_segmentos(d, xs, alto, progreso, hoja=False):
+    """Renderiza cada segmento avisando del paso («segmento», i, n, id) y de su avance."""
+    segs = []
+    for k, x in enumerate(xs, 1):
+        sid = x["seg"]["id"]
+        if progreso:
+            progreso({"paso": "segmento", "i": k, "n": len(xs), "id": sid})
+        render.PROGRESO_CODIFICAR = _avance(progreso, x["edl"]["frames"] / FPS)
+        try:
+            segs.append((x, render_segmento(d, x, alto, hoja=hoja)))
+        finally:
+            render.PROGRESO_CODIFICAR = None
+    return segs
+
+
 def _resumen(segs):
     return {x["seg"]["id"]: {"dur_s": i["dur_s"], "pico_db": i["pico_db"], "reutilizado": i["reutilizado"],
                              "ruta": i["ruta"], "hoja": i["hoja"], "avisos": i["avisos"]} for x, i in segs}
 
 
-def montar(d, baja=True):
+def montar(d, baja=True, progreso=None):
     """La versión en baja (540p) en previas/«<título> vN (baja).mp4».
+    `progreso`: callable (evento: dict) -> None (pasos «segmento» y «unir», y el avance de cada uno).
     -> {segmentos: {id: {dur_s, pico_db, reutilizado, ruta, hoja, avisos}}, salida, version, dur_s}."""
     if not baja:
         raise ValueError("montar solo hace la versión en baja (--baja); la final es «montador final --confirmado»")
@@ -343,12 +381,14 @@ def montar(d, baja=True):
     proyecto._validar_titulo(titulo)
     xs = preparar(d, p)
     os.makedirs(os.path.join(d, ".cache"), exist_ok=True)
-    segs = [(x, render_segmento(d, x, 540, hoja=True)) for x in xs]
+    segs = _render_segmentos(d, xs, 540, progreso, hoja=True)
     previas = os.path.join(d, "previas")
     version = siguiente_baja(previas, titulo)
     salida = os.path.join(previas, f"{titulo} v{version} (baja).mp4")
     proyecto.comprobar_libres([salida])
-    _, total_f, tmp = unir(d, p, segs, salida, 540)
+    if progreso:
+        progreso({"paso": "unir"})
+    _, total_f, tmp = unir(d, p, segs, salida, 540, progreso)
     try:
         proyecto.mover_sin_pisar(tmp, salida)
     except BaseException:
@@ -358,7 +398,7 @@ def montar(d, baja=True):
     return {"segmentos": _resumen(segs), "salida": salida, "version": version, "dur_s": round(total_f / FPS, 3)}
 
 
-def recodificar(origen, destino, ancho, alto, codif, audio_k):
+def recodificar(origen, destino, ancho, alto, codif, audio_k, progreso=None, total_s=None):
     """`origen` a ancho×alto en un temporal junto a `destino` y movimiento exclusivo (no pisa)."""
     proyecto.comprobar_libres([destino])
     tmp = render.temporal_junto(destino)
@@ -367,7 +407,8 @@ def recodificar(origen, destino, ancho, alto, codif, audio_k):
     try:
         render.ffmpeg(["-i", origen, "-vf", f"scale={ancho}:{alto}:flags=lanczos,setsar=1", *codif,
                        "-pix_fmt", "yuv420p", "-r", str(FPS), "-c:a", "aac", "-b:a", f"{audio_k}k", "-ar", "48000",
-                       "-map_chapters", "-1", "-movflags", "+faststart", tmp], f"recodificar {destino}")
+                       "-map_chapters", "-1", "-movflags", "+faststart", tmp], f"recodificar {destino}",
+                       progreso=_avance(progreso, total_s) if total_s else None)
         proyecto.mover_sin_pisar(tmp, destino)
     finally:
         if os.path.exists(tmp):
@@ -400,9 +441,10 @@ def aviso_final_incompleto(rutas, salida=None):
     return texto
 
 
-def final(d, confirmado=False, salida_dir=None, validar_mlt=True):
+def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None):
     """La versión final en Montajes/<título>/ («<título> vN» siguiente libre): 1080p, previsualización 540p,
     móvil 720p y .mlt. Se niega sin `confirmado`. Para si el pico real del 1080p pasa de −1 dBTP.
+    `progreso`: callable (evento: dict) -> None (pasos «segmento», «unir», «previa», «movil» y «mlt»).
     -> {version, rutas, pico_db, dur_s, segmentos, mlt_validado (True, o None si no hay melt)}."""
     if confirmado is not True:
         raise SinConfirmar("la versión final solo se renderiza con confirmación explícita "
@@ -414,17 +456,23 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True):
     rutas = proyecto.rutas_salida(titulo, version, salida_dir)
     proyecto.comprobar_libres(list(rutas.values()))
     os.makedirs(os.path.join(d, ".cache"), exist_ok=True)
-    segs = [(x, render_segmento(d, x, 1080)) for x in xs]
+    segs = _render_segmentos(d, xs, 1080, progreso)
     os.makedirs(os.path.dirname(rutas["final"]), exist_ok=True)
-    lista, total_f, tmp = unir(d, p, segs, rutas["final"], 1080)
+    if progreso:
+        progreso({"paso": "unir"})
+    lista, total_f, tmp = unir(d, p, segs, rutas["final"], 1080, progreso)
     pico = round(render.pico_real_db(tmp), 2)
     if pico > PICO_MAX_DB:
         raise RuntimeError(f"pico real {pico:+.1f} dBTP en el vídeo final (máximo {PICO_MAX_DB:+.1f}): no sigo. "
                            f"Se queda en {tmp} para revisarlo (se borra en el próximo final)")
     proyecto.mover_sin_pisar(tmp, rutas["final"])
     try:
-        recodificar(rutas["final"], rutas["previa"], *PREVIA)
-        recodificar(rutas["final"], rutas["movil"], *MOVIL)
+        for paso, clave, medida in (("previa", "previa", PREVIA), ("movil", "movil", MOVIL)):
+            if progreso:
+                progreso({"paso": paso})
+            recodificar(rutas["final"], rutas[clave], *medida, progreso=progreso, total_s=total_f / FPS)
+        if progreso:
+            progreso({"paso": "mlt"})
         tmp_mlt = render.temporal_junto(rutas["mlt"])
         if os.path.exists(tmp_mlt):
             os.unlink(tmp_mlt)
@@ -438,8 +486,8 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True):
         finally:
             if os.path.exists(tmp_mlt):
                 os.unlink(tmp_mlt)
-    except BaseException:
-        aviso_final_incompleto(rutas)
+    except BaseException as e:
+        e.incompleta = aviso_final_incompleto(rutas)      # lo lee `montador final --progreso`
         raise
     return {"version": version, "rutas": rutas, "pico_db": pico, "dur_s": round(total_f / FPS, 3),
             "segmentos": _resumen(segs), "mlt_validado": validado}

@@ -20,7 +20,7 @@ Calidad de previsualización «Ligera». Todo sin perder fluidez en ordenadores 
 **Spec:** `docs/superpowers/specs/2026-12-08-control-edicion-design.md`. Sus secciones «Decisiones técnicas» y
 «Añadidos de Arturo (08-12, segunda ronda)» mandan sobre el resto.
 
-**Orden de ejecución:** 1, 8, 2, 3, 9, 4, 10, 5, 11, 6, 7. Las tareas 8 a 11 cubren la segunda ronda y se
+**Orden de ejecución:** 1, 8, 12, 2, 3, 9, 4, 10, 5, 11, 6, 7. *(La Tarea 12 y los cambios de la Tarea 6 cubren la tercera ronda.)* Las tareas 8 a 11 cubren la segunda ronda y se
 intercalan donde las necesitan las demás.
 
 ## Global Constraints
@@ -284,7 +284,25 @@ intercalan donde las necesitan las demás.
 - [ ] **Step 4:** Ejecutar los tests y `node --check`, y comprobar que pasan.
 - [ ] **Step 5: Commit** `feat(estudio): recortar y reordenar en la línea de tiempo; deshacer común`.
 
-### Task 6: el inspector
+### Task 6: el inspector (en el lateral izquierdo, en lugar del contador)
+
+> **Tercera ronda, manda sobre lo de abajo:**
+> - El inspector sustituye a `#lin-contador` en lo alto de `.lin-lateral`, y el tiempo pasa a la fila de
+>   controles del visor.
+> - No hay pestañas «Inspector | Claude»: la columna derecha es solo Claude. Se quitan
+>   `test_pestanas_inspector_claude_en_app` y `test_solo_inspector_en_web`.
+> - Se añaden los controles de la Tarea 12: volumen (−30 a 0 dB, con «Silencio»), «Música bajo el clip»
+>   (Normal, Más baja o Sin bajar), fundidos de entrada y salida (0 a 1 s) y «Ver en Escenas».
+> - La vista previa aplica volumen, ducking y fundidos con `video.volume` y rampas en el JS.
+> - Tests nuevos:
+>   - `test_inspector_en_lugar_del_contador`
+>   - `test_tiempo_en_controles_del_visor`
+>   - `test_volumen_llama_editar_y_aplica_al_video`
+>   - `test_volumen_a_400ms`
+>   - `test_duck_y_fundidos`
+>   - `test_varios_volumen_a_todos`
+>   - `test_ver_en_escenas`
+
 
 **Files:**
 - Create: `montador/estudio_web/inspector.js`
@@ -499,3 +517,53 @@ intercalan donde las necesitan las demás.
   `Image` por foto, cargado una sola vez y pintado solo si está a la vista.
 - [ ] **Step 4:** Ejecutar los tests y comprobar que pasan.
 - [ ] **Step 5: Commit** `feat(estudio): las fotos en la línea de tiempo, editables`.
+
+### Task 12: volumen, música bajo el clip y fundidos de sonido, de punta a punta
+
+**Files:**
+- Modify:
+  - `montador/elecciones.py`: los campos opcionales del trozo y su validación; que las tomas los lleven.
+  - `montador/edicion.py`: las acciones.
+  - `montador/api.py`: `editar` y `api_linea`.
+  - `montador/render.py` y `montador/montaje.py`: aplicar volumen, fundidos y ducking por toma.
+  - `montador/__main__.py`: `trozo volumen|duck|fundidos`.
+  - `montador/claude/linea.md`
+- Test: `tests/test_elecciones.py`, `tests/test_edicion.py`, `tests/test_api.py`, `tests/test_montaje.py`
+
+**Interfaces:**
+- Produces:
+  - Campos opcionales del trozo, que se añaden a `elecciones.OPCIONALES`:
+    - `volumen_db`: número entre −30 y 0;
+    - `duck_db`: uno de −20, −14 o 0;
+    - `fundido_entrada_s` y `fundido_salida_s`: números entre 0 y 1.
+
+    `validar` rechaza los valores fuera de rango, y cada toma de `componer` los lleva.
+  - `edicion.fijar_volumen(d, refs, db)`, `edicion.fijar_duck(d, refs, db)` y
+    `edicion.fijar_fundidos(d, refs, entrada_s=None, salida_s=None)`, con la forma de siempre:
+    `{lote, cambios, avisos}`.
+  - Acciones de `editar`: `"volumen"`, `"duck"` y `"fundidos"`.
+  - En la CLI: `montador trozo volumen REF… --db X`, `trozo duck REF… --db {-20,-14,0}` y
+    `trozo fundidos REF… [--entrada S] [--salida S]`.
+  - En el render: el audio propio de la toma lleva `volume=<db>dB` y `afade` de entrada y salida con esas
+    duraciones. El ducking de la música en los rangos de voz de esa toma usa su `duck_db` en lugar de `DUCK_DB`.
+    Sin campos, el render sale idéntico al de hoy.
+  - `api_linea`: cada toma lleva `volumen_db`, `duck_db`, `fundido_entrada_s` y `fundido_salida_s`, con sus
+    valores por defecto si faltan.
+
+- [ ] **Step 1: Tests que fallan:**
+  - `test_elecciones`:
+    - `test_volumen_fuera_de_rango`
+    - `test_duck_valores`
+    - `test_tomas_llevan_campos`
+  - `test_edicion`:
+    - `test_fijar_volumen_y_deshacer`
+    - `test_fundidos_parciales`
+  - `test_api.test_editar_volumen`
+  - `test_montaje`:
+    - `test_sin_campos_render_igual`: el grafo de filtros es idéntico al de hoy.
+    - `test_volumen_y_fundidos_en_filtros`: el grafo contiene `volume=-6dB` y `afade=t=in:d=0.5`.
+    - `test_duck_por_toma`
+- [ ] **Step 2:** Ejecutar los tests y comprobar que fallan.
+- [ ] **Step 3: Implementar.**
+- [ ] **Step 4:** Ejecutar las suites completas.
+- [ ] **Step 5: Commit** `feat(montaje): volumen, ducking y fundidos de sonido por clip`.

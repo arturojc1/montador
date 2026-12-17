@@ -17,7 +17,7 @@ use crate::proyecto::Escrituras;
 /// Lo que recibe una llamada de una página de otra generación.
 pub const PROYECTO_CAMBIADO: &str = "el proyecto ha cambiado: recarga";
 /// Operaciones del motor que escriben en el proyecto: lo que cambie mientras no es «de fuera».
-pub const OPS_QUE_ESCRIBEN: [&str; 5] = ["guardar", "guardar_fotos", "frase", "tramo", "ajustar"];
+pub const OPS_QUE_ESCRIBEN: [&str; 7] = ["guardar", "guardar_fotos", "frase", "tramo", "ajustar", "editar", "deshacer"];
 
 pub enum Cambio {
     Proyecto(PathBuf),
@@ -155,6 +155,20 @@ impl Puente {
         let viejo = self.motor.blocking_lock().take();
         if let Some(Ok(m)) = viejo {
             m.cerrar();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::OPS_QUE_ESCRIBEN;
+
+    #[test]
+    fn estado_no_escribe_y_el_sondeo_no_es_un_guardado_propio() {
+        // `estado` es la lectura barata del sondeo del estudio web: no toca el disco ni debe contar como escritura propia.
+        assert!(!OPS_QUE_ESCRIBEN.contains(&"estado"));
+        for op in ["guardar", "guardar_fotos", "frase", "tramo", "ajustar", "editar", "deshacer"] {
+            assert!(OPS_QUE_ESCRIBEN.contains(&op), "{op}");
         }
     }
 }

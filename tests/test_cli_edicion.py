@@ -1,8 +1,10 @@
 """CLI de edición (linea, trozo, segmento, deshacer) lanzando bin/montador sobre un proyecto temporal."""
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -26,6 +28,64 @@ class TestCliEdicion(te.Base):
     def bytes_s1(self):
         with open(self.fichero("s1"), "rb") as f:
             return f.read()
+
+    def test_segmento_roto_comprobar_codigo_0_y_ver_todos(self):
+        te.escribir(self.fichero("s1"), {"segmento": "s1", "trozos": [te.trozo("A.MP4", 10.0, 10.5)]})
+        r = self.run_cli("segmento", "comprobar", "s1", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        c = json.loads(r.stdout)
+        self.assertTrue(c["errores"])
+        self.assertEqual(c["tomas"], [])
+        r = self.run_cli("trozo", "ver", "s1", "--todos", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        t = json.loads(r.stdout)["trozos"]
+        self.assertEqual(t[0]["ref"], REF)
+        self.assertTrue(t[0]["error"])
+        r = self.run_cli("trozo", "ajustar", REF, "--duracion", "8", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = self.run_cli("trozo", "ver", REF, "--todos", "--json")
+        self.assertEqual(r.returncode, 2)
+
+    def run_encerrado(self, *args, proyecto=None, cwd=None, sin_forzar=False):
+        """Como el Claude de la app: con MONTADOR_PROYECTO_FIJO (y, si se pide, MONTADOR_SIN_FORZAR)."""
+        env = dict(os.environ, MONTADOR_PYTHON=sys.executable, MONTADOR_PROYECTO_FIJO=os.path.realpath(self.d))
+        env.pop("MONTADOR_LOTE", None)
+        if sin_forzar:
+            env["MONTADOR_SIN_FORZAR"] = "1"
+        orden = [LANZADOR, *args] + (["--proyecto", proyecto] if proyecto else [])
+        return subprocess.run(orden, capture_output=True, text=True, env=env, cwd=cwd)
+
+    def test_proyecto_fijo_rechaza_otro_proyecto(self):
+        otro = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, otro, True)
+        with open(os.path.join(otro, "proyecto.json"), "w") as f:
+            f.write("{}")
+        r = self.run_encerrado("linea", "--json", proyecto=otro)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertEqual(json.loads(r.stdout), {"errores": ["este Claude solo puede trabajar en el proyecto abierto"]})
+        # tampoco vale estar en el directorio de otro proyecto: se usa el fijo
+        r = self.run_encerrado("linea", "--json", cwd=otro)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("s1", [s["id"] for s in json.loads(r.stdout)["segmentos"]])
+        # el propio proyecto (ruta distinta pero la misma canónica) sí
+        enlace = otro + "-enlace"
+        os.symlink(self.d, enlace)
+        self.addCleanup(os.unlink, enlace)
+        r = self.run_encerrado("linea", "--json", proyecto=enlace)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_sin_forzar_rechaza_forzar_pero_no_deshacer(self):
+        r = self.run_encerrado("trozo", "voz", REF, "on", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = self.run_encerrado("deshacer", "--forzar", "--json", sin_forzar=True)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertEqual(json.loads(r.stdout), {"errores": ["forzar solo se puede desde el botón Deshacer"]})
+        r = self.run_encerrado("deshacer", "--json", sin_forzar=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # el botón de la app (sin las variables) sí puede forzar
+        r = self.run_cli("deshacer", "--forzar", "--json")
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(json.loads(r.stdout)["errores"], ["no hay nada que deshacer"])
 
     def test_linea_json(self):
         r = self.run_cli("linea", "--json")
@@ -104,6 +164,26 @@ class TestCliEdicion(te.Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.bytes_s1(), antes)
 
+    def test_foto_girar_json(self):
+        te.escribir(self.fichero("fotos"), {"segmento": "fotos", "fotos": ["F1.jpg", "F2.jpg"], "final": "F2.jpg",
+                                            "compases_por_foto": 2})
+        r = self.run_cli("foto", "girar", "fotos/F1.jpg", "90", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("lote", json.loads(r.stdout))
+        self.assertEqual(self.leer("estudio/fotos.json")["giros"], {"F1.jpg": 90})
+        r = self.run_cli("foto", "girar", "fotos/F1.jpg", "-90", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("giros", self.leer("estudio/fotos.json"))
+        r = self.run_cli("foto", "orden", "fotos", "F2.jpg", "F1.jpg", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.leer("estudio/fotos.json")["fotos"], ["F2.jpg", "F1.jpg"])
+        self.assertEqual(self.run_cli("foto", "compases", "fotos", "3", "--json").returncode, 0)
+        self.assertEqual(self.run_cli("foto", "final", "fotos/F1.jpg", "--json").returncode, 0)
+        self.assertEqual(self.run_cli("foto", "estado", "fotos/F1.jpg", "quitada", "--json").returncode, 0)
+        d = self.leer("estudio/fotos.json")
+        self.assertEqual((d["fotos"], d["final"], d["compases_por_foto"]), (["F2.jpg"], "F2.jpg", 3))
+        self.assertNotEqual(self.run_cli("foto", "girar", "fotos/F1.jpg", "45", "--json").returncode, 0)
+
     def test_render_no_existe_en_trozo(self):
         r = self.run_cli("trozo", "montar")
         self.assertNotEqual(r.returncode, 0)
@@ -116,7 +196,9 @@ class TestCliEdicion(te.Base):
             md = f.read()
         for orden in ("montador linea", "montador trozo ver", "montador trozo ajustar", "montador trozo voz",
                       "montador trozo estado", "montador trozo mover", "montador trozo ancla",
-                      "montador trozo comentario", "montador segmento comprobar", "montador deshacer"):
+                      "montador trozo comentario", "montador segmento comprobar", "montador deshacer",
+                      "montador foto orden", "montador foto estado", "montador foto girar",
+                      "montador foto final", "montador foto compases"):
             self.assertIn(orden, md)
 
 

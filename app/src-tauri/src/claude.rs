@@ -71,7 +71,7 @@ fn argumentos_de(montador: &Path, sesion: &Sesion, interactivo: bool) -> Vec<Str
         [
             "--permission-mode", "dontAsk", "--tools", "Bash",
             "--allowedTools", "Bash(montador linea:*)", "Bash(montador trozo:*)", "Bash(montador segmento:*)",
-            "Bash(montador deshacer:*)",
+            "Bash(montador deshacer:*)", "Bash(montador foto:*)",
             "--strict-mcp-config", "--setting-sources", "project", "--disable-slash-commands",
             "--system-prompt-snapshot", "off",
         ]
@@ -120,6 +120,9 @@ pub fn orden_conversacion(bin: &Path, montador: &Path, montaje: &Path, sesion: &
     for (k, v) in ENTORNO_PUESTO {
         o.push(format!("{k}={v}"));
     }
+    for (k, v) in entorno_encerrado(montaje) {
+        o.push(format!("{k}={v}"));
+    }
     o.push(bin.to_string_lossy().into_owned());
     o.extend(argumentos_interactivos(montador, sesion));
     o
@@ -159,15 +162,27 @@ pub const ENTORNO_QUITADO: [&str; 15] = [
 pub const ENTORNO_PUESTO: [(&str, &str); 2] =
     [("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"), ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1")];
 
+/// Lo que encierra al `claude` del panel y de la terminal en su proyecto: `MONTADOR_PROYECTO_FIJO` (la ruta canónica del
+/// montaje; el CLI rechaza cualquier otro `--proyecto`) y `MONTADOR_SIN_FORZAR` (el CLI rechaza `deshacer --forzar`: solo
+/// el botón Deshacer de la app, que no lleva estas variables, puede forzar).
+pub fn entorno_encerrado(montaje: &Path) -> [(String, String); 2] {
+    let fijo = montaje.canonicalize().unwrap_or_else(|_| montaje.to_path_buf());
+    [
+        ("MONTADOR_PROYECTO_FIJO".to_string(), fijo.to_string_lossy().into_owned()),
+        ("MONTADOR_SIN_FORZAR".to_string(), "1".to_string()),
+    ]
+}
+
 /// Lo que se añade al entorno de `claude`: `PATH` con `<montador>/bin` delante (así `montador` es el del montador
-/// configurado), `MONTADOR_LOTE` y `MONTADOR_PYTHON` si la app lo tiene.
-pub fn entorno(montador: &Path, lote: &str) -> Vec<(String, String)> {
+/// configurado), `MONTADOR_LOTE`, el encierro en el proyecto (`entorno_encerrado`) y `MONTADOR_PYTHON` si la app lo tiene.
+pub fn entorno(montador: &Path, montaje: &Path, lote: &str) -> Vec<(String, String)> {
     let path = std::env::var("PATH").unwrap_or_default();
     let mut e = vec![
         ("PATH".to_string(), format!("{}:{path}", montador.join("bin").display())),
         ("MONTADOR_LOTE".to_string(), lote.to_string()),
     ];
     e.extend(ENTORNO_PUESTO.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+    e.extend(entorno_encerrado(montaje));
     if let Ok(py) = std::env::var("MONTADOR_PYTHON") {
         e.push(("MONTADOR_PYTHON".to_string(), py));
     }
@@ -482,7 +497,7 @@ impl Claude {
     }
 
     /// Lanza un encargo; vuelve enseguida y lo demás llega por `emitir`. Uno a la vez.
-    pub fn enviar(self: &Arc<Self>, emitir: Emisor, texto: String, contexto: Value) -> Result<(), String> {
+    pub fn enviar(self: &Arc<Self>, emitir: Emisor, texto: String, contexto: Value, fichas: Value) -> Result<(), String> {
         let montaje = self.puente.proyecto().ok_or("no hay ningún proyecto abierto")?;
         let ej = {
             let mut en_curso = self.en_curso.lock().unwrap();
@@ -501,7 +516,7 @@ impl Claude {
         };
         let notas = self.notas.lock().unwrap().remove(&montaje).unwrap_or_default();
         let msg = mensaje(&texto, &contexto, &notas);
-        self.anotar(&montaje, json!({"rol": "arturo", "texto": texto, "acciones": [], "fecha": fecha()}));
+        self.anotar(&montaje, entrada_usuario(&texto, &fichas));
         let yo = self.clone();
         std::thread::spawn(move || {
             let propia = Propia::new(&yo.puente.escrituras);
@@ -589,7 +604,7 @@ impl Claude {
         let hijo = orden
             .args(argumentos(montador, sesion))
             .current_dir(montaje)
-            .envs(entorno(montador, &ej.lote))
+            .envs(entorno(montador, montaje, &ej.lote))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -720,7 +735,11 @@ impl Claude {
         let montaje = self.puente.proyecto().ok_or("no hay ningún proyecto abierto")?;
         let montador = self.puente.montador();
         let mut c = Command::new(montador.join("bin").join("montador"));
-        c.args(["deshacer", "--json", "--proyecto"]).arg(&montaje).env_remove("MONTADOR_LOTE");
+        c.args(["deshacer", "--json", "--proyecto"]).arg(&montaje).env_remove("MONTADOR_LOTE")
+            // el botón es quien puede forzar y quien sale del proyecto abierto: sin el encierro de Claude, aunque la app
+            // se haya lanzado desde una terminal que lo tuviera
+            .env_remove("MONTADOR_PROYECTO_FIJO")
+            .env_remove("MONTADOR_SIN_FORZAR");
         if forzar {
             c.arg("--forzar");
         }
@@ -798,6 +817,12 @@ impl Claude {
     }
 }
 
+/// La entrada de Arturo en el historial: el texto y las fichas (el contexto visible) que llevaba el encargo.
+fn entrada_usuario(texto: &str, fichas: &Value) -> Value {
+    let fichas = if fichas.is_array() { fichas.clone() } else { json!([]) };
+    json!({"rol": "arturo", "texto": texto, "acciones": [], "fichas": fichas, "fecha": fecha()})
+}
+
 fn ahora() -> (i64, u32) {
     let d = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     (d.as_secs() as i64, d.subsec_millis())
@@ -845,6 +870,17 @@ mod tests {
         assert_eq!(civil(11_016), (2000, 2, 29));
         assert!(id_lote().starts_with("claude-"));
         assert_eq!(fecha().len(), 20);
+    }
+
+    #[test]
+    fn entrada_de_usuario_guarda_sus_fichas() {
+        let f = json!([{"n": 1, "ref": "d1/A.mp4@10.0", "texto": "1 · Día 1 · A 0:12–0:15"}]);
+        let e = entrada_usuario("acorta", &f);
+        assert_eq!((e["rol"].as_str(), e["texto"].as_str()), (Some("arturo"), Some("acorta")));
+        assert_eq!(e["fichas"], f);
+        // sin fichas (o con algo que no es una lista) queda una lista vacía: el historial viejo y el nuevo se leen igual
+        assert_eq!(entrada_usuario("x", &Value::Null)["fichas"], json!([]));
+        assert_eq!(entrada_usuario("x", &json!({"a": 1}))["fichas"], json!([]));
     }
 
     #[test]

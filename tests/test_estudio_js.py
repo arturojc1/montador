@@ -6,6 +6,7 @@ import os, shutil, subprocess, sys, unittest
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 JS = os.path.join(RAIZ, "montador", "estudio_web", "estudio.js")
+JS_COMPILAR = os.path.join(RAIZ, "montador", "estudio_web", "compilar.js")
 NODE = shutil.which("node")
 
 ARNES = r"""
@@ -55,7 +56,7 @@ const res = {};
 
   // --- Escenas ---
   for (const editar of [false, true]) {
-    run(`E.sid = "s1"; E.datos = {}; E.trozos = []; E.guardando = false; marcarGuardado("x", true);`);
+    run(`E.rev = "r0"; E.sid = "s1"; E.datos = {}; E.trozos = []; E.guardando = false; marcarGuardado("x", true);`);
     const p = run(`guardarEscenas()`);
     if (editar) run(`tocado()`);
     await responder("/api/segmento/s1", { trozos: [] });
@@ -65,7 +66,7 @@ const res = {};
 
   // --- Fotos ---
   for (const editar of [false, true]) {
-    run(`P.sid = "f1"; P.datos = { candidatas: [] }; P.porNombre = new Map(); P.fotos = ["a.jpg"]; P.final = "a.jpg"; P.cpf = 2;
+    run(`P.rev = "r0"; P.sid = "f1"; P.datos = { candidatas: [] }; P.porNombre = new Map(); P.fotos = ["a.jpg"]; P.final = "a.jpg"; P.cpf = 2;
          P.guardando = false; marcarFotos("x", true);`);
     const p = run(`guardarFotos()`);
     if (editar) run(`P.cpf = 3; tocadoFotos()`);
@@ -76,7 +77,7 @@ const res = {};
 
   // --- Música ---
   for (const editar of [false, true]) {
-    run(`M.sid = "s1"; M.cancion = "C"; M.ini = 0; M.fin = 4; M.guardando = false;
+    run(`M.rev = "r0"; M.sid = "s1"; M.cancion = "C"; M.ini = 0; M.fin = 4; M.guardando = false;
          M.datos = { segmentos: {}, canciones: [{ cancion: "C", compases: [0, 2, 4, 6, 8] }] };
          marcarMusica("x", true);`);
     const p = run(`guardarMusica()`);
@@ -91,7 +92,7 @@ const res = {};
   for (const editar of [false, true]) {
     run(`globalThis.f = { id: "fr1", inicio_s: 1, fin_s: 2, _ini: 1.5, _fin: 2, _lead: 0.25, _cola: 0.25,
                           _sucia: true, _el: document, estado: "propuesta" };
-         F.frases = [f]; F.guardando = new Set();`);
+         F.rev = "r0"; F.frases = [f]; F.guardando = new Set();`);
     const p = run(`guardarFrase(f)`);
     if (editar) run(`limiteFrase(f, "inicio_s", 1.7)`);
     await responder("/api/frases/fr1", { frase: { estado: "propuesta", inicio_s: 1.5, fin_s: 2 } });
@@ -185,6 +186,9 @@ const esperar = () => new Promise(r => setImmediate(r));
     rutaAOp("GET", "/vistas/f1.jpg"),
     rutaAOp("GET", "/api/nada"),
     rutaAOp("DELETE", "/api/proyecto"),
+    rutaAOp("POST", "/api/editar", { accion: "voz", refs: ["a"], on: true }),
+    rutaAOp("POST", "/api/deshacer", { forzar: true }),
+    rutaAOp("GET", "/api/previa"),
   ]`);
   res.pedir = await run(`pedir("GET", "/api/proyecto")`);
   res.pedir404 = await run(`pedir("GET", "/api/nada")`);
@@ -223,6 +227,12 @@ class TestTransporte(unittest.TestCase):
         self.assertEqual(r[7], {"op": "vista_foto", "args": {"fid": "f1"}})
         self.assertIsNone(r[8])
         self.assertIsNone(r[9])
+
+    def test_rutaAOp_editar_deshacer_previa(self):
+        r = self.app["ruta"]
+        self.assertEqual(r[10], {"op": "editar", "args": {"accion": "voz", "refs": ["a"], "on": True}})
+        self.assertEqual(r[11], {"op": "deshacer", "args": {"forzar": True}})
+        self.assertEqual(r[12], {"op": "previa_al_dia", "args": {}})
 
     def test_app_usa_invoke(self):
         self.assertIs(self.app["en_app"], True)
@@ -689,7 +699,6 @@ const sel = () => run(`[...L.seleccion].sort()`);
   // contexto
   run(`seleccionar("d1#0")`); run(`seleccionar("d1#1", { aditivo: true })`); run(`seleccionar("d1#2", { aditivo: true })`);
   res.ctx = JSON.parse(JSON.stringify(run(`contextoSeleccion()`)));
-  res.resumen = els["#claude-resumen"].textContent;
 
   // enviar: sin cambios sin guardar, en curso y fin
   els["#claude-texto"].value = "acorta estos";
@@ -718,19 +727,21 @@ const sel = () => run(`[...L.seleccion].sort()`);
   await pausa();
   res.fin_sin_ediciones = invocaciones.filter(i => i.nombre === "api").length - antes2;
 
-  // enviar con cambios sin guardar: pregunta
+  // enviar con un guardado en vuelo: espera a que acabe y no pregunta nada
   items();
-  run(`st.fot.sucio = true`);
-  mensajeConfirm = []; respuestaConfirm = () => false;
+  let acabar;
+  run(`AUTO.fotos = { timer: null, pendiente: false, enVuelo: null }`);
+  run(`AUTO.fotos.enVuelo = new Promise(r => { globalThis.__acabar = r; })`);
+  mensajeConfirm = [];
   const n0 = invocaciones.filter(i => i.nombre === "claude_enviar").length;
-  els["#claude-texto"].value = "cambia"; await run(`enviarClaude()`); await pausa();
-  res.cambios_preguntas = mensajeConfirm.length;
-  res.cambios_cancelado = invocaciones.filter(i => i.nombre === "claude_enviar").length - n0;
-  res.cambios_sigue_sucio = run(`st.fot.sucio`);
-  // dice «no» a guardar y «sí» a descartar
-  let k = 0; respuestaConfirm = () => k++ === 1; mensajeConfirm = [];
-  await run(`enviarClaude()`); await pausa();
-  res.cambios_descartar = [mensajeConfirm.length, invocaciones.filter(i => i.nombre === "claude_enviar").length - n0, run(`st.fot.sucio`)];
+  els["#claude-texto"].value = "cambia";
+  const envio = run(`enviarClaude()`);
+  await pausa();
+  res.espera_antes = invocaciones.filter(i => i.nombre === "claude_enviar").length - n0;
+  run(`AUTO.fotos.enVuelo = null; globalThis.__acabar()`);
+  await envio; await pausa();
+  res.espera_despues = invocaciones.filter(i => i.nombre === "claude_enviar").length - n0;
+  res.espera_preguntas = mensajeConfirm.length;
   respuestaConfirm = () => true;
   oyentes["claude-fin"] && oyentes["claude-fin"]({ payload: { ok: true, ediciones: false } }); await pausa();
 
@@ -739,17 +750,17 @@ const sel = () => run(`[...L.seleccion].sort()`);
   let llamadas = [];
   respuestas = { claude_deshacer: a => { llamadas.push(a.forzar);
     return a.forzar ? { lote: "L2", ficheros: ["x"], pisados: ["x"] } : { errores: ["x cambió: usa forzar"], necesita_forzar: true }; } };
-  await run(`deshacerClaude()`); await pausa();
+  await run(`deshacerUltimo()`); await pausa();
   res.deshacer_llamadas = llamadas; res.deshacer_pregunta = mensajeConfirm.length;
   // …y si dice que no, no repite
-  llamadas = []; respuestaConfirm = () => false; await run(`deshacerClaude()`); await pausa();
+  llamadas = []; respuestaConfirm = () => false; await run(`deshacerUltimo()`); await pausa();
   res.deshacer_no = llamadas;
   respuestaConfirm = () => true;
 
   // la selección se limpia al llegar un fin con ediciones y tras un deshacer correcto
   items(); run(`seleccionar("d1#0")`);
   respuestas = { claude_deshacer: { lote: "L3", ficheros: [] } };
-  await run(`deshacerClaude()`); await pausa();
+  await run(`deshacerUltimo()`); await pausa();
   res.sel_tras_deshacer = sel();
   items(); run(`seleccionar("d1#0")`); run(`CL.enCurso = true`);
   oyentes["claude-fin"]({ payload: { ok: true, ediciones: true } }); await pausa();
@@ -798,8 +809,8 @@ const sel = () => run(`[...L.seleccion].sort()`);
   items(); run(`seleccionar("d1#0")`); run(`seleccionar("d1#1", { aditivo: true })`);
   res.recargar_antes = sel();
   const rec = run(`recargarDatos()`);
-  res.recargar_despues = sel();
   try { await rec; } catch (e) { /* el DOM de mentira */ }
+  res.recargar_despues = sel();      // recargar espera antes a los guardados en vuelo
   console.log(JSON.stringify(res));
 })().catch(e => { console.error(e && e.stack || e); process.exit(1); });
 """
@@ -847,16 +858,15 @@ class TestSeleccionYPanelClaude(unittest.TestCase):
     def test_foto_sin_ref(self):
         f = self.app["ctx"]["fragmentos"][2]
         self.assertEqual(f["tipo"], "foto")
-        self.assertNotIn("ref", f)
+        self.assertEqual(f["ref"], "d1/fotos/F.jpg")      # la ref de una foto es <sid>/<archivo>, sin @
+        self.assertEqual(f["n"], 3)
         self.assertEqual((f["archivo"], f["sid"], f["duracion_linea_s"]), ("fotos/F.jpg", "d1", 2.9))
-        self.assertEqual(self.app["resumen"], "3 fragmentos · Día 1 · 7,9 s")
 
-    def test_enviar_pregunta_si_hay_cambios(self):
+    def test_enviar_a_claude_espera_guardados(self):
         a = self.app
         self.assertEqual(a["confirm_sin_cambios"], 0)
-        self.assertEqual((a["cambios_preguntas"], a["cambios_cancelado"], a["cambios_sigue_sucio"]), (2, 0, True))   # guardar? no; descartar? no: no se envía
-        # «no» a guardar y «sí» a descartar: se descarta y se envía
-        self.assertEqual(a["cambios_descartar"], [2, 1, False])
+        # con un guardado en vuelo no se envía hasta que acaba, y nunca se pregunta nada
+        self.assertEqual((a["espera_antes"], a["espera_despues"], a["espera_preguntas"]), (0, 1, 0))
 
     def test_enviar_desactivado_en_curso(self):
         a = self.app
@@ -939,6 +949,1135 @@ class TestSeleccionYPanelClaude(unittest.TestCase):
     def test_panel_solo_en_app(self):
         self.assertIs(self.app["panel_oculto"], False)
         self.assertIs(self.web["panel_oculto"], True)
+
+
+ARNES_CONTEXTO = r"""
+const fs = require("fs"), vm = require("vm");
+function U() {
+  const guardado = {};
+  return new Proxy(function () {}, {
+    get(t, k) {
+      if (k in guardado) return guardado[k];
+      if (k === Symbol.toPrimitive) return () => 0;
+      if (k === Symbol.iterator) return function* () {};
+      if (k === "then") return undefined;
+      if (k === "length") return 0;
+      return (guardado[k] = U());
+    },
+    set(t, k, v) { guardado[k] = v; return true; },
+    apply() { return U(); },
+    construct() { return U(); },
+  });
+}
+// Un DOM mínimo de verdad para lo que prueba este arnés (fichas, mensajes, bloques de la línea).
+class El {
+  constructor() {
+    this.children = []; this.dataset = {}; this.oy = {}; this.hidden = false; this._t = ""; this.className = ""; this.disabled = false;
+    const cl = new Set(); this.cl = cl;
+    this.classList = { add: c => cl.add(c), remove: c => cl.delete(c), contains: c => cl.has(c),
+                       toggle: (c, f) => { if (f === undefined ? !cl.has(c) : f) cl.add(c); else cl.delete(c); } };
+    this.props = {};
+    this.style = { setProperty: (k, v) => { this.props[k] = v; }, removeProperty: k => { delete this.props[k]; } };
+  }
+  set textContent(v) { this._t = String(v); this.children = []; }
+  get textContent() { return this._t + this.children.map(c => c.textContent).join(""); }
+  append(...c) { this.children.push(...c); }
+  addEventListener(t, f) { this.oy[t] = f; }
+  setAttribute() {}
+  tiene(c) { return this.className.split(" ").includes(c) || this.cl.has(c); }
+  remove() {}
+}
+const reales = ["#claude-fichas", "#claude-vacio", "#claude-quitar-todos", "#claude-hist", "#lin-estado", "#claude-mas", "#claude-menu",
+                "#claude-nueva", "#claude-terminal", "#claude-enviar", "#claude-parar", "#claude-estado"];
+const enApp = process.argv[process.argv.length - 2] === "app";
+const els = {}, accedidos = new Set(), invocaciones = [], teclas = [], escuchas = {}, oyentes = {}, fetches = [];
+for (const r of reales) els[r] = new El();
+els["#claude-menu"].hidden = true;
+let respuestas = {}, respuestasFetch = [];
+async function fetch(ruta, op) {
+  fetches.push({ ruta, body: op && op.body });
+  const r = ruta.includes("deshacer") && respuestasFetch.length ? respuestasFetch.shift() : { status: 200, d: { segmentos: [] } };
+  return { status: r.status, json: async () => r.d };
+}
+const document = U();
+document.querySelector = sel => { accedidos.add(sel); return els[sel] || (els[sel] = U()); };
+let bloques = [];
+document.querySelectorAll = sel => {
+  const m = /^(\.[\w-]+)(?:\[data-clave="(.*)"\])?$/.exec(sel);
+  const todos = m && m[1] === ".tl-clip" ? bloques : m && m[1] === ".ficha" ? els["#claude-fichas"].children : [];
+  return m && m[2] != null ? todos.filter(e => e.dataset.clave === m[2]) : todos;
+};
+document.createElement = () => new El();
+document.addEventListener = (tipo, f) => { if (tipo === "keydown") teclas.push(f); };
+els["#tl-scroll"] = U();
+els["#tl-scroll"].addEventListener = (tipo, f) => { (escuchas[tipo] = escuchas[tipo] || []).push(f); };
+const window = U();
+window.addEventListener = () => {};
+window.__MONTADOR_MEDIOS__ = undefined;
+window.__TAURI__ = !enApp ? undefined : {
+  core: { invoke: async (nombre, a) => {
+    invocaciones.push({ nombre, a });
+    if (nombre in respuestas) { const r = respuestas[nombre]; return typeof r === "function" ? r(a) : r; }
+    if (nombre === "estado_app") return { tema: "oscuro", generacion: 1, proyecto: "/v/P/montaje", recientes: [] };
+    if (nombre === "api") return { estado: 200, cuerpo: { segmentos: [], titulo: "Picos" } };
+    if (nombre === "claude_historial") return [];
+    return null;
+  } },
+  event: { listen: async (nombre, f) => { oyentes[nombre] = f; return () => {}; } },
+};
+class HTMLElement { constructor(escribe) { this.escribe = escribe; } matches() { return this.escribe; } }
+const ctx = vm.createContext({
+  HTMLElement, document, window, localStorage: { getItem: () => null, setItem: () => {} }, location: { hash: "" }, fetch, URLSearchParams,
+  confirm: () => true, setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console,
+  performance, Date, Math, JSON, Promise, Map, Set, Array, Object, Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp,
+});
+vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
+const run = code => vm.runInContext(code, ctx);
+const esperar = () => new Promise(r => setImmediate(r));
+const pausa = async () => { for (let k = 0; k < 20; k++) await esperar(); };
+const items = () => run(`L.items = [
+  { clave: "d1#0", tipo: "video", seg: { id: "d1", titulo: "Día 1" }, ini: 0, fin: 2.5,
+    toma: { archivo: "GX011193.MP4", entrada_s: 12.3, salida_s: 14.8, trozo_entrada_s: 10.04, voz: true, ancla: null } },
+  { clave: "d1#1", tipo: "video", seg: { id: "d1", titulo: "Día 1" }, ini: 2.5, fin: 5,
+    toma: { archivo: "B.mp4", entrada_s: 3, salida_s: 5.5, trozo_entrada_s: 3, voz: false, ancla: null } },
+  { clave: "d1#2", tipo: "foto", seg: { id: "d1", titulo: "Día 1" }, ini: 5, fin: 7.9, foto: { archivo: "fotos/F.jpg", descripcion: "cima" } },
+]; L.total = 8; st.pestana = "linea"; st.proyecto = { titulo: "Picos" };
+ L.seleccion.clear(); L.ancla = null;`);
+const tecla = (key, extra = {}) => { const ev = { key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, target: null,
+  preventDefault() {}, stopPropagation() {}, ...extra }; for (const f of teclas) f(ev); };
+const sel = () => run(`[...L.seleccion].sort()`);
+const fichas = () => els["#claude-fichas"].children;
+const textos = () => fichas().map(f => f.children[0].textContent);
+(async () => {
+  for (let k = 0; k < 40; k++) await esperar();
+  const res = {};
+  items();
+  bloques = ["d1#0", "d1#1", "d1#2"].map(c => { const b = new El(); b.dataset.clave = c; return b; });
+  if (!enApp) {
+    // en la web (sin Claude), Ctrl+Z va por /api/deshacer, con la misma pregunta si pisa cambios
+    fetches.length = 0;
+    tecla("z", { ctrlKey: true }); await pausa();
+    res.web_simple = fetches.filter(f => f.ruta.includes("deshacer")).map(f => f.ruta);
+    fetches.length = 0;
+    respuestasFetch = [{ status: 409, d: { errores: ["x ha cambiado"], necesita_forzar: true } }, { status: 200, d: { lote: "L9", ficheros: [] } }];
+    tecla("z", { ctrlKey: true }); await pausa();
+    res.web_forzar = fetches.filter(f => f.ruta.includes("deshacer")).map(f => f.body);
+    console.log(JSON.stringify(res));
+    return;
+  }
+
+  // sin selección
+  run(`pintarSeleccion()`);
+  res.vacio = { texto: els["#claude-vacio"].textContent, oculto: els["#claude-vacio"].hidden, fichas: fichas().length,
+                quitar_oculto: els["#claude-quitar-todos"].hidden };
+
+  // fichas numeradas en el orden de la línea, aunque se elijan al revés
+  run(`seleccionar("d1#2")`); run(`seleccionar("d1#0", { aditivo: true })`);
+  res.fichas = textos();
+  res.fichas_vacio_oculto = els["#claude-vacio"].hidden;
+  res.quitar_visible = els["#claude-quitar-todos"].hidden;
+  res.numeros_linea = bloques.map(b => b.props["--n"]);
+  run(`seleccionar("d1#1", { aditivo: true })`);
+  res.fichas3 = textos();
+  res.numeros_linea3 = bloques.map(b => b.props["--n"]);
+  res.sel_clase = bloques.map(b => b.cl.has("sel"));
+
+  // las fichas salen del contexto que se envía
+  res.contexto_n = run(`contextoSeleccion().fragmentos.map(f => f.n)`);
+  res.contexto_refs = run(`contextoSeleccion().fragmentos.map(f => f.ref)`);
+  res.fichas_refs = run(`fichasSeleccion().map(f => f.ref)`);
+  res.fichas_ns = run(`fichasSeleccion().map(f => f.n)`);
+
+  // quitar una ficha
+  fichas()[1].children[1].oy.click();
+  res.tras_quitar = sel();
+  res.fichas_tras_quitar = textos();
+  res.numeros_tras_quitar = bloques.map(b => b.props["--n"]);
+
+  // quitar todos
+  els["#claude-quitar-todos"].oy.click();
+  res.tras_todos = sel();
+  res.vacio_tras_todos = [els["#claude-vacio"].hidden, fichas().length, bloques.map(b => b.props["--n"])];
+
+  // hover: ficha -> clip, clip -> ficha
+  run(`seleccionar("d1#0")`); run(`seleccionar("d1#1", { aditivo: true })`);
+  fichas()[1].oy.mouseenter();
+  res.hover_ficha = bloques.map(b => b.cl.has("resalta"));
+  fichas()[1].oy.mouseleave();
+  res.hover_ficha_fuera = bloques.map(b => b.cl.has("resalta"));
+  const blq = bloques[0];
+  for (const f of escuchas.mouseover) f({ target: { closest: s => (s === ".tl-clip" ? blq : null) } });
+  res.hover_clip = fichas().map(f => f.cl.has("resalta"));
+  for (const f of escuchas.mouseout) f({ target: { closest: s => (s === ".tl-clip" ? blq : null) } });
+  res.hover_clip_fuera = fichas().map(f => f.cl.has("resalta"));
+
+  // moverse entre hijos del mismo clip no barre nada
+  let barridos = 0; const qs = document.querySelectorAll;
+  document.querySelectorAll = sel => { barridos++; return qs(sel); };
+  run(`resaltar(null)`);
+  for (const f of escuchas.mouseover) f({ target: { closest: s => (s === ".tl-clip" ? blq : null) } });
+  const tras1 = barridos;
+  for (const f of escuchas.mouseover) f({ target: { closest: s => (s === ".tl-clip" ? blq : null) } });
+  for (const f of escuchas.mouseout) f({ relatedTarget: {}, target: { closest: s => (s === ".tl-clip" ? { ...blq, contains: () => true } : null) } });
+  res.hover_barridos = [tras1 > 0, barridos - tras1];
+  res.hover_sigue = run(`L.resalta`);
+  document.querySelectorAll = qs; run(`resaltar(null)`);
+
+  // el mensaje enviado muestra sus fichas, y las fichas viajan a Rust
+  run(`limpiarSeleccion()`); run(`seleccionar("d1#0")`); run(`seleccionar("d1#2", { aditivo: true })`);
+  els["#claude-texto"].value = "acorta";
+  els["#claude-hist"].textContent = "";
+  await run(`enviarClaude()`); await pausa();
+  const env = invocaciones.filter(i => i.nombre === "claude_enviar").pop();
+  res.enviar_fichas = env.a.fichas;
+  const usuario = els["#claude-hist"].children[0];
+  res.msg_usuario = usuario.children.map(c => [c.className, c.textContent]);
+  oyentes["claude-fin"]({ payload: { ok: true, ediciones: false } }); await pausa();
+  // sin selección: no lleva fichas ni muestra nada
+  run(`limpiarSeleccion()`);
+  els["#claude-texto"].value = "todo"; els["#claude-hist"].textContent = "";
+  await run(`enviarClaude()`); await pausa();
+  const env2 = invocaciones.filter(i => i.nombre === "claude_enviar").pop();
+  res.enviar_sin = [env2.a.fichas, els["#claude-hist"].children[0].children.length];
+  oyentes["claude-fin"]({ payload: { ok: true, ediciones: false } }); await pausa();
+  // el historial guardado también las muestra
+  run(`pintarHistorialClaude([{ rol: "arturo", texto: "hola", fichas: [{ n: 1, ref: "d1/A@1.0", texto: "1 · Día 1 · A 0:12–0:15" }, { n: 2, ref: "x", texto: "2 · Día 1 · F" }] },
+                              { rol: "arturo", texto: "viejo" }])`);
+  res.historial = els["#claude-hist"].children.map(m => m.children.map(c => c.textContent));
+
+  // menú «⋯»
+  res.menu_inicial = els["#claude-menu"].hidden;
+  els["#claude-mas"].oy.click();
+  res.menu_abierto = els["#claude-menu"].hidden;
+  tecla("Escape");
+  res.menu_escape = els["#claude-menu"].hidden;
+
+  // Ctrl+Z en la línea
+  invocaciones.length = 0;
+  items(); run(`seleccionar("d1#0")`);
+  tecla("z", { ctrlKey: true }); await pausa();
+  res.ctrl_z = invocaciones.filter(i => i.nombre === "claude_deshacer" || (i.nombre === "api" && i.a.op === "linea")).map(i => i.nombre + ":" + (i.a.op || JSON.stringify(i.a)));
+  // con pisados: pregunta y repite con forzar
+  invocaciones.length = 0;
+  respuestas = { claude_deshacer: a => (a.forzar ? { lote: "L2", ficheros: [] } : { errores: ["x cambió"], necesita_forzar: true }) };
+  tecla("z", { ctrlKey: true }); await pausa();
+  res.ctrl_z_forzar = invocaciones.filter(i => i.nombre === "claude_deshacer").map(i => i.a.forzar);
+  respuestas = {};
+  res.ctrl_z_sel = sel();
+  invocaciones.length = 0;
+  tecla("z", { ctrlKey: true, target: new HTMLElement(true) }); await pausa();
+  res.ctrl_z_campo = invocaciones.length;
+  run(`st.pestana = "escenas"`);
+  tecla("z", { ctrlKey: true }); await pausa();
+  res.ctrl_z_otra_pestana = invocaciones.length;
+  run(`st.pestana = "linea"`);
+
+  // sin #lin-info: carga y error en la barra de estado
+  accedidos.clear();
+  let resolver;
+  respuestas = { api: () => new Promise(r => { resolver = r; }) };
+  const carga = run(`cargarLinea("todos", st.seqNav)`);
+  await pausa();
+  res.cargando = els["#lin-estado"].textContent;
+  resolver({ estado: 500, cuerpo: { errores: ["no se pudo montar"] } });
+  await carga; await pausa();
+  res.error_estado = els["#lin-estado"].textContent;
+  res.tocó_lin_info = accedidos.has("#lin-info");
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+def _contexto(modo="app"):
+    import json
+    r = subprocess.run([NODE, "-e", ARNES_CONTEXTO, "--", modo, JS], capture_output=True, text=True, timeout=60,
+                       stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+WEB = os.path.join(RAIZ, "montador", "estudio_web")
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestContextoVisible(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.r = _contexto()
+        cls.web = _contexto("web")
+        with open(os.path.join(WEB, "index.html"), encoding="utf-8") as f:
+            cls.html = f.read()
+        with open(os.path.join(WEB, "estudio.css"), encoding="utf-8") as f:
+            cls.css = f.read()
+
+    def test_sin_seleccion_dice_todo_el_montaje(self):
+        v = self.r["vacio"]
+        self.assertEqual(v["texto"], "Ningún fragmento: Claude verá todo el montaje")
+        self.assertIs(v["oculto"], False)
+        self.assertEqual(v["fichas"], 0)
+        self.assertIs(v["quitar_oculto"], True)
+        self.assertIn("Claude verá:", self.html)
+
+    def test_fichas_numeradas_en_orden(self):
+        r = self.r
+        # elegidas al revés (foto y luego el primer clip), salen en el orden de la línea
+        self.assertEqual(r["fichas"], ["1 · Día 1 · GX011193 0:12–0:15", "2 · Día 1 · F"])
+        self.assertIs(r["fichas_vacio_oculto"], True)
+        self.assertIs(r["quitar_visible"], False)
+        # la línea numera con el mismo orden
+        self.assertEqual(r["numeros_linea"], [1, None, 2])
+        self.assertEqual(r["fichas3"], ["1 · Día 1 · GX011193 0:12–0:15", "2 · Día 1 · B 0:03–0:06", "3 · Día 1 · F"])
+        self.assertEqual(r["numeros_linea3"], [1, 2, 3])
+        self.assertEqual(r["sel_clase"], [True, True, True])
+
+    def test_quitar_ficha_quita_de_la_seleccion(self):
+        r = self.r
+        self.assertEqual(r["tras_quitar"], ["d1#0", "d1#2"])
+        self.assertEqual(r["fichas_tras_quitar"], ["1 · Día 1 · GX011193 0:12–0:15", "2 · Día 1 · F"])
+        self.assertEqual(r["numeros_tras_quitar"], [1, None, 2])
+
+    def test_quitar_todos(self):
+        r = self.r
+        self.assertEqual(r["tras_todos"], [])
+        self.assertEqual(r["vacio_tras_todos"], [False, 0, [None, None, None]])
+
+    def test_hover_ficha_resalta_clip(self):
+        r = self.r
+        self.assertEqual(r["hover_ficha"], [False, True, False])
+        self.assertEqual(r["hover_ficha_fuera"], [False, False, False])
+        self.assertEqual(r["hover_clip"], [True, False])        # y al revés: el clip resalta su ficha
+        self.assertEqual(r["hover_clip_fuera"], [False, False])
+
+    def test_mensaje_enviado_muestra_sus_fichas(self):
+        r = self.r
+        esperadas = [{"n": 1, "ref": "d1/GX011193.MP4@10.0", "texto": "1 · Día 1 · GX011193 0:12–0:15"},
+                     {"n": 2, "ref": "d1/fotos/F.jpg", "texto": "2 · Día 1 · F"}]
+        self.assertEqual(r["enviar_fichas"], esperadas)
+        self.assertEqual(r["msg_usuario"], [["claude-texto", "acorta"],
+                                            ["claude-fichas", "con 2 fragmentos: 1 · Día 1 · GX011193 0:12–0:15; 2 · Día 1 · F"]])
+        self.assertEqual(r["enviar_sin"], [[], 1])
+        self.assertEqual(r["historial"], [["hola", "con 2 fragmentos: 1 · Día 1 · A 0:12–0:15; 2 · Día 1 · F"], ["viejo"]])
+
+    def test_sin_cabecera_y_menu_mas(self):
+        import re
+        self.assertNotIn("claude-cab", self.html)
+        self.assertNotIn("claude-cab", self.css)
+        self.assertNotIn('id="claude-deshacer"', self.html)
+        m = re.search(r'<div id="claude-menu"[^>]*>(.*?)</div>', self.html, re.S)
+        self.assertIsNotNone(m)
+        self.assertIn('id="claude-nueva"', m.group(1)); self.assertIn("Nueva conversación", m.group(1))
+        self.assertIn('id="claude-terminal"', m.group(1)); self.assertIn("Terminal", m.group(1))
+        self.assertLess(self.html.index('id="claude-enviar"'), self.html.index('id="claude-mas"'))   # junto a Enviar
+        r = self.r
+        self.assertEqual((r["menu_inicial"], r["menu_abierto"], r["menu_escape"]), (True, False, True))
+
+    def test_letra_mas_pequena(self):
+        import re
+        m = re.search(r'#claude-panel\s*\{[^}]*\}', self.css)
+        self.assertIsNotNone(m)
+        self.assertIn("font-size: max(11px, 0.87em)", m.group(0))
+
+    def test_sin_linea_de_resumen(self):
+        r = self.r
+        self.assertNotIn("lin-info", self.html)
+        self.assertEqual(r["cargando"], "Cargando el montaje…")
+        self.assertIn("no se pudo montar", r["error_estado"])
+        self.assertIs(r["tocó_lin_info"], False)
+
+    def test_ctrl_z_en_la_web_usa_la_api(self):
+        self.assertEqual(self.web["web_simple"], ["/api/deshacer"])
+        self.assertEqual(self.web["web_forzar"], ["{}", '{"forzar":true}'])
+
+    def test_fichas_salen_del_contexto_enviado(self):
+        r = self.r
+        self.assertEqual(r["contexto_n"], [1, 2, 3])
+        self.assertEqual(r["fichas_ns"], [1, 2, 3])
+        self.assertEqual(r["fichas_refs"], r["contexto_refs"])
+
+    def test_hover_dentro_del_mismo_clip_no_barre(self):
+        self.assertEqual(self.r["hover_barridos"], [True, 0])
+        self.assertEqual(self.r["hover_sigue"], "d1#0")
+
+    def test_ctrl_z_deshace_en_la_linea(self):
+        r = self.r
+        self.assertEqual(r["ctrl_z"], ['claude_deshacer:{"forzar":false}', "api:linea"])      # por Rust: deja la nota a Claude
+        self.assertEqual(r["ctrl_z_forzar"], [False, True])
+        self.assertEqual(r["ctrl_z_sel"], [])
+        self.assertEqual(r["ctrl_z_campo"], 0)
+        self.assertEqual(r["ctrl_z_otra_pestana"], 0)
+
+
+ARNES_AUTO = r"""
+const fs = require("fs"), vm = require("vm");
+function U() {
+  const guardado = {};
+  return new Proxy(function () {}, {
+    get(t, k) {
+      if (k in guardado) return guardado[k];
+      if (k === Symbol.toPrimitive) return () => 0;
+      if (k === Symbol.iterator) return function* () {};
+      if (k === "then") return undefined;
+      if (k === "length") return 0;
+      return (guardado[k] = U());
+    },
+    set(t, k, v) { guardado[k] = v; return true; },
+    apply() { return U(); },
+    construct() { return U(); },
+  });
+}
+const pendientes = [], peticiones = [];
+function fetch(ruta, op) {
+  peticiones.push(ruta);
+  return new Promise(res => pendientes.push({ ruta, op, responder: (d, status = 200) => res({ status, json: async () => d }) }));
+}
+let reloj = 0, sigId = 1; const temporizadores = new Map();
+const setTimeout_ = (f, ms) => { const id = sigId++; temporizadores.set(id, { f, en: reloj + ms }); return id; };
+const clearTimeout_ = id => { temporizadores.delete(id); };
+const avanzar = async ms => {
+  reloj += ms;
+  for (const [id, t] of [...temporizadores]) if (t.en <= reloj) { temporizadores.delete(id); t.f(); }
+  for (let k = 0; k < 20; k++) await esperar();
+};
+const document = U(), elementos = {};
+document.querySelector = sel => elementos[sel] || (elementos[sel] = U());
+const ctx = vm.createContext({
+  document, window: U(), location: { hash: "" }, fetch, confirm: () => true,
+  setTimeout: setTimeout_, clearTimeout: clearTimeout_, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, performance, Date, Math, JSON, Promise, Map, Set, Array, Object,
+  Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp,
+});
+ctx.window.__TAURI__ = undefined;
+vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
+const run = code => vm.runInContext(code, ctx);
+const esperar = () => new Promise(r => setImmediate(r));
+async function responder(trozo, d, status) {
+  for (let i = 0; i < 50 && !pendientes.some(p => p.ruta.includes(trozo)); i++) await esperar();
+  const i = pendientes.findIndex(p => p.ruta.includes(trozo));
+  if (i < 0) throw new Error("sin petición a " + trozo);
+  pendientes.splice(i, 1)[0].responder(d, status);
+  for (let k = 0; k < 20; k++) await esperar();
+}
+const cuantas = trozo => peticiones.filter(r => r.includes(trozo)).length;
+const res = {};
+(async () => {
+  for (let k = 0; k < 20; k++) await esperar();
+  pendientes.length = 0; peticiones.length = 0; temporizadores.clear();
+  const prep = () => run(`E.rev = "r0"; E.sid = "s1"; E.datos = {}; E.trozos = []; E.guardando = false; E.sucio = false;
+                          AUTO.escenas = undefined;`);
+
+  // clic: al momento
+  prep();
+  run(`tocado(true)`);
+  res.clic_al_momento = cuantas("/api/segmento/s1");
+  res.clic_texto = run(`$("#esc-estado-guardado").textContent`);
+  await responder("/api/segmento/s1", { trozos: [] });
+  res.clic_acabado = run(`[E.sucio, $("#esc-estado-guardado").textContent]`);
+  await avanzar(1000);
+  pendientes.length = 0;
+
+  // escribir: una sola vez a los 400 ms del último cambio
+  peticiones.length = 0; prep();
+  run(`tocado()`); await avanzar(300);
+  run(`tocado()`); await avanzar(300);
+  run(`tocado()`); await avanzar(300);
+  res.escribir_antes = cuantas("/api/segmento/s1");
+  await avanzar(150);
+  res.escribir_despues = cuantas("/api/segmento/s1");
+  await responder("/api/segmento/s1", { trozos: [] });
+  pendientes.length = 0;
+
+  // uno en vuelo y uno pendiente
+  peticiones.length = 0; prep();
+  run(`tocado(true)`);
+  run(`tocado(true)`); run(`tocado(true)`);
+  res.vuelo_durante = cuantas("/api/segmento/s1");
+  await responder("/api/segmento/s1", { trozos: [] });
+  res.vuelo_tras_primero = cuantas("/api/segmento/s1");
+  res.vuelo_sucio_mientras = run(`E.sucio`);
+  await responder("/api/segmento/s1", { trozos: [] });
+  res.vuelo_final = [cuantas("/api/segmento/s1"), run(`E.sucio`)];
+  pendientes.length = 0;
+
+  // rechazo: «No guardado», el cambio se queda y el siguiente lo reintenta
+  peticiones.length = 0; prep();
+  run(`tocado(true)`);
+  await responder("/api/segmento/s1", { errores: ["trozo 1: no cabe"] }, 400);
+  res.rechazo = run(`[E.sucio, $("#esc-estado-guardado").textContent]`);
+  run(`tocado(true)`);
+  res.reintenta = cuantas("/api/segmento/s1");
+  await responder("/api/segmento/s1", { trozos: [] });
+  res.reintentado = run(`[E.sucio, $("#esc-estado-guardado").textContent]`);
+
+  // fotos: un clic guarda al momento; el campo de compases, a los 400 ms
+  peticiones.length = 0; pendientes.length = 0;
+  run(`P.rev = "r0"; P.sid = "f1"; P.datos = { candidatas: [] }; P.porNombre = new Map(); P.fotos = ["a.jpg"]; P.final = "a.jpg"; P.cpf = 2;
+       P.guardando = false; AUTO.fotos = undefined;`);
+  peticiones.length = 0;
+  run(`tocadoFotos()`);
+  res.fotos_clic = cuantas("/api/fotos/f1");
+  await responder("/api/fotos/f1", { avisos: [] });
+  peticiones.length = 0;
+  run(`tocadoFotos(false)`); await avanzar(100);
+  res.fotos_campo_antes = cuantas("/api/fotos/f1");
+  await avanzar(400);
+  res.fotos_campo_despues = cuantas("/api/fotos/f1");
+  await responder("/api/fotos/f1", { avisos: [] });
+
+  // música: soltar el recorte guarda al momento
+  peticiones.length = 0; pendientes.length = 0;
+  run(`M.rev = "r0"; M.sid = "s1"; M.cancion = "C"; M.ini = 0; M.fin = 4; M.guardando = false; AUTO.musica = undefined;
+       M.datos = { segmentos: {}, canciones: [{ cancion: "C", compases: [0, 2, 4, 6, 8] }] };`);
+  run(`programarGuardado("musica", true)`);
+  res.musica_suelta = cuantas("/api/musica/s1");
+  await responder("/api/musica/s1", { cancion: "C", inicio_s: 0, fin_s: 4, avisos: [] });
+  pendientes.length = 0;
+
+  // frases: un paso guarda al momento; escribir, a los 400 ms
+  peticiones.length = 0; pendientes.length = 0;
+  run(`globalThis.f = { id: "fr1", inicio_s: 1, fin_s: 2, _ini: 1, _fin: 2, _lead: 0.25, _cola: 0.25, duracion_clip_s: 10,
+                        _sucia: false, _el: document, estado: "propuesta" };
+       F.rev = "r0"; F.frases = [f]; F.guardando = new Set(); AUTO.frases = undefined;`);
+  run(`limiteFrase(f, "inicio_s", 1.5, true)`);
+  res.frase_paso = cuantas("/api/frases/fr1");
+  await responder("/api/frases/fr1", { frase: { estado: "propuesta", inicio_s: 1.5, fin_s: 2 } });
+  peticiones.length = 0;
+  run(`limiteFrase(f, "fin_s", 2.5)`); await avanzar(100);
+  res.frase_campo_antes = cuantas("/api/frases/fr1");
+  await avanzar(400);
+  res.frase_campo_despues = cuantas("/api/frases/fr1");
+  await responder("/api/frases/fr1", { frase: { estado: "propuesta", inicio_s: 1.5, fin_s: 2.5 } });
+  // --- estado y límites de una frase: una cola por frase ---
+  const frase = () => run(`globalThis.f = { id: "fr1", inicio_s: 1, fin_s: 2, _ini: 1, _fin: 2, _lead: 0.25, _cola: 0.25, duracion_clip_s: 10,
+                        _sucia: false, _el: document, estado: "propuesta" };
+       F.rev = "r0"; F.frases = [f]; F.guardando = new Set(); AUTO.frases = undefined; AUTO.fotos = undefined; AUTO.escenas = undefined;
+       AUTO.musica = undefined;`);
+  const cuerpos = () => pendientes.filter(q => q.ruta.includes("/api/frases/fr1")).map(q => JSON.parse(q.op.body));
+  // estado mientras se guardan los límites: salen los dos, y el segundo con lo último
+  peticiones.length = 0; pendientes.length = 0; frase();
+  run(`limiteFrase(f, "inicio_s", 1.5, true)`);
+  run(`estadoFrase(f, "elegida")`);
+  res.q_uno_en_vuelo = pendientes.length;
+  await responder("/api/frases/fr1", { frase: { estado: "propuesta", inicio_s: 1.5, fin_s: 2 } });
+  res.q_segundo = cuerpos();
+  await responder("/api/frases/fr1", { frase: { estado: "elegida", inicio_s: 1.5, fin_s: 2 } });
+  res.q_final = run(`[f.estado, f.inicio_s, f._sucia]`);
+  // límites mientras se guarda el estado
+  peticiones.length = 0; pendientes.length = 0; frase();
+  run(`estadoFrase(f, "descartada")`);
+  run(`limiteFrase(f, "fin_s", 3, true)`);
+  res.q2_uno_en_vuelo = pendientes.length;
+  await responder("/api/frases/fr1", { frase: { estado: "descartada", inicio_s: 1, fin_s: 2 } });
+  res.q2_segundo = cuerpos();
+  await responder("/api/frases/fr1", { frase: { estado: "descartada", inicio_s: 1, fin_s: 3 } });
+  res.q2_final = run(`[f.estado, f.fin_s, f._sucia]`);
+  // vaciarGuardados espera un estado en vuelo
+  peticiones.length = 0; pendientes.length = 0; frase();
+  run(`estadoFrase(f, "elegida")`);
+  let acabo = false;
+  const espera = run(`vaciarGuardados("frases")`).then(() => { acabo = true; });
+  for (let k = 0; k < 20; k++) await esperar();
+  res.espera_estado_antes = acabo;
+  await responder("/api/frases/fr1", { frase: { estado: "elegida", inicio_s: 1, fin_s: 2 } });
+  await espera;
+  res.espera_estado_despues = acabo;
+
+  // responderCambios: vacía el temporizador y no deja sucia; un rechazo sí
+  const invocadas = [];
+  ctx.window.__TAURI__ = { core: { invoke: async (n, a) => { invocadas.push({ n, a }); } } };
+  peticiones.length = 0; pendientes.length = 0; frase();
+  run(`st.pestana = "frases"; limiteFrase(f, "inicio_s", 1.5)`);   // en el temporizador
+  const resp = run(`responderCambios(5, false)`);
+  await responder("/api/frases/fr1", { frase: { estado: "propuesta", inicio_s: 1.5, fin_s: 2 } });
+  await resp;
+  res.resp_limpia = invocadas.filter(i => i.n === "cambios_respuesta").map(i => i.a);
+  invocadas.length = 0; peticiones.length = 0; pendientes.length = 0; frase();
+  run(`st.pestana = "frases"; limiteFrase(f, "inicio_s", 1.5)`);
+  const resp2 = run(`responderCambios(6, false)`);
+  await responder("/api/frases/fr1", { errores: ["límites no válidos"] }, 400);
+  await resp2;
+  res.resp_rechazo = invocadas.filter(i => i.n === "cambios_respuesta").map(i => i.a);
+  ctx.window.__TAURI__ = undefined;
+
+  // guardar() que lanza: «No guardado»
+  GUARDA_LANZA: {
+    run(`GUARDAR_DE.escenas = () => { throw new Error("roto"); }`);
+    run(`programarGuardado("escenas", true)`);
+    res.lanza = run(`$("#esc-estado-guardado").textContent`);
+  }
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestGuardadoAutomatico(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        r = subprocess.run([NODE, "-e", ARNES_AUTO, "--", JS], capture_output=True, text=True, timeout=60,
+                           stdin=subprocess.DEVNULL)
+        if r.returncode != 0:
+            raise AssertionError(r.stderr)
+        import json
+        cls.res = json.loads(r.stdout.strip().splitlines()[-1])
+
+    def test_clic_guarda_al_momento(self):
+        self.assertEqual(self.res["clic_al_momento"], 1)
+        self.assertEqual(self.res["clic_texto"], "Guardando…")
+        self.assertEqual(self.res["clic_acabado"], [False, "Guardado"])
+        self.assertEqual(self.res["fotos_clic"], 1)
+        self.assertEqual(self.res["musica_suelta"], 1)
+        self.assertEqual(self.res["frase_paso"], 1)
+
+    def test_escribir_guarda_a_los_400ms_una_vez(self):
+        self.assertEqual((self.res["escribir_antes"], self.res["escribir_despues"]), (0, 1))
+        self.assertEqual((self.res["fotos_campo_antes"], self.res["fotos_campo_despues"]), (0, 1))
+        self.assertEqual((self.res["frase_campo_antes"], self.res["frase_campo_despues"]), (0, 1))
+
+    def test_un_guardado_en_vuelo_y_uno_pendiente(self):
+        self.assertEqual(self.res["vuelo_durante"], 1)            # tres cambios, un solo envío en vuelo
+        self.assertEqual(self.res["vuelo_tras_primero"], 2)       # el pendiente sale al acabar el primero
+        self.assertIs(self.res["vuelo_sucio_mientras"], True)
+        self.assertEqual(self.res["vuelo_final"], [2, False])
+
+    def test_rechazo_muestra_no_guardado_y_reintenta(self):
+        self.assertEqual(self.res["rechazo"][0], True)
+        self.assertTrue(self.res["rechazo"][1].startswith("No guardado: "))
+        self.assertEqual(self.res["reintenta"], 2)
+        self.assertEqual(self.res["reintentado"], [False, "Guardado"])
+
+    def test_frase_estado_y_limites_en_cola(self):
+        r = self.res
+        self.assertEqual((r["q_uno_en_vuelo"], r["q_segundo"], r["q_final"]),
+                         (1, [{"estado": "elegida", "rev_base": "r0"}], ["elegida", 1.5, False]))
+        self.assertEqual((r["q2_uno_en_vuelo"], r["q2_segundo"], r["q2_final"]),
+                         (1, [{"inicio_s": 1, "fin_s": 3, "rev_base": "r0"}], ["descartada", 3, False]))
+        self.assertEqual((r["espera_estado_antes"], r["espera_estado_despues"]), (False, True))
+
+    def test_responder_cambios_vacia_y_solo_un_rechazo_es_sucia(self):
+        self.assertEqual(self.res["resp_limpia"], [{"seq": 5, "sucia": False, "pestana": "Frases"}])
+        self.assertEqual(self.res["resp_rechazo"], [{"seq": 6, "sucia": True, "pestana": "Frases"}])
+
+    def test_guardar_que_lanza_muestra_no_guardado(self):
+        self.assertEqual(self.res["lanza"], "No guardado: roto")
+
+    def test_sin_botones_guardar(self):
+        base = os.path.join(RAIZ, "montador", "estudio_web")
+        with open(os.path.join(base, "index.html"), encoding="utf-8") as fh: html = fh.read()
+        with open(JS, encoding="utf-8") as fh: js = fh.read()
+        for ident in ("esc-guardar", "fra-guardar", "fot-guardar", "mus-guardar", "guardar-frase"):
+            self.assertNotIn(ident, html)
+            self.assertNotIn(ident, js)
+        self.assertNotIn("Guardar límites", html)
+        self.assertNotIn("Guardar tramo", html)
+        self.assertNotIn("resolverCambiosAntesDeEnviar", js)
+
+
+
+JS_EDICION = os.path.join(RAIZ, "montador", "estudio_web", "edicion_linea.js")
+
+ARNES_EDICION = r"""
+const fs = require("fs"), vm = require("vm");
+function U() {
+  const guardado = {};
+  return new Proxy(function () {}, {
+    get(t, k) {
+      if (k in guardado) return guardado[k];
+      if (k === Symbol.toPrimitive) return () => 0;
+      if (k === Symbol.iterator) return function* () {};
+      if (k === "then") return undefined;
+      if (k === "length") return 0;
+      return (guardado[k] = U());
+    },
+    set(t, k, v) { guardado[k] = v; return true; },
+    apply() { return U(); },
+    construct() { return U(); },
+  });
+}
+class El {
+  constructor() {
+    this.children = []; this.dataset = {}; this.oy = {}; this.hidden = false; this._t = ""; this.className = ""; this.disabled = false;
+    const cl = new Set(); this.cl = cl;
+    this.classList = { add: c => cl.add(c), remove: c => cl.delete(c), contains: c => cl.has(c),
+                       toggle: (c, f) => { if (f === undefined ? !cl.has(c) : f) cl.add(c); else cl.delete(c); } };
+    this.props = {}; this.style = { setProperty: (k, v) => { this.props[k] = v; }, removeProperty: k => { delete this.props[k]; } };
+  }
+  set textContent(v) { this._t = String(v); this.children = []; }
+  get textContent() { return this._t + this.children.map(c => c.textContent).join(""); }
+  append(...c) { this.children.push(...c); }
+  addEventListener(t, f) { this.oy[t] = f; }
+  setAttribute() {}
+  remove() { this.quitado = true; }
+}
+const fetches = [], escuchas = {}, teclas = [], rafs = [];
+let respEditar = { status: 200, d: { lote: "L1", cambios: [] } }, datosLinea = null;
+async function fetch(ruta, op) {
+  fetches.push({ ruta, body: op && op.body ? JSON.parse(op.body) : null });
+  if (ruta.includes("/api/editar")) return { status: respEditar.status, json: async () => respEditar.d };
+  if (ruta.includes("/api/linea")) return { status: 200, json: async () => datosLinea };
+  return { status: 200, json: async () => ({ lote: "L0", ficheros: [] }) };
+}
+const els = {};
+const document = U();
+document.querySelector = sel => els[sel] || (els[sel] = U());
+document.querySelectorAll = () => [];
+document.createElement = () => new El();
+document.addEventListener = (tipo, f) => { if (tipo === "keydown") teclas.push(f); };
+for (const id of ["#lin-estado", "#lin-deshacer", ".tl-p-video"]) els[id] = new El();
+els["#tl-scroll"] = U();
+els["#tl-scroll"].addEventListener = (tipo, f) => { (escuchas[tipo] = escuchas[tipo] || []).push(f); };
+els["#tl-scroll"].getBoundingClientRect = () => ({ left: 100, top: 0 });
+els["#tl-scroll"].scrollLeft = 0;
+const window = U();
+window.addEventListener = () => {};
+window.__MONTADOR_MEDIOS__ = undefined;
+window.__TAURI__ = undefined;
+class HTMLElement { constructor(escribe) { this.escribe = escribe; } matches() { return this.escribe; } }
+const ctx = vm.createContext({
+  HTMLElement, document, window, localStorage: { getItem: () => null, setItem: () => {} }, location: { hash: "" }, fetch, URLSearchParams,
+  confirm: () => true, setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), console, performance, Date, Math, JSON, Promise,
+  Map, Set, Array, Object, Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp,
+  requestAnimationFrame: f => { rafs.push(f); return rafs.length; }, cancelAnimationFrame: () => {},
+});
+for (const f of process.argv[process.argv.length - 1].split("|")) vm.runInContext(fs.readFileSync(f, "utf8"), ctx);
+const run = code => vm.runInContext(code, ctx);
+const esperar = () => new Promise(r => setImmediate(r));
+const pausa = async () => { for (let k = 0; k < 30; k++) await esperar(); };
+const fotograma = () => { const hoy = rafs.splice(0); for (const f of hoy) f(); };
+
+// 2 segmentos de 120 bpm en 4/4: compases cada 2 s. d1: A(0-4) B(4-6) C(6-12); d2: D(12-16)
+const toma = (archivo, t, compases, extra = {}) => ({ archivo, entrada_s: 20, salida_s: 20 + compases * 2, trozo_entrada_s: 20, t_segmento_s: t,
+  compases, duracion_clip_s: 60, trozo_salida_s: 30, voz: false, ancla: null, ...extra });
+const linea = (orden, extraA = {}) => {
+  const T = { A: toma("A.mp4", 0, 2, extraA), B: toma("B.mp4", 4, 1), C: toma("C.mp4", 6, 3), D: toma("D.mp4", 0, 2) };
+  let t = 0;
+  const d1 = orden.map(k => { const c = T[k]; const x = { ...c, t_segmento_s: t }; t += c.compases * 2; return x; });
+  const mus = n => ({ cancion: "x", duracion_s: n * 2, compases: Array.from({ length: n + 1 }, (_, i) => i * 2) });
+  return { titulo: "P", duracion_s: 16, segmentos: [
+    { id: "d1", tipo: "clips", titulo: "Día 1", inicio_s: 0, duracion_s: 12, apertura_s: 0, musica: mus(6), tomas: d1, fotos: [], errores: [] },
+    { id: "d2", tipo: "clips", titulo: "Día 2", inicio_s: 12, duracion_s: 4, apertura_s: 0, musica: mus(2), tomas: [T.D], fotos: [], errores: [] }] };
+};
+const cargar = async orden => { datosLinea = linea(orden); await run(`cargarLinea(null, st.seqNav)`); await pausa(); };
+const clips = {};
+const clip = clave => clips[clave] || (clips[clave] = Object.assign(new El(), { dataset: { clave } }));
+const X = t => 100 + t * 10;
+const evt = (x, extra = {}) => ({ button: 0, pointerId: 1, clientX: x, clientY: 10, ctrlKey: false, metaKey: false, shiftKey: false, ...extra });
+const abajo = (clave, x, asa, extra = {}) => {
+  const a = asa ? Object.assign(new El(), { dataset: { lado: asa } }) : null;
+  const ev = evt(x, { target: { closest: s => (s === ".tl-clip" ? clip(clave) : s === ".tl-asa" ? a : null) }, ...extra });
+  for (const f of escuchas.pointerdown) f(ev);
+};
+const mover = (x, extra) => { for (const f of escuchas.pointermove) f(evt(x, extra)); };
+const soltar = async (x, extra) => { for (const f of escuchas.pointerup) f(evt(x, extra)); await pausa(); };
+const editar = () => fetches.filter(f => f.ruta.includes("/api/editar")).map(f => f.body);
+const lineas = () => fetches.filter(f => f.ruta.includes("/api/linea")).length;
+const sel = () => run(`[...L.seleccion].sort()`);
+(async () => {
+  for (let k = 0; k < 40; k++) await esperar();
+  const res = {};
+  run(`buscarLinea = () => {}; pintarPista = () => {}; pintarListaSegmentos = () => {}; pintarFichas = () => {};`);
+  run(`st.pestana = "linea"; st.proyecto = { titulo: "P" }; L.pps = 10;`);
+  await cargar(["A", "B", "C"]);
+  const A = "d1/A.mp4@20.0", B = "d1/B.mp4@20.0", C = "d1/C.mp4@20.0";
+
+  // --- imán y límites (funciones puras) ---
+  const item = k => run(`L.items[${k}]`);
+  res.iman_4_2 = run(`duracionImanada(L.items[0], 4.2, false)`);
+  res.iman_sin = run(`duracionImanada(L.items[0], 4.2, true)`);
+  res.iman_min = run(`duracionImanada(L.items[0], 0.1, false)`);
+  res.limites = run(`limitesRecorte(L.items[0])`);
+  res.limites_izq = run(`limitesRecorte(L.items[0], "fin")`);
+  run(`delete L.items[0].toma.trozo_salida_s`);
+  res.limites_izq_sin = run(`limitesRecorte(L.items[0], "fin")`);
+  run(`L.items[0].toma.duracion_clip_s = 24; L.items[0].toma.trozo_entrada_s = 20;`);
+  res.limites_fin = run(`limitesRecorte(L.items[0])`);
+  res.iman_tope = run(`duracionImanada(L.items[0], 100, false)`);
+  await cargar(["A", "B", "C"]);
+
+  // --- 50 pointermove: ni una llamada y como mucho un repintado por fotograma ---
+  fetches.length = 0; rafs.length = 0; run(`EDL.pinturas = 0`);
+  abajo("d1#0", X(4), "der");
+  for (let i = 1; i <= 50; i++) mover(X(4) + i * 0.5);
+  res.mov_llamadas = fetches.length; res.mov_rafs = rafs.length; res.mov_pinturas_antes = run(`EDL.pinturas`);
+  fotograma();
+  res.mov_pinturas = run(`EDL.pinturas`);
+  res.mov_etiqueta = els[".tl-p-video"].children[0].children[0].children[0].textContent;
+  res.mov_capa = els[".tl-p-video"].children.length;
+  // --- borde derecho: ajustar, anclar inicio ---
+  datosLinea = linea(["A", "B", "C"]);
+  respEditar = { status: 200, d: { lote: "L1", cambios: [{ ref_antes: A, ref: A }] } };
+  await soltar(X(4) + 25);
+  res.derecho = editar(); res.derecho_lineas = lineas(); res.derecho_sel = sel(); res.capa_quitada = els[".tl-p-video"].children[0].quitado === true;
+
+  // --- borde izquierdo: ajustar, anclar fin; la ref cambia y la selección la sigue ---
+  fetches.length = 0; await cargar(["A", "B", "C"]); fetches.length = 0;
+  datosLinea = linea(["A", "B", "C"], { trozo_entrada_s: 22 });
+  respEditar = { status: 200, d: { lote: "L2", cambios: [{ ref_antes: A, ref: "d1/A.mp4@22.0" }] } };
+  abajo("d1#0", X(0), "izq"); mover(X(0) + 20); fotograma(); await soltar(X(0) + 20);
+  res.izquierdo = editar(); res.izq_sel = sel(); res.izq_ref = run(`refDe(L.items[L.items.findIndex(x => L.seleccion.has(x.clave))])`);
+
+  // --- rechazo: mensaje en la barra de estado y sin recarga ---
+  await cargar(["A", "B", "C"]); fetches.length = 0;
+  respEditar = { status: 400, d: { errores: ["no caben los compases en su sitio del tramo"] } };
+  abajo("d1#2", X(12), "der"); mover(X(12) - 30); await soltar(X(12) - 30);
+  res.rechazo = { texto: els["#lin-estado"].textContent, error: els["#lin-estado"].cl.has("error"), lineas: lineas(), editar: editar().length };
+
+  // --- menos de 6 px: es un clic ---
+  fetches.length = 0; rafs.length = 0; run(`limpiarSeleccion()`);
+  abajo("d1#1", X(5)); mover(X(5) + 3); await soltar(X(5) + 3);
+  res.clic = { llamadas: fetches.filter(f => f.ruta.includes("/api/editar")).length, rafs: rafs.length, sel: sel() };
+
+  // --- mover al hueco ---
+  respEditar = { status: 200, d: { lote: "L3", cambios: [{ ref_antes: B, ref: B }] } };
+  fetches.length = 0; await cargar(["A", "B", "C"]); fetches.length = 0;
+  datosLinea = linea(["B", "A", "C"]);
+  abajo("d1#1", X(5)); mover(X(11.9)); fotograma(); await soltar(X(11.9));
+  res.mover_tras = editar();
+  fetches.length = 0; await cargar(["A", "B", "C"]); fetches.length = 0;
+  datosLinea = linea(["B", "A", "C"]);
+  abajo("d1#1", X(5)); mover(X(0.5)); await soltar(X(0.5));
+  res.mover_inicio = editar(); res.mover_sel = sel(); res.mover_sel_ref = run(`L.items.filter(x => L.seleccion.has(x.clave)).map(refDe)`);
+  // en su mismo sitio: nada
+  await cargar(["A", "B", "C"]); fetches.length = 0;
+  abajo("d1#1", X(5)); mover(X(4.5)); await soltar(X(4.5));
+  res.mover_mismo = editar();
+  // varios, en el orden de la línea aunque se eligieran al revés
+  await cargar(["A", "B", "C"]); fetches.length = 0;
+  run(`seleccionar("d1#1"); seleccionar("d1#0", { aditivo: true })`);
+  datosLinea = linea(["C", "A", "B"]);
+  abajo("d1#1", X(5)); res.varios_sel_al_pulsar = sel(); mover(X(11.9)); await soltar(X(11.9));
+  res.varios = editar();
+  // clic en uno de varios elegidos: se queda solo ese
+  await cargar(["A", "B", "C"]); fetches.length = 0;
+  run(`seleccionar("d1#1"); seleccionar("d1#0", { aditivo: true })`);
+  abajo("d1#1", X(5)); await soltar(X(5));
+  res.varios_clic = sel();
+
+  // --- fuera del segmento ---
+  await cargar(["A", "B", "C"]); fetches.length = 0;
+  abajo("d1#1", X(5)); mover(X(13)); fotograma();
+  res.hueco_fuera = run(`huecoDestino(x_(13))`);
+  res.hueco_dentro = run(`huecoDestino(x_(11.9))`);
+  res.cursor_fuera = els["#tl-scroll"].style.cursor;
+  await soltar(X(13));
+  res.fuera_editar = editar().length;
+  res.hueco_sin_arrastre = run(`huecoDestino(x_(5))`);
+  // Escape cancela
+  abajo("d1#1", X(5)); mover(X(11.9));
+  for (const f of teclas) f({ key: "Escape", ctrlKey: false, metaKey: false, altKey: false, target: null, preventDefault() {}, stopPropagation() {} });
+  await soltar(X(11.9));
+  res.escape = editar().length;
+
+  // --- fluidez: con el arrastre en marcha, un fotograma no recorre la línea ni mide el DOM ---
+  const cuenta = { filter: 0, refDe: 0, rect: 0 };
+  const rectOriginal = els["#tl-scroll"].getBoundingClientRect;
+  els["#tl-scroll"].getBoundingClientRect = () => { cuenta.rect++; return rectOriginal(); };
+  res.fluidez = {};
+  for (const modo of ["mover", "borde"]) {
+    await cargar(["A", "B", "C"]); fetches.length = 0;
+    globalThis.__cuenta = cuenta;
+    ctx.__cuenta = cuenta;
+    run(`(() => { const o = refDe; refDe = (...a) => { __cuenta.refDe++; return o(...a); };
+      L.items.filter = function (...a) { __cuenta.filter++; return Array.prototype.filter.apply(this, a); }; })()`);
+    if (modo === "mover") abajo("d1#1", X(5)); else abajo("d1#0", X(4), "der");
+    mover(X(5) + 8); fotograma();                       // aquí empieza el arrastre y se precalcula todo
+    cuenta.filter = cuenta.refDe = cuenta.rect = 0; run(`EDL.pinturas = 0`);
+    for (let i = 1; i <= 50; i++) mover(X(5) + 8 + i * 2);
+    fotograma();
+    res.fluidez[modo] = { ...cuenta, pinturas: run(`EDL.pinturas`) };
+    if (modo === "mover") {
+      els["#tl-scroll"].scrollLeft = 50;
+      for (const f of escuchas.scroll || []) f({});
+      res.origen_tras_scroll = run(`EDL.gesto.origen`);
+      els["#tl-scroll"].scrollLeft = 0;
+    }
+    run(`edicionCancelar()`);
+    run(`refDe = refDe`);
+  }
+  res.hay_escucha_scroll = (escuchas.scroll || []).length > 0;
+  els["#tl-scroll"].getBoundingClientRect = rectOriginal;
+
+  // --- deshacer: botón y Ctrl+Z (no en un campo) ---
+  fetches.length = 0;
+  els["#lin-deshacer"].oy.click(); await pausa();
+  res.boton = fetches.filter(f => f.ruta.includes("deshacer")).length;
+  fetches.length = 0;
+  const z = target => { for (const f of teclas) f({ key: "z", ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, target, preventDefault() {}, stopPropagation() {} }); };
+  z(null); await pausa();
+  res.ctrl_z = fetches.filter(f => f.ruta.includes("deshacer")).length;
+  fetches.length = 0; z(new HTMLElement(true)); await pausa();
+  res.ctrl_z_campo = fetches.filter(f => f.ruta.includes("deshacer")).length;
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+def _edicion():
+    import json
+    r = subprocess.run([NODE, "-e", ARNES_EDICION, "--", JS + "|" + JS_EDICION], capture_output=True, text=True, timeout=60,
+                       stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestEdicionLinea(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.r = _edicion()
+
+    def test_iman_a_compases(self):
+        r = self.r["iman_4_2"]
+        self.assertEqual(r["compases"], 2)
+        self.assertAlmostEqual(r["dur_s"], 4.05)                      # 4,0 + MARGEN_2C
+        self.assertAlmostEqual(self.r["iman_min"]["dur_s"], 2.05)     # nunca menos de un compás
+
+    def test_mayus_sin_iman(self):
+        r = self.r["iman_sin"]
+        self.assertIsNone(r["compases"])
+        self.assertAlmostEqual(r["dur_s"], 4.2)
+
+    def test_limites_original(self):
+        self.assertEqual(self.r["limites"], {"min_s": 2, "max_s": 40})               # 60 - 20 s de fichero por delante
+        self.assertEqual(self.r["limites_fin"], {"min_s": 2, "max_s": 4})            # 24 - 20
+        self.assertLessEqual(self.r["iman_tope"]["dur_s"], 4)
+        # borde izquierdo: hasta el final del trozo (30), no el de la toma centrada (24); sin él, el de la toma
+        self.assertEqual(self.r["limites_izq"], {"min_s": 2, "max_s": 30})
+        self.assertEqual(self.r["limites_izq_sin"], {"min_s": 2, "max_s": 24})
+
+    def test_fotograma_sin_recorrer_la_linea_ni_medir_el_dom(self):
+        for modo in ("mover", "borde"):
+            r = self.r["fluidez"][modo]
+            self.assertEqual((r["filter"], r["refDe"], r["rect"]), (0, 0, 0), modo)
+            self.assertEqual(r["pinturas"], 1, modo)                   # 50 movimientos, un repintado
+        self.assertTrue(self.r["hay_escucha_scroll"])
+        self.assertEqual(self.r["origen_tras_scroll"], 50)             # al desplazarse la línea se vuelve a medir
+
+    def test_soltar_borde_derecho_llama_ajustar_anclar_inicio(self):
+        self.assertEqual(self.r["derecho"], [{"accion": "ajustar", "refs": ["d1/A.mp4@20.0"], "duracion": 6.05, "anclar": "inicio"}])
+        self.assertEqual(self.r["derecho_lineas"], 1)                  # una sola recarga
+        self.assertTrue(self.r["capa_quitada"])
+
+    def test_soltar_borde_izquierdo_anclar_fin(self):
+        self.assertEqual(self.r["izquierdo"], [{"accion": "ajustar", "refs": ["d1/A.mp4@20.0"], "duracion": 2.05, "anclar": "fin"}])
+
+    def test_rechazo_vuelve_y_avisa(self):
+        r = self.r["rechazo"]
+        self.assertEqual(r["texto"], "no caben los compases en su sitio del tramo")
+        self.assertTrue(r["error"])
+        self.assertEqual((r["editar"], r["lineas"]), (1, 0))           # se intentó una vez y no se recargó
+
+    def test_pointermove_no_llama_api(self):
+        r = self.r
+        self.assertEqual(r["mov_llamadas"], 0)
+        self.assertLessEqual(r["mov_rafs"], 1)
+        self.assertEqual(r["mov_pinturas_antes"], 0)
+        self.assertEqual(r["mov_pinturas"], 1)                         # 50 movimientos, un repintado
+        self.assertEqual(r["mov_capa"], 1)
+        self.assertEqual(r["mov_etiqueta"], "3 compases · 6,0 s")
+
+    def test_arrastre_menor_6px_es_clic(self):
+        self.assertEqual(self.r["clic"], {"llamadas": 0, "rafs": 0, "sel": ["d1#1"]})
+
+    def test_mover_al_hueco(self):
+        self.assertEqual(self.r["mover_tras"], [{"accion": "mover", "refs": ["d1/B.mp4@20.0"], "tras": "d1/C.mp4@20.0"}])
+        self.assertEqual(self.r["mover_inicio"], [{"accion": "mover", "refs": ["d1/B.mp4@20.0"], "inicio": True}])
+        self.assertEqual(self.r["mover_mismo"], [])
+        self.assertEqual(self.r["mover_sel_ref"], ["d1/B.mp4@20.0"])
+        self.assertEqual(self.r["mover_sel"], ["d1#0"])                # B es ahora el primero
+
+    def test_mover_varios_en_orden(self):
+        self.assertEqual(self.r["varios_sel_al_pulsar"], ["d1#0", "d1#1"])   # pulsar uno de varios no los suelta
+        self.assertEqual(self.r["varios"], [{"accion": "mover", "refs": ["d1/A.mp4@20.0", "d1/B.mp4@20.0"], "tras": "d1/C.mp4@20.0"}])
+        self.assertEqual(self.r["varios_clic"], ["d1#1"])
+
+    def test_hueco_fuera_de_segmento_es_null(self):
+        r = self.r
+        self.assertIsNone(r["hueco_fuera"])
+        self.assertEqual(r["hueco_dentro"], {"sid": "d1", "trasRef": "d1/C.mp4@20.0", "x": 120})
+        self.assertEqual(r["cursor_fuera"], "not-allowed")
+        self.assertEqual((r["fuera_editar"], r["escape"]), (0, 0))
+        self.assertIsNone(r["hueco_sin_arrastre"])
+
+    def test_ctrl_z_deshace_salvo_en_campo(self):
+        r = self.r
+        self.assertEqual((r["boton"], r["ctrl_z"], r["ctrl_z_campo"]), (1, 1, 0))
+
+    def test_seleccion_sigue_ref_nueva_tras_recarga(self):
+        self.assertEqual(self.r["izq_sel"], ["d1#0"])
+        self.assertEqual(self.r["izq_ref"], "d1/A.mp4@22.0")
+
+    def test_html_tiene_boton_y_script(self):
+        with open(os.path.join(WEB, "index.html"), encoding="utf-8") as f:
+            h = f.read()
+        self.assertIn('id="lin-deshacer"', h)
+        self.assertIn('src="edicion_linea.js"', h)
+        self.assertNotIn("claude-deshacer", h)
+
+
+ARNES_CALIDAD = r"""
+const fs = require("fs"), vm = require("vm");
+function U() {
+  const guardado = {};
+  return new Proxy(function () {}, {
+    get(t, k) {
+      if (k in guardado) return guardado[k];
+      if (k === Symbol.toPrimitive) return () => 0;
+      if (k === Symbol.iterator) return function* () {};
+      if (k === "then") return undefined;
+      if (k === "length") return 0;
+      return (guardado[k] = U());
+    },
+    set(t, k, v) { guardado[k] = v; return true; },
+    apply() { return U(); },
+    construct() { return U(); },
+  });
+}
+const modo = process.argv[process.argv.length - 2];       // «app» o «web»
+const enApp = modo === "app";
+let ahora = 1000;
+const lineaNueva = { segmentos: [{ id: "d1", tipo: "clips", tomas: [
+  { archivo: "A.mp4", proxy_ligero: ".cache/proxies-240/A.mp4" }, { archivo: "B.mp4", proxy_ligero: ".cache/proxies-240/B.mp4" }] }] };
+async function fetch(u) { return { status: 200, json: async () => (String(u).includes("/api/linea") ? lineaNueva : {}) }; }
+process.on("unhandledRejection", () => {});
+function video(nombre) {
+  const clases = new Set(), v = {
+    nombre, hidden: true, dataset: {}, style: {}, readyState: 0, seeking: false, paused: true, muted: true, seeks: [],
+    cambiosDeSrc: 0, _ct: 0,
+    classList: { add: c => clases.add(c), remove: c => clases.delete(c), contains: c => clases.has(c),
+                 toggle: (c, on) => { if (on) clases.add(c); else clases.delete(c); } },
+    get currentTime() { return v._ct; }, set currentTime(x) { v._ct = x; v.seeks.push(x); },
+    set src(s) { v.cambiosDeSrc++; v._src = s; v.readyState = 0; }, get src() { return v._src; },
+    play() { v.paused = false; return Promise.resolve(); }, pause() { v.paused = true; },
+    addEventListener() {}, removeEventListener() {},
+  };
+  return v;
+}
+const va = video("a"), vb = video("b");
+const els = { "#lin-va": va, "#lin-vb": vb };
+const invocaciones = [], oyentes = {}, almacen = {};
+const selectores = [];
+const sel = { value: "normal", addEventListener: (t, f) => { sel.cambio = f; } };
+els["#tl-calidad"] = sel;
+const estado = { hidden: false, textContent: "", classList: { toggle() {} } };
+els["#tl-calidad-estado"] = estado;
+const etq = { hidden: false }; els["#tl-calidad-etq"] = etq;
+const document = U();
+document.querySelector = s => els[s] || (els[s] = U());
+const window = U();
+window.__TAURI__ = enApp ? {
+  core: { invoke: async (n, a) => {
+    if (n === "api") return { estado: 200, cuerpo: a && a.op === "linea" ? lineaNueva : {} };
+    invocaciones.push(n); return null; } },
+  event: { listen: async (n, f) => { oyentes[n] = f; return () => {}; } },
+} : undefined;
+window.__MONTADOR_MEDIOS__ = "http://127.0.0.1:1/k/";
+class HTMLElement { constructor(e) { this.escribe = e; } matches() { return this.escribe; } }
+const ctx = vm.createContext({
+  HTMLElement, document, window, location: { hash: "" }, fetch, confirm: () => true, performance: { now: () => ahora },
+  localStorage: { getItem: k => (k in almacen ? almacen[k] : null), setItem: (k, v) => { almacen[k] = v; } },
+  setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, cancelAnimationFrame: () => {},
+  console, Date, Math, JSON, Promise, Map, Set, Array, Object, Number, String, Infinity, Symbol, URLSearchParams,
+});
+vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
+const run = code => vm.runInContext(code, ctx);
+const esperar = () => new Promise(r => setImmediate(r));
+const toma = (a, lig) => ({ archivo: a, proxy: "proxies/" + a, proxy_ligero: lig ? ".cache/proxies-240/" + a : null, entrada_s: 10, salida_s: 15 });
+const seg = { id: "d1", tipo: "clips" };
+(async () => {
+  for (let k = 0; k < 20; k++) await esperar();
+  const res = {};
+  const poner = (ligA, ligB) => run(`L.datos = { segmentos: [{ id: "d1", tipo: "clips", tomas: [${JSON.stringify(toma("A.mp4", ligA))}, ${JSON.stringify(toma("B.mp4", ligB))}] }] };
+    L.items = L.datos.segmentos[0].tomas.map((t, k) => ({ clave: "d1#" + k, tipo: "video", seg: ${JSON.stringify(seg)}, ini: k * 5, fin: k * 5 + 5, toma: t }));
+    L.total = 10; L.t = 0; st.pestana = "linea";`);
+  // 1. ligera con ligeros
+  poner(true, true);
+  await run(`fijarCalidad("ligera")`);
+  res.invocado_con_todos = invocaciones.slice();
+  run(`reproducirLinea()`); run(`pintarLinea()`);
+  res.src_a = va.src; res.src_b = vb.src;
+  // 2. cambiar a normal en plena reproducción: el de delante sigue; el precargado se recarga
+  const srcAntes = va.cambiosDeSrc;
+  await run(`fijarCalidad("normal")`); run(`pintarLinea()`);
+  res.delante_src_cambios = va.cambiosDeSrc - srcAntes;
+  res.delante_src = va.src; res.b_src_tras_cambio = vb.src;
+  // 3. ligera sin ligero en la toma B: usa el normal
+  await run(`fijarCalidad("ligera")`);
+  res.proxyDe = run(`[proxyDe(L.items[0].toma), proxyDe({ proxy: "proxies/Z.mp4", proxy_ligero: null })]`);
+  // 4. elegir ligera sin ligeros lanza generar (una sola vez)
+  invocaciones.length = 0;
+  poner(false, false);
+  await run(`fijarCalidad("normal")`); await run(`fijarCalidad("ligera")`);
+  res.lanza = invocaciones.slice();
+  res.aviso = estado.textContent;
+  await run(`lanzarLigeros()`);
+  res.no_repite = invocaciones.length;
+  // 5. fin de la tarea: se pone proxy_ligero sin recargar la línea
+  if (enApp) {
+    await oyentes["tarea-progreso"]({ payload: { tipo: "ligeros", evento: { paso: "proxy", i: 2, n: 5 } } });
+    res.progreso = estado.textContent;
+    await oyentes["tarea-fin"]({ payload: { tipo: "ligeros", ok: true, resultado: {} } });
+    res.tras_fin = run(`L.items.map(x => x.toma.proxy_ligero)`);
+    await oyentes["calidad-previa"]({ payload: "normal" });
+    res.menu = run(`CAL.actual`);
+    res.etq_oculta = etq.hidden;
+  } else {
+    res.guardado = almacen["montador.calidad_previa"];
+    res.web_sin_invocar = invocaciones.length;
+  }
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+def _calidad(modo):
+    import json
+    r = subprocess.run([NODE, "-e", ARNES_CALIDAD, "--", modo, JS], capture_output=True, text=True, timeout=60,
+                       stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestCalidad(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _calidad("app")
+        cls.web = _calidad("web")
+
+    def test_ligera_usa_proxy_ligero(self):
+        self.assertIn("proxies-240/A.mp4", self.app["src_a"])
+        self.assertNotIn("generar_ligeros", self.app["invocado_con_todos"])           # nada que generar si ya están todos
+
+    def test_ligera_sin_ligero_usa_normal(self):
+        self.assertEqual(self.app["proxyDe"], [".cache/proxies-240/A.mp4", "proxies/Z.mp4"])
+
+    def test_cambiar_calidad_no_corta_la_reproduccion(self):
+        self.assertEqual(self.app["delante_src_cambios"], 0)           # el clip actual sigue como estaba
+        self.assertIn("proxies-240/A.mp4", self.app["delante_src"])
+        self.assertIn("proxies/B.mp4", self.app["b_src_tras_cambio"])   # el siguiente ya va con la calidad nueva
+
+    def test_elegir_ligera_sin_ligeros_lanza_generar(self):
+        self.assertEqual(self.app["lanza"], ["generar_ligeros"])
+        self.assertEqual(self.app["no_repite"], 1)
+        self.assertEqual(self.app["progreso"], "Preparando la vista ligera: 2 de 5")
+        self.assertEqual(self.app["tras_fin"], [".cache/proxies-240/A.mp4", ".cache/proxies-240/B.mp4"])
+        self.assertEqual(self.app["menu"], "normal")                    # el evento del menú Ver cambia la calidad
+        self.assertTrue(self.app["etq_oculta"])                         # en la app se elige en el menú
+
+    def test_web_guarda_en_localStorage(self):
+        self.assertEqual(self.web["guardado"], "ligera")
+        self.assertEqual(self.web["web_sin_invocar"], 0)               # la web no genera: usa los que haya
+        self.assertIn("no los genera", self.web["aviso"])              # y avisa de que faltan
+        self.assertNotIn("no los genera", self.app["aviso"])           # (la app sí los genera)
+
+    def test_la_url_del_ligero_es_proxies_240(self):
+        with open(JS, encoding="utf-8") as f:
+            js = f.read()
+        self.assertIn("proxies-240/", js)
+        self.assertNotIn(".cache", self.app["src_a"])
+        self.assertEqual(self.app["src_a"], "http://127.0.0.1:1/k/proxies-240/A.mp4")
 
 
 if __name__ == "__main__":
@@ -1060,6 +2199,127 @@ const nombres = () => [va, vb].filter(v => v.esDelante()).map(v => v.nombre);
 """
 
 
+ARNES_PAUSA = r"""
+const fs = require("fs"), vm = require("vm");
+function U() {
+  const guardado = {};
+  return new Proxy(function () {}, {
+    get(t, k) {
+      if (k in guardado) return guardado[k];
+      if (k === Symbol.toPrimitive) return () => 0;
+      if (k === Symbol.iterator) return function* () {};
+      if (k === "then") return undefined;
+      if (k === "length") return 0;
+      return (guardado[k] = U());
+    },
+    set(t, k, v) { guardado[k] = v; return true; },
+    apply() { return U(); },
+    construct() { return U(); },
+  });
+}
+async function fetch() { return { status: 200, json: async () => ({}) }; }
+let ahora = 1000;
+// Un <video> cuyo seek tarda: currentTime pone `seeking` hasta que la prueba lo acaba.
+function video(nombre) {
+  const clases = new Set(), v = {
+    nombre, hidden: true, dataset: {}, style: {}, readyState: 0, seeking: false, paused: true, muted: true, seeks: [], _ct: 0,
+    classList: { add: c => clases.add(c), remove: c => clases.delete(c), contains: c => clases.has(c),
+                 toggle: (c, on) => { if (on) clases.add(c); else clases.delete(c); } },
+    get currentTime() { return v._ct; },
+    set currentTime(x) { v._ct = x; v.seeking = true; v.seeks.push(x); },
+    set src(s) { v._src = s; v.readyState = 0; }, get src() { return v._src; },
+    play() { v.paused = false; return Promise.resolve(); }, pause() { v.paused = true; },
+    addEventListener() {}, removeEventListener() {},
+    cargar(ct) { v.readyState = 4; v._ct = ct; v.seeks.length = 0; },
+    acabarSeek() { v.seeking = false; v.readyState = 4; },
+    esDelante: () => clases.has("delante"),
+  };
+  return v;
+}
+const va = video("a"), vb = video("b"), els = { "#lin-va": va, "#lin-vb": vb };
+const document = U();
+document.querySelector = sel => els[sel] || (els[sel] = U());
+const window = U(); window.__TAURI__ = undefined;
+let rafs = [];
+const ctx = vm.createContext({
+  document, window, location: { hash: "" }, fetch, confirm: () => true, performance: { now: () => ahora },
+  setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(),
+  requestAnimationFrame: f => { rafs.push(f); return rafs.length; }, cancelAnimationFrame: () => {},
+  console, Date, Math, JSON, Promise, Map, Set, Array, Object, Number, String, Infinity, Symbol,
+});
+vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
+const run = code => vm.runInContext(code, ctx);
+const esperar = () => new Promise(r => setImmediate(r));
+const seg = { id: "d1", titulo: "Día 1" };
+const toma = (archivo, entrada) => ({ archivo, proxy: "proxies/" + archivo, entrada_s: entrada, salida_s: entrada + 5, voz: false, ancla: null });
+const nombres = () => [va, vb].filter(v => v.esDelante()).map(v => v.nombre);
+const fotograma = () => { const f = rafs; rafs = []; ahora += 16; for (const g of f) g(); };
+(async () => {
+  for (let k = 0; k < 20; k++) await esperar();
+  run(`L.items = [
+    { clave: "d1#0", tipo: "video", seg: ${JSON.stringify(seg)}, ini: 0, fin: 5, toma: ${JSON.stringify(toma("A.mp4", 10))} },
+    { clave: "d1#1", tipo: "video", seg: ${JSON.stringify(seg)}, ini: 5, fin: 10, toma: ${JSON.stringify(toma("B.mp4", 20))} },
+    { clave: "d1#2", tipo: "video", seg: ${JSON.stringify(seg)}, ini: 10, fin: 15, toma: ${JSON.stringify(toma("C.mp4", 40))} },
+  ]; L.total = 15; L.t = 0; st.pestana = "linea";`);
+  const res = {};
+  run(`pintarLinea()`); va.cargar(10); va.readyState = 4;     // en pausa, delante A; B se precarga detrás
+  run(`pintarLinea()`); vb.cargar(20);
+  rafs = [];
+  // salto en pausa a C (no precargada): carga su src y busca; mientras busca, delante sigue A
+  run(`buscarLinea(12)`);
+  vb.cargar(40); vb.seeks.length = 0;                          // metadatos de C en el otro <video> (b)
+  fotograma();                                                  // alinea: busca 42
+  res.c_seeks = vb.seeks.slice();
+  res.mientras_busca = { delante: nombres(), rafs: rafs.length };
+  vb.acabarSeek();
+  fotograma();
+  res.tras_seek = { delante: nombres(), rafs: rafs.length };
+  // salto en pausa a 0,3 s de la entrada de la toma B (dentro de la tolerancia de reproducción): busca el cabezal
+  run(`buscarLinea(2)`); va.cargar(10); va.seeks.length = 0; fotograma(); va.acabarSeek(); fotograma();
+  vb.cargar(20); vb.readyState = 4; vb.seeks.length = 0; va.seeks.length = 0;
+  run(`buscarLinea(5.3)`);
+  res.cerca_de_entrada = { b: vb.seeks.slice(), a: va.seeks.slice() };
+  // un seek que nunca acaba no deja el bucle para siempre: vence CAMBIO_MAX_MS
+  run(`buscarLinea(12)`);
+  for (let k = 0; k < 200 && rafs.length; k++) { ahora += 20; fotograma(); }
+  res.vencido = { rafs: rafs.length, cambio: run(`L.cambio === null`) };
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+def _pausa():
+    import json
+    r = subprocess.run([NODE, "-e", ARNES_PAUSA, "--", JS], capture_output=True, text=True, timeout=60,
+                       stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestSaltoEnPausa(unittest.TestCase):
+    """PT-09: en pausa, un salto a una toma no precargada acaba mostrando la toma nueva en el punto del cabezal."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.a = _pausa()
+
+    def test_el_salto_busca_el_cabezal_y_se_resuelve_solo(self):
+        a = self.a
+        self.assertEqual(a["c_seeks"], [42])
+        self.assertEqual(a["mientras_busca"]["delante"], ["a"])      # aún con la toma anterior...
+        self.assertEqual(a["mientras_busca"]["rafs"], 1)             # ...pero repintando hasta que acabe el seek
+        self.assertEqual(a["tras_seek"]["delante"], ["b"])           # acabado el seek, delante la nueva
+        self.assertEqual(a["tras_seek"]["rafs"], 0)                  # y ya no repinta
+
+    def test_en_pausa_se_muestra_el_fotograma_del_cabezal_no_el_de_la_entrada(self):
+        self.assertEqual(self.a["cerca_de_entrada"]["b"], [20.3])
+
+    def test_un_seek_que_no_acaba_vence_por_tiempo(self):
+        self.assertEqual(self.a["vencido"], {"rafs": 0, "cambio": True})
+
+
 def _cambio(modo):
     import json
     r = subprocess.run([NODE, "-e", ARNES_CAMBIO, "--", modo, JS], capture_output=True, text=True, timeout=60,
@@ -1122,3 +2382,1519 @@ class TestCambioDeToma(unittest.TestCase):
             self.assertEqual(a["foto"]["hidden"], [True, True])
             self.assertEqual(a["foto"]["delante"], [])
             self.assertEqual(a["foto"]["pausados"], [True, True])
+
+
+ARNES_COMPILAR = r"""
+const fs = require("fs"), vm = require("vm");
+const enApp = process.argv[process.argv.length - 3] === "app";
+function U() {
+  const guardado = {};
+  return new Proxy(function () {}, {
+    get(t, k) {
+      if (k in guardado) return guardado[k];
+      if (k === Symbol.toPrimitive) return () => 0;
+      if (k === Symbol.iterator) return function* () {};
+      if (k === "then") return undefined;
+      if (k === "length") return 0;
+      return (guardado[k] = U());
+    },
+    set(t, k, v) { guardado[k] = v; return true; },
+    apply() { return U(); },
+    construct() { return U(); },
+  });
+}
+const invocaciones = [], oyentes = {}, clics = {}, mensajes = [];
+let respuestas = {}, alDia = true, respuestaConfirm = () => true, finalRechazada = false, previaFalla = false;
+async function fetch() { return { status: 200, json: async () => ({ segmentos: [] }) }; }
+const els = {};
+const document = U();
+document.querySelector = sel => els[sel] || (els[sel] = U());
+const escDoc = {};
+document.addEventListener = (tipo, f) => { (escDoc[tipo] = escDoc[tipo] || []).push(f); };
+for (const id of ["#compilar-boton", "#compilar-previa", "#compilar-final", "#compilar-cancelar", "#compilar-carpeta", "#compilar-fin-cerrar"]) {
+  els[id] = U(); els[id].addEventListener = (tipo, f) => { if (tipo === "click") clics[id] = f; };
+}
+const window = U();
+window.addEventListener = () => {};
+window.__MONTADOR_MEDIOS__ = undefined;
+window.__TAURI__ = enApp ? {
+  core: { invoke: async (nombre, a) => {
+    invocaciones.push({ nombre, a });
+    if (nombre === "estado_app") return { tema: "oscuro", generacion: 1, proyecto: "/v/P/montaje", recientes: [] };
+    if (nombre === "api") {
+      if (a.op === "previa_al_dia" && previaFalla) throw new Error("sin red");
+      if (a.op === "previa_al_dia") return { estado: 200, cuerpo: { al_dia: alDia, previa: null } };
+      return { estado: 200, cuerpo: { segmentos: [], titulo: "Picos" } };
+    }
+    if (nombre === "claude_historial") return [];
+    if (nombre === "compilar" && a.tipo === "final" && finalRechazada) throw "la versión final no se ha confirmado";
+    if (nombre in respuestas) { const r = respuestas[nombre]; if (typeof r === "function") return r(a); return r; }
+    return null;
+  } },
+  event: { listen: async (nombre, f) => { const antes = oyentes[nombre]; oyentes[nombre] = ev => { if (antes) antes(ev); return f(ev); }; return () => {}; } },
+} : undefined;
+class HTMLElement { constructor(escribe) { this.escribe = escribe; } matches() { return this.escribe; } }
+const ctx = vm.createContext({
+  HTMLElement, document, window, localStorage: { getItem: () => null, setItem: () => {} }, location: { hash: "" }, fetch, URLSearchParams,
+  confirm: m => { mensajes.push(m); return respuestaConfirm(m); },
+  setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, performance, Date, Math, JSON, Promise, Map, Set, Array, Object,
+  Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp,
+});
+const fuentes = process.argv[process.argv.length - 1].split("|");
+for (const f of fuentes) vm.runInContext(fs.readFileSync(f, "utf8"), ctx);
+const run = code => vm.runInContext(code, ctx);
+const esperar = () => new Promise(r => setImmediate(r));
+const pausa = async () => { for (let k = 0; k < 20; k++) await esperar(); };
+const llamadas = nombre => invocaciones.filter(i => i.nombre === nombre).map(i => i.a);
+(async () => {
+  await pausa();
+  const res = {};
+  res.hidden_inicial = els["#compilar"] ? els["#compilar"].hidden : null;
+  res.oyentes = Object.keys(oyentes).filter(k => k.startsWith("tarea-"));
+  res.invoca_tarea_en_curso = llamadas("tarea_en_curso").length;
+  if (!enApp) { console.log(JSON.stringify(res)); return; }
+  run(`st.proyecto = { titulo: "Picos" }`);
+
+  // previa: invoca compilar sin preguntar nada
+  await clics["#compilar-previa"](); await pausa();
+  res.previa = llamadas("compilar");
+  res.previa_confirm = mensajes.length;
+  res.desactivado_en_curso = els["#compilar-boton"].disabled;
+  res.cancelar_visible = els["#compilar-cancelar"].hidden === false;
+  // un segundo clic con la tarea en curso no vuelve a invocar
+  await clics["#compilar-previa"](); await pausa();
+  res.previa_doble = llamadas("compilar").length;
+
+  // progreso: segmento 2 de 4 con el 52 % del segmento -> 38 %
+  oyentes["tarea-progreso"]({ payload: { tipo: "previa", evento: { paso: "segmento", i: 2, n: 4, id: "dia2" } } });
+  res.progreso_paso = els["#compilar-texto"].textContent;
+  oyentes["tarea-progreso"]({ payload: { tipo: "previa", evento: { hecho_s: 2.08, total_s: 4 } } });
+  res.progreso = els["#compilar-texto"].textContent;
+  res.relleno = els["#compilar-relleno"].style.width;
+  res.barra_visible = els["#compilar-barra"].hidden === false;
+  oyentes["tarea-progreso"]({ payload: { tipo: "previa", evento: { paso: "unir" } } });
+  oyentes["tarea-progreso"]({ payload: { tipo: "previa", evento: { hecho_s: 1, total_s: 4 } } });
+  res.progreso_unir = els["#compilar-texto"].textContent;
+
+  // cancelar
+  await clics["#compilar-cancelar"](); await pausa();
+  res.cancelar = llamadas("cancelar_tarea").length;
+  oyentes["tarea-progreso"]({ payload: { tipo: "previa", evento: { hecho_s: 3, total_s: 4 } } });
+  res.cancelar_deshabilitado = els["#compilar-cancelar"].disabled;
+
+  // fin ok de la previa
+  oyentes["tarea-fin"]({ payload: { tipo: "previa", ok: true, resultado: { salida: "/v/P/montaje/previas/Picos v3 (baja).mp4" } } });
+  res.fin_texto = els["#compilar-fin-texto"].textContent;
+  res.fin_visible = els["#compilar-fin"].hidden === false;
+  res.fin_carpeta_visible = els["#compilar-carpeta"].hidden === false;
+  res.fin_boton_activo = els["#compilar-boton"].disabled === false;
+  res.fin_barra_oculta = els["#compilar-barra"].hidden;
+  await clics["#compilar-carpeta"](); await pausa();
+  res.abrir_carpeta = llamadas("abrir_carpeta");
+
+  // final: la página ya no pregunta (lo hace Rust dentro de `compilar`); solo pasa `avisoPrevia` y, si Rust dice que
+  // no, vuelve al reposo sin mostrar un error
+  mensajes.length = 0; finalRechazada = true; alDia = false;
+  await clics["#compilar-final"](); await pausa();
+  res.final_no = { invocaciones: llamadas("compilar").slice(1), en_curso: els["#compilar-boton"].disabled, fin_visible: els["#compilar-fin"].hidden === false };
+  finalRechazada = false; alDia = true;
+  await clics["#compilar-final"](); await pausa();
+  res.final_al_dia = llamadas("compilar").pop();
+  oyentes["tarea-fin"]({ payload: { tipo: "final", ok: false, error: "x" } });
+  // si falla la consulta de la previa, la final sigue y el diálogo avisa
+  previaFalla = true;
+  await clics["#compilar-final"](); await pausa();
+  res.final_previa_falla = llamadas("compilar").pop();
+  previaFalla = false;
+  oyentes["tarea-fin"]({ payload: { tipo: "final", ok: false, error: "x" } });
+  alDia = false;
+  await clics["#compilar-final"](); await pausa();
+  res.final_si = llamadas("compilar");
+  res.confirm_final = mensajes.length;
+  res.cancelar_reactivado = els["#compilar-cancelar"].disabled;
+  const anchos = [];
+  const ev = e => { oyentes["tarea-progreso"]({ payload: { tipo: "final", evento: e } }); anchos.push(parseInt(els["#compilar-relleno"].style.width)); };
+  ev({ paso: "segmento", i: 1, n: 2, id: "a" }); ev({ hecho_s: 5, total_s: 5 });
+  ev({ paso: "segmento", i: 2, n: 2, id: "b" }); ev({ hecho_s: 5, total_s: 5 });
+  ev({ paso: "unir" }); ev({ hecho_s: 10, total_s: 10 });
+  ev({ paso: "previa" }); ev({ hecho_s: 10, total_s: 10 });
+  ev({ paso: "movil" }); ev({ hecho_s: 10, total_s: 10 });
+  ev({ paso: "mlt" });
+  res.anchos_final = anchos;
+  oyentes["tarea-fin"]({ payload: { tipo: "final", ok: true, resultado: { rutas: { final: "/v/Montajes/Picos/Picos v3.mp4", previa: "x", movil: "y", mlt: "z" } } } });
+  res.fin_final = els["#compilar-fin-texto"].textContent;
+  await clics["#compilar-carpeta"](); await pausa();
+  res.abrir_carpeta_final = llamadas("abrir_carpeta").pop();
+
+  // doble clic en Final: una sola confirmación
+  oyentes["tarea-fin"]({ payload: { tipo: "final", ok: false, error: "x" } });
+  const antesDoble = llamadas("compilar").length;
+  const d1 = clics["#compilar-final"](), d2 = clics["#compilar-final"]();
+  await d1; await d2; await pausa();
+  res.doble_confirm = llamadas("compilar").length - antesDoble;
+  oyentes["tarea-fin"]({ payload: { tipo: "final", ok: false, error: "x" } });
+
+  // menú: Escape y clic fuera lo cierran
+  els["#compilar-menu"].hidden = false;
+  for (const f of escDoc.keydown) f({ key: "Escape" });
+  res.escape = els["#compilar-menu"].hidden;
+  els["#compilar-menu"].hidden = false;
+  for (const f of escDoc.click) f({ target: { closest: () => null } });
+  res.fuera = els["#compilar-menu"].hidden;
+  els["#compilar-menu"].hidden = false;
+  for (const f of escDoc.click) f({ target: { closest: () => ({}) } });
+  res.dentro = els["#compilar-menu"].hidden;
+
+  // fin con error e incompleta
+  respuestas = {};
+  await clics["#compilar-previa"](); await pausa();
+  oyentes["tarea-fin"]({ payload: { tipo: "final", ok: false, error: "pico real +0.4 dBTP", incompleta: "AVISO: a medias\nEscritas:\n  - vídeo final 1080p: /v/Montajes/Picos/Picos v4.mp4" } });
+  res.error_texto = els["#compilar-fin-texto"].textContent;
+  res.error_detalle = els["#compilar-fin-detalle"].textContent;
+  res.error_carpeta = run(`COMP.carpeta`);
+  res.error_clase = els["#compilar-fin"].classList;
+  oyentes["tarea-fin"]({ payload: { tipo: "previa", ok: false, error: "cancelado" } });
+  res.cancelado_texto = els["#compilar-fin-texto"].textContent;
+
+  // rechazo de Rust («ya hay una tarea en curso»): se vuelve al reposo con el mensaje
+  respuestas = { compilar: () => { throw "ya hay una tarea en curso"; } };
+  await clics["#compilar-previa"](); await pausa();
+  res.rechazo_texto = els["#compilar-fin-texto"].textContent;
+  res.rechazo_activo = els["#compilar-boton"].disabled === false;
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+def _compilar(modo):
+    import json
+    r = subprocess.run([NODE, "-e", ARNES_COMPILAR, "--", modo, "x", JS + "|" + JS_COMPILAR], capture_output=True, text=True,
+                       timeout=60, stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestCompilar(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _compilar("app")
+        cls.web = _compilar("web")
+
+    def test_oculto_en_web(self):
+        self.assertNotEqual(self.web["hidden_inicial"], False)
+        self.assertEqual(self.web["oyentes"], [])
+        self.assertEqual(self.web["invoca_tarea_en_curso"], 0)
+        self.assertEqual(self.app["hidden_inicial"], False)
+        self.assertEqual(sorted(self.app["oyentes"]), ["tarea-fin", "tarea-progreso"])
+        self.assertEqual(self.app["invoca_tarea_en_curso"], 1)
+
+    def test_previa_invoca_compilar(self):
+        self.assertEqual(self.app["previa"], [{"tipo": "previa"}])
+        self.assertEqual(self.app["previa_confirm"], 0)
+
+    def test_final_la_confirma_rust_no_la_pagina(self):
+        a = self.app
+        # rechazada por Rust: se invocó con el aviso (no hay previa al día), sin error visible y sin confirm() de la página
+        self.assertEqual(a["final_no"]["invocaciones"], [{"tipo": "final", "avisoPrevia": True}])
+        self.assertFalse(a["final_no"]["fin_visible"])
+        self.assertEqual(a["final_al_dia"], {"tipo": "final", "avisoPrevia": False})
+        self.assertEqual(a["final_si"][-1], {"tipo": "final", "avisoPrevia": True})
+        self.assertEqual(a["confirm_final"], 0)
+        self.assertEqual(a["final_previa_falla"], {"tipo": "final", "avisoPrevia": True})
+
+    def test_progreso_pinta_barra(self):
+        a = self.app
+        self.assertEqual(a["progreso_paso"], "Compilando: segmento 2 de 4 · 23 %")   # previa: segmentos 0-90 %
+        self.assertEqual(a["progreso"], "Compilando: segmento 2 de 4 · 34 %")
+        self.assertEqual(a["relleno"], "34%")
+        self.assertTrue(a["barra_visible"])
+        self.assertEqual(a["progreso_unir"], "Compilando: uniendo · 93 %")     # unir 90-100 %
+
+    def test_fin_ok_muestra_abrir_carpeta(self):
+        a = self.app
+        self.assertEqual(a["fin_texto"], "Previa lista: Picos v3 (baja).mp4")
+        self.assertTrue(a["fin_visible"] and a["fin_carpeta_visible"] and a["fin_boton_activo"])
+        self.assertTrue(a["fin_barra_oculta"])
+        self.assertEqual(a["abrir_carpeta"], [{"ruta": "/v/P/montaje/previas"}])
+        self.assertEqual(a["fin_final"], "Versión final lista: Picos v3.mp4")
+        self.assertEqual(a["abrir_carpeta_final"], {"ruta": "/v/Montajes/Picos"})
+
+    def test_fin_error_muestra_mensaje_e_incompleta(self):
+        a = self.app
+        self.assertEqual(a["error_texto"], "No se pudo compilar: pico real +0.4 dBTP")
+        self.assertIn("AVISO: a medias", a["error_detalle"])
+        self.assertEqual(a["error_carpeta"], "/v/Montajes/Picos")
+        self.assertEqual(a["cancelado_texto"], "Compilación cancelada")
+
+    def test_cancelar(self):
+        self.assertEqual(self.app["cancelar"], 1)
+        self.assertTrue(self.app["cancelar_deshabilitado"])      # los eventos de progreso no lo reactivan
+        self.assertFalse(self.app["cancelar_reactivado"])        # una tarea nueva sí
+
+    def test_doble_clic_en_final_una_confirmacion(self):
+        self.assertEqual(self.app["doble_confirm"], 1)
+
+    def test_menu_se_cierra_con_escape_y_clic_fuera(self):
+        a = self.app
+        self.assertTrue(a["escape"] and a["fuera"])
+        self.assertFalse(a["dentro"])
+
+    def test_porcentaje_monotono_en_la_final(self):
+        a = self.app["anchos_final"]
+        self.assertEqual(a, sorted(a))
+        self.assertEqual(a[0], 0)
+        self.assertEqual((a[3], a[5], a[-1]), (70, 85, 98))
+
+    def test_boton_desactivado_en_curso(self):
+        a = self.app
+        self.assertTrue(a["desactivado_en_curso"])
+        self.assertTrue(a["cancelar_visible"])
+        self.assertEqual(a["previa_doble"], 1)
+        self.assertEqual(a["rechazo_texto"], "No se pudo compilar: ya hay una tarea en curso")
+        self.assertTrue(a["rechazo_activo"])
+
+
+
+
+# --- las fotos en la línea de tiempo (Tarea 11) ---------------------------------------------------------------------
+
+_PRELUDIO_FOTOS = (ARNES_EDICION.split("(async () => {")[0]
+    .replace("document.createElement = () => new El();", """const etiquetas = [], lienzos = [], dibujos = { drawImage: 0, giros: [] }, imagenes = [];
+document.createElement = tag => {
+  const e = new El(); e.tag = tag; etiquetas.push(tag);
+  e.getBoundingClientRect = () => ({ width: 180, height: 120 });
+  if (tag === "canvas") e.getContext = () => ({ save() {}, restore() {}, translate() {}, rotate(a) { dibujos.giros.push(a); },
+                                                drawImage() { dibujos.drawImage++; } });
+  return e;
+};
+class Image { set src(v) { this._src = v; this.naturalWidth = 1600; this.naturalHeight = 1200; imagenes.push(v);
+  Promise.resolve().then(() => this.onload && this.onload()); } get src() { return this._src; } }""")
+    .replace("for (const id of [", 'els["#tl-lienzo"] = new El(); els["#tl-scroll"] = U();\nfor (const id of [')
+    .replace("  requestAnimationFrame: f =>", "  Image, requestAnimationFrame: f =>"))
+
+ARNES_FOTOS = _PRELUDIO_FOTOS + r"""
+const ARCH = ["a.jpg", "b.jpg", "c.jpg", "d.jpg"];
+const lineaF = () => {
+  const d = linea(["A", "B", "C"]);
+  d.duracion_s = 24;
+  d.segmentos.pop();
+  d.segmentos.push({ id: "f1", tipo: "fotos", titulo: "Fotos", inicio_s: 12, duracion_s: 12, apertura_s: 0, musica: null, tomas: [], errores: [],
+    fotos: ARCH.map((a, k) => ({ archivo: a, id: "i" + k, t_segmento_s: k * 3, dur_s: 3, giro: k === 1 ? 90 : 0, final: k === 3, descripcion: "", hoja: null, celda: null })) });
+  return d;
+};
+const cargarF = async () => { datosLinea = lineaF(); await run(`cargarLinea(null, st.seqNav)`); await pausa(); };
+const menu = async (clave, x, y = 10) => {
+  let prevenido = false;
+  const ev = evt(x, { clientY: y, target: { closest: s => (s === ".tl-clip" ? clip(clave) : null) }, preventDefault() { prevenido = true; } });
+  for (const f of escuchas.contextmenu) f(ev);
+  return prevenido;
+};
+(async () => {
+  for (let k = 0; k < 40; k++) await esperar();
+  const res = {};
+  run(`buscarLinea = () => {}; pintarListaSegmentos = () => {}; pintarFichas = () => {};`);
+  run(`st.pestana = "linea"; st.proyecto = { titulo: "P" };`);
+  els["#tl-scroll"].clientWidth = 602;
+  const bloques = () => els["#tl-lienzo"].children[2].children;      // regla, segmentos, vídeo
+
+  // --- «Ajustar» por defecto: todo cabe ---
+  res.ajustado_inicial = run(`L.ajustado`);
+  await cargarF();
+  res.fit = run(`({ pps: L.pps, ultimo: x_(L.items[L.items.length - 1].fin), ajustado: L.ajustado })`);
+
+  // --- miniaturas y banda propia ---
+  for (let i = 0; i < 3; i++) { fotograma(); await pausa(); }
+  res.video_tags = etiquetas.filter(t => t === "video").length;
+  res.imagenes = [...imagenes];
+  res.dibujadas = dibujos.drawImage;
+  res.giros = dibujos.giros.map(g => Math.round(g * 1000) / 1000);
+  const fb = bloques().filter(b => b.className.startsWith("tl-clip foto"));
+  const vb = bloques().filter(b => b.className.startsWith("tl-clip") && !b.className.includes("foto"));
+  res.fotos_bloques = fb.length;
+  res.banda_foto = fb.every(b => b.children.some(c => c.className === "tl-banda-foto"));
+  res.banda_video = vb.some(b => b.children.some(c => c.className === "tl-banda-foto"));
+  res.lienzo_foto = fb.every(b => b.children.some(c => c.tag === "canvas"));
+  // a zoom grande, las que quedan fuera de la vista no se cargan ni se pintan
+  imagenes.length = 0; dibujos.drawImage = 0; run(`IMGS_FOTO.clear()`);
+  els["#tl-scroll"].clientWidth = 300;
+  run(`fijarZoom(60)`);
+  for (let i = 0; i < 3; i++) { fotograma(); await pausa(); }
+  res.fuera_imagenes = imagenes.length; res.fuera_dibujos = dibujos.drawImage;
+  els["#tl-scroll"].scrollLeft = 12 * 60 - 100; for (const f of escuchas.scroll || []) f({});
+  for (let i = 0; i < 3; i++) { fotograma(); await pausa(); }
+  res.visibles_imagenes = imagenes.length;
+  els["#tl-scroll"].scrollLeft = 0; els["#tl-scroll"].clientWidth = 602;
+
+  // --- arrastrar ---
+  run(`L.ajustado = false; L.pps = 10`);
+  const caso = async (clave, de, a, extra) => {
+    await cargarF(); fetches.length = 0;
+    if (extra) extra();
+    abajo(clave, X(de)); mover(X(a)); fotograma(); await soltar(X(a));
+    return editar();
+  };
+  res.arrastre_medio = await caso("f1#0", 13, 20.9);        // a entre c y d
+  res.arrastre_final = await caso("f1#0", 13, 23.9);
+  res.arrastre_inicio = await caso("f1#2", 21, 12.1);
+  res.arrastre_cierre = await caso("f1#3", 23, 13);
+  res.arrastre_cierre_estado = { texto: els["#lin-estado"].textContent, error: els["#lin-estado"].cl.has("error") };
+  els["#lin-estado"].textContent = "";
+  res.huecos_tras_cierre = (await cargarF(), abajo("f1#0", X(13)), mover(X(14)), fotograma(), run(`EDL.gesto.huecos.huecos.map(h => h.x / L.pps)`));
+  run(`edicionCancelar()`);
+  res.arrastre_mismo = await caso("f1#1", 16, 15.5);
+  res.arrastre_fuera = await caso("f1#1", 16, 5);
+  res.arrastre_sel = sel();
+  res.arrastre_varios = await caso("f1#0", 13, 23.9, () => run(`seleccionar("f1#0"); seleccionar("f1#2", { aditivo: true })`));
+  res.arrastre_varios_sel = sel();
+  res.fantasma = run(`EDL.gesto`) === null;
+
+  // --- menú ---
+  await cargarF(); run(`limpiarSeleccion()`); fetches.length = 0;
+  res.menu_video = await menu("d1#0", X(1));
+  res.menu_video_abierto = run(`MENU_FOTO.el !== null`);
+  res.menu_foto = await menu("f1#2", X(21));
+  res.menu_textos = run(`MENU_FOTO.entradas.map(e => e.texto)`);
+  res.menu_sel = sel();
+  res.menu_pos = [];
+  for (const [x, y] of [[X(0), 20], [1990, 690], [1990, 20], [100, 690]]) {
+    window.innerWidth = 2000; window.innerHeight = 700;
+    await menu("f1#2", x, y); const m = run(`MENU_FOTO.el`); res.menu_pos.push([m.style.left, m.style.top]);
+  }
+  window.innerWidth = 2000; window.innerHeight = 700;
+  res.menu_scroll = (() => { for (const f of escuchas.scroll || []) f({}); return run(`MENU_FOTO.el === null`); })();
+  await menu("f1#2", X(21));
+  res.menu_botones = run(`MENU_FOTO.el.children.length`);
+  res.menu_acciones = [];
+  for (let i = 0; i < 4; i++) {
+    await menu("f1#2", X(21)); fetches.length = 0;
+    await run(`elegirMenuFoto(${i})`); await pausa();
+    res.menu_acciones.push(editar()[0]);
+  }
+  res.menu_cerrado = run(`MENU_FOTO.el === null`);
+  await menu("f1#2", X(21));
+  for (const f of teclas) f({ key: "Escape", ctrlKey: false, metaKey: false, altKey: false, target: null, preventDefault() {}, stopPropagation() {} });
+  res.menu_escape = run(`MENU_FOTO.el === null`);
+
+  // --- contexto de Claude ---
+  run(`limpiarSeleccion(); seleccionar("f1#1")`);
+  res.contexto = run(`contextoSeleccion().fragmentos`);
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+def _fotos():
+    import json
+    r = subprocess.run([NODE, "-e", ARNES_FOTOS, "--", JS + "|" + JS_EDICION], capture_output=True, text=True, timeout=60,
+                       stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestFotosEnLinea(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.r = _fotos()
+
+    def test_ajustar_por_defecto_cabe_todo(self):
+        r = self.r
+        self.assertTrue(r["ajustado_inicial"])
+        self.assertTrue(r["fit"]["ajustado"])
+        self.assertLessEqual(r["fit"]["ultimo"], 602)
+
+    def test_foto_miniatura_de_vista(self):
+        r = self.r
+        self.assertEqual(r["video_tags"], 0)
+        self.assertTrue(r["lienzo_foto"])
+        self.assertEqual(sorted(r["imagenes"]), [f"/vistas/mini/i{k}.jpg" for k in range(4)])   # miniaturas, una por foto
+        self.assertEqual(r["dibujadas"], 4)
+        self.assertIn(1.571, r["giros"])                                                    # la girada 90° se rota
+        self.assertEqual((r["fuera_imagenes"], r["fuera_dibujos"]), (0, 0))                 # fuera de la vista, ni se carga
+        self.assertEqual(r["visibles_imagenes"], 3)                                         # solo las que entran al desplazarse (la 4.ª no)
+
+    def test_banda_fotos_distinta(self):
+        r = self.r
+        self.assertEqual(r["fotos_bloques"], 4)
+        self.assertTrue(r["banda_foto"])
+        self.assertFalse(r["banda_video"])
+
+    def test_arrastrar_foto_llama_fotos_orden(self):
+        r = self.r
+        def cuerpo(archivos): return [{"accion": "fotos_orden", "sid": "f1", "archivos": archivos}]
+        self.assertEqual(r["arrastre_medio"], cuerpo(["b.jpg", "c.jpg", "a.jpg", "d.jpg"]))
+        self.assertEqual(r["arrastre_final"], cuerpo(["b.jpg", "c.jpg", "a.jpg", "d.jpg"]))    # no hay hueco tras la del cierre
+        self.assertEqual(r["arrastre_inicio"], cuerpo(["c.jpg", "a.jpg", "b.jpg", "d.jpg"]))
+        self.assertEqual(r["arrastre_varios"], cuerpo(["b.jpg", "a.jpg", "c.jpg", "d.jpg"]))
+        self.assertEqual(r["huecos_tras_cierre"], [12, 15, 18, 21])
+        self.assertEqual(r["arrastre_mismo"], [])
+        self.assertEqual(r["arrastre_fuera"], [])
+        self.assertTrue(r["fantasma"])
+
+    def test_arrastrar_la_foto_del_cierre_avisa_sin_llamar(self):
+        r = self.r
+        self.assertEqual(r["arrastre_cierre"], [])
+        self.assertEqual(r["arrastre_cierre_estado"], {
+            "texto": "La foto del cierre va siempre la última; cambia cuál es con «Foto del cierre».", "error": True})
+
+    def test_menu_foto_queda_dentro_de_la_ventana(self):
+        r = self.r
+        for izq, arr in r["menu_pos"]:
+            self.assertLessEqual(float(izq[:-2]) + 180, 2000)
+            self.assertLessEqual(float(arr[:-2]) + 120, 700)
+        self.assertEqual(r["menu_pos"][0], [f"{100}px", "20px"])
+        self.assertEqual(r["menu_pos"][1], ["1816px", "576px"])
+        self.assertTrue(r["menu_scroll"])
+
+    def test_menu_foto_girar_quitar_final(self):
+        r = self.r
+        self.assertFalse(r["menu_video"])
+        self.assertFalse(r["menu_video_abierto"])
+        self.assertTrue(r["menu_foto"])
+        self.assertEqual(r["menu_textos"], ["Quitar del montaje", "Girar ↺", "Girar ↻", "Foto del cierre"])
+        self.assertEqual(r["menu_botones"], 4)
+        self.assertEqual(r["menu_sel"], ["f1#2"])
+        ref = ["f1/c.jpg"]
+        self.assertEqual(r["menu_acciones"], [
+            {"accion": "foto_estado", "refs": ref, "elegida": False},
+            {"accion": "foto_giro", "refs": ref, "grados": -90},
+            {"accion": "foto_giro", "refs": ref, "grados": 90},
+            {"accion": "foto_final", "refs": ref}])
+        self.assertTrue(r["menu_cerrado"])
+        self.assertTrue(r["menu_escape"])
+
+    def test_seleccion_foto_en_contexto_claude(self):
+        f = self.r["contexto"]
+        self.assertEqual(len(f), 1)
+        self.assertEqual((f[0]["ref"], f[0]["tipo"], f[0]["archivo"], f[0]["sid"]), ("f1/b.jpg", "foto", "b.jpg", "f1"))
+
+
+# --- el inspector -------------------------------------------------------------------------------------------------
+
+JS_INSPECTOR = os.path.join(RAIZ, "montador", "estudio_web", "inspector.js")
+
+ARNES_INSPECTOR = r"""
+const fs = require("fs"), vm = require("vm");
+function U() {
+  const guardado = {};
+  return new Proxy(function () {}, {
+    get(t, k) {
+      if (k in guardado) return guardado[k];
+      if (k === Symbol.toPrimitive) return () => 0;
+      if (k === Symbol.iterator) return function* () {};
+      if (k === "then") return undefined;
+      if (k === "length") return 0;
+      return (guardado[k] = U());
+    },
+    set(t, k, v) { guardado[k] = v; return true; },
+    apply() { return U(); },
+    construct() { return U(); },
+  });
+}
+const creados = [];
+class El {
+  constructor(tag) {
+    this.tag = tag; this.children = []; this.dataset = {}; this.oy = {}; this.hidden = false; this._t = ""; this.className = ""; this.disabled = false;
+    this.value = ""; this.checked = false; this.quitado = false;
+    const cl = new Set(); this.cl = cl;
+    this.classList = { add: c => cl.add(c), remove: c => cl.delete(c), contains: c => cl.has(c),
+                       toggle: (c, f) => { if (f === undefined ? !cl.has(c) : f) cl.add(c); else cl.delete(c); } };
+    this.props = {}; this.style = { setProperty: (k, v) => { this.props[k] = v; }, removeProperty: k => { delete this.props[k]; } };
+    creados.push(tag);
+  }
+  set textContent(v) { this._t = String(v); this.children = []; }
+  get textContent() { return this._t + this.children.map(c => c.textContent).join(""); }
+  append(...c) { this.children.push(...c); }
+  addEventListener(t, f) { this.oy[t] = f; }
+  setAttribute() {}
+  remove() { this.quitado = true; }
+  scrollIntoView() { this.visto = true; }
+}
+const fetches = [], escuchas = {}, teclas = [], rafs = [], timers = [];
+let respEditar = { status: 200, d: { lote: "L1", cambios: [] } }, datosLinea = null, retener = null, idTimer = 0;
+async function fetch(ruta, op) {
+  fetches.push({ ruta, body: op && op.body ? JSON.parse(op.body) : null });
+  if (ruta.includes("/api/editar")) { if (retener) await retener; return { status: respEditar.status, json: async () => respEditar.d }; }
+  if (ruta.includes("/api/linea")) return { status: 200, json: async () => datosLinea };
+  return { status: 200, json: async () => ({ lote: "L0", ficheros: [] }) };
+}
+const els = {};
+const document = U();
+document.querySelector = sel => els[sel] || (els[sel] = U());
+document.querySelectorAll = () => [];
+document.createElement = tag => new El(tag);
+document.addEventListener = (tipo, f) => { if (tipo === "keydown") teclas.push(f); };
+for (const id of ["#lin-estado", "#lin-deshacer", ".tl-p-video", "#inspector", "#lin-tiempo .d", "#lin-tiempo .f", "#lin-tiempo .t"]) els[id] = new El("div");
+els["#tl-scroll"] = U();
+els["#tl-scroll"].addEventListener = (tipo, f) => { (escuchas[tipo] = escuchas[tipo] || []).push(f); };
+els["#tl-scroll"].getBoundingClientRect = () => ({ left: 100, top: 0 });
+els["#tl-scroll"].scrollLeft = 0;
+const window = U();
+window.addEventListener = () => {};
+window.__MONTADOR_MEDIOS__ = undefined;
+window.__TAURI__ = undefined;
+class HTMLElement { constructor(escribe) { this.escribe = escribe; } matches() { return this.escribe; } }
+const ctx = vm.createContext({
+  HTMLElement, document, window, localStorage: { getItem: () => null, setItem: () => {} }, location: { hash: "" }, fetch, URLSearchParams,
+  confirm: () => true, console, performance, Date, Math, JSON, Promise,
+  setTimeout: (f, ms) => { timers.push({ f, ms, id: ++idTimer }); return idTimer; },
+  clearTimeout: id => { const i = timers.findIndex(t => t.id === id); if (i >= 0) timers.splice(i, 1); },
+  Map, Set, Array, Object, Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp,
+  requestAnimationFrame: f => { rafs.push(f); return rafs.length; }, cancelAnimationFrame: () => {},
+});
+for (const f of process.argv[process.argv.length - 1].split("|")) vm.runInContext(fs.readFileSync(f, "utf8"), ctx);
+const run = code => vm.runInContext(code, ctx);
+const esperar = () => new Promise(r => setImmediate(r));
+const pausa = async () => { for (let k = 0; k < 30; k++) await esperar(); };
+const disparar = async () => { const hoy = timers.splice(0); for (const t of hoy) t.f(); await pausa(); };
+
+const toma = (archivo, t, compases, extra = {}) => ({ archivo, entrada_s: 20, salida_s: 20 + compases * 2, trozo_entrada_s: 20, t_segmento_s: t,
+  compases, duracion_clip_s: 60, trozo_salida_s: 30, voz: true, ancla: null, volumen_db: 0, duck_db: -14, fundido_entrada_s: 0,
+  fundido_salida_s: 0, hoja: "hojas/" + archivo + ".jpg", descripcion: "Descripción de " + archivo, ...extra });
+const foto = (archivo, t, extra = {}) => ({ archivo, id: "i" + archivo[0], t_segmento_s: t, dur_s: 4, giro: 0, final: false, descripcion: "foto " + archivo, ...extra });
+const linea = (extraA = {}) => {
+  let t = 0;
+  const T = [toma("A.mp4", 0, 2, extraA), toma("B.mp4", 4, 1), toma("C.mp4", 6, 3)];
+  const mus = n => ({ cancion: "x", duracion_s: n * 2, compases: Array.from({ length: n + 1 }, (_, i) => i * 2) });
+  return { titulo: "P", duracion_s: 20, segmentos: [
+    { id: "d1", tipo: "clips", titulo: "Día 1", inicio_s: 0, duracion_s: 12, apertura_s: 0, musica: mus(6), tomas: T, fotos: [], errores: [] },
+    { id: "f1", tipo: "fotos", titulo: "Fotos", inicio_s: 12, duracion_s: 8, apertura_s: 0, musica: mus(4), compases_por_foto: 2, tomas: [],
+      fotos: [foto("a.jpg", 0, { giro: 90 }), foto("b.jpg", 4, { final: true })], errores: [] }] };
+};
+const cargar = async (extraA) => { datosLinea = linea(extraA); await run(`cargarLinea(null, st.seqNav)`); await pausa(); };
+const editar = () => fetches.filter(f => f.ruta.includes("/api/editar")).map(f => f.body);
+const hallar = (el, pred, acc = []) => { if (pred(el)) acc.push(el); for (const c of el.children) hallar(c, pred, acc); return acc; };
+const insp = () => els["#inspector"];
+const fila = etq => hallar(insp(), e => e.className === "ins-fila" && e.children[0].textContent === etq)[0];
+const etiquetas = () => hallar(insp(), e => e.className === "ins-fila").map(e => e.children[0].textContent);
+const boton = txt => hallar(insp(), e => e.tag === "button" && e.textContent === txt)[0];
+const rango = etq => fila(etq).children.find(c => c.tag === "input");
+const textoFila = etq => fila(etq).children.slice(1).map(c => c.textContent).join("");
+const tecla = (el, key) => { let parado = false; el.oy.keydown({ key, preventDefault() {}, stopPropagation() { parado = true; } }); return parado; };
+const A = "d1/A.mp4@20.0", B = "d1/B.mp4@20.0", C = "d1/C.mp4@20.0";
+(async () => {
+  for (let k = 0; k < 40; k++) await esperar();
+  const res = {};
+  run(`buscarLinea = () => {}; pintarPista = () => {}; pintarListaSegmentos = () => {}; pintarFichas = () => {};`);
+  run(`st.pestana = "linea"; st.proyecto = { titulo: "P" }; L.pps = 10;`);
+  await cargar();
+  const sel = (...cl) => { run(`limpiarSeleccion()`); cl.forEach((c, i) => run(`seleccionar(${JSON.stringify(c)}, { aditivo: ${i > 0} })`)); };
+
+  // --- sin selección ---
+  res.ayuda = insp().textContent;
+
+  // --- un clip ---
+  creados.length = 0;
+  sel("d1#0");
+  res.etiquetas = etiquetas();
+  res.archivo = hallar(insp(), e => e.className === "ins-archivo")[0].textContent;
+  res.descripcion = hallar(insp(), e => e.className === "ins-desc")[0].textContent;
+  res.entrada = rango && fila("Entrada").children[1].value; res.salida = fila("Salida").children[1].value;
+  res.duracion = textoFila("Duración"); res.en_montaje = textoFila("En el montaje");
+  const img = hallar(insp(), e => e.tag === "img")[0];
+  res.mini = { src: img.src, w: img.style.width, h: img.style.height, left: img.style.left, top: img.style.top, imgs: hallar(insp(), e => e.tag === "img").length };
+  res.creados_video = creados.filter(t => t === "video").length;
+  res.pinturas_sel = run(`INS.pinturas`);
+
+  // Intro aplica, Esc restaura
+  fetches.length = 0;
+  const ent = fila("Entrada").children[1];
+  ent.value = "22,5";
+  res.esc_para = tecla(ent, "Escape"); res.esc_valor = ent.value; res.esc_llamadas = editar().length;
+  ent.value = "22,5";
+  datosLinea = linea({ trozo_entrada_s: 22.5 });
+  respEditar = { status: 200, d: { lote: "L1", cambios: [{ ref_antes: A, ref: "d1/A.mp4@22.5" }] } };
+  tecla(ent, "Enter"); await pausa();
+  res.intro = editar(); res.intro_sel = run(`[...L.seleccion]`);
+  ent.oy.change(); await pausa();
+  res.intro_unica = editar().length;
+  await cargar(); sel("d1#0"); fetches.length = 0;
+  const sal = fila("Salida").children[1];
+  sal.value = "basura"; sal.oy.change(); res.basura_valor = sal.value; res.basura_llamadas = editar().length;
+  respEditar = { status: 200, d: { lote: "L1", cambios: [] } };
+
+  // sonido
+  fetches.length = 0;
+  const cas = fila("Sonido").children.find(c => c.tag === "label").children[0];
+  cas.checked = true; cas.oy.change(); await pausa();
+  res.voz = editar();
+
+  // estado, ancla, comentario
+  fetches.length = 0;
+  sel("d1#0");
+  const selE = fila("Estado").children[1]; selE.value = "descartado"; selE.oy.change(); await pausa();
+  sel("d1#0");
+  const selA = fila("Ancla").children[1]; selA.value = "estribillo"; selA.oy.change(); await pausa();
+  sel("d1#0");
+  const selA2 = fila("Ancla").children[1]; selA2.value = "ninguna"; selA2.oy.change(); await pausa();
+  sel("d1#0");
+  const com = fila("Comentario").children[1]; com.value = "ojo"; com.oy.change(); await pausa();
+  res.otros = editar();
+
+  // posición
+  await cargar({ tras: { archivo: "B.mp4", entrada_s: 20 } }); sel("d1#0");
+  res.posicion = fila("Posición").children[1].textContent;
+  res.volver_activo = !boton("Volver a su hora").disabled;
+  fetches.length = 0; boton("Volver a su hora").oy.click(); await pausa();
+  res.volver = editar();
+  await cargar(); sel("d1#1");
+  res.posicion_hora = fila("Posición").children[1].textContent; res.volver_desactivado = boton("Volver a su hora").disabled;
+
+  // --- volumen: llama a editar y aplica a la toma ---
+  await cargar(); sel("d1#0"); fetches.length = 0; timers.length = 0;
+  const vol = rango("Volumen");
+  vol.value = "-12"; vol.oy.input();
+  res.vol_etq = textoFila("Volumen");
+  res.vol_toma = run(`L.items[0].toma.volumen_db`);
+  res.vol_antes_de_plazo = editar().length;
+  res.vol_gain = run(`volumenToma(L.items[0].toma, 22)`);
+  res.vol_gain_silencio = (run(`L.items[0].toma.volumen_db = -30`), run(`volumenToma(L.items[0].toma, 22)`));
+  run(`L.items[0].toma.volumen_db = -12`);
+  res.vol_timers = timers.map(t => t.ms);
+  await disparar();
+  res.vol_editar = editar();
+  // el reproductor aplica el volumen de la toma al video (no solo al cargar)
+  res.fuente_volume = run(`pintarLinea.toString().includes("volumenToma(x.toma, desde)")`);
+  const vol2 = rango("Volumen");
+  res.silencio_etq = (vol2.value = "-30", vol2.oy.input(), textoFila("Volumen"));
+  timers.length = 0;
+
+  // --- 400 ms: muchos movimientos, un solo plazo; una sola petición en vuelo ---
+  await cargar(); sel("d1#0"); fetches.length = 0; timers.length = 0;
+  const v2 = rango("Volumen");
+  for (let k = 1; k <= 20; k++) { v2.value = String(-k); v2.oy.input(); }
+  res.p400_timers = timers.map(t => t.ms); res.p400_llamadas = editar().length;
+  retener = new Promise(r => { globalThis.soltar = r; });
+  await disparar();                       // sale la primera (la última: -20), queda retenida
+  res.p400_vuelo = editar().map(b => b.db);
+  v2.value = "-25"; v2.oy.input();
+  await disparar();                       // vence el plazo del nuevo, pero hay una en vuelo
+  res.p400_en_vuelo = editar().map(b => b.db);
+  globalThis.soltar(); retener = null; await pausa(); await pausa();
+  res.p400_despues = editar().map(b => b.db);
+
+  // --- música bajo el clip y fundidos ---
+  await cargar(); sel("d1#0"); fetches.length = 0; timers.length = 0;
+  res.duck_valor = fila("Música bajo el clip").children[1].value;
+  res.duck_opciones = fila("Música bajo el clip").children[1].children.map(o => [o.value, o.textContent]);
+  const d = fila("Música bajo el clip").children[1]; d.value = "-20"; d.oy.change(); await pausa();
+  res.duck_editar = editar();
+  res.duck_toma = run(`L.items[0].toma.duck_db`);
+  res.duck_ganancia = run(`[duckToma({ duck_db: -20 }), duckToma({}), duckToma({ duck_db: 0 })]`);
+  await cargar(); sel("d1#0"); fetches.length = 0; timers.length = 0;
+  res.fund_auto = [textoFila("Fundido al entrar"), textoFila("Fundido al salir")];
+  const fe = rango("Fundido al entrar"); fe.value = "0.5"; fe.oy.input();
+  const fs_ = rango("Fundido al salir"); fs_.value = "1"; fs_.oy.input();
+  res.fund_etq = [textoFila("Fundido al entrar"), textoFila("Fundido al salir")];
+  await disparar();
+  res.fund_editar = editar();
+  // rampas: entrada 0,5 s desde el inicio de la toma (entrada_s 20), salida 1 s hasta su final (24)
+  res.rampas = run(`(() => { const t = { entrada_s: 20, salida_s: 24, volumen_db: -6, fundido_entrada_s: 0.5, fundido_salida_s: 1 };
+    const g = Math.pow(10, -6 / 20); return [volumenToma(t, 20) , volumenToma(t, 20.25) / g, volumenToma(t, 22) / g, volumenToma(t, 23.5) / g, volumenToma(t, 24)]; })()`);
+
+  // --- varios: el volumen y la música se aplican a todos ---
+  await cargar(); sel("d1#0", "d1#2"); fetches.length = 0; timers.length = 0;
+  res.varios_titulo = hallar(insp(), e => e.className === "ins-cuenta")[0].textContent;
+  res.varios_etiquetas = etiquetas();
+  const vv = rango("Volumen"); vv.value = "-9"; vv.oy.input(); await disparar();
+  res.varios_volumen = editar();
+  fetches.length = 0;
+  const dv = fila("Música bajo el clip").children[1]; dv.value = "0"; dv.oy.change(); await pausa();
+  res.varios_duck = editar();
+  sel("d1#0", "d1#2"); fetches.length = 0;
+  boton("Sin sonido").oy.click(); await pausa(); sel("d1#0", "d1#2");
+  boton("Descartados").oy.click(); await pausa(); sel("d1#0", "d1#2");
+  boton("Volver a su hora").oy.click(); await pausa();
+  res.varios_comunes = editar();
+
+  // --- un clip que no suena: volumen y fundidos desactivados, el duck no ---
+  await cargar({ voz: false }); sel("d1#0");
+  res.sinsonido = { vol: rango("Volumen").disabled, fe: rango("Fundido al entrar").disabled, fs: rango("Fundido al salir").disabled,
+                    duck: fila("Música bajo el clip").children[1].disabled,
+                    nota: hallar(insp(), e => e.className === "ins-ayuda").map(e => e.textContent) };
+  await cargar({ voz: false, ancla: "apertura" }); sel("d1#0");
+  res.apertura_suena = [rango("Volumen").disabled, rango("Fundido al entrar").disabled];
+  await cargar(); sel("d1#0");
+  res.con_sonido = [rango("Volumen").disabled, rango("Fundido al salir").disabled,
+                    hallar(insp(), e => e.className === "ins-ayuda").length];
+
+  // --- el duck de varios clips vuelve a lo que había si el motor lo rechaza ---
+  await cargar(); sel("d1#0", "d1#2"); fetches.length = 0;
+  respEditar = { status: 400, d: { errores: ["no se pudo"] } };
+  const dr = fila("Música bajo el clip").children[1]; dr.value = "-20"; dr.oy.change();
+  res.duck_rech_local = run(`L.items.filter(x => x.tipo !== "foto" && x.toma.archivo !== "B.mp4").map(x => x.toma.duck_db)`);
+  await pausa();
+  res.duck_rech_despues = run(`L.items.filter(x => x.tipo !== "foto" && x.toma.archivo !== "B.mp4").map(x => x.toma.duck_db)`);
+  res.duck_rech_select = fila("Música bajo el clip").children[1].value;
+  respEditar = { status: 200, d: { lote: "L1", cambios: [] } };
+
+  // --- fotos ---
+  await cargar(); sel("f1#0"); fetches.length = 0;
+  res.foto_etiquetas = etiquetas();
+  const fi = hallar(insp(), e => e.tag === "img")[0];
+  res.foto_img = [fi.src, fi.style.transform];
+  res.foto_botones = hallar(insp(), e => e.tag === "button").map(b => [b.textContent, b.disabled]);
+  for (const t of ["Quitar del montaje", "Girar ↺", "Girar ↻", "Foto del cierre"]) { sel("f1#0"); boton(t).oy.click(); await pausa(); }
+  const cpf = fila("Compases por foto").children[1];
+  res.cpf_valor = cpf.value;
+  sel("f1#0"); const cpf2 = fila("Compases por foto").children[1]; cpf2.value = "4"; cpf2.oy.change(); await pausa();
+  res.foto_editar = editar();
+  sel("f1#1"); res.foto_cierre = boton("Es la foto del cierre").disabled;
+
+  // --- no repinta con pointermove ni por fotograma ---
+  await cargar(); sel("d1#1");
+  const antes = run(`INS.pinturas`);
+  for (let i = 0; i < 50; i++) for (const f of escuchas.pointermove || []) f({ clientX: 100 + i, clientY: 10, pointerId: 1, buttons: 0 });
+  for (let i = 0; i < 20; i++) run(`pintarLinea()`);
+  res.repinta = run(`INS.pinturas`) - antes;
+  run(`seleccionar("d1#2")`); res.repinta_sel = run(`INS.pinturas`) - antes;
+
+  // --- fundidos sobre el rango de la voz y los automáticos del render ---
+  res.voz_rango = run(`(() => { const t = { entrada_s: 20, salida_s: 30, voz: true, voz_inicio_s: 22, voz_fin_s: 26, fundido_entrada_s: 1, fundido_salida_s: 1 };
+    return [21.9, 22, 22.5, 24, 25.5, 26, 26.1].map(d => volumenToma(t, d)); })()`);
+  res.auto_voz = run(`(() => { const t = { entrada_s: 20, salida_s: 30, voz: true, voz_inicio_s: 22, voz_fin_s: 26 };
+    return [22, 22.025, 22.05, 25.975, 26].map(d => volumenToma(t, d)); })()`);
+  res.auto_apertura = run(`(() => { const t = { ancla: "apertura", entrada_s: 20, salida_s: 25, voz: true, voz_inicio_s: 21, voz_fin_s: 24 };
+    return [20, 20.05, 20.1, 24.6, 24.8, 25].map(d => volumenToma(t, d)); })()`);
+
+  // --- salir de la Línea con un valor por guardar: se guarda antes de cargar la otra pestaña ---
+  await cargar(); sel("d1#0"); fetches.length = 0; timers.length = 0;
+  const vs = rango("Volumen"); vs.value = "-7"; vs.oy.input();
+  const nav = run(`irA("escenas")`);
+  await pausa();
+  res.salir_orden = fetches.map(f => f.ruta.includes("/api/editar") ? "editar" : f.ruta);
+  res.salir_editar = editar();
+  try { await nav; } catch (e) { /* el resto de irA no importa aquí */ }
+  run(`st.pestana = "linea"`);
+
+  // --- un valor pendiente no se enseña en otro clip ---
+  await cargar(); sel("d1#0"); timers.length = 0; retener = new Promise(r => { globalThis.soltar = r; });
+  const va = rango("Volumen"); va.value = "-15"; va.oy.input();
+  run(`seleccionar("d1#1")`);                      // el cambio de selección manda el pendiente y repinta
+  res.otro_clip_vol = [rango("Volumen").value, textoFila("Volumen")];
+  run(`seleccionar("d1#0")`);
+  res.mismo_clip_vol = rango("Volumen").value;
+  globalThis.soltar(); retener = null; await pausa();
+
+  // --- Ver en Escenas ---
+  await cargar(); sel("d1#1");
+  run(`globalThis.__irA = null; irA = async (p, sid, o) => { globalThis.__irA = [p, sid]; E.sid = sid;
+    E.trozos = [{ archivo: "B.mp4", entrada_s: 5, _el: null }, { archivo: "B.mp4", entrada_s: 20, _el: __el }]; o.alCargar(); return true; };`.replace("__el", "globalThis.__tarjeta"));
+  const tarjeta = new El("div"); ctx.__tarjeta = tarjeta; run(`globalThis.__tarjeta = __tarjeta`);
+  boton("Ver en Escenas").oy.click(); await pausa();
+  res.escenas = { ir: run(`globalThis.__irA`), resaltada: tarjeta.cl.has("resaltado"), visto: tarjeta.visto === true };
+
+  // --- el tiempo va en los controles del visor ---
+  run(`pintarMarcoLinea(75.3, null)`);
+  res.tiempo = [els["#lin-tiempo .d"].textContent, els["#lin-tiempo .f"].textContent, els["#lin-tiempo .t"].textContent];
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+def _inspector():
+    import json
+    r = subprocess.run([NODE, "-e", ARNES_INSPECTOR, "--", JS + "|" + JS_EDICION + "|" + JS_INSPECTOR], capture_output=True, text=True,
+                       timeout=60, stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestInspector(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.r = _inspector()
+
+    def test_sin_seleccion_ayuda(self):
+        self.assertIn("Elige un clip o una foto", self.r["ayuda"])
+
+    def test_un_clip_campos(self):
+        r = self.r
+        for e in ("Entrada", "Salida", "Duración", "En el montaje", "Sonido", "Volumen", "Música bajo el clip", "Fundido al entrar",
+                  "Fundido al salir", "Estado", "Ancla", "Posición", "Comentario"):
+            self.assertIn(e, r["etiquetas"])
+        self.assertEqual((r["archivo"], r["descripcion"]), ("A.mp4", "Descripción de A.mp4"))
+        self.assertEqual((r["entrada"], r["salida"]), ("20", "30"))
+        self.assertEqual((r["duracion"], r["en_montaje"]), ("10,0 s", "4,0 s"))
+
+    def test_miniatura_de_hoja(self):
+        r = self.r
+        self.assertEqual(r["mini"]["imgs"], 1)
+        self.assertEqual(r["mini"]["src"], "/hojas/A.mp4.jpg")
+        # fotograma 5 de 12 (a mitad del trozo 20–30 de 60 s): columna 1, fila 1 de una hoja de 4 × 3
+        self.assertEqual((r["mini"]["w"], r["mini"]["h"], r["mini"]["left"], r["mini"]["top"]), ("400%", "300%", "-100%", "-100%"))
+        self.assertEqual(r["creados_video"], 0)
+
+    def test_intro_aplica_esc_restaura(self):
+        r = self.r
+        self.assertTrue(r["esc_para"])
+        self.assertEqual((r["esc_valor"], r["esc_llamadas"]), ("20", 0))
+        self.assertEqual(r["intro"], [{"accion": "ajustar", "refs": ["d1/A.mp4@20.0"], "entrada": 22.5}])
+        self.assertEqual(r["intro_unica"], 1)                       # el `change` posterior no repite la edición
+        self.assertEqual((r["basura_valor"], r["basura_llamadas"]), ("30", 0))
+
+    def test_sonido_llama_editar_voz(self):
+        self.assertEqual(self.r["voz"], [{"accion": "voz", "refs": ["d1/A.mp4@20.0"], "on": True}])
+
+    def test_otros_campos_llaman_editar(self):
+        A = ["d1/A.mp4@20.0"]
+        self.assertEqual(self.r["otros"], [
+            {"accion": "estado", "refs": A, "estado": "descartado"},
+            {"accion": "ancla", "refs": A, "ancla": "estribillo"},
+            {"accion": "ancla", "refs": A, "ancla": None},
+            {"accion": "comentario", "refs": A, "texto": "ojo"}])
+
+    def test_volver_a_su_hora(self):
+        r = self.r
+        self.assertEqual(r["posicion"], "Tras B 0:20")
+        self.assertTrue(r["volver_activo"])
+        self.assertEqual(r["volver"], [{"accion": "mover", "refs": ["d1/A.mp4@20.0"], "en_su_hora": True}])
+        self.assertEqual(r["posicion_hora"], "En su hora")
+        self.assertTrue(r["volver_desactivado"])
+
+    def test_varios_acciones_comunes(self):
+        r = self.r
+        refs = ["d1/A.mp4@20.0", "d1/C.mp4@20.0"]
+        self.assertEqual(r["varios_titulo"], "2 clips elegidos")
+        self.assertNotIn("Entrada", r["varios_etiquetas"])
+        self.assertEqual(r["varios_comunes"], [
+            {"accion": "voz", "refs": refs, "on": False},
+            {"accion": "estado", "refs": refs, "estado": "descartado"},
+            {"accion": "mover", "refs": refs, "en_su_hora": True}])
+
+    def test_foto_acciones(self):
+        r = self.r
+        ref = ["f1/a.jpg"]
+        self.assertEqual(r["foto_img"], ["/vistas/mini/ia.jpg", "rotate(90deg)"])
+        self.assertIn("Compases por foto", r["foto_etiquetas"])
+        self.assertEqual(r["cpf_valor"], "2")
+        self.assertEqual(r["foto_editar"], [
+            {"accion": "foto_estado", "refs": ref, "elegida": False},
+            {"accion": "foto_giro", "refs": ref, "grados": -90},
+            {"accion": "foto_giro", "refs": ref, "grados": 90},
+            {"accion": "foto_final", "refs": ref},
+            {"accion": "fotos_compases", "sid": "f1", "n": 4}])
+        self.assertTrue(r["foto_cierre"])
+
+    def test_no_repinta_en_pointermove(self):
+        self.assertEqual(self.r["repinta"], 0)
+        self.assertEqual(self.r["repinta_sel"], 1)
+
+    def test_inspector_en_lugar_del_contador(self):
+        html = open(os.path.join(RAIZ, "montador", "estudio_web", "index.html"), encoding="utf-8").read()
+        css = open(os.path.join(RAIZ, "montador", "estudio_web", "estudio.css"), encoding="utf-8").read()
+        lateral = html[html.index('<aside class="lin-lateral">'):html.index("</aside>")]
+        self.assertLess(lateral.index('id="inspector"'), lateral.index('id="lin-segs"'))
+        self.assertNotIn("lin-contador", html)
+        self.assertNotIn("lin-contador", css)
+        self.assertIn('src="inspector.js"', html)
+        self.assertNotIn("claude-pestana", html)                 # sin pestañas «Inspector | Claude»
+
+    def test_tiempo_en_controles_del_visor(self):
+        html = open(os.path.join(RAIZ, "montador", "estudio_web", "index.html"), encoding="utf-8").read()
+        controles = html[html.index('<div class="lin-controles">'):]
+        controles = controles[:controles.index("</div>")]
+        self.assertIn('id="lin-tiempo"', controles)
+        self.assertEqual(self.r["tiempo"], ["1:15", ".3", " de 0:20.0"])
+
+    def test_volumen_llama_editar_y_aplica_al_video(self):
+        r = self.r
+        self.assertEqual(r["vol_etq"], "−12 dB")
+        self.assertEqual(r["vol_toma"], -12)                       # la vista previa lo recoge al momento
+        self.assertEqual(r["vol_antes_de_plazo"], 0)
+        self.assertAlmostEqual(r["vol_gain"], 10 ** (-12 / 20), places=6)
+        self.assertEqual(r["vol_gain_silencio"], 0)
+        self.assertEqual(r["vol_editar"], [{"accion": "volumen", "refs": ["d1/A.mp4@20.0"], "db": -12}])
+        self.assertTrue(r["fuente_volume"])
+        self.assertEqual(r["silencio_etq"], "Silencio")
+
+    def test_clip_sin_sonido_desactiva_volumen_y_fundidos_pero_no_el_duck(self):
+        r = self.r
+        s = r["sinsonido"]
+        self.assertEqual((s["vol"], s["fe"], s["fs"], s["duck"]), (True, True, True, False))
+        self.assertIn("Este clip no lleva sonido", s["nota"])
+        self.assertEqual(r["apertura_suena"], [False, False])          # la apertura suena aunque no sea «voz»
+        self.assertEqual(r["con_sonido"], [False, False, 0])
+
+    def test_duck_de_varios_clips_se_restaura_si_el_motor_lo_rechaza(self):
+        r = self.r
+        self.assertEqual(r["duck_rech_local"], [-20, -20])               # al momento, como los deslizadores
+        self.assertEqual(r["duck_rech_despues"], [-14, -14])
+        self.assertEqual(r["duck_rech_select"], "-14")
+
+    def test_volumen_a_400ms(self):
+        r = self.r
+        self.assertEqual(r["p400_timers"], [400])                  # veinte movimientos, un solo plazo
+        self.assertEqual(r["p400_llamadas"], 0)
+        self.assertEqual(r["p400_vuelo"], [-20])
+        self.assertEqual(r["p400_en_vuelo"], [-20])                # una sola en vuelo por campo
+        self.assertEqual(r["p400_despues"], [-20, -25])            # el valor nuevo sale cuando termina la anterior
+
+    def test_duck_y_fundidos(self):
+        r = self.r
+        A = ["d1/A.mp4@20.0"]
+        self.assertEqual(r["duck_valor"], "-14")
+        self.assertEqual(r["duck_opciones"], [["-14", "Normal"], ["-20", "Más baja"], ["0", "Sin bajar"]])
+        self.assertEqual(r["duck_editar"], [{"accion": "duck", "refs": A, "db": -20}])
+        self.assertEqual(r["duck_toma"], -20)
+        self.assertAlmostEqual(r["duck_ganancia"][0], 10 ** (-20 / 20), places=6)
+        self.assertAlmostEqual(r["duck_ganancia"][1], 10 ** (-14 / 20), places=6)      # sin dato: -14, como el render
+        self.assertEqual(r["duck_ganancia"][2], 1)
+        self.assertEqual(r["fund_auto"], ["Automático", "Automático"])
+        self.assertEqual(r["fund_etq"], ["0,5 s", "1 s"])
+        self.assertEqual(r["fund_editar"], [{"accion": "fundidos", "refs": A, "entrada_s": 0.5},
+                                           {"accion": "fundidos", "refs": A, "salida_s": 1}])
+        ini, a, medio, b, fin = r["rampas"]
+        self.assertEqual(ini, 0)
+        self.assertAlmostEqual(a, 0.5, places=6)
+        self.assertAlmostEqual(medio, 1, places=6)
+        self.assertAlmostEqual(b, 0.5, places=6)
+        self.assertEqual(fin, 0)
+
+    def test_fundidos_sobre_el_rango_de_la_voz(self):
+        r = self.r
+        f = r["voz_rango"]
+        self.assertEqual(f[0], 0)                                   # antes de la voz
+        self.assertEqual(f[1], 0)                                   # entra en voz_inicio_s
+        self.assertAlmostEqual(f[2], 0.5, places=6)
+        self.assertAlmostEqual(f[3], 1, places=6)
+        self.assertAlmostEqual(f[4], 0.5, places=6)                 # sale antes de voz_fin_s
+        self.assertEqual((f[5], f[6]), (0, 0))
+
+    def test_fundido_automatico_como_el_render(self):
+        r = self.r
+        a = r["auto_voz"]                                           # voz: 0,05 s al entrar y al salir
+        self.assertEqual((a[0], a[4]), (0, 0))
+        self.assertAlmostEqual(a[1], 0.5, places=6)
+        self.assertAlmostEqual(a[2], 1, places=6)
+        self.assertAlmostEqual(a[3], 0.5, places=6)
+        p = r["auto_apertura"]                                      # apertura: 0,1 s al entrar y 0,4 s al salir, toda la toma
+        self.assertEqual((p[0], p[5]), (0, 0))
+        self.assertAlmostEqual(p[1], 0.5, places=6)
+        self.assertAlmostEqual(p[2], 1, places=6)
+        self.assertAlmostEqual(p[3], 1, places=6)
+        self.assertAlmostEqual(p[4], 0.5, places=6)
+
+    def test_salir_de_la_linea_guarda_lo_pendiente(self):
+        r = self.r
+        self.assertEqual(r["salir_orden"][0], "editar")             # antes de cargar nada de la otra pestaña
+        self.assertEqual(r["salir_editar"], [{"accion": "volumen", "refs": ["d1/A.mp4@20.0"], "db": -7}])
+
+    def test_valor_pendiente_solo_en_su_clip(self):
+        r = self.r
+        self.assertEqual(r["otro_clip_vol"], ["0", "0 dB"])
+        self.assertEqual(r["mismo_clip_vol"], "-15")
+
+    def test_varios_volumen_a_todos(self):
+        r = self.r
+        refs = ["d1/A.mp4@20.0", "d1/C.mp4@20.0"]
+        self.assertEqual(r["varios_volumen"], [{"accion": "volumen", "refs": refs, "db": -9}])
+        self.assertEqual(r["varios_duck"], [{"accion": "duck", "refs": refs, "db": 0}])
+
+    def test_ver_en_escenas(self):
+        e = self.r["escenas"]
+        self.assertEqual(e["ir"], ["escenas", "d1"])
+        self.assertTrue(e["resaltada"])
+        self.assertTrue(e["visto"])
+
+
+ARNES_REV = r"""
+const fs = require("fs"), vm = require("vm");
+const modo = process.argv[process.argv.length - 2];       // "web" o "app"
+function U() {
+  const guardado = {};
+  return new Proxy(function () {}, {
+    get(t, k) {
+      if (k in guardado) return guardado[k];
+      if (k === Symbol.toPrimitive) return () => 0;
+      if (k === Symbol.iterator) return function* () {};
+      if (k === "then") return undefined;
+      if (k === "length") return 0;
+      return (guardado[k] = U());
+    },
+    set(t, k, v) { guardado[k] = v; return true; },
+    apply() { return U(); },
+    construct() { return U(); },
+  });
+}
+// Un elemento con texto, hijos, clases, oyentes y «hidden»; lo que no conoce es un comodín.
+class ElBase {
+  constructor() {
+    this.children = []; this.oy = {}; this.hidden = true; this._t = ""; this.cl = new Set(); this.dataset = {};
+    this.classList = { add: c => this.cl.add(c), remove: c => this.cl.delete(c), contains: c => this.cl.has(c),
+                       toggle: (c, f) => { if (f === undefined ? !this.cl.has(c) : f) this.cl.add(c); else this.cl.delete(c); } };
+  }
+  set textContent(v) { this._t = String(v); this.children = []; }
+  get textContent() { return this._t + this.children.map(c => c.textContent).join(""); }
+  append(...c) { this.children.push(...c); }
+  addEventListener(t, f) { this.oy[t] = f; }
+}
+function El() {
+  return new Proxy(new ElBase(), { get(t, k) {
+    if (k in t) return t[k];
+    if (typeof k === "symbol" || k === "then") return undefined;
+    return (t[k] = U());
+  } });
+}
+const pendientes = [], peticiones = [];
+function fetch(ruta, op) {
+  peticiones.push(ruta);
+  return new Promise(res => pendientes.push({ ruta, op, responder: (d, status = 200) => res({ status, json: async () => d }) }));
+}
+let reloj = 0, sigId = 1; const temporizadores = new Map();
+const setTimeout_ = (f, ms) => { const id = sigId++; temporizadores.set(id, { f, en: reloj + ms }); return id; };
+const clearTimeout_ = id => { temporizadores.delete(id); };
+const esperar = () => new Promise(r => setImmediate(r));
+const avanzar = async ms => {
+  reloj += ms;
+  for (const [id, t] of [...temporizadores]) if (t.en <= reloj) { temporizadores.delete(id); t.f(); }
+  for (let k = 0; k < 20; k++) await esperar();
+};
+const document = U(), elementos = {};
+document.querySelector = sel => elementos[sel] || (elementos[sel] = El());
+document.createElement = () => El();
+document.visibilityState = "visible";
+const window = U();
+window.__TAURI__ = modo === "app" ? { core: { invoke: async () => ({ estado: 200, cuerpo: {} }) } } : undefined;
+const ctx = vm.createContext({
+  document, window, location: { hash: "" }, fetch, confirm: () => true, URLSearchParams,
+  setTimeout: setTimeout_, clearTimeout: clearTimeout_, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, performance, Date, Math, JSON, Promise, Map, Set, Array, Object,
+  Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp, setInterval: () => 0,
+});
+vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
+const run = code => vm.runInContext(code, ctx);
+async function responder(trozo, d, status) {
+  for (let i = 0; i < 50 && !pendientes.some(p => p.ruta.includes(trozo)); i++) await esperar();
+  const i = pendientes.findIndex(p => p.ruta.includes(trozo));
+  if (i < 0) throw new Error("sin petición a " + trozo);
+  const q = pendientes.splice(i, 1)[0];
+  q.responder(d, status);
+  for (let k = 0; k < 20; k++) await esperar();
+  return q.op && q.op.body ? JSON.parse(q.op.body) : null;
+}
+const cuantas = trozo => peticiones.filter(r => r.includes(trozo)).length;
+const sin = trozo => pendientes.filter(p => p.ruta.includes(trozo)).length;
+const cuerpos = trozo => pendientes.filter(p => p.ruta.includes(trozo)).map(p => JSON.parse(p.op.body));
+const barra = id => { const el = elementos[id]; return { texto: el.textContent, botones: el.children.map(b => b.textContent), el }; };
+const clic = (id, i) => { elementos[id].children[i].oy.click(); };
+const res = {};
+(async () => {
+  for (let k = 0; k < 20; k++) await esperar();
+  pendientes.length = 0; peticiones.length = 0; temporizadores.clear();
+  res.en_app = run(`EN_APP`);
+  run(`st.proyecto = { titulo: "P", segmentos: [] }; st.pestana = "escenas"; irA = async (...a) => { globalThis.irAArgs = a; };`);
+  res.ruta_estado = run(`rutaAOp("GET", "/api/estado")`);
+  res.ruta_guardar = run(`[rutaAOp("POST", "/api/segmento/s1", { trozos: [1], rev_base: "r1", forzar: true }),
+                           rutaAOp("POST", "/api/segmento/s1", { trozos: [1] }),
+                           rutaAOp("POST", "/api/frases/f1", { estado: "elegida", rev_base: "r1" })]`);
+
+  // --- sondeo: solo en la web y solo con la página visible ---
+  const prepE = () => run(`E.sid = "s1"; E.datos = {}; E.trozos = []; E.guardando = false; E.sucio = false; E.rev = "r1";
+                           E.conflicto = false; E.forzar = false; AUTO.escenas = undefined; globalThis.irAArgs = undefined;
+                           $("#aviso-fuera").hidden = true;`);
+  prepE(); peticiones.length = 0; pendientes.length = 0;
+  const p0 = run(`sondearCambios()`);
+  res.sondeo_peticiones = peticiones.filter(r => r.includes("/api/estado")).length;
+  if (modo === "app") { await p0; console.log(JSON.stringify(res)); return; }
+  await responder("/api/estado", { ficheros: { "estudio/s1.json": "r1" }, conjuntos: { musica: "m1" } });
+  await p0;
+  res.sondeo_igual = run(`$("#aviso-fuera").hidden`);
+  const p1 = run(`sondearCambios()`);
+  await responder("/api/estado", { ficheros: { "estudio/s1.json": "r9" }, conjuntos: { musica: "m1" } });
+  await p1;
+  res.sondeo_distinto = run(`$("#aviso-fuera").hidden`);
+  // con la barra ya visible no pregunta más
+  peticiones.length = 0;
+  run(`sondearCambios()`);
+  res.sondeo_con_barra = peticiones.length;
+  // página oculta: ni una petición
+  prepE(); peticiones.length = 0;
+  document.visibilityState = "hidden";
+  run(`sondearCambios()`);
+  res.sondeo_oculto = peticiones.length;
+  document.visibilityState = "visible";
+  // un guardado propio en vuelo no es «cambiado fuera»
+  prepE(); peticiones.length = 0; pendientes.length = 0;
+  run(`tocado(true)`);
+  run(`sondearCambios()`);
+  res.sondeo_en_vuelo = peticiones.filter(r => r.includes("/api/estado")).length;
+  await responder("/api/segmento/s1", { trozos: [], rev: "r2" });
+  // la rev cambió por un guardado propio mientras volaba el sondeo
+  prepE(); peticiones.length = 0; pendientes.length = 0;
+  const p2 = run(`sondearCambios()`);
+  run(`E.rev = "r2"`);
+  await responder("/api/estado", { ficheros: { "estudio/s1.json": "r2" }, conjuntos: {} });
+  await p2;
+  res.sondeo_propio = run(`$("#aviso-fuera").hidden`);
+  // música (conjunto) y frases (frases.json)
+  run(`M.sid = "s1"; M.rev = "m1"; M.guardando = false; st.pestana = "musica"; $("#aviso-fuera").hidden = true`);
+  const p3 = run(`sondearCambios()`);
+  await responder("/api/estado", { ficheros: {}, conjuntos: { musica: "m2" } });
+  await p3;
+  res.sondeo_musica = run(`$("#aviso-fuera").hidden`);
+  run(`F.sid = "s1"; F.rev = "f1"; F.guardando = new Set(); st.pestana = "frases"; $("#aviso-fuera").hidden = true`);
+  const p4 = run(`sondearCambios()`);
+  await responder("/api/estado", { ficheros: { "frases.json": "f2" }, conjuntos: {} });
+  await p4;
+  res.sondeo_frases = run(`$("#aviso-fuera").hidden`);
+  run(`st.pestana = "escenas"; $("#aviso-fuera").hidden = true`);
+
+  // --- escenas: rev enviada y adoptada ---
+  prepE(); peticiones.length = 0; pendientes.length = 0;
+  run(`tocado(true)`);
+  res.esc_cuerpo1 = await responder("/api/segmento/s1", { trozos: [], rev: "r2" });
+  res.esc_rev_adoptada = run(`E.rev`);
+  run(`tocado(true)`);
+  res.esc_cuerpo2 = await responder("/api/segmento/s1", { trozos: [], rev: "r3" });
+
+  // --- 409: aviso con dos botones y autoguardado suspendido ---
+  prepE(); peticiones.length = 0; pendientes.length = 0;
+  run(`tocado(true)`);
+  await responder("/api/segmento/s1", { errores: ["ha cambiado fuera del estudio"], rev: "zz", cambiado_fuera: true }, 409);
+  const b = barra("#esc-estado-guardado");
+  res.c409 = { texto: b.texto, botones: b.botones, rev: run(`E.rev`), sucio: run(`E.sucio`), conflicto: run(`E.conflicto`) };
+  peticiones.length = 0;
+  run(`tocado(true)`); run(`tocado()`); await avanzar(1000);
+  run(`programarGuardado("escenas", true)`);
+  res.c409_suspendido = peticiones.length;
+  res.c409_texto_tras_cambio = barra("#esc-estado-guardado").botones;
+  // «Guardar de todos modos»: reenvía con forzar
+  clic("#esc-estado-guardado", 1);
+  res.forzar_cuerpo = await responder("/api/segmento/s1", { trozos: [], rev: "r5" });
+  res.forzar_tras = run(`[E.rev, E.conflicto, E.forzar, E.sucio]`);
+  run(`tocado(true)`);
+  res.forzar_siguiente = await responder("/api/segmento/s1", { trozos: [], rev: "r6" });
+  // «Recargar (perder mis cambios)»
+  prepE(); peticiones.length = 0; pendientes.length = 0;
+  run(`tocado(true)`);
+  await responder("/api/segmento/s1", { errores: ["x"], rev: "zz", cambiado_fuera: true }, 409);
+  peticiones.length = 0;
+  clic("#esc-estado-guardado", 0);
+  for (let k = 0; k < 10; k++) await esperar();
+  res.recargar = { ir: run(`globalThis.irAArgs && [globalThis.irAArgs[0], globalThis.irAArgs[2]]`),
+                   peticiones: peticiones.length, conflicto: run(`E.conflicto`) };
+
+  // --- fotos ---
+  run(`P.sid = "f1"; P.datos = { candidatas: [] }; P.porNombre = new Map(); P.fotos = ["a.jpg"]; P.final = "a.jpg"; P.cpf = 2;
+       P.guardando = false; AUTO.fotos = undefined; P.rev = "p1"; P.conflicto = false; st.pestana = "fotos"`);
+  peticiones.length = 0; pendientes.length = 0;
+  run(`tocadoFotos()`);
+  res.fot_cuerpo = (await responder("/api/fotos/f1", { avisos: [], rev: "p2" })).rev_base;
+  res.fot_rev = run(`P.rev`);
+  run(`tocadoFotos()`);
+  await responder("/api/fotos/f1", { errores: ["x"], rev: "zz", cambiado_fuera: true }, 409);
+  res.fot_conflicto = [run(`P.conflicto`), run(`P.rev`), barra("#fot-estado-guardado").botones];
+
+  // --- música: tramo y estribillo ---
+  run(`M.sid = "s1"; M.cancion = "C"; M.ini = 0; M.fin = 4; M.guardando = false; AUTO.musica = undefined; M.rev = "m1"; M.conflicto = false;
+       M.datos = { segmentos: {}, canciones: [{ cancion: "C", compases: [0, 2, 4, 6, 8] }] }; st.pestana = "musica"`);
+  peticiones.length = 0; pendientes.length = 0;
+  run(`programarGuardado("musica", true)`);
+  res.mus_cuerpo = (await responder("/api/musica/s1", { cancion: "C", inicio_s: 0, fin_s: 4, avisos: [], rev: "m2" })).rev_base;
+  pendientes.length = 0;
+  res.mus_rev = run(`M.rev`);
+  run(`marcarEstribillo(2)`);
+  res.est_cuerpo = await responder("/api/musica/ajustar", { cancion: { cancion: "C" }, rev: "m3" });
+  res.est_rev = run(`M.rev`);
+  run(`marcarEstribillo(4)`);
+  await responder("/api/musica/ajustar", { errores: ["x"], rev: "zz", cambiado_fuera: true }, 409);
+  res.est_conflicto = [run(`M.conflicto`), run(`M.rev`)];
+  res.est_botones = barra("#mus-estado-guardado").botones;
+  run(`M.conflicto = false`);
+
+  // --- frases: una a una, con la rev de la anterior; 409 retiene el estado pendiente ---
+  const frase = id => run(`globalThis.${id} = { id: "${id}", inicio_s: 1, fin_s: 2, _ini: 1, _fin: 2, _lead: 0.25, _cola: 0.25, duracion_clip_s: 10,
+                           _sucia: false, _el: document, estado: "propuesta" }; ${id}`);
+  frase("fr1"); frase("fr2");
+  run(`F.frases = [fr1, fr2]; F.guardando = new Set(); F.rev = "q1"; F.conflicto = false; F.forzar = false; F.cadena = undefined;
+       AUTO.frases = undefined; st.pestana = "frases"; fr1._sucia = false; fr2._sucia = false`);
+  peticiones.length = 0; pendientes.length = 0;
+  run(`estadoFrase(fr1, "elegida")`); run(`estadoFrase(fr2, "elegida")`);
+  for (let k = 0; k < 5; k++) await esperar();
+  res.fra_en_vuelo = [sin("/api/frases/fr1"), sin("/api/frases/fr2")];
+  res.fra_cuerpo1 = await responder("/api/frases/fr1", { frase: { estado: "elegida" }, rev: "q2" });
+  res.fra_cuerpo2 = await responder("/api/frases/fr2", { frase: { estado: "elegida" }, rev: "q3" });
+  res.fra_rev = run(`F.rev`);
+  run(`estadoFrase(fr1, "descartada")`);
+  await responder("/api/frases/fr1", { errores: ["x"], rev: "zz", cambiado_fuera: true }, 409);
+  res.fra_409 = { conflicto: run(`F.conflicto`), rev: run(`F.rev`), pend: run(`fr1._estadoPend`), botones: barra("#fra-estado-guardado").botones };
+  peticiones.length = 0;
+  run(`estadoFrase(fr2, "descartada")`);                 // mientras dura el conflicto no sale nada
+  for (let k = 0; k < 5; k++) await esperar();
+  res.fra_suspendida = peticiones.length;
+  res.fra_sucia_409 = run(`sucia("frases")`);               // un estado atascado cuenta como cambio sin guardar
+  clic("#fra-estado-guardado", 1);
+  res.fra_forzar1 = await responder("/api/frases/fr1", { frase: { estado: "descartada" }, rev: "q4" });
+  await responder("/api/frases/fr2", { frase: { estado: "descartada" }, rev: "q5" });      // «de todos modos» reenvía también la fr2
+  res.fra_sucia_tras = run(`sucia("frases")`);
+  run(`estadoFrase(fr1, "elegida")`);
+  await responder("/api/frases/fr1", { errores: ["x"], rev: "zz", cambiado_fuera: true }, 409);
+  run(`descartarCambios("frases")`);
+  res.fra_descartada = [run(`sucia("frases")`), run(`fr1._estadoPend === undefined`)];
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+def _rev(modo):
+    import json
+    r = subprocess.run([NODE, "-e", ARNES_REV, "--", modo, JS], capture_output=True, text=True, timeout=60,
+                       stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestControlDeRevision(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.web = _rev("web")
+        cls.app = _rev("app")
+
+    def test_rutaAOp_estado_y_rev_base(self):
+        self.assertEqual(self.web["ruta_estado"], {"op": "estado", "args": {}})
+        a, b, c = self.web["ruta_guardar"]
+        self.assertEqual(a, {"op": "guardar", "args": {"sid": "s1", "trozos": [1], "rev_base": "r1", "forzar": True}})
+        self.assertEqual(b, {"op": "guardar", "args": {"sid": "s1", "trozos": [1]}})
+        self.assertEqual(c, {"op": "frase", "args": {"fid": "f1", "cuerpo": {"estado": "elegida", "rev_base": "r1"}}})
+
+    def test_rev_enviada_y_adoptada(self):
+        w = self.web
+        self.assertEqual(w["esc_cuerpo1"]["rev_base"], "r1")
+        self.assertEqual(w["esc_rev_adoptada"], "r2")
+        self.assertEqual(w["esc_cuerpo2"]["rev_base"], "r2")
+        self.assertEqual(w["fot_cuerpo"], "p1")
+        self.assertEqual(w["fot_rev"], "p2")
+        self.assertEqual(w["mus_cuerpo"], "m1")
+        self.assertEqual(w["mus_rev"], "m2")
+        self.assertEqual(w["est_cuerpo"]["rev_base"], "m2")
+        self.assertEqual(w["est_rev"], "m3")
+
+    def test_409_avisa_con_dos_botones_y_suspende_el_autoguardado(self):
+        w = self.web
+        self.assertTrue(w["c409"]["texto"].startswith("Ha cambiado fuera del estudio"))
+        self.assertEqual(w["c409"]["botones"], ["Recargar (perder mis cambios)", "Guardar de todos modos"])
+        self.assertEqual((w["c409"]["rev"], w["c409"]["sucio"], w["c409"]["conflicto"]), ("r1", True, True))  # nada se pierde ni se adopta
+        self.assertEqual(w["c409_suspendido"], 0)
+        self.assertEqual(len(w["c409_texto_tras_cambio"]), 2)          # un cambio más no borra los botones
+
+    def test_guardar_de_todos_modos_manda_forzar(self):
+        w = self.web
+        self.assertIs(w["forzar_cuerpo"]["forzar"], True)
+        self.assertEqual(w["forzar_cuerpo"]["rev_base"], "r1")
+        self.assertEqual(w["forzar_tras"], ["r5", False, False, False])
+        self.assertNotIn("forzar", w["forzar_siguiente"])               # solo ese guardado
+        self.assertEqual(w["forzar_siguiente"]["rev_base"], "r5")
+
+    def test_recargar_vuelve_a_leer_sin_guardar(self):
+        self.assertEqual(self.web["recargar"], {"ir": ["escenas", {"preguntar": False}], "peticiones": 0, "conflicto": False})
+
+    def test_fotos_y_musica_ante_409(self):
+        w = self.web
+        self.assertEqual(w["fot_conflicto"][0:2], [True, "p2"])
+        self.assertEqual(len(w["fot_conflicto"][2]), 2)
+        self.assertEqual(w["est_conflicto"], [True, "m3"])
+
+    def test_frases_van_de_una_en_una_con_la_rev_de_la_anterior(self):
+        w = self.web
+        self.assertEqual(w["fra_en_vuelo"], [1, 0])
+        self.assertEqual(w["fra_cuerpo1"]["rev_base"], "q1")
+        self.assertEqual(w["fra_cuerpo2"]["rev_base"], "q2")
+        self.assertEqual(w["fra_rev"], "q3")
+
+    def test_estado_atascado_en_409_cuenta_como_sin_guardar(self):
+        self.assertIs(self.web["fra_sucia_409"], True)
+        self.assertIs(self.web["fra_sucia_tras"], False)
+        self.assertEqual(self.web["fra_descartada"], [False, True])
+
+    def test_409_del_estribillo_solo_ofrece_recargar(self):
+        self.assertEqual(self.web["est_botones"], ["Recargar (perder mis cambios)"])
+
+    def test_frases_409_retiene_el_estado_y_forzar_lo_reenvia(self):
+        w = self.web
+        self.assertEqual(w["fra_409"]["conflicto"], True)
+        self.assertEqual(w["fra_409"]["rev"], "q3")
+        self.assertEqual(w["fra_409"]["pend"], "descartada")
+        self.assertEqual(len(w["fra_409"]["botones"]), 2)
+        self.assertEqual(w["fra_suspendida"], 0)
+        self.assertEqual(w["fra_forzar1"]["estado"], "descartada")
+        self.assertIs(w["fra_forzar1"]["forzar"], True)
+
+    def test_sondeo_solo_en_la_web_y_solo_visible(self):
+        w = self.web
+        self.assertIs(self.app["en_app"], True)
+        self.assertEqual(self.app["sondeo_peticiones"], 0)              # en la app avisa el vigilante de Rust
+        self.assertEqual(w["sondeo_oculto"], 0)
+        self.assertEqual(w["sondeo_con_barra"], 0)
+        self.assertEqual(w["sondeo_en_vuelo"], 0)
+        self.assertIs(w["sondeo_igual"], True)                         # barra oculta: nada cambió
+        self.assertIs(w["sondeo_distinto"], False)                     # rev distinta: barra visible
+        self.assertIs(w["sondeo_propio"], True)                        # un guardado propio mientras volaba no avisa
+        self.assertIs(w["sondeo_musica"], False)
+        self.assertIs(w["sondeo_frases"], False)
+
+
+# --- vaciar lo pendiente antes de compilar y de deshacer; guardar solo con `rev` (revisión final de la rama) -------------
+
+JS_EDICION_ = os.path.join(RAIZ, "montador", "estudio_web", "edicion_linea.js")
+JS_INSPECTOR_ = os.path.join(RAIZ, "montador", "estudio_web", "inspector.js")
+
+ARNES_FINAL = (ARNES_REV.split("const res = {};")[0]
+    .replace('vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);',
+             'for (const f of process.argv[process.argv.length - 1].split("|")) vm.runInContext(fs.readFileSync(f, "utf8"), ctx);')
+    .replace("invoke: async () => ({ estado: 200, cuerpo: {} })",
+             "invoke: async (n, a) => window.__alInvocar ? window.__alInvocar(n, a) : ({ estado: 200, cuerpo: {} })")
+    + r"""
+const orden = [];
+ctx.__orden = orden;
+const res = {};
+const pendiente = () => run(`insProgramar("volumen", -12, ["d1/A.mp4@20.0"], v => ({ accion: "volumen", db: v }), null)`);
+(async () => {
+  for (let k = 0; k < 20; k++) await esperar();
+  pendientes.length = 0; peticiones.length = 0; temporizadores.clear();
+  run(`st.proyecto = { titulo: "P", segmentos: [] }; st.pestana = "linea"; cargarLinea = async () => {}; irA = async () => {};
+       globalThis.__puerta = null;
+       aplicarEdicion = async (c, r) => { __orden.push("editar"); EDL.ocupado = true;
+         if (globalThis.__puerta) await globalThis.__puerta; EDL.ocupado = false; return true; };
+       globalThis.__msgs = []; mostrarFinCompilar = (t, o) => { __msgs.push(t); };
+       insVaciar_ = insVaciar;`);
+  if (modo === "app") {
+    window.__alInvocar = async (n, a) => {
+      orden.push(n === "api" ? a.op : n);
+      if (n === "api") return { estado: 200, cuerpo: { al_dia: true } };
+      if (n === "claude_deshacer") return { lote: "L9", ficheros: [] };
+      return null;
+    };
+    // compilar la final con un deslizador por guardar: la edición va antes que la consulta de la previa y que `compilar`
+    pendiente();
+    await run(`compilarFinal()`);
+    res.final_orden = orden.splice(0); run(`COMP.enCurso = null`);
+    pendiente();
+    await run(`compilarPrevia()`);
+    res.previa_orden = orden.splice(0); run(`COMP.enCurso = null`);
+    // una edición de la línea en vuelo: compilar espera a que se libere
+    run(`EDL.ocupado = true`);
+    const pc = run(`compilarPrevia()`);
+    await avanzar(500);
+    res.ocupado_espera = orden.slice();
+    run(`EDL.ocupado = false`);
+    await avanzar(100); await pc;
+    res.ocupado_libre = orden.splice(0); run(`COMP.enCurso = null`);
+    // …y si no se libera nunca, vence a los 10 s y no compila
+    run(`EDL.ocupado = true`);
+    const pt = run(`compilarPrevia()`);
+    for (let k = 0; k < 210; k++) await avanzar(50);
+    await pt;
+    res.vence_orden = orden.splice(0);
+    res.vence_mensaje = run(`__msgs`).slice(-1)[0];
+    run(`EDL.ocupado = false`);
+    // deshacer con un deslizador pendiente: guarda el valor y luego deshace
+    pendiente();
+    await run(`deshacerUltimo()`);
+    res.deshacer_orden = orden.splice(0);
+    // deshacer con la edición en vuelo que no acaba: no deshace
+    run(`EDL.ocupado = true`);
+    const pd = run(`deshacerUltimo()`);
+    for (let k = 0; k < 210; k++) await avanzar(50);
+    await pd;
+    res.deshacer_vence = orden.splice(0);
+    res.deshacer_vence_msg = run(`$("#claude-hist")`) !== undefined;
+    run(`EDL.ocupado = false`);
+  } else {
+    // sin `rev` (la lectura falló) no se guarda sin protección
+    const prepE = () => run(`E.sid = "s1"; E.datos = {}; E.trozos = []; E.guardando = false; E.sucio = false; E.rev = null;
+                             E.conflicto = false; E.forzar = false; AUTO.escenas = undefined; st.pestana = "escenas"`);
+    prepE(); peticiones.length = 0;
+    run(`tocado(true)`);
+    for (let k = 0; k < 10; k++) await esperar();
+    res.esc_peticiones = peticiones.filter(r => r.includes("/api/segmento")).length;
+    res.esc_texto = barra("#esc-estado-guardado").texto;
+    res.esc_sucio = run(`E.sucio`);
+    // con rev sí guarda; y «guardar de todos modos» (forzar) también sin rev
+    run(`E.rev = "r1"`); run(`tocado(true)`);
+    res.esc_con_rev = (await responder("/api/segmento/s1", { trozos: [], rev: "r2" })).rev_base;
+    run(`E.rev = null; E.forzar = true; tocado(true)`);
+    res.esc_forzar = (await responder("/api/segmento/s1", { trozos: [], rev: "r3" })).forzar;
+    run(`E.forzar = false`);
+    // fotos
+    run(`P.sid = "f1"; P.datos = { candidatas: [] }; P.porNombre = new Map(); P.fotos = ["a.jpg"]; P.final = "a.jpg"; P.cpf = 2;
+         P.guardando = false; AUTO.fotos = undefined; P.rev = null; P.conflicto = false; st.pestana = "fotos"`);
+    peticiones.length = 0; run(`tocadoFotos()`);
+    for (let k = 0; k < 10; k++) await esperar();
+    res.fot = [peticiones.filter(r => r.includes("/api/fotos")).length, barra("#fot-estado-guardado").texto];
+    // música: tramo y estribillo
+    run(`M.sid = "s1"; M.cancion = "C"; M.ini = 0; M.fin = 4; M.guardando = false; AUTO.musica = undefined; M.rev = null; M.conflicto = false;
+         M.datos = { segmentos: {}, canciones: [{ cancion: "C", compases: [0, 2, 4, 6, 8] }] }; st.pestana = "musica"`);
+    peticiones.length = 0; run(`programarGuardado("musica", true)`);
+    for (let k = 0; k < 10; k++) await esperar();
+    res.mus = [peticiones.filter(r => r.includes("/api/musica")).length, barra("#mus-estado-guardado").texto];
+    await run(`marcarEstribillo(2)`);
+    res.est_peticiones = peticiones.filter(r => r.includes("/api/musica")).length;
+    // frases
+    run(`globalThis.fr1 = { id: "fr1", inicio_s: 1, fin_s: 2, _ini: 1, _fin: 2, _lead: 0.25, _cola: 0.25, duracion_clip_s: 10,
+                            _sucia: false, _el: document, estado: "propuesta" };
+         F.frases = [fr1]; F.guardando = new Set(); F.rev = null; F.conflicto = false; F.forzar = false; F.cadena = undefined;
+         AUTO.frases = undefined; st.pestana = "frases"`);
+    peticiones.length = 0; run(`estadoFrase(fr1, "elegida")`);
+    for (let k = 0; k < 10; k++) await esperar();
+    res.fra = [peticiones.filter(r => r.includes("/api/frases")).length, run(`fr1._error`)];
+  }
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+""")
+
+
+def _final(modo):
+    import json
+    r = subprocess.run([NODE, "-e", ARNES_FINAL, "--", modo, JS + "|" + JS_COMPILAR + "|" + JS_EDICION_ + "|" + JS_INSPECTOR_],
+                       capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestVaciarYSinRev(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = _final("app")
+        cls.web = _final("web")
+
+    def test_compilar_manda_antes_lo_pendiente(self):
+        a = self.app
+        self.assertEqual(a["final_orden"], ["editar", "previa_al_dia", "compilar"])
+        self.assertEqual(a["previa_orden"], ["editar", "compilar"])
+
+    def test_compilar_espera_a_la_edicion_en_vuelo(self):
+        a = self.app
+        self.assertEqual(a["ocupado_espera"], [])
+        self.assertEqual(a["ocupado_libre"], ["compilar"])
+
+    def test_compilar_no_sigue_si_la_edicion_no_acaba(self):
+        a = self.app
+        self.assertEqual(a["vence_orden"], [])
+        self.assertIn("edición sin terminar", a["vence_mensaje"])
+
+    def test_deshacer_guarda_el_pendiente_y_luego_deshace(self):
+        self.assertEqual(self.app["deshacer_orden"], ["editar", "claude_deshacer"])
+        self.assertEqual(self.app["deshacer_vence"], [])
+
+    def test_sin_rev_no_se_guarda(self):
+        w = self.web
+        self.assertEqual(w["esc_peticiones"], 0)
+        self.assertEqual(w["esc_texto"], "No guardado: recarga la pestaña")
+        self.assertIs(w["esc_sucio"], True)
+        self.assertEqual(w["fot"], [0, "No guardado: recarga la pestaña"])
+        self.assertEqual(w["mus"], [0, "No guardado: recarga la pestaña"])
+        self.assertEqual(w["est_peticiones"], 0)
+        self.assertEqual(w["fra"], [0, "No guardado: recarga la pestaña"])
+
+    def test_con_rev_o_forzando_si_se_guarda(self):
+        self.assertEqual(self.web["esc_con_rev"], "r1")
+        self.assertIs(self.web["esc_forzar"], True)

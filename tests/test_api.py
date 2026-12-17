@@ -80,3 +80,255 @@ class TestApi(te.Base):
         self.assertEqual(self.pedir("GET", "/vistas/F1.jpg")[0].status, 200)
         for malo in ("A", "NO", "F2"):
             self.assertEqual(self.a.llamar("vista_foto", {"fid": malo})[0], 404, malo)
+
+    def test_vista_mini_pequena_reutilizada_y_ids_malos(self):
+        self.jpeg()
+        estado, cuerpo = self.a.llamar("vista_mini", {"fid": "F1"})
+        self.assertEqual((estado, cuerpo), (200, {"ruta": "vistas/mini/F1.jpg"}))
+        ruta = os.path.join(self.d, cuerpo["ruta"])
+        self.assertTrue(os.path.isfile(ruta))
+        alto = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=height",
+                               "-of", "csv=p=0", ruta], capture_output=True, text=True).stdout.strip()
+        self.assertLessEqual(int(alto), 96)
+        m = os.path.getmtime(ruta)
+        self.assertEqual(self.a.llamar("vista_mini", {"fid": "F1"})[0], 200)
+        self.assertEqual(os.path.getmtime(ruta), m)                     # reutilizada, no rehecha
+        self.assertEqual(self.pedir("GET", "/vistas/mini/F1.jpg")[0].status, 200)
+        for malo in ("A", "NO", "F2", "../F1", ""):
+            self.assertEqual(self.a.llamar("vista_mini", {"fid": malo})[0], 404, malo)
+
+
+class TestLotesDeGuardado(te.Base):
+    def setUp(self):
+        super().setUp()
+        self.a = Api(self.d)
+        self.antes_env = os.environ.pop("MONTADOR_LOTE", None)
+        self.addCleanup(self._env)
+
+    def _env(self):
+        os.environ.pop("MONTADOR_LOTE", None)
+        if self.antes_env is not None:
+            os.environ["MONTADOR_LOTE"] = self.antes_env
+
+    def lotes(self):
+        d = os.path.join(self.d, ".cache", "deshacer")
+        return sorted(os.listdir(d)) if os.path.isdir(d) else []
+
+    def test_guardar_crea_lote_y_se_deshace(self):
+        te.escribir(self.fichero(), {"segmento": "s1", "trozos": [te.trozo("A.MP4", 10.0, 18.0)]})
+        with open(self.fichero(), "rb") as f:
+            antes = f.read()
+        s, r = self.a.llamar("guardar", {"sid": "s1", "trozos": [te.trozo("A.MP4", 12.0, 20.0)]})
+        self.assertEqual(s, 200, r)
+        self.assertEqual(len(self.lotes()), 1)
+        s, r = self.a.llamar("deshacer", {})
+        self.assertEqual(s, 200, r)
+        with open(self.fichero(), "rb") as f:
+            self.assertEqual(f.read(), antes)
+        # fotos, frase, tramo y ajustar también
+        for op, args, rel in (
+                ("guardar_fotos", {"sid": "fotos", "cuerpo": {"fotos": ["F1.jpg"], "final": "F1.jpg",
+                                                              "compases_por_foto": 2}}, "estudio/fotos.json"),
+                ("frase", {"fid": "A@11", "cuerpo": {"estado": "elegida"}}, "frases.json"),
+                ("tramo", {"sid": "s1", "cuerpo": {"cancion": "Clics", "inicio_s": 0.0, "fin_s": 20.0}},
+                 "estudio/musica.json"),
+                ("ajustar", {"cuerpo": {"cancion": "Clics", "estribillo_s": None}}, "musica.json")):
+            ruta = os.path.join(self.d, rel)
+            previo = open(ruta, "rb").read() if os.path.exists(ruta) else None
+            s, r = self.a.llamar(op, args)
+            self.assertEqual(s, 200, (op, r))
+            n = len(self.lotes())
+            self.assertEqual(n, 1, op)
+            self.assertEqual(self.a.llamar("deshacer", {})[0], 200, op)
+            self.assertEqual(open(ruta, "rb").read() if os.path.exists(ruta) else None, previo, op)
+
+    def test_guardar_rechazado_sin_lote(self):
+        s, r = self.a.llamar("guardar_fotos", {"sid": "fotos", "cuerpo": {"fotos": ["F1.jpg"], "final": "F2.jpg",
+                                                                          "compases_por_foto": 2}})
+        self.assertEqual(s, 400)
+        s, r = self.a.llamar("guardar", {"sid": "s1", "trozos": [te.trozo("A.MP4", 10.0, 11.0)]})
+        self.assertEqual(s, 400)
+        self.assertEqual(self.lotes(), [])
+
+    def test_editar_no_duplica_el_lote(self):
+        te.escribir(self.fichero(), {"segmento": "s1", "trozos": [te.trozo("A.MP4", 10.0, 18.0)]})
+        s, r = self.a.llamar("editar", {"accion": "voz", "refs": ["s1/A.MP4@10.0"], "on": True})
+        self.assertEqual(s, 200, r)
+        self.assertEqual(self.lotes(), [r["lote"]])
+
+    def test_editar_fotos_orden(self):
+        te.escribir(self.fichero("fotos"), {"segmento": "fotos", "fotos": ["F1.jpg", "F2.jpg"], "final": "F2.jpg",
+                                            "compases_por_foto": 2})
+        s, r = self.a.llamar("editar", {"accion": "fotos_orden", "sid": "fotos", "archivos": ["F2.jpg", "F1.jpg"]})
+        self.assertEqual(s, 200, r)
+        self.assertEqual(self.leer("estudio/fotos.json")["fotos"], ["F2.jpg", "F1.jpg"])
+        self.assertEqual(self.lotes(), [r["lote"]])
+        s, r = self.a.llamar("editar", {"accion": "foto_giro", "sid": "fotos", "archivo": "F1.jpg", "grados": 90})
+        self.assertEqual((s, self.leer("estudio/fotos.json")["giros"]), (200, {"F1.jpg": 90}))
+        s, r = self.a.llamar("editar", {"accion": "foto_estado", "refs": ["fotos/F3.jpg"], "elegida": True})
+        self.assertEqual(s, 200, r)
+        s, r = self.a.llamar("editar", {"accion": "foto_final", "sid": "fotos", "archivo": "F3.jpg"})
+        self.assertEqual(s, 200, r)
+        s, r = self.a.llamar("editar", {"accion": "fotos_compases", "sid": "fotos", "n": 4})
+        self.assertEqual(s, 200, r)
+        d = self.leer("estudio/fotos.json")
+        self.assertEqual((d["fotos"], d["final"], d["compases_por_foto"]), (["F2.jpg", "F1.jpg", "F3.jpg"], "F3.jpg", 4))
+        s, r = self.a.llamar("editar", {"accion": "fotos_orden", "sid": "fotos", "archivos": ["F1.jpg"]})
+        self.assertEqual(s, 400)
+        self.assertTrue(r["errores"])
+
+
+class TestEditar(te.Base):
+    def setUp(self):
+        super().setUp()
+        self.a = Api(self.d)
+        self.antes_env = os.environ.pop("MONTADOR_LOTE", None)
+        self.addCleanup(self._env)
+        te.escribir(self.fichero(), {"segmento": "s1", "trozos": [
+            te.trozo("A.MP4", 10.0, 18.0), te.trozo("A.MP4", 30.0, 36.0)]})
+
+    def _env(self):
+        os.environ.pop("MONTADOR_LOTE", None)
+        if self.antes_env is not None:
+            os.environ["MONTADOR_LOTE"] = self.antes_env
+
+    def trozos(self):
+        return self.leer("estudio/s1.json")["trozos"]
+
+    def lotes(self):
+        d = os.path.join(self.d, ".cache", "deshacer")
+        return sorted(os.listdir(d)) if os.path.isdir(d) else []
+
+    def test_editar_volumen(self):
+        refs = ["s1/A.MP4@10.0", "s1/A.MP4@30.0"]
+        estado, r = self.a.llamar("editar", {"accion": "volumen", "refs": refs, "db": -9})
+        self.assertEqual(estado, 200, r)
+        self.assertEqual([t["volumen_db"] for t in self.trozos()], [-9, -9])
+        estado, r = self.a.llamar("editar", {"accion": "duck", "refs": refs[:1], "db": 0})
+        self.assertEqual(estado, 200, r)
+        self.assertEqual(self.trozos()[0]["duck_db"], 0)
+        estado, r = self.a.llamar("editar", {"accion": "fundidos", "refs": refs, "entrada_s": 0.4, "salida_s": 0.2})
+        self.assertEqual(estado, 200, r)
+        self.assertEqual(self.trozos()[1]["fundido_salida_s"], 0.2)
+        estado, r = self.a.llamar("editar", {"accion": "volumen", "refs": refs, "db": -99})
+        self.assertEqual(estado, 400)
+        estado, r = self.a.llamar("editar", {"accion": "volumen", "refs": refs, "db": "alto"})
+        self.assertEqual(estado, 400)
+
+    def test_ajustar_devuelve_ref_nueva(self):
+        estado, r = self.a.llamar("editar", {"accion": "ajustar", "refs": ["s1/A.MP4@10.0"], "duracion": 4,
+                                             "anclar": "fin"})
+        self.assertEqual(estado, 200, r)
+        self.assertEqual(r["cambios"][0]["ref_antes"], "s1/A.MP4@10.0")
+        self.assertEqual(r["cambios"][0]["ref"], "s1/A.MP4@14.0")
+        self.assertIn("lote", r)
+        self.assertEqual(self.trozos()[0]["entrada_s"], 14.0)
+
+    def test_error_de_compases_es_400_sin_lote(self):
+        estado, r = self.a.llamar("editar", {"accion": "ajustar", "refs": ["s1/A.MP4@10.0"], "salida": 5})
+        self.assertEqual(estado, 400)
+        self.assertTrue(r["errores"])
+        self.assertEqual(self.lotes(), [])
+
+    def test_mover_y_voz(self):
+        estado, r = self.a.llamar("editar", {"accion": "mover", "refs": ["s1/A.MP4@10.0"], "tras": "s1/A.MP4@30.0"})
+        self.assertEqual(estado, 200, r)
+        self.assertEqual(self.trozos()[0]["tras"], {"archivo": "A.MP4", "entrada_s": 30.0})
+        estado, r = self.a.llamar("editar", {"accion": "voz", "refs": ["s1/A.MP4@30.0"], "on": True})
+        self.assertEqual(estado, 200, r)
+        self.assertIs(self.trozos()[1]["voz"], True)
+
+    def test_api_ignora_montador_lote(self):
+        os.environ["MONTADOR_LOTE"] = "heredado"
+        lotes = []
+        for estado in ("descartado", "elegido"):
+            s, r = self.a.llamar("editar", {"accion": "estado", "refs": ["s1/A.MP4@10.0"], "estado": estado})
+            self.assertEqual(s, 200, r)
+            lotes.append(r["lote"])
+        self.assertNotEqual(lotes[0], lotes[1])
+        self.assertNotIn("heredado", lotes)
+        self.assertEqual(self.lotes(), sorted(lotes))
+        s, r = self.a.llamar("guardar", {"sid": "s1", "trozos": [te.trozo("A.MP4", 12.0, 20.0)]})
+        self.assertEqual(s, 200, r)
+        self.assertNotIn("heredado", self.lotes())
+
+    def test_foto_estado_exige_booleano(self):
+        te.escribir(self.fichero("fotos"), {"segmento": "fotos", "fotos": ["F1.jpg"], "final": "F1.jpg",
+                                            "compases_por_foto": 2})
+        for malo in ("false", "true", 0, 1, None):
+            s, r = self.a.llamar("editar", {"accion": "foto_estado", "sid": "fotos", "archivo": "F1.jpg",
+                                            "elegida": malo})
+            self.assertEqual(s, 400, malo)
+        self.assertEqual(self.leer("estudio/fotos.json")["fotos"], ["F1.jpg"])
+        s, r = self.a.llamar("editar", {"accion": "foto_estado", "sid": "fotos", "archivo": "F1.jpg",
+                                        "elegida": False})
+        self.assertEqual(s, 200, r)
+
+    def test_editar_concurrente_conserva_ambos_cambios(self):
+        import threading
+        os.environ["MONTADOR_LOTE"] = "conc"
+        resultados = []
+
+        def hacer(ref, estado):
+            resultados.append(self.a.llamar("editar", {"accion": "estado", "refs": [ref], "estado": estado}))
+        hilos = [threading.Thread(target=hacer, args=("s1/A.MP4@10.0", "descartado")),
+                 threading.Thread(target=hacer, args=("s1/A.MP4@30.0", "descartado"))]
+        for h in hilos:
+            h.start()
+        for h in hilos:
+            h.join(30)
+        self.assertEqual([r[0] for r in resultados], [200, 200], resultados)
+        self.assertEqual([t["estado"] for t in self.trozos()], ["descartado", "descartado"])
+
+    def test_accion_desconocida_400(self):
+        estado, r = self.a.llamar("editar", {"accion": "volar", "refs": ["s1/A.MP4@10.0"]})
+        self.assertEqual(estado, 400)
+        self.assertIn("volar", r["errores"][0])
+        estado, r = self.a.llamar("editar", {"refs": ["s1/A.MP4@10.0"]})
+        self.assertEqual(estado, 400)
+
+    def test_deshacer_y_409_si_pisado(self):
+        antes = self.trozos()
+        estado, r = self.a.llamar("editar", {"accion": "estado", "refs": ["s1/A.MP4@10.0"], "estado": "descartado"})
+        self.assertEqual(estado, 200, r)
+        lote = r["lote"]
+        te.escribir(self.fichero(), {"segmento": "s1", "trozos": [te.trozo("A.MP4", 10.0, 17.0)]})
+        estado, r = self.a.llamar("deshacer", {})
+        self.assertEqual(estado, 409)
+        self.assertIs(r["necesita_forzar"], True)
+        self.assertTrue(r["errores"])
+        estado, r = self.a.llamar("deshacer", {"lote": lote, "forzar": True})
+        self.assertEqual(estado, 200, r)
+        self.assertEqual(r["lote"], lote)
+        self.assertEqual(self.trozos(), antes)
+
+    def test_deshacer_sin_nada_es_400(self):
+        estado, r = self.a.llamar("deshacer", {})
+        self.assertEqual(estado, 400)
+        self.assertNotIn("necesita_forzar", r)
+
+    def test_previa_al_dia_ignora_en_curso(self):
+        previas = os.path.join(self.d, "previas")
+        os.makedirs(previas, exist_ok=True)
+        p = os.path.join(previas, "T v1 (baja).en_curso.mp4")
+        with open(p, "wb") as f:
+            f.write(b"x")
+        t = os.path.getmtime(self.fichero()) + 10
+        os.utime(p, (t, t))
+        self.assertEqual(self.a.llamar("previa_al_dia", {}), (200, {"al_dia": False, "previa": None}))
+
+    def test_previa_al_dia(self):
+        self.assertEqual(self.a.llamar("previa_al_dia", {}), (200, {"al_dia": False, "previa": None}))
+        previas = os.path.join(self.d, "previas")
+        os.makedirs(previas, exist_ok=True)
+        p = os.path.join(previas, "T v1 (baja).mp4")
+        with open(p, "wb") as f:
+            f.write(b"x")
+        t = os.path.getmtime(self.fichero()) + 10
+        os.utime(p, (t, t))
+        estado, r = self.a.llamar("previa_al_dia", {})
+        self.assertEqual((estado, r["al_dia"], r["previa"]), (200, True, "T v1 (baja).mp4"))
+        x = os.path.join(self.d, "estudio", "x.json")
+        te.escribir(x, {})
+        os.utime(x, (t + 10, t + 10))
+        self.assertEqual(self.a.llamar("previa_al_dia", {})[1]["al_dia"], False)

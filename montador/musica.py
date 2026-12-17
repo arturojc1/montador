@@ -16,6 +16,8 @@ import subprocess
 import tempfile
 import wave
 
+from .revision import cerrojo_proyecto, con_cerrojo, rev_de
+
 SR, HOP = 8000, 80          # tramas de 10 ms
 FPS = SR / HOP
 UMBRAL_CONFIANZA = 0.5      # por debajo, la rejilla debe comprobarse de oído (revisar = True)
@@ -676,10 +678,12 @@ def analizar_proyecto(d, rehacer=False, progreso=None):
     Devuelve (canciones, errores, avisos)."""
     from . import proyecto
     p = proyecto.cargar(d)
+    rev0 = rev_de(d, ["musica.json"])      # el análisis es largo y va fuera del cerrojo: al final se comprueba
     previas = cargar(d)
     por_ruta = {c["ruta"]: c for c in previas}
     usadas = set()        # id() de las previas ya emparejadas
     canciones, errores, avisos, usados = [], [], [], set()
+    crudas, base = {}, {}   # por ruta: el análisis nuevo y los ajustes de la previa sobre los que se aplicó
     carpetas = p.get("carpetas_musica") or []
     faltan = [c for c in carpetas if not os.path.isdir(c)]
     for c in faltan:
@@ -707,9 +711,13 @@ def analizar_proyecto(d, rehacer=False, progreso=None):
     ausentes = [c for c in previas if id(c) not in usadas and any(_dentro(c["ruta"], f) for f in faltan)]
     for c in ausentes:
         c["ausente"] = True
+        base[c["ruta"]] = c.get("ajustes")      # un ajuste concurrente a una ausente tampoco se pierde
         if c.get("audio"):
             usados.add(os.path.basename(c["audio"]))
     for ruta, prev in emparejadas:
+        base[ruta] = (prev or {}).get("ajustes")     # antes de analizar: si el análisis falla, el ajuste concurrente tampoco se pierde
+        if prev is not None and prev.get("ruta") != ruta:
+            base[prev["ruta"]] = prev.get("ajustes")
         try:
             vigente = (prev is not None and not rehacer and prev.get("huella") == _huella(ruta)
                        and prev.get("version_analisis") == VERSION_ANALISIS)
@@ -719,7 +727,9 @@ def analizar_proyecto(d, rehacer=False, progreso=None):
             else:
                 if progreso:
                     progreso(f"Analizando {os.path.basename(ruta)}…")
-                e = reaplicar(analizar(ruta), (prev or {}).get("ajustes"))
+                cruda = analizar(ruta)
+                crudas[ruta] = copy.deepcopy(cruda)
+                e = reaplicar(cruda, (prev or {}).get("ajustes"))
             audio = (prev or {}).get("audio")
             if not audio or os.path.basename(audio) in usados:
                 audio = _nombre_audio(e, usados)
@@ -734,10 +744,29 @@ def analizar_proyecto(d, rehacer=False, progreso=None):
             if prev is not None:
                 canciones.append(prev)
     canciones.extend(ausentes)
-    guardar(d, canciones)
+    with cerrojo_proyecto(d):
+        if rev_de(d, ["musica.json"]) != rev0:
+            # alguien (el estudio, `musica ajustar`) cambió musica.json durante el análisis: sus ajustes mandan
+            actuales = {c.get("ruta"): c for c in cargar(d)}
+            for i, e in enumerate(canciones):
+                cur = actuales.get(e.get("ruta"))
+                if cur is None or e.get("ruta") not in base or cur.get("ajustes") == base[e["ruta"]]:
+                    continue
+                if e["ruta"] in crudas:
+                    nuevo = reaplicar(copy.deepcopy(crudas[e["ruta"]]), cur.get("ajustes"))
+                else:
+                    nuevo = dict(cur, ruta=e["ruta"], archivo=os.path.basename(e["ruta"]))
+                    if e.get("ausente"):
+                        nuevo["ausente"] = True
+                    else:
+                        nuevo.pop("ausente", None)
+                nuevo["audio"] = e.get("audio")
+                canciones[i] = nuevo
+        guardar(d, canciones)
     return canciones, errores, avisos
 
 
+@con_cerrojo
 def ajustar_en_proyecto(d, nombre, **kw):
     """`ajustar` sobre la canción `nombre` de musica.json, guardando el resultado. Devuelve la entrada."""
     canciones = cargar(d)

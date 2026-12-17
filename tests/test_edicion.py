@@ -34,6 +34,44 @@ class TestEdicion(te.Base):
         with open(self.fichero(sid), "rb") as f:
             return f.read()
 
+    def test_fijar_volumen_y_deshacer(self):
+        self.poner([te.trozo("A.MP4", 10.0, 18.0), te.trozo("B.MP4", 5.0, 9.0)])
+        r = edicion.fijar_volumen(self.d, ["s1/A.MP4@10.0", "s1/B.MP4@5.0"], -12)
+        self.assertEqual([t["volumen_db"] for t in self.trozos()], [-12, -12])
+        self.assertEqual(len(r["cambios"]), 2)
+        with self.assertRaises(ErrorEdicion):
+            edicion.fijar_volumen(self.d, ["s1/A.MP4@10.0"], -40)
+        with self.assertRaises(ErrorEdicion):
+            edicion.fijar_duck(self.d, ["s1/A.MP4@10.0"], -10)
+        edicion.fijar_duck(self.d, ["s1/A.MP4@10.0"], -20)
+        self.assertEqual(self.trozos()[0]["duck_db"], -20)
+        edicion.deshacer(self.d)
+        self.assertNotIn("duck_db", self.trozos()[0])
+        edicion.deshacer(self.d)
+        self.assertNotIn("volumen_db", self.trozos()[0])
+
+    def test_volumen_por_defecto_quita_el_campo(self):
+        edicion.fijar_volumen(self.d, ["s1/A.MP4@10.0"], -6)
+        edicion.fijar_volumen(self.d, ["s1/A.MP4@10.0"], 0)
+        edicion.fijar_duck(self.d, ["s1/A.MP4@10.0"], -20)
+        edicion.fijar_duck(self.d, ["s1/A.MP4@10.0"], -14)
+        self.assertEqual(set(self.trozos()[0]), set(elecciones.CAMPOS))
+
+    def test_fundidos_parciales(self):
+        edicion.fijar_fundidos(self.d, ["s1/A.MP4@10.0"], entrada_s=0.5)
+        t = self.trozos()[0]
+        self.assertEqual(t["fundido_entrada_s"], 0.5)
+        self.assertNotIn("fundido_salida_s", t)
+        edicion.fijar_fundidos(self.d, ["s1/A.MP4@10.0"], salida_s=0.25)
+        t = self.trozos()[0]
+        self.assertEqual((t["fundido_entrada_s"], t["fundido_salida_s"]), (0.5, 0.25))
+        edicion.fijar_fundidos(self.d, ["s1/A.MP4@10.0"], entrada_s=0)
+        self.assertNotIn("fundido_entrada_s", self.trozos()[0])
+        with self.assertRaises(ErrorEdicion):
+            edicion.fijar_fundidos(self.d, ["s1/A.MP4@10.0"], entrada_s=2)
+        with self.assertRaises(ErrorEdicion):
+            edicion.fijar_fundidos(self.d, ["s1/A.MP4@10.0"])
+
     def test_resolver_ref_exacta_y_tolerancia(self):
         self.assertEqual(edicion.resolver_ref(self.d, "s1/A.MP4@10.3"), ("s1", 0))
         with self.assertRaises(ErrorEdicion):
@@ -216,14 +254,28 @@ class TestEdicion(te.Base):
         self.assertEqual(r["pisados"], ["estudio/s1.json"])
         self.assertEqual(self.bytes(), inicial)
 
-    def test_max_lotes(self):
-        for k in range(edicion.MAX_LOTES + 1):
-            os.environ["MONTADOR_LOTE"] = f"l{k:02d}"
+    def _lotes_hasta(self, n):
+        for k in range(n):
+            os.environ["MONTADOR_LOTE"] = f"l{k:03d}"
             edicion.fijar_voz(self.d, ["s1/A.MP4@10.0"], k % 2 == 0)
-        nombres = {n for _, n in edicion._lotes(self.d)}
+        return {x for _, x in edicion._lotes(self.d)}
+
+    def test_max_lotes(self):
+        self.assertEqual(edicion.MAX_LOTES, 200)
+        nombres = self._lotes_hasta(21)
+        self.assertEqual(len(nombres), 21)      # el 21.º no echa al 1.º
+        self.assertIn("l000", nombres)
+
+    def test_poda_solo_pasados_max_lotes(self):
+        nombres = self._lotes_hasta(edicion.MAX_LOTES)
         self.assertEqual(len(nombres), edicion.MAX_LOTES)
-        self.assertNotIn("l00", nombres)
-        self.assertIn("l20", nombres)
+        self.assertIn("l000", nombres)
+        os.environ["MONTADOR_LOTE"] = "extra"
+        edicion.fijar_voz(self.d, ["s1/A.MP4@10.0"], True)      # la última dejó voz=False: esta sí cambia
+        nombres = {x for _, x in edicion._lotes(self.d)}
+        self.assertEqual(len(nombres), edicion.MAX_LOTES)
+        self.assertNotIn("l000", nombres)
+        self.assertIn("extra", nombres)
 
     def test_lote_nuevo_por_llamada(self):
         a = edicion.fijar_voz(self.d, ["s1/A.MP4@10.0"], True)["lote"]
@@ -248,6 +300,14 @@ class TestEdicion(te.Base):
         self.assertTrue(r["tomas"])
         self.assertEqual(r["tomas"][0]["trozo_entrada_s"], 10.0)
 
+    def test_componer_lleva_trozo_salida(self):
+        tramo = elecciones.tramo_del_segmento(self.d, "s1")
+        from montador import catalogo
+        # la salida del trozo (no la de la toma recortada y centrada) permite saber hasta dónde se puede estirar hacia atrás
+        r = elecciones.componer([te.trozo("A.MP4", 10.0, 50.0)], tramo, catalogo.cargar(self.d), [])
+        self.assertEqual(r["tomas"][0]["trozo_salida_s"], 50.0)
+        self.assertLess(r["tomas"][0]["salida_s"], 50.0)
+
     def test_componer_lleva_tras(self):
         tramo = elecciones.tramo_del_segmento(self.d, "s1")
         from montador import catalogo
@@ -257,6 +317,165 @@ class TestEdicion(te.Base):
         self.assertEqual(r["tomas"][0]["tras"], "inicio")
         r = elecciones.componer([te.trozo("A.MP4", 10.0, 50.0)], tramo, catalogo.cargar(self.d), [])
         self.assertNotIn("tras", r["tomas"][0])
+
+
+class TestSegmentoRoto(te.Base):
+    """PT-04: un trozo que no se puede montar (aquí, de medio segundo) no bloquea reparar ni mirar el segmento."""
+
+    def setUp(self):
+        super().setUp()
+        self.antes_env = os.environ.pop("MONTADOR_LOTE", None)
+        self.addCleanup(lambda: os.environ.__setitem__("MONTADOR_LOTE", self.antes_env) if self.antes_env
+                        else os.environ.pop("MONTADOR_LOTE", None))
+        te.escribir(self.fichero("s1"), {"segmento": "s1", "trozos": [te.trozo("A.MP4", 10.0, 10.5),
+                                                                       te.trozo("B.MP4", 3.0, 11.0)]})
+        self.ref_malo = "s1/A.MP4@10.0"
+
+    def trozos(self):
+        return self.leer("estudio/s1.json")["trozos"]
+
+    def test_el_segmento_esta_roto(self):
+        v = Api(self.d).llamar("vista", {"sid": "s1", "trozos": self.trozos()})[1]
+        self.assertTrue(v["errores"], "el montaje de prueba debería tener un error")
+
+    def test_ajustar_el_trozo_corto_lo_repara(self):
+        r = edicion.ajustar(self.d, [self.ref_malo], duracion=8)
+        self.assertEqual(len(r["cambios"]), 1)
+        t = next(t for t in self.trozos() if t["archivo"] == "A.MP4")
+        self.assertGreater(t["salida_s"] - t["entrada_s"], 5)
+        self.assertEqual(Api(self.d).llamar("vista", {"sid": "s1", "trozos": self.trozos()})[1]["errores"], [])
+
+    def test_descartar_el_trozo_corto_lo_repara(self):
+        edicion.fijar_estado(self.d, [self.ref_malo], "descartado")
+        self.assertEqual(next(t for t in self.trozos() if t["archivo"] == "A.MP4")["estado"], "descartado")
+
+    def test_un_error_nuevo_se_sigue_rechazando(self):
+        antes = open(self.fichero("s1"), "rb").read()
+        with self.assertRaises(ErrorEdicion):
+            edicion.ajustar(self.d, [self.ref_malo], entrada=10.0, salida=9.0)
+        with self.assertRaises(ErrorEdicion):
+            edicion.ajustar(self.d, ["s1/B.MP4@3.0"], duracion=0.2)     # un error nuevo en otro trozo
+        self.assertEqual(open(self.fichero("s1"), "rb").read(), antes)
+
+    def test_un_error_repetido_cuenta_como_nuevo(self):
+        # el error de A ya existía una vez; copiar el trozo lo duplica (mismo texto, otro número) y se rechaza
+        with mock.patch.object(edicion, "_vista_sin_lanzar") as v:
+            e1 = "trozo 1 (A.MP4 10.0–10.5): X"
+            v.side_effect = [{"errores": [e1], "avisos": []}, {"errores": [e1, "trozo 2 (A.MP4 10.0–10.5): X"], "avisos": []}]
+            with self.assertRaises(ErrorEdicion):
+                edicion.fijar_voz(self.d, [self.ref_malo], True)
+
+    def test_comprobar_devuelve_errores_sin_lanzar(self):
+        c = edicion.comprobar(self.d, "s1")
+        self.assertTrue(c["errores"])
+        self.assertEqual(c["tomas"], [])
+
+    def test_linea_lista_los_trozos_del_segmento_roto(self):
+        s1 = next(s for s in edicion.resumen_linea(self.d)["segmentos"] if s["id"] == "s1")
+        self.assertTrue(s1["errores"])
+        self.assertEqual(s1["tomas"], [])
+        malo = next(t for t in s1["trozos"] if t["ref"] == self.ref_malo)
+        self.assertIn("menor que un compás", malo["error"])
+        bueno = next(t for t in s1["trozos"] if t["archivo"] == "B.MP4")
+        self.assertIsNone(bueno["error"])
+
+    def test_ver_todos_los_trozos_del_segmento(self):
+        r = edicion.trozos_del_segmento(self.d, "s1")
+        self.assertEqual([t["ref"] for t in r["trozos"]], [self.ref_malo, "s1/B.MP4@3.0"])
+        self.assertTrue(r["errores"])
+        self.assertTrue(r["trozos"][0]["error"])
+        with self.assertRaises(ErrorEdicion):
+            edicion.trozos_del_segmento(self.d, "no_existe")
+
+
+class TestFotos(te.Base):
+    def setUp(self):
+        super().setUp()
+        self.antes_env = os.environ.pop("MONTADOR_LOTE", None)
+        self.addCleanup(self._env)
+        te.escribir(self.fichero("fotos"), {"segmento": "fotos", "fotos": ["F1.jpg", "F2.jpg", "F3.jpg"],
+                                            "final": "F3.jpg", "compases_por_foto": 2})
+
+    def _env(self):
+        os.environ.pop("MONTADOR_LOTE", None)
+        if self.antes_env is not None:
+            os.environ["MONTADOR_LOTE"] = self.antes_env
+
+    def datos(self):
+        return self.leer("estudio/fotos.json")
+
+    def test_ordenar_y_deshacer(self):
+        antes = self.datos()
+        r = edicion.fotos_ordenar(self.d, "fotos", ["F3.jpg", "F1.jpg", "F2.jpg"])
+        self.assertEqual(set(r), {"lote", "cambios", "avisos"})
+        self.assertEqual(self.datos()["fotos"], ["F3.jpg", "F1.jpg", "F2.jpg"])
+        self.assertEqual(self.datos()["final"], "F3.jpg")
+        with self.assertRaises(ErrorEdicion):       # no es una permutación de las elegidas
+            edicion.fotos_ordenar(self.d, "fotos", ["F1.jpg", "F2.jpg"])
+        edicion.deshacer(self.d)
+        self.assertEqual(self.datos(), antes)
+
+    def test_estado_quitar_y_poner(self):
+        edicion.foto_estado(self.d, "fotos", "F3.jpg", False)
+        d = self.datos()
+        self.assertEqual((d["fotos"], d["final"]), (["F1.jpg", "F2.jpg"], "F2.jpg"))
+        edicion.foto_estado(self.d, "fotos", "F3.jpg", True)
+        self.assertEqual(self.datos()["fotos"], ["F1.jpg", "F2.jpg", "F3.jpg"])
+
+    def test_girar_acumula(self):
+        edicion.foto_girar(self.d, "fotos", "F1.jpg", 90)
+        edicion.foto_girar(self.d, "fotos", "F1.jpg", 90)
+        self.assertEqual(self.datos()["giros"], {"F1.jpg": 180})
+        edicion.foto_girar(self.d, "fotos", "F1.jpg", -90)
+        self.assertEqual(self.datos()["giros"], {"F1.jpg": 90})
+        edicion.foto_girar(self.d, "fotos", "F1.jpg", -90)
+        self.assertNotIn("giros", self.datos())
+        edicion.foto_girar(self.d, "fotos", "F2.jpg", -90)
+        self.assertEqual(self.datos()["giros"], {"F2.jpg": 270})
+        with self.assertRaises(ErrorEdicion):
+            edicion.foto_girar(self.d, "fotos", "F1.jpg", 45)
+
+    def test_final_unica(self):
+        edicion.foto_final(self.d, "fotos", "F1.jpg")
+        self.assertEqual(self.datos()["final"], "F1.jpg")
+        with self.assertRaises(ErrorEdicion):       # F3 está elegida pero probemos una no elegida
+            edicion.foto_estado(self.d, "fotos", "F3.jpg", False)
+            edicion.foto_final(self.d, "fotos", "F3.jpg")
+
+    def test_compases_minimo_1(self):
+        edicion.fotos_compases(self.d, "fotos", 1)
+        self.assertEqual(self.datos()["compases_por_foto"], 1)
+        for n in (0, -2, 1.5, True):
+            with self.assertRaises(ErrorEdicion):
+                edicion.fotos_compases(self.d, "fotos", n)
+        self.assertEqual(self.datos()["compases_por_foto"], 1)
+
+    def test_foto_inexistente_error(self):
+        antes = self.datos()
+        for f in (lambda: edicion.foto_girar(self.d, "fotos", "NO.jpg", 90),
+                  lambda: edicion.foto_estado(self.d, "fotos", "NO.jpg", True),
+                  lambda: edicion.foto_final(self.d, "fotos", "NO.jpg"),
+                  lambda: edicion.foto_girar(self.d, "fotos", "A.MP4", 90),
+                  lambda: edicion.fotos_ordenar(self.d, "fotos", ["F1.jpg", "F2.jpg", "NO.jpg"]),
+                  lambda: edicion.foto_girar(self.d, "s1", "F1.jpg", 90)):
+            with self.assertRaises(ErrorEdicion):
+                f()
+        self.assertEqual(self.datos(), antes)
+        self.assertFalse(os.path.isdir(os.path.join(self.d, ".cache", "deshacer")))
+
+    def test_con_lote_falla_no_deja_lote(self):
+        def mal():
+            with open(self.fichero("fotos"), "w") as f:
+                f.write("{}")
+            raise ValueError("x")
+        antes = open(self.fichero("fotos"), "rb").read()
+        with self.assertRaises(ValueError):
+            edicion.con_lote(self.d, ["estudio/fotos.json"], mal)
+        self.assertEqual(open(self.fichero("fotos"), "rb").read(), antes)
+        self.assertEqual(edicion._lotes(self.d), [])
+        # sin cambios reales tampoco queda lote
+        self.assertEqual(edicion.con_lote(self.d, ["estudio/fotos.json"], lambda: 7), 7)
+        self.assertEqual(edicion._lotes(self.d), [])
 
 
 if __name__ == "__main__":

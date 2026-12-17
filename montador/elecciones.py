@@ -14,6 +14,9 @@ Un trozo es un dict con exactamente estos campos (CAMPOS):
                        alternativa de los momentos del catálogo) | "añadido" (lo añadió el autor en el estudio)
 y, opcionales (OPCIONALES):
   comentario           texto libre del autor sobre el trozo (no afecta al montaje); vacío = no se guarda
+  volumen_db           volumen del sonido propio del clip, de −30 a 0 dB (sin campo: 0, sin cambio)
+  duck_db              cuánto baja la música cuando suena su voz: −20, −14 (por defecto) o 0
+  fundido_entrada_s, fundido_salida_s   fundido del sonido propio al entrar y al salir, de 0 a 1 s (sin campo: el de siempre)
   tras                 dónde va, fuera del orden cronológico: "inicio" (abre el segmento) o {archivo, entrada_s} (justo
                        después de ese trozo elegido; se busca el del mismo archivo con la entrada más cercana). Sin él,
                        o si ese trozo ya no está elegido, va en su hora. No se aplica a los anclados.
@@ -39,7 +42,11 @@ TIEMPOS_COMPAS = 4       # pulsos por compás si el tramo no lo dice
 
 Trozo = dict
 CAMPOS = ("archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen")
-OPCIONALES = ("comentario", "tras")
+SONIDO = ("volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s")   # el sonido propio del clip
+OPCIONALES = ("comentario", "tras") + SONIDO
+VOLUMEN_MIN_DB = -30.0     # volumen del clip: de −30 a 0 dB (solo atenúa)
+DUCKS_DB = (-20, -14, 0)   # música bajo el clip: más baja, normal (el ducking de siempre) o sin bajar
+FUNDIDO_MAX_S = 1.0        # fundido del sonido del clip, al entrar y al salir: de 0 a 1 s
 MAX_COMENTARIO = 2000     # caracteres
 ESTADOS = ("elegido", "propuesto", "descartado")
 ANCLAS = (None, "estribillo", "final", "apertura")
@@ -75,6 +82,11 @@ def validar_id(segmento_id):
 
 def _ruta(d, segmento_id):
     return os.path.join(d, DIR_ESTUDIO, f"{validar_id(segmento_id)}.json")
+
+
+def ruta_rel(segmento_id):
+    """estudio/<id>.json relativa a la carpeta del proyecto."""
+    return os.path.join(DIR_ESTUDIO, f"{validar_id(segmento_id)}.json")
 
 
 def _escribir_json(ruta, datos):
@@ -221,6 +233,22 @@ def _archivo_valido(a):
             and ".." not in a.split("/"))
 
 
+def _num_finito(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
+def _sonido_invalido(t):
+    """Texto del error si algún campo de sonido del trozo no vale, o None."""
+    if "volumen_db" in t and not (_num_finito(t["volumen_db"]) and VOLUMEN_MIN_DB <= t["volumen_db"] <= 0):
+        return f"el volumen debe ser un número entre {VOLUMEN_MIN_DB:g} y 0 dB"
+    if "duck_db" in t and not (_num_finito(t["duck_db"]) and t["duck_db"] in DUCKS_DB):
+        return f"duck_db debe ser uno de {', '.join(str(x) for x in DUCKS_DB)}"
+    for k in ("fundido_entrada_s", "fundido_salida_s"):
+        if k in t and not (_num_finito(t[k]) and 0 <= t[k] <= FUNDIDO_MAX_S):
+            return f"{k}: el fundido debe ser un número entre 0 y {FUNDIDO_MAX_S:g} s"
+    return None
+
+
 def validar(trozos, tramo, voces=()):
     """Errores que bloquean guardar o montar (lista vacía si todo está bien)."""
     errores = []
@@ -234,6 +262,9 @@ def validar(trozos, tramo, voces=()):
             continue
         if "comentario" in t and not (isinstance(t["comentario"], str) and len(t["comentario"]) <= MAX_COMENTARIO):
             errores.append(f"{n}: el comentario debe ser un texto de como mucho {MAX_COMENTARIO} caracteres"); continue
+        err = _sonido_invalido(t)
+        if err:
+            errores.append(f"{n}: {err}"); continue
         if not _tras_valido(t.get("tras")):
             errores.append(f"{n}: «tras» debe ser \"inicio\" o {{archivo, entrada_s}}"); continue
         a = t["archivo"]
@@ -380,6 +411,9 @@ def limpiar(trozos):
         x = {k: (round(float(t[k]), 3) if k in ("entrada_s", "salida_s") else t[k]) for k in CAMPOS}
         if (t.get("comentario") or "").strip():
             x["comentario"] = t["comentario"].strip()
+        for k in SONIDO:
+            if k in t:
+                x[k] = t[k]
         if t.get("tras") == "inicio":
             x["tras"] = "inicio"
         elif isinstance(t.get("tras"), dict):
@@ -581,9 +615,13 @@ def componer(trozos, tramo, catalogo, voces):
         q = _centrar(dict(c), dur, f[0] if f else None)
         toma = {"archivo": c["archivo"], "entrada_s": q["entrada_c"], "salida_s": round(q["entrada_c"] + dur, 3),
                 "t_segmento_s": round(_t(tramo, k), 3), "voz": bool(c["voz"]), "ancla": c.get("ancla"),
-                "compases": m, "trozo_entrada_s": round(c["entrada_s"], 3)}
+                "compases": m, "trozo_entrada_s": round(c["entrada_s"], 3),
+                "trozo_salida_s": round(c["salida_s"], 3)}
         if c.get("tras") is not None:
             toma["tras"] = c["tras"]
+        if c.get("comentario"):
+            toma["comentario"] = c["comentario"]
+        toma.update({k: c[k] for k in SONIDO if k in c})
         if f:
             vs = f[1]
             # la voz nunca sale de la toma: si la toma corta la frase, se oye solo lo que cae dentro
@@ -615,7 +653,10 @@ def componer(trozos, tramo, catalogo, voces):
         tomas.insert(0, {"archivo": t["archivo"], "entrada_s": round(t["entrada_s"], 3),
                          "salida_s": round(t["entrada_s"] + apertura_s, 3), "t_segmento_s": 0.0, "voz": True,
                          "ancla": "apertura", "compases": 0,
-                         "trozo_entrada_s": round(t["entrada_s"], 3)})
+                         "trozo_entrada_s": round(t["entrada_s"], 3),
+                         "trozo_salida_s": round(t["salida_s"], 3),
+                         **({"comentario": t["comentario"]} if t.get("comentario") else {}),
+                         **{k: t[k] for k in SONIDO if k in t}})
     return {"tomas": tomas, "avisos": avisos, "falta_s": falta, "sobra_s": sobra, "apertura_s": apertura_s}
 
 
