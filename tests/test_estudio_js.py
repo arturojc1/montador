@@ -3936,8 +3936,8 @@ class El {
 }
 const reales = ["#lin-barra", "#lin-estado", "#lin-errores", "#lin-tiempo .d", "#lin-tiempo .f", "#lin-tiempo .t", "#lin-actual",
                 "#lin-ayuda", "#lin-ayuda-btn", "#lin-ayuda-cerrar"];
-const els = {}, teclas = [];
-for (const r of reales) els[r] = new El();
+const els = {}, teclas = [], focos = [];
+for (const r of reales) { els[r] = new El(); els[r].focus = () => focos.push(r); }
 els["#lin-barra"].hidden = true; els["#lin-ayuda"].hidden = true;
 const document = U();
 document.querySelector = sel => els[sel] || (els[sel] = U());
@@ -3946,6 +3946,7 @@ document.addEventListener = (tipo, f) => { if (tipo === "keydown") teclas.push(f
 const window = U();
 window.addEventListener = () => {};
 window.__TAURI__ = undefined;
+window.innerHeight = 0;
 class HTMLElement { constructor(escribe) { this.escribe = escribe; } matches() { return this.escribe; } }
 async function fetch() { return { status: 200, json: async () => ({}) }; }
 const ctx = vm.createContext({
@@ -3987,6 +3988,18 @@ const tecla = (key, extra = {}) => { const ev = { key, ctrlKey: false, metaKey: 
   tecla("Escape"); res.ayuda_escape = [ayuda.hidden, btn.attrs["aria-expanded"]];
   btn.oy.click(); btn.oy.click(); res.ayuda_alterna = ayuda.hidden;
   btn.oy.click(); els["#lin-ayuda-cerrar"].oy.click(); res.ayuda_cerrar = ayuda.hidden;
+  // foco: entra en el cuadro al abrir, vuelve al botón al cerrar, y Escape cierra aunque se escriba en un campo
+  focos.length = 0;
+  btn.oy.click(); res.foco_abre = focos.slice();
+  focos.length = 0;
+  tecla("Escape", { target: new HTMLElement(true) }); res.foco_escape_en_campo = [ayuda.hidden, focos.slice()];
+  // la línea nunca pasa de lo que cabe: ventana de 700, cabecera de 60 → 700 - 60 - 206 = 434 px en el CSS, lo elegido se guarda
+  run(`L.total = 0`);
+  window.innerHeight = 700; els[".cabeza"] = new El(); els[".cabeza"].offsetHeight = 60;
+  const css = {}; els["#p-linea"] = new El(); els["#p-linea"].style = { setProperty: (k, v) => { css[k] = v; }, removeProperty: k => { delete css[k]; } };
+  const r1 = run(`aplicarPaneles({ linea: 900 }, false)`); res.tope = [css["--p-linea"], r1.linea, run(`PAN.linea`)];
+  run(`aplicarPaneles({ linea: 300 }, false)`); res.tope_cabe = css["--p-linea"];
+  window.innerHeight = 300; run(`aplicarPaneles({}, false)`); res.tope_minimo = css["--p-linea"];
   console.log(JSON.stringify(res));
 })().catch(e => { console.error(e && e.stack || e); process.exit(1); });
 """
@@ -4108,6 +4121,21 @@ class TestDistribucionLinea(unittest.TestCase):
         self.assertEqual(r["ayuda_escape"], [True, "false"])
         self.assertIs(r["ayuda_alterna"], True)                        # dos clics: abre y vuelve a cerrar
         self.assertIs(r["ayuda_cerrar"], True)
+        self.assertEqual(r["foco_abre"], ["#lin-ayuda-cerrar"])
+        self.assertEqual(r["foco_escape_en_campo"], [True, ["#lin-ayuda-btn"]])
+
+    def test_la_linea_no_pasa_de_lo_que_cabe(self):
+        r = self.r
+        self.assertEqual(r["tope"], ["434px", 900, 900])        # solo se acorta el CSS, no lo elegido
+        self.assertEqual(r["tope_cabe"], "300px")
+        self.assertEqual(r["tope_minimo"], "140px")             # ni por debajo del mínimo
+        self.assertRegex(self.css, r"\.lin-pie\s*\{[^}]*max-height:\s*calc\(100vh - var\(--alto-cabeza, 0px\) - 206px\)")
+
+    def test_ancho_minimo_y_transporte_estrecho(self):
+        self.assertRegex(self.css, r"body:has\(#p-linea:not\(\[hidden\]\)\)\s*\{\s*min-width:\s*1000px")
+        self.assertRegex(self.css, r"\.lin-controles\s*\{[^}]*minmax\(28px, 1fr\)")
+        self.assertRegex(self.css, r"@container \(max-width: 480px\)\s*\{[^}]*\.lin-actual\s*\{\s*display:\s*none")
+        self.assertRegex(self.css, r"\.lin-visor\s*\{[^}]*container-type:\s*inline-size")
 
     def test_barra_linea_agrupada(self):
         herr = next(_buscar(self.linea, lambda n: "tl-herramientas" in _clases(n)))

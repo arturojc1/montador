@@ -1953,8 +1953,11 @@ function barraLinea() {
 function ayudaLinea(abrir) {
   const caja = $("#lin-ayuda");
   const ver = abrir === undefined ? caja.hidden : abrir;
+  const estaba = !caja.hidden;
   caja.hidden = !ver;
   $("#lin-ayuda-btn").setAttribute("aria-expanded", ver ? "true" : "false");
+  if (ver && !estaba) $("#lin-ayuda-cerrar").focus();          // el foco entra en el cuadro
+  else if (!ver && estaba) $("#lin-ayuda-btn").focus();        // y vuelve al botón al cerrarlo
 }
 function instalarAyudaLinea() {
   $("#lin-ayuda-btn").addEventListener("click", () => ayudaLinea());
@@ -2584,8 +2587,8 @@ function escribiendoEn(el) {
 }
 document.addEventListener("keydown", ev => {
   if (st.pestana !== "linea" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  if (ev.key === "Escape" && !$("#lin-ayuda").hidden) { ayudaLinea(false); ev.preventDefault(); ev.stopPropagation(); return; }   // también desde un campo
   if (escribiendoEn(ev.target)) return;
-  if (ev.key === "Escape" && !$("#lin-ayuda").hidden) { ayudaLinea(false); ev.preventDefault(); ev.stopPropagation(); return; }
   if (ev.key === "Escape" && typeof MENU_FOTO !== "undefined" && MENU_FOTO.el) { cerrarMenuFoto(); return; }
   if (ev.key === "Escape") { if (typeof edicionCancelar === "function" && edicionCancelar()) return; limpiarSeleccion(); return; }
   if (ev.key === " ") L.jugando ? pausarLinea() : reproducirLinea();
@@ -2959,6 +2962,8 @@ function zoomSiguiente(actual, dir) {
 /** El cambio ya está hecho (lo llama también Rust, desde el menú Ver): indicador y repintado de la línea. */
 function zoomAplicado(z) {
   ZOOM.actual = z;
+  medirCabeza();                                   // el zoom cambia el alto de la cabecera, y con él el de la Línea
+  if (st.pestana === "linea") aplicarPaneles({}, false);
   let el = document.getElementById("zoom-indicador");
   if (!el) {
     el = document.createElement("div");
@@ -3522,7 +3527,10 @@ function aplicarPaneles(t, guardar = true) {
   const raiz = $("#p-linea").style;
   raiz.setProperty("--p-izq", aIzq + "px");
   raiz.setProperty("--p-claude", aClaude + "px");
-  if (linea === null) raiz.removeProperty("--p-linea"); else raiz.setProperty("--p-linea", linea + "px");
+  // la línea nunca pasa de lo que deja la ventana a la zona de trabajo (200 px) y al divisor (6 px); PAN conserva lo elegido
+  const alto = Number(window.innerHeight) || 0;
+  const tope = alto > 0 ? Math.max(PAN_MIN.linea, alto - (Number($(".cabeza").offsetHeight) || 0) - 206) : Infinity;
+  if (linea === null) raiz.removeProperty("--p-linea"); else raiz.setProperty("--p-linea", Math.min(linea, tope) + "px");
   if (guardar) {
     try { localStorage.setItem("estudio.paneles", JSON.stringify({ izq, claude, linea })); } catch (e) { /* sin almacenamiento */ }
   }

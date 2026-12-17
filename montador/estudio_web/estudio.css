@@ -239,6 +239,7 @@ input[type=number] { width: 6.5em; font-variant-numeric: tabular-nums; }
 
 /* ---------------------------------------------------------------- cabecera y pestañas */
 body { min-width: 1280px; }
+body:has(#p-linea:not([hidden])) { min-width: 1000px; }   /* la Línea se adapta: sin barra horizontal a 1440 con zoom 1,2 */
 .cabeza {
   position: sticky; top: 0; z-index: 20; background: var(--papel); border-bottom: 1px solid var(--hilo-f);
   padding: 8px 16px;
@@ -395,7 +396,7 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .lin-segs li.on .n::before { content: "▸ "; color: var(--acento); }
 .lin-segs em { grid-column: 1; font-style: normal; color: var(--suave); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lin-segs b { grid-row: 1 / 3; grid-column: 2; align-self: center; font-family: var(--dato); font-weight: 400; font-size: 12px; padding-left: 8px; }
-.lin-visor { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 8px 12px; min-width: 0; min-height: 0; }
+.lin-visor { container-type: inline-size; position: relative; display: flex; flex-direction: column; gap: 8px; padding: 8px 12px; min-width: 0; min-height: 0; }
 /* el monitor llena su celda; el 16:9 lo da object-fit: contain de los vídeos y de la foto */
 .lin-pantalla { position: relative; flex: 1 1 0; min-height: 0; width: 100%; background: var(--video); overflow: hidden; border-radius: var(--radio); }
 .lin-pantalla video, .lin-pantalla img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
@@ -403,11 +404,18 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .lin-pantalla video.delante { z-index: 2; }      /* el de detrás se pinta igual (opacity 0 podría no componerse en WebKitGTK) */
 .lin-pantalla img { transform-origin: center; }
 /* el transporte: tiempo a la izquierda, ← Reproducir → en el centro, segmento y clip (recortados) y «?» a la derecha */
-.lin-controles { flex: none; height: 36px; display: grid; grid-template-columns: minmax(max-content, 1fr) auto minmax(0, 1fr); gap: 8px; align-items: center; }
+.lin-controles { flex: none; height: 36px; display: grid; grid-template-columns: minmax(max-content, 1fr) auto minmax(28px, 1fr); gap: 8px; align-items: center; }
 .lin-controles .primario { padding: 3px 14px; }
 .lin-botones { display: flex; gap: 6px; align-items: center; }
 .lin-derecha { display: flex; gap: 8px; align-items: center; justify-content: flex-end; min-width: 0; }
 .lin-ayuda-btn { flex: none; min-width: 28px; }
+/* visor estrecho: se quita el texto del segmento y el clip (sigue en el title) y se compacta el resto para que «?» quepa */
+@container (max-width: 480px) {
+  .lin-actual { display: none; }
+  .lin-controles { gap: 4px; }
+  .lin-controles .primario { padding: 3px 8px; }
+  .lin-tiempo { font-size: 12px; }
+}
 .lin-ayuda { position: absolute; right: 12px; bottom: 52px; z-index: 5; max-width: calc(100% - 24px); padding: 8px 12px;
   background: var(--tarjeta); border: 1px solid var(--borde); border-radius: var(--radio); box-shadow: 0 2px 8px rgba(0, 0, 0, .18); }
 .lin-ayuda[hidden] { display: none; }
@@ -440,7 +448,8 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .ins-botones { display: flex; gap: 6px; flex-wrap: wrap; }
 .ins-cuenta { font-weight: 700; }
 .lin-actual { color: var(--suave); font-family: var(--dato); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lin-pie { padding: 8px 16px; box-sizing: border-box; min-height: 0; overflow: auto; }
+.lin-pie { padding: 8px 16px; box-sizing: border-box; min-height: 0; overflow: auto;
+  max-height: calc(100vh - var(--alto-cabeza, 0px) - 206px); }   /* en la altura natural, deja sitio a la zona (200) y al divisor (6) */
 .lin-pie .tl { margin: 0; }
 /* la línea de tiempo, a lo editor: nombres de pista fijos a la izquierda y lienzo desplazable */
 .tl { width: 100%; background: var(--tarjeta); border: 1px solid var(--borde); border-radius: var(--radio); overflow: hidden;
