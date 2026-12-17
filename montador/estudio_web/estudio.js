@@ -1964,19 +1964,20 @@ function instalarAyudaLinea() {
   $("#lin-ayuda-cerrar").addEventListener("click", () => ayudaLinea(false));
 }
 
-/** La lista de segmentos de la columna izquierda: nombre, canción y duración; un clic lleva el cabezal al principio. */
+/** La lista de segmentos (sección «Segmentos» del lateral): una línea por segmento, con el título a la izquierda (recortado
+ * con «…») y la duración a la derecha; un clic lleva el cabezal al principio. La canción va en el `title`. */
 function pintarListaSegmentos() {
   const ul = $("#lin-segs");
   ul.textContent = "";
   L.segActivo = null;
   for (const s of L.datos.segmentos) {
     const li = document.createElement("li"), b = document.createElement("button");
-    const n = document.createElement("span"), c = document.createElement("em"), d = document.createElement("b");
+    const n = document.createElement("span"), d = document.createElement("b");
     li.dataset.sid = s.id; b.type = "button";
     n.className = "n"; n.textContent = s.titulo || s.id;
-    c.textContent = s.musica ? s.musica.cancion : "";
     d.textContent = mmss(s.duracion_s).replace(",", ".");
-    b.append(n, c, d); li.append(b); ul.append(li);
+    b.title = `${s.titulo || s.id}${s.musica && s.musica.cancion ? ` · ${s.musica.cancion}` : ""}`;
+    b.append(n, d); li.append(b); ul.append(li);
     b.addEventListener("click", () => buscarLinea(s.inicio_s));
   }
 }
@@ -3500,8 +3501,8 @@ function mostrarInicio() {
 }
 
 // ---------------------------------------------------------------- zonas redimensionables de la Línea de tiempo
-const PAN_DEF = { izq: 220, claude: 360, linea: null };        // linea null: la altura natural de la línea de tiempo
-const PAN_MIN = { izq: 160, visor: 320, claude: 260, linea: 140 };
+const PAN_DEF = { izq: 300, claude: 360, linea: null };        // linea null: la altura natural de la línea de tiempo
+const PAN_MIN = { izq: 260, visor: 320, claude: 260, linea: 140 };
 const PAN_AGARRE = 6;
 const PAN = { izq: PAN_DEF.izq, claude: PAN_DEF.claude, linea: PAN_DEF.linea };   // lo elegido
 const PAN_APL = { izq: PAN_DEF.izq, claude: PAN_DEF.claude };                      // lo que cabe ahora en la ventana

@@ -917,13 +917,13 @@ class TestSeleccionYPanelClaude(unittest.TestCase):
 
     def test_paneles_limite(self):
         a = self.app
-        self.assertEqual(a["pan_inicial"], {"izq": 220, "claude": 360, "linea": None})
-        self.assertEqual(a["pan_limites"], {"izq": 160, "claude": 260, "linea": 140})
-        self.assertEqual(a["pan_limites_css"], {"--p-izq": "160px", "--p-claude": "260px", "--p-linea": "140px"})
+        self.assertEqual(a["pan_inicial"], {"izq": 300, "claude": 360, "linea": None})
+        self.assertEqual(a["pan_limites"], {"izq": 260, "claude": 260, "linea": 140})
+        self.assertEqual(a["pan_limites_css"], {"--p-izq": "260px", "--p-claude": "260px", "--p-linea": "140px"})
 
     def test_paneles_se_guardan_y_cargan(self):
         a = self.app
-        self.assertEqual(a["pan_guardado"], {"izq": 160, "claude": 260, "linea": 140})
+        self.assertEqual(a["pan_guardado"], {"izq": 260, "claude": 260, "linea": 140})
         self.assertEqual(a["pan_guardado2"], {"izq": 300, "claude": 400, "linea": 200})
         self.assertEqual(a["pan_cargado"], {"izq": 300, "claude": 400, "linea": 200})
         self.assertEqual(a["pan_cargado_css"]["--p-izq"], "300px")
@@ -934,7 +934,7 @@ class TestSeleccionYPanelClaude(unittest.TestCase):
 
     def test_ventana_estrecha_no_pisa_lo_elegido(self):
         a = self.app
-        self.assertEqual(a["pan_estrecho"]["css"], {"izq": "160px", "claude": "260px"})
+        self.assertEqual(a["pan_estrecho"]["css"], {"izq": "260px", "claude": "260px"})
         self.assertEqual(a["pan_estrecho"]["pan"], {"izq": 300, "claude": 400, "linea": 200})
         self.assertEqual(a["pan_estrecho"]["guardado"], {"izq": 300, "claude": 400, "linea": 200})
         self.assertEqual(a["pan_ancho"], {"izq": "300px", "claude": "400px"})
@@ -942,8 +942,8 @@ class TestSeleccionYPanelClaude(unittest.TestCase):
 
     def test_doble_clic_restablece(self):
         a = self.app
-        self.assertEqual(a["pan_dbl_izq"], {"izq": 220, "claude": 400, "linea": 200})
-        self.assertEqual(a["pan_dbl_linea"], {"izq": 220, "claude": 400, "linea": None})
+        self.assertEqual(a["pan_dbl_izq"], {"izq": 300, "claude": 400, "linea": 200})
+        self.assertEqual(a["pan_dbl_linea"], {"izq": 300, "claude": 400, "linea": None})
         self.assertIs(a["pan_dbl_linea_css"], False)
 
     def test_panel_solo_en_app(self):
@@ -2913,6 +2913,7 @@ class El {
   remove() { this.quitado = true; }
   scrollIntoView() { this.visto = true; }
 }
+const almacen = {};
 const fetches = [], escuchas = {}, teclas = [], rafs = [], timers = [];
 let respEditar = { status: 200, d: { lote: "L1", cambios: [] } }, datosLinea = null, retener = null, idTimer = 0;
 async function fetch(ruta, op) {
@@ -2938,7 +2939,7 @@ window.__MONTADOR_MEDIOS__ = undefined;
 window.__TAURI__ = undefined;
 class HTMLElement { constructor(escribe) { this.escribe = escribe; } matches() { return this.escribe; } }
 const ctx = vm.createContext({
-  HTMLElement, document, window, localStorage: { getItem: () => null, setItem: () => {} }, location: { hash: "" }, fetch, URLSearchParams,
+  HTMLElement, document, window, localStorage: { getItem: k => (k in almacen ? almacen[k] : null), setItem: (k, v) => { almacen[k] = String(v); } }, location: { hash: "" }, fetch, URLSearchParams,
   confirm: () => true, console, performance, Date, Math, JSON, Promise,
   setTimeout: (f, ms) => { timers.push({ f, ms, id: ++idTimer }); return idTimer; },
   clearTimeout: id => { const i = timers.findIndex(t => t.id === id); if (i >= 0) timers.splice(i, 1); },
@@ -2969,6 +2970,8 @@ const editar = () => fetches.filter(f => f.ruta.includes("/api/editar")).map(f =
 const hallar = (el, pred, acc = []) => { if (pred(el)) acc.push(el); for (const c of el.children) hallar(c, pred, acc); return acc; };
 const insp = () => els["#inspector"];
 const fila = etq => hallar(insp(), e => e.className === "ins-fila" && e.children[0].textContent === etq)[0];
+const secciones = () => hallar(insp(), e => e.tag === "details");
+const tituloSec = d => d.children[0].textContent;
 const etiquetas = () => hallar(insp(), e => e.className === "ins-fila").map(e => e.children[0].textContent);
 const boton = txt => hallar(insp(), e => e.tag === "button" && e.textContent === txt)[0];
 const rango = etq => fila(etq).children.find(c => c.tag === "input");
@@ -2978,7 +2981,8 @@ const A = "d1/A.mp4@20.0", B = "d1/B.mp4@20.0", C = "d1/C.mp4@20.0";
 (async () => {
   for (let k = 0; k < 40; k++) await esperar();
   const res = {};
-  run(`buscarLinea = () => {}; pintarPista = () => {}; pintarListaSegmentos = () => {}; pintarFichas = () => {};`);
+  run(`globalThis.__pls = pintarListaSegmentos; globalThis.__llevados = []; buscarLinea = t => globalThis.__llevados.push(t);
+    pintarPista = () => {}; pintarListaSegmentos = () => {}; pintarFichas = () => {};`);
   run(`st.pestana = "linea"; st.proyecto = { titulo: "P" }; L.pps = 10;`);
   await cargar();
   const sel = (...cl) => { run(`limpiarSeleccion()`); cl.forEach((c, i) => run(`seleccionar(${JSON.stringify(c)}, { aditivo: ${i > 0} })`)); };
@@ -2991,6 +2995,7 @@ const A = "d1/A.mp4@20.0", B = "d1/B.mp4@20.0", C = "d1/C.mp4@20.0";
   sel("d1#0");
   res.etiquetas = etiquetas();
   res.archivo = hallar(insp(), e => e.className === "ins-archivo")[0].textContent;
+  res.archivo_title = hallar(insp(), e => e.className === "ins-archivo")[0].title;
   res.descripcion = hallar(insp(), e => e.className === "ins-desc")[0].textContent;
   res.entrada = rango && fila("Entrada").children[1].value; res.salida = fila("Salida").children[1].value;
   res.duracion = textoFila("Duración"); res.en_montaje = textoFila("En el montaje");
@@ -3018,7 +3023,7 @@ const A = "d1/A.mp4@20.0", B = "d1/B.mp4@20.0", C = "d1/C.mp4@20.0";
 
   // sonido
   fetches.length = 0;
-  const cas = fila("Sonido").children.find(c => c.tag === "label").children[0];
+  const cas = fila("Con sonido").children.find(c => c.tag === "label").children[0];
   cas.checked = true; cas.oy.change(); await pausa();
   res.voz = editar();
 
@@ -3110,16 +3115,48 @@ const A = "d1/A.mp4@20.0", B = "d1/B.mp4@20.0", C = "d1/C.mp4@20.0";
   boton("Volver a su hora").oy.click(); await pausa();
   res.varios_comunes = editar();
 
-  // --- un clip que no suena: volumen y fundidos desactivados, el duck no ---
+  // --- un clip que no suena: solo «Con sonido» y la nota; no hay deslizadores ni música bajo el clip ---
   await cargar({ voz: false }); sel("d1#0");
-  res.sinsonido = { vol: rango("Volumen").disabled, fe: rango("Fundido al entrar").disabled, fs: rango("Fundido al salir").disabled,
-                    duck: fila("Música bajo el clip").children[1].disabled,
-                    nota: hallar(insp(), e => e.className === "ins-ayuda").map(e => e.textContent) };
+  res.sinsonido = { etq: etiquetas(), rangos: hallar(insp(), e => e.tag === "input" && e.type === "range").length,
+                    nota: hallar(insp(), e => e.className === "ins-ayuda").map(e => e.textContent),
+                    selects: hallar(insp(), e => e.tag === "select").length };
   await cargar({ voz: false, ancla: "apertura" }); sel("d1#0");
-  res.apertura_suena = [rango("Volumen").disabled, rango("Fundido al entrar").disabled];
+  res.apertura_suena = [etiquetas().includes("Volumen"), etiquetas().includes("Fundido al entrar")];
   await cargar(); sel("d1#0");
-  res.con_sonido = [rango("Volumen").disabled, rango("Fundido al salir").disabled,
+  res.con_sonido = [etiquetas().includes("Volumen"), etiquetas().includes("Fundido al salir"), etiquetas().includes("Música bajo el clip"),
                     hallar(insp(), e => e.className === "ins-ayuda").length];
+
+  // --- secciones plegables: se recuerdan al cambiar de clip y al recargar ---
+  await cargar(); sel("d1#0");
+  res.sec_titulos = secciones().map(tituloSec);
+  res.sec_abiertas = secciones().map(d => d.open);
+  const dsonido = secciones().find(d => tituloSec(d) === "Sonido");
+  dsonido.open = false; dsonido.oy.toggle();
+  res.sec_guardado = JSON.parse(almacen["estudio.ins.secciones"]);
+  sel("d1#1");
+  res.sec_otro_clip = secciones().map(d => [tituloSec(d), d.open]);
+  sel("f1#0");
+  res.sec_foto = secciones().map(d => [tituloSec(d), d.open]);
+  secciones().find(d => tituloSec(d) === "Foto").oy.toggle();       // sin cambiar: no escribe de más
+  res.sec_guardado_foto = JSON.parse(almacen["estudio.ins.secciones"]);
+  run(`pintarInspector()`);                                         // «recargar»: se lee de lo guardado
+  res.sec_recarga = secciones().map(d => [tituloSec(d), d.open]);
+  const dsonido2 = (sel("d1#0"), secciones().find(d => tituloSec(d) === "Sonido"));
+  dsonido2.open = true; dsonido2.oy.toggle();
+  res.sec_reabierta = JSON.parse(almacen["estudio.ins.secciones"]);
+  almacen["estudio.ins.secciones"] = "{roto";
+  res.sec_roto = (sel("d1#0"), secciones().map(d => d.open));
+
+  // --- la lista de segmentos: una línea por segmento y un clic lleva el cabezal ---
+  els["#lin-segs"] = new El("ul");
+  run(`__pls()`);
+  const lis = els["#lin-segs"].children;
+  res.segs_filas = lis.map(li => li.children[0].children.map(c => c.textContent));
+  res.segs_titulos = lis.map(li => li.children[0].title);
+  run(`globalThis.__llevados.length = 0`);
+  lis[1].children[0].oy.click();
+  res.segs_clic = run(`globalThis.__llevados`);
+  res.segs_dentro = lis.length;
 
   // --- el duck de varios clips vuelve a lo que había si el motor lo rechaza ---
   await cargar(); sel("d1#0", "d1#2"); fetches.length = 0;
@@ -3215,7 +3252,7 @@ class TestInspector(unittest.TestCase):
 
     def test_un_clip_campos(self):
         r = self.r
-        for e in ("Entrada", "Salida", "Duración", "En el montaje", "Sonido", "Volumen", "Música bajo el clip", "Fundido al entrar",
+        for e in ( "Volumen", "Música bajo el clip", "Fundido al entrar",
                   "Fundido al salir", "Estado", "Ancla", "Posición", "Comentario"):
             self.assertIn(e, r["etiquetas"])
         self.assertEqual((r["archivo"], r["descripcion"]), ("A.mp4", "Descripción de A.mp4"))
@@ -3237,6 +3274,54 @@ class TestInspector(unittest.TestCase):
         self.assertEqual(r["intro"], [{"accion": "ajustar", "refs": ["d1/A.mp4@20.0"], "entrada": 22.5}])
         self.assertEqual(r["intro_unica"], 1)                       # el `change` posterior no repite la edición
         self.assertEqual((r["basura_valor"], r["basura_llamadas"]), ("30", 0))
+
+    def test_filas_de_dos_columnas(self):
+        r = self.r
+        css = open(os.path.join(RAIZ, "montador", "estudio_web", "estudio.css"), encoding="utf-8").read()
+        for e in ("Entrada", "Salida", "Duración", "En el montaje", "Con sonido", "Volumen", "Estado", "Posición"):
+            self.assertIn(e, r["etiquetas"])
+        self.assertRegex(css, r"\.ins-etq \{[^}]*flex: 0 0 7\.5em")
+        self.assertRegex(css, r"\.ins-fila \{[^}]*min-height: 28px")
+        self.assertRegex(css, r"input\[type=range\] \+ \.ins-valor")       # el valor del deslizador, en la misma fila
+        self.assertEqual(r["vol_etq"], "−12 dB")
+
+    def test_secciones_plegables_recordadas(self):
+        r = self.r
+        self.assertEqual(r["sec_titulos"], ["Clip", "Sonido", "Montaje"])
+        self.assertEqual(r["sec_abiertas"], [True, True, True])
+        self.assertEqual(r["sec_guardado"], {"sonido": False})
+        self.assertEqual(r["sec_otro_clip"], [["Clip", True], ["Sonido", False], ["Montaje", True]])
+        self.assertEqual(r["sec_foto"], [["Foto", True], ["Segmento", True]])
+        self.assertEqual(r["sec_guardado_foto"], {"sonido": False})
+        self.assertEqual(r["sec_recarga"], [["Foto", True], ["Segmento", True]])
+        self.assertEqual(r["sec_reabierta"], {})
+        self.assertEqual(r["sec_roto"], [True, True, True])           # un valor guardado roto no estropea nada
+
+    def test_sin_sonido_oculta_controles(self):
+        s = self.r["sinsonido"]
+        self.assertEqual(s["etq"], ["Entrada", "Salida", "Duración", "En el montaje", "Con sonido", "Estado", "Ancla", "Posición", "Comentario"])
+        self.assertEqual((s["rangos"], s["selects"]), (0, 2))          # solo Estado y Ancla: ni volumen, fundidos ni música
+        self.assertEqual(s["nota"], ["Este clip no lleva sonido"])
+        self.assertEqual(self.r["apertura_suena"], [True, True])       # la apertura suena aunque no sea «voz»
+        self.assertEqual(self.r["con_sonido"], [True, True, True, 0])
+
+    def test_clip_cabecera(self):
+        css = open(os.path.join(RAIZ, "montador", "estudio_web", "estudio.css"), encoding="utf-8").read()
+        self.assertRegex(css, r"\.ins-mini \{[^}]*flex: 0 0 96px; width: 96px")
+        self.assertRegex(css, r"\.ins-archivo \{[^}]*text-overflow: ellipsis; white-space: nowrap")
+        self.assertRegex(css, r"\.ins-desc \{[^}]*-webkit-line-clamp: 2")
+        self.assertEqual(self.r["archivo_title"], "A.mp4")
+
+    def test_segmentos_en_seccion(self):
+        html = open(os.path.join(RAIZ, "montador", "estudio_web", "index.html"), encoding="utf-8").read()
+        lateral = html[html.index('<aside class="lin-lateral">'):html.index("</aside>")]
+        sec = lateral[lateral.index('<details id="sec-segs"'):lateral.index("</details>")]
+        self.assertIn("<summary>Segmentos</summary>", sec)
+        self.assertIn('id="lin-segs"', sec)
+        r = self.r
+        self.assertEqual(r["segs_filas"], [["Día 1", "0:12.0"], ["Fotos", "0:08.0"]])
+        self.assertIn("Día 1 · x", r["segs_titulos"][0])
+        self.assertEqual(r["segs_clic"][0], 12)                       # el clic lleva el cabezal al principio del segmento
 
     def test_sonido_llama_editar_voz(self):
         self.assertEqual(self.r["voz"], [{"accion": "voz", "refs": ["d1/A.mp4@20.0"], "on": True}])
@@ -3312,14 +3397,6 @@ class TestInspector(unittest.TestCase):
         self.assertEqual(r["vol_editar"], [{"accion": "volumen", "refs": ["d1/A.mp4@20.0"], "db": -12}])
         self.assertTrue(r["fuente_volume"])
         self.assertEqual(r["silencio_etq"], "Silencio")
-
-    def test_clip_sin_sonido_desactiva_volumen_y_fundidos_pero_no_el_duck(self):
-        r = self.r
-        s = r["sinsonido"]
-        self.assertEqual((s["vol"], s["fe"], s["fs"], s["duck"]), (True, True, True, False))
-        self.assertIn("Este clip no lleva sonido", s["nota"])
-        self.assertEqual(r["apertura_suena"], [False, False])          # la apertura suena aunque no sea «voz»
-        self.assertEqual(r["con_sonido"], [False, False, 0])
 
     def test_duck_de_varios_clips_se_restaura_si_el_motor_lo_rechaza(self):
         r = self.r
