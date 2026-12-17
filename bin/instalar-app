@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Instala o actualiza la app Montador a partir del .deb compilado, con mensajes sencillos.
+# Uso: bin/instalar-app
+set -euo pipefail
+RAIZ="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+DEB="$(ls -t "$RAIZ"/app/src-tauri/target/release/bundle/deb/Montador_*_amd64.deb 2>/dev/null | head -1 || true)"
+if [ -z "$DEB" ]; then
+  echo "No encuentro el instalador de Montador. Primero hay que compilar la app (mira app/README.md)."
+  exit 1
+fi
+
+NUEVA="$(dpkg-deb -f "$DEB" Version)"
+ANTES="$(dpkg-query -W -f='${Version}' montador 2>/dev/null || true)"
+if [ -z "$ANTES" ]; then
+  echo "Vas a instalar Montador $NUEVA."
+elif [ "$ANTES" = "$NUEVA" ]; then
+  echo "Vas a reinstalar Montador $NUEVA (ya tenías esta misma versión)."
+else
+  echo "Vas a actualizar Montador: de la versión $ANTES a la $NUEVA. La anterior se sustituye."
+fi
+echo "Te pedirá la contraseña del ordenador."
+echo
+
+# apt instala como su propio usuario y no puede leer la carpeta personal: se copia a una carpeta temporal accesible.
+TMP="$(mktemp -d)"
+LOG="$(mktemp --suffix=.log)"
+trap 'rm -rf "$TMP"' EXIT
+cp "$DEB" "$TMP/montador.deb"
+chmod 755 "$TMP"
+chmod 644 "$TMP/montador.deb"
+
+if sudo apt-get install -y -q --reinstall "$TMP/montador.deb" >"$LOG" 2>&1; then
+  AHORA="$(dpkg-query -W -f='${Version}' montador)"
+  echo "Listo: Montador $AHORA está instalado."
+  echo "Si lo tenías abierto, ciérralo y vuelve a abrirlo. En la esquina inferior derecha verás la versión."
+  rm -f "$LOG"
+else
+  echo "No se ha podido instalar. Los detalles están en: $LOG"
+  exit 1
+fi

@@ -22,8 +22,12 @@ cargo tauri build --bundles deb
 El paquete queda en `app/src-tauri/target/release/bundle/deb/Montador_<versión>_amd64.deb`. Se instala con
 
 ```sh
-sudo apt install ./app/src-tauri/target/release/bundle/deb/Montador_*.deb
+bin/instalar-app
 ```
+
+El script dice en una línea qué va a hacer («instalar», «actualizar de la 0.1.0 a la 0.2.0» o «reinstalar»), pide la
+contraseña y termina con «Listo» o con la ruta del registro si algo falla. Cada versión que se publica sube el número de
+`tauri.conf.json` y `Cargo.toml`, para que la actualización se distinga de una reinstalación.
 
 (`apt` trae solas las dependencias: WebKitGTK 4.1, GTK 3 y los plugins de GStreamer.) «Montador» aparece en el
 menú, en Sonido y vídeo.
