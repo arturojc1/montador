@@ -74,11 +74,8 @@ try {
 
 <!-- ============================================================ Línea de tiempo -->
 <section id="p-linea" class="panel" role="tabpanel" hidden>
-  <div class="barra">
-    <div class="fila">
-      <div id="lin-estado" class="info-bloque" role="status"></div>
-      <div class="acciones"><button id="lin-recargar" type="button" title="Vuelve a leer lo guardado en las demás pestañas">Recargar</button></div>
-    </div>
+  <div id="lin-barra" class="barra" hidden>
+    <div id="lin-estado" class="info-bloque" role="status"></div>
     <ul id="lin-errores" class="mensajes errores"></ul>
   </div>
   <div class="lin-d1">
@@ -94,14 +91,28 @@ try {
         <img id="lin-foto" alt="" hidden>
       </div>
       <audio id="lin-audio" preload="auto"></audio>
-      <div class="lin-controles">
-        <button id="lin-atras" type="button" title="Cinco segundos atrás (←)">←</button>
-        <button id="lin-play" type="button" class="primario">Reproducir</button>
-        <button id="lin-adelante" type="button" title="Cinco segundos adelante (→)">→</button>
-        <span id="lin-tiempo" class="lin-tiempo" aria-live="off"><span class="d">0:00</span><span class="f">.0</span><span class="t"></span></span>
-        <span id="lin-actual" class="lin-actual"></span>
+      <div id="lin-ayuda" class="lin-ayuda" role="dialog" aria-label="Atajos de teclado" hidden>
+        <div class="lin-ayuda-cab"><b>Atajos</b><button id="lin-ayuda-cerrar" type="button" title="Cierra la lista (Esc)">Cerrar</button></div>
+        <ul>
+          <li><kbd>Espacio</kbd> reproducir o parar</li>
+          <li><kbd>←</kbd> <kbd>→</kbd> 5 s atrás o adelante</li>
+          <li><kbd>Clic</kbd> o arrastrar en la línea: mover el cabezal</li>
+          <li><kbd>Ctrl + rueda</kbd> zoom de la línea</li>
+          <li><kbd>Ctrl+Z</kbd> deshacer el último cambio</li>
+        </ul>
       </div>
-      <span class="nota">Espacio: reproducir o parar · ← →: 5 s · clic o arrastrar en la línea: mover el cabezal · Ctrl + rueda: zoom</span>
+      <div class="lin-controles">
+        <span id="lin-tiempo" class="lin-tiempo" aria-live="off"><span class="d">0:00</span><span class="f">,0</span><span class="t"></span></span>
+        <span class="lin-botones">
+          <button id="lin-atras" type="button" title="Cinco segundos atrás (←)">←</button>
+          <button id="lin-play" type="button" class="primario" title="Reproducir o parar (Espacio)">Reproducir</button>
+          <button id="lin-adelante" type="button" title="Cinco segundos adelante (→)">→</button>
+        </span>
+        <span class="lin-derecha">
+          <span id="lin-actual" class="lin-actual"></span>
+          <button id="lin-ayuda-btn" type="button" class="lin-ayuda-btn" title="Atajos de teclado" aria-haspopup="dialog" aria-expanded="false">?</button>
+        </span>
+      </div>
     </div>
     <div id="div-claude" class="divisor v" role="separator" aria-orientation="vertical" tabindex="0" hidden title="Arrastra para cambiar el ancho; doble clic para restablecer"></div>
     <aside id="claude-panel" class="claude-panel" aria-label="Claude" hidden>
@@ -133,19 +144,26 @@ try {
   <div class="lin-pie">
     <div class="tl">
       <div class="tl-herramientas">
-        <button id="tl-menos" type="button" title="Alejar (Ctrl + rueda)">−</button>
-        <span id="tl-zoom" class="tl-zoom">Todo</span>
-        <button id="tl-mas" type="button" title="Acercar (Ctrl + rueda)">+</button>
-        <button id="tl-ajustar" type="button" title="Ver todo el montaje">Ajustar</button>
-        <button id="lin-deshacer" type="button" title="Deshace el último cambio, venga de donde venga (Ctrl+Z)">Deshacer</button>
-        <label class="casilla"><input type="checkbox" id="tl-seguir" checked> Seguir el cabezal</label>
-        <label id="tl-calidad-etq" class="casilla">Calidad
-          <select id="tl-calidad" title="Calidad de la previsualización">
-            <option value="normal">Normal</option>
-            <option value="ligera">Ligera</option>
-          </select>
-        </label>
-        <span id="tl-calidad-estado" class="tl-calidad-estado" role="status" hidden></span>
+        <div class="grupo">
+          <button id="tl-menos" type="button" title="Alejar (Ctrl + rueda)">−</button>
+          <span id="tl-zoom" class="tl-zoom">Todo</span>
+          <button id="tl-mas" type="button" title="Acercar (Ctrl + rueda)">+</button>
+          <button id="tl-ajustar" type="button" title="Ver todo el montaje">Ajustar</button>
+        </div>
+        <div class="grupo">
+          <button id="lin-deshacer" type="button" title="Deshace el último cambio, venga de donde venga (Ctrl+Z)">Deshacer</button>
+          <button id="lin-recargar" type="button" title="Vuelve a leer lo guardado en las demás pestañas">Recargar</button>
+        </div>
+        <div class="grupo">
+          <label class="casilla"><input type="checkbox" id="tl-seguir" checked> Seguir el cabezal</label>
+          <label id="tl-calidad-etq" class="casilla">Calidad
+            <select id="tl-calidad" title="Calidad de la previsualización">
+              <option value="normal">Normal</option>
+              <option value="ligera">Ligera</option>
+            </select>
+          </label>
+          <span id="tl-calidad-estado" class="tl-calidad-estado" role="status" hidden></span>
+        </div>
       </div>
       <div class="tl-cuerpo">
         <div class="tl-nombres">

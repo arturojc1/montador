@@ -3300,7 +3300,7 @@ class TestInspector(unittest.TestCase):
         controles = html[html.index('<div class="lin-controles">'):]
         controles = controles[:controles.index("</div>")]
         self.assertIn('id="lin-tiempo"', controles)
-        self.assertEqual(self.r["tiempo"], ["1:15", ".3", " de 0:20.0"])
+        self.assertEqual(self.r["tiempo"], ["1:15", ",3", " / 0:20,0"])
 
     def test_volumen_llama_editar_y_aplica_al_video(self):
         r = self.r
@@ -3898,3 +3898,236 @@ class TestVaciarYSinRev(unittest.TestCase):
     def test_con_rev_o_forzando_si_se_guarda(self):
         self.assertEqual(self.web["esc_con_rev"], "r1")
         self.assertIs(self.web["esc_forzar"], True)
+
+
+ARNES_DISTRIBUCION = r"""
+const fs = require("fs"), vm = require("vm");
+function U() {
+  const guardado = {};
+  return new Proxy(function () {}, {
+    get(t, k) {
+      if (k in guardado) return guardado[k];
+      if (k === Symbol.toPrimitive) return () => 0;
+      if (k === Symbol.iterator) return function* () {};
+      if (k === "then") return undefined;
+      if (k === "length") return 0;
+      return (guardado[k] = U());
+    },
+    set(t, k, v) { guardado[k] = v; return true; },
+    apply() { return U(); },
+    construct() { return U(); },
+  });
+}
+class El {
+  constructor() {
+    this.children = []; this.dataset = {}; this.oy = {}; this.hidden = false; this._t = ""; this.className = ""; this.title = "";
+    const cl = new Set(); this.cl = cl;
+    this.classList = { add: c => cl.add(c), remove: c => cl.delete(c), contains: c => cl.has(c),
+                       toggle: (c, f) => { if (f === undefined ? !cl.has(c) : f) cl.add(c); else cl.delete(c); } };
+    this.attrs = {};
+    this.style = { setProperty() {}, removeProperty() {} };
+  }
+  set textContent(v) { this._t = String(v); this.children = []; }
+  get textContent() { return this._t + this.children.map(c => c.textContent).join(""); }
+  append(...c) { this.children.push(...c); }
+  addEventListener(t, f) { this.oy[t] = f; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  remove() {}
+}
+const reales = ["#lin-barra", "#lin-estado", "#lin-errores", "#lin-tiempo .d", "#lin-tiempo .f", "#lin-tiempo .t", "#lin-actual",
+                "#lin-ayuda", "#lin-ayuda-btn", "#lin-ayuda-cerrar"];
+const els = {}, teclas = [];
+for (const r of reales) els[r] = new El();
+els["#lin-barra"].hidden = true; els["#lin-ayuda"].hidden = true;
+const document = U();
+document.querySelector = sel => els[sel] || (els[sel] = U());
+document.createElement = () => new El();
+document.addEventListener = (tipo, f) => { if (tipo === "keydown") teclas.push(f); };
+const window = U();
+window.addEventListener = () => {};
+window.__TAURI__ = undefined;
+class HTMLElement { constructor(escribe) { this.escribe = escribe; } matches() { return this.escribe; } }
+async function fetch() { return { status: 200, json: async () => ({}) }; }
+const ctx = vm.createContext({
+  HTMLElement, document, window, localStorage: { getItem: () => null, setItem: () => {} }, location: { hash: "" }, fetch, URLSearchParams,
+  confirm: () => true, setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console,
+  performance, Date, Math, JSON, Promise, Map, Set, Array, Object, Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp,
+});
+vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
+const run = code => vm.runInContext(code, ctx);
+const esperar = () => new Promise(r => setImmediate(r));
+const tecla = (key, extra = {}) => { const ev = { key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, target: null,
+  preventDefault() {}, stopPropagation() {}, ...extra }; for (const f of teclas) f(ev); };
+(async () => {
+  for (let k = 0; k < 40; k++) await esperar();
+  const res = {};
+  const barra = els["#lin-barra"];
+  // la barra de estado: oculta sin mensaje, visible con uno o con un error
+  run(`estadoLinea("")`); res.barra_vacia = barra.hidden;
+  run(`estadoLinea("Cargando el montaje…")`); res.barra_cargando = barra.hidden;
+  run(`estadoLinea("")`); res.barra_otra_vez_vacia = barra.hidden;
+  run(`estadoLinea("no se pudo montar", true)`); res.barra_error = [barra.hidden, els["#lin-estado"].cl.has("error")];
+  run(`estadoLinea("")`);
+  run(`erroresLinea(["Día 1: falta un vídeo"])`); res.barra_con_errores = [barra.hidden, els["#lin-errores"].children.length];
+  run(`erroresLinea([])`); res.barra_sin_errores = barra.hidden;
+  // el tiempo: «m:ss,d / m:ss,d»
+  run(`L.total = 391.5; L.relojCifras = null; L.relojDecima = null; L.relojTotal = null`);
+  run(`pintarMarcoLinea(23.3, null)`);
+  res.tiempo = ["#lin-tiempo .d", "#lin-tiempo .f", "#lin-tiempo .t"].map(s => els[s].textContent).join("");
+  // el segmento y el clip, con el texto completo en el title
+  run(`pintarActualLinea({ tipo: "video", seg: { id: "d1", titulo: "Día 1" }, toma: { archivo: "GX011193.MP4", ancla: "apertura" } })`);
+  res.actual = [els["#lin-actual"].textContent, els["#lin-actual"].title];
+  run(`pintarActualLinea(null)`);
+  res.actual_vacio = [els["#lin-actual"].textContent, els["#lin-actual"].title];
+  // «?»: abre el diálogo, Escape lo cierra, y no hace nada más
+  const ayuda = els["#lin-ayuda"], btn = els["#lin-ayuda-btn"];
+  run(`st.pestana = "linea"`);
+  res.ayuda_inicial = ayuda.hidden;
+  btn.oy.click(); res.ayuda_abierta = [ayuda.hidden, btn.attrs["aria-expanded"]];
+  tecla("Escape"); res.ayuda_escape = [ayuda.hidden, btn.attrs["aria-expanded"]];
+  btn.oy.click(); btn.oy.click(); res.ayuda_alterna = ayuda.hidden;
+  btn.oy.click(); els["#lin-ayuda-cerrar"].oy.click(); res.ayuda_cerrar = ayuda.hidden;
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+def _distribucion():
+    import json
+    r = subprocess.run([NODE, "-e", ARNES_DISTRIBUCION, "--", "web", JS], capture_output=True, text=True, timeout=60,
+                       stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+def _arbol_html(texto):
+    """El index.html como árbol mínimo: cada nodo es {tag, attrs, hijos, texto}."""
+    from html.parser import HTMLParser
+    VACIOS = {"meta", "link", "input", "img", "br", "hr", "source"}
+
+    class P(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.raiz = {"tag": "#raiz", "attrs": {}, "hijos": [], "texto": ""}
+            self.pila = [self.raiz]
+
+        def handle_starttag(self, tag, attrs):
+            n = {"tag": tag, "attrs": dict(attrs), "hijos": [], "texto": ""}
+            self.pila[-1]["hijos"].append(n)
+            if tag not in VACIOS:
+                self.pila.append(n)
+
+        def handle_endtag(self, tag):
+            if tag in VACIOS:
+                return
+            for i in range(len(self.pila) - 1, 0, -1):
+                if self.pila[i]["tag"] == tag:
+                    del self.pila[i:]
+                    return
+
+        def handle_data(self, d):
+            for n in self.pila:
+                n["texto"] += d
+
+    p = P()
+    p.feed(texto)
+    return p.raiz
+
+
+def _buscar(n, pred):
+    if pred(n):
+        yield n
+    for h in n["hijos"]:
+        yield from _buscar(h, pred)
+
+
+def _clases(n):
+    return (n["attrs"].get("class") or "").split()
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestDistribucionLinea(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.r = _distribucion()
+        with open(os.path.join(WEB, "index.html"), encoding="utf-8") as f:
+            cls.html = f.read()
+        with open(os.path.join(WEB, "estudio.css"), encoding="utf-8") as f:
+            cls.css = f.read()
+        cls.arbol = _arbol_html(cls.html)
+        cls.linea = next(_buscar(cls.arbol, lambda n: n["attrs"].get("id") == "p-linea"))
+
+    def _id(self, i):
+        return next(_buscar(self.linea, lambda n: n["attrs"].get("id") == i), None)
+
+    def test_barra_de_estado_oculta_sin_mensaje(self):
+        r = self.r
+        barra = self._id("lin-barra")
+        self.assertIn("barra", _clases(barra))
+        self.assertIn("hidden", barra["attrs"])                       # nace oculta
+        self.assertIs(r["barra_vacia"], True)
+        self.assertIs(r["barra_cargando"], False)
+        self.assertIs(r["barra_otra_vez_vacia"], True)
+        self.assertEqual(r["barra_error"], [False, True])
+        self.assertEqual(r["barra_con_errores"], [False, 1])
+        self.assertIs(r["barra_sin_errores"], True)
+
+    def test_transporte_una_fila(self):
+        r = self.r
+        self.assertEqual(r["tiempo"], "0:23,3 / 6:31,5")
+        self.assertEqual(r["actual"], ["Día 1 · GX011193.MP4 · apertura sin música"] * 2)
+        self.assertEqual(r["actual_vacio"], ["", ""])
+        controles = next(_buscar(self.linea, lambda n: "lin-controles" in _clases(n)))
+        hijos = [h for h in controles["hijos"]]
+        self.assertEqual(len(hijos), 3)                                # tiempo · botones · segmento y ayuda
+        ids = [i["attrs"].get("id") for h in hijos for i in _buscar(h, lambda n: "id" in n["attrs"])]
+        self.assertEqual(ids, ["lin-tiempo", "lin-atras", "lin-play", "lin-adelante", "lin-actual", "lin-ayuda-btn"])
+        self.assertRegex(self.css, r"\.lin-controles\s*\{[^}]*height:\s*36px")
+
+    def test_pantalla_sin_formula_de_alto(self):
+        self.assertNotIn("100vh - var(--alto-cabeza, 120px) - 420px", self.css)
+        self.assertRegex(self.css, r"\.lin-pantalla\s*\{[^}]*flex:\s*1 1 0")
+        self.assertRegex(self.css, r"#p-linea(?::not\(\[hidden\]\))?\s*\{[^}]*display:\s*grid")
+        self.assertRegex(self.css, r"#p-linea(?::not\(\[hidden\]\))?\s*\{[^}]*--alto-cabeza")
+
+    def test_sin_nota_de_atajos_y_boton_ayuda(self):
+        r = self.r
+        visor = next(_buscar(self.linea, lambda n: "lin-visor" in _clases(n)))
+        self.assertEqual([n for n in _buscar(visor, lambda n: "nota" in _clases(n))], [])
+        self.assertNotIn("clic o arrastrar en la línea: mover el cabezal ·", self.html)
+        btn = self._id("lin-ayuda-btn")
+        self.assertEqual(btn["texto"].strip(), "?")
+        dlg = self._id("lin-ayuda")
+        self.assertEqual(dlg["attrs"].get("role"), "dialog")
+        self.assertIn("hidden", dlg["attrs"])
+        for atajo in ("Espacio", "←", "→", "Ctrl + rueda", "Ctrl+Z"):
+            self.assertIn(atajo, dlg["texto"])
+        self.assertIs(r["ayuda_inicial"], True)
+        self.assertEqual(r["ayuda_abierta"], [False, "true"])
+        self.assertEqual(r["ayuda_escape"], [True, "false"])
+        self.assertIs(r["ayuda_alterna"], True)                        # dos clics: abre y vuelve a cerrar
+        self.assertIs(r["ayuda_cerrar"], True)
+
+    def test_barra_linea_agrupada(self):
+        herr = next(_buscar(self.linea, lambda n: "tl-herramientas" in _clases(n)))
+        grupos = [h for h in herr["hijos"] if "grupo" in _clases(h)]
+        self.assertEqual(len(grupos), 3)
+        ids = [[n["attrs"]["id"] for n in _buscar(g, lambda n: "id" in n["attrs"] and n["tag"] in ("button", "select", "input", "span"))]
+               for g in grupos]
+        self.assertEqual(ids[0], ["tl-menos", "tl-zoom", "tl-mas", "tl-ajustar"])
+        self.assertEqual(ids[1], ["lin-deshacer", "lin-recargar"])
+        self.assertEqual(ids[2][0], "tl-seguir")
+        self.assertIn("tl-calidad", ids[2])
+        barra = self._id("lin-barra")
+        self.assertIsNone(next(_buscar(barra, lambda n: n["attrs"].get("id") == "lin-recargar"), None))
+        self.assertRegex(self.css, r"\.tl-herramientas\s*\{[^}]*flex-wrap:\s*wrap")
+        self.assertRegex(self.css, r"\.tl-herramientas \.grupo\s*\{[^}]*flex-wrap:\s*nowrap")
+        self.assertRegex(self.css, r"\.tl-herramientas \.grupo \+ \.grupo[^{]*\{[^}]*border-left:\s*1px solid var\(--hilo-f\)")
+
+    def test_paneles_siguen_funcionando(self):
+        # los divisores y sus tamaños siguen en su sitio; lo demás lo prueban TestSeleccionYPanelClaude
+        for i in ("div-izq", "div-claude", "div-linea"):
+            self.assertIsNotNone(self._id(i), i)
+        self.assertIsNotNone(next(_buscar(self.linea, lambda n: "lin-d1" in _clases(n)), None))
+        self.assertRegex(self.css, r"var\(--p-linea")
