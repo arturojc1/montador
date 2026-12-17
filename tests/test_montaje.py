@@ -535,6 +535,24 @@ class TestMontaje(unittest.TestCase):
             x.update(volumen_db=0, duck_db=-14, fundido_entrada_s=0, fundido_salida_s=0)
         self.assertEqual(base, self.grafo(t))
 
+    def test_volumen_minimo_es_silencio(self):
+        t = self.tomas_base()
+        i = next(k for k, x in enumerate(t) if x.get("voz") and "voz_inicio_s" in x)
+        t[i].update(volumen_db=-30)
+        voz = [p for p in self.grafo(t) if "[voz0]" in p][0]
+        self.assertIn("volume=0,", voz)
+        self.assertNotIn("volume=-30", voz)
+        t[i].update(volumen_db=-29)
+        self.assertIn("volume=-29dB", "".join(self.grafo(t)))
+
+    def test_huella_ignora_comentario_pero_no_volumen(self):
+        x = self.preparado("dia1")
+        h0 = montaje.huella(x, 540)
+        x["edl"]["tomas"][0]["comentario"] = "nota"
+        self.assertEqual(h0, montaje.huella(x, 540))
+        x["edl"]["tomas"][0]["volumen_db"] = -6
+        self.assertNotEqual(h0, montaje.huella(x, 540))
+
     def test_volumen_y_fundidos_en_filtros(self):
         t = self.tomas_base()
         i = next(k for k, x in enumerate(t) if x.get("voz") and "voz_inicio_s" in x)

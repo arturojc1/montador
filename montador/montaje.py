@@ -161,10 +161,18 @@ def _fuentes(x):
     return res
 
 
+def _sin_comentarios(edl):
+    """El edl sin los comentarios de las tomas (no afectan al render: no deben invalidar la caché)."""
+    e = {k: v for k, v in edl.items() if k != "avisos"}
+    if isinstance(e.get("tomas"), list):
+        e["tomas"] = [{k: v for k, v in t.items() if k != "comentario"} for t in e["tomas"]]
+    return e
+
+
 def huella(x, alto):
     """sha256 del EDL, el tramo (con sus pulsos), los parámetros del render y el tamaño/mtime de las fuentes."""
     datos = {"version": render.VERSION_RENDER, "alto": alto, "fps": FPS, "codificacion": render.codificacion(alto),
-             "audio": render.AUDIO, "edl": {k: v for k, v in x["edl"].items() if k != "avisos"},
+             "audio": render.AUDIO, "edl": _sin_comentarios(x["edl"]),
              "pulsos": x["tramo"].get("pulsos"), "fuentes": _fuentes(x),
              "zoom": fotos.ZOOM_POR_S if x["edl"]["tipo"] == "fotos" else None}
     return hashlib.sha256(json.dumps(datos, sort_keys=True, ensure_ascii=False).encode()).hexdigest()

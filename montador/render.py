@@ -13,6 +13,8 @@ import os
 import subprocess
 import tempfile
 
+from . import elecciones
+
 FPS = 25
 DUCK_DB = -14.0
 RAMPA_S = 0.15
@@ -32,7 +34,7 @@ CODIFICACION = {540: ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"],
                 1080: ["-c:v", "libx264", "-preset", "medium", "-crf", "18"]}
 AUDIO = ["-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
 INTERMEDIA_CRF = {540: "16", 1080: "10"}   # tomas sueltas antes de unirlas: casi sin pérdida
-VERSION_RENDER = 3         # súbela si cambia el render: invalida las huellas de los segmentos (3: sin difuminado)
+VERSION_RENDER = 4         # súbela si cambia el render: invalida las huellas de los segmentos (4: −30 dB = silencio)
 HORIZONTAL_MIN = 1.2       # w/h desde el que una toma no 16:9 se recorta para llenar el cuadro (4:3 = 1,33)
 
 
@@ -277,7 +279,9 @@ def _sonido_toma(c, dur, entrada_def, salida_def):
     automática. Sin campos (o a 0), los fundidos de siempre (`entrada_def` y `salida_def`: (st, d) o None)."""
     f = ""
     v = c.get("volumen_db")
-    if v:
+    if v is not None and v <= elecciones.VOLUMEN_MIN_DB:
+        f += "volume=0,"          # el mínimo del control es «silencio», no −30 dB
+    elif v:
         f += f"volume={v:g}dB,"
     fe, fs = c.get("fundido_entrada_s"), c.get("fundido_salida_s")
     if not fe:
