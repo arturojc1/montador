@@ -440,7 +440,7 @@ class TestEscenas(Base):
         self.assertTrue(d["guardado"])
         self.assertEqual([{k: t[k] for k in elecciones.CAMPOS} for t in d["trozos"]], trozos)
         self.assertEqual(elecciones.cargar(self.d, "s1"), trozos)
-        self.assertEqual(sorted(os.listdir(os.path.join(self.d, "estudio"))), ["musica.json", "s1.json"])
+        self.assertEqual(sorted(f for f in os.listdir(os.path.join(self.d, "estudio")) if f != ".cerrojo"), ["musica.json", "s1.json"])
 
     def test_comentario_se_guarda_y_vuelve(self):
         a = dict(trozo("A.MP4", 10.0, 14.0), comentario="  mejor más corto  ")

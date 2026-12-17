@@ -106,6 +106,7 @@ function rutaAOp(metodo, ruta, cuerpo) {
   const p = camino.split("/").map(decodeURIComponent);          // ["", "api", "segmento", sid, ...]
   const post = metodo === "POST", get = metodo === "GET";
   const c = cuerpo || {};
+  const rev = c.rev_base !== undefined || c.forzar !== undefined ? { rev_base: c.rev_base, forzar: c.forzar } : {};   // `guardar` los lleva fuera de «cuerpo»
   if (p[0] !== "") return null;
   if (p[1] === "vistas" && p.length === 3 && get && /\.jpg$/.test(p[2])) return { op: "vista_foto", args: { fid: p[2].slice(0, -4) } };
   if (p[1] === "vistas" && p[2] === "mini" && p.length === 4 && get && /\.jpg$/.test(p[3])) return { op: "vista_mini", args: { fid: p[3].slice(0, -4) } };
@@ -116,6 +117,7 @@ function rutaAOp(metodo, ruta, cuerpo) {
     if (get && area === "musica") return { op: "musica", args: {} };
     if (get && area === "linea") return { op: "linea", args: {} };
     if (get && area === "previa") return { op: "previa_al_dia", args: {} };
+    if (get && area === "estado") return { op: "estado", args: {} };
     if (post && area === "editar") return { op: "editar", args: c };
     if (post && area === "deshacer") return { op: "deshacer", args: c };
     if (get && area === "frases") {
@@ -127,7 +129,7 @@ function rutaAOp(metodo, ruta, cuerpo) {
     if (get && area === "segmento") return { op: "segmento", args: { sid: id } };
     if (get && area === "catalogo") return { op: "catalogo", args: { sid: id } };
     if (get && area === "fotos") return { op: "fotos", args: { sid: id } };
-    if (post && area === "segmento") return { op: "guardar", args: { sid: id, trozos: c.trozos } };
+    if (post && area === "segmento") return { op: "guardar", args: { sid: id, trozos: c.trozos, ...rev } };
     if (post && area === "frases") return { op: "frase", args: { fid: id, cuerpo: c } };
     if (post && area === "fotos") return { op: "guardar_fotos", args: { sid: id, cuerpo: c } };
     if (post && area === "musica" && id === "ajustar") return { op: "ajustar", args: { cuerpo: c } };
@@ -222,6 +224,7 @@ function autoDe(p) { return AUTO[p] || (AUTO[p] = { timer: null, enVuelo: null, 
 function programarGuardado(pestana, inmediato = false) {
   const a = autoDe(pestana);
   clearTimeout(a.timer); a.timer = null;
+  if (vistaDe(pestana) && vistaDe(pestana).conflicto) return;      // suspendido hasta que Arturo elija (cambiado fuera)
   if (inmediato) ejecutarGuardado(pestana);
   else a.timer = setTimeout(() => { a.timer = null; ejecutarGuardado(pestana); }, RETARDO_GUARDADO);
 }
@@ -229,6 +232,7 @@ function programarGuardado(pestana, inmediato = false) {
 function ejecutarGuardado(pestana) {
   const a = autoDe(pestana), guardar = GUARDAR_DE[pestana];
   if (!guardar) return;
+  if (vistaDe(pestana) && vistaDe(pestana).conflicto) return;
   if (a.enVuelo) { a.pendiente = true; return; }
   let pr;
   try { pr = Promise.resolve(guardar()); } catch (e) {
@@ -259,6 +263,124 @@ async function vaciarGuardados(pestana) {
 function textoEstado(el, texto) {
   el.textContent = texto;
   el.classList.toggle("error", texto.startsWith("No guardado"));
+}
+
+// --- control de revisión ---------------------------------------------------------------------------------------------
+// Cada pestaña guarda la `rev` que leyó (E.rev, F.rev, P.rev, M.rev) y la manda como `rev_base`; tras un 200 adopta la
+// nueva. Si el servidor dice 409 `cambiado_fuera`, no se pierde nada local: se suspende el autoguardado de esa pestaña y
+// su barra de estado ofrece «Recargar (perder mis cambios)» o «Guardar de todos modos» (reenvía con `forzar`).
+const CAMBIADO_FUERA = "Ha cambiado fuera del estudio";
+const ESTADO_DE = { escenas: "#esc-estado-guardado", frases: "#fra-estado-guardado", fotos: "#fot-estado-guardado", musica: "#mus-estado-guardado" };
+const SONDEO_MS = 5000;
+
+function vistaDe(p) { return p === "escenas" ? E : p === "frases" ? F : p === "fotos" ? P : p === "musica" ? M : null; }
+
+/** `cuerpo` con la revisión que leyó la pestaña (y `forzar` si Arturo pidió «Guardar de todos modos»). */
+function conRev(p, cuerpo) {
+  const v = vistaDe(p), r = { ...cuerpo };
+  if (v.rev) r.rev_base = v.rev;
+  if (v.forzar) r.forzar = true;
+  return r;
+}
+
+/** Una lectura nueva (la pestaña se recarga): se adopta su `rev` y se olvida un conflicto anterior. */
+function adoptarRev(p, d) {
+  const v = vistaDe(p);
+  v.rev = (d && d.rev) || null; v.conflicto = false; v.forzar = false;
+  if (!EN_APP) $("#aviso-fuera").hidden = true;       // datos recién leídos: lo que avisó el sondeo ya no cuenta
+}
+
+/** La respuesta de un guardado: con 200 adopta la `rev` nueva; con 409 `cambiado_fuera` suspende la pestaña y -> true. */
+function tratarRev(p, status, d) {
+  const v = vistaDe(p);
+  if (status === 409 && d && d.cambiado_fuera) {
+    v.conflicto = true;
+    const a = autoDe(p);
+    clearTimeout(a.timer); a.timer = null; a.pendiente = false;
+    pintarConflicto(p);
+    return true;
+  }
+  if (status === 200 && d && d.rev) v.rev = d.rev;
+  return false;
+}
+
+/** El estado de la pestaña: en conflicto, la barra con los dos botones manda sobre cualquier otro texto. */
+function estadoPestana(p, texto) {
+  if (vistaDe(p).conflicto) pintarConflicto(p);
+  else textoEstado($(ESTADO_DE[p]), texto);
+}
+
+function pintarConflicto(p) {
+  const el = $(ESTADO_DE[p]);
+  el.textContent = `${CAMBIADO_FUERA} · `;
+  el.classList.add("error");
+  const recargar = document.createElement("button"), forzar = document.createElement("button");
+  recargar.type = "button"; recargar.textContent = "Recargar (perder mis cambios)";
+  forzar.type = "button"; forzar.textContent = "Guardar de todos modos";
+  recargar.addEventListener("click", () => recargarTrasConflicto(p));
+  forzar.addEventListener("click", () => guardarDeTodosModos(p));
+  el.append(recargar, forzar);
+}
+
+/** «Recargar (perder mis cambios)»: descarta lo local y vuelve a leer la pestaña. */
+async function recargarTrasConflicto(p) {
+  const v = vistaDe(p);
+  v.conflicto = false; v.forzar = false;
+  descartarCambios(p);
+  limpiarSeleccion();
+  $("#aviso-fuera").hidden = true;
+  await irA(p, st.seg[clase(p)], { preguntar: false });
+}
+
+/** «Guardar de todos modos»: guarda lo de la pantalla con `forzar` (pisa lo que cambió fuera). */
+async function guardarDeTodosModos(p) {
+  const v = vistaDe(p);
+  v.conflicto = false; v.forzar = true;
+  textoEstado($(ESTADO_DE[p]), "Guardando…");
+  try {
+    programarGuardado(p, true);
+    await vaciarGuardados(p);
+  } finally {
+    v.forzar = false;
+    if (!v.conflicto) pintarPestanas();
+  }
+}
+
+/** ¿Hay un guardado en vuelo o esperando su temporizador? (El sondeo no lo toma por un cambio de fuera.) */
+function guardandoAhora(p) {
+  const a = AUTO[p], v = vistaDe(p);
+  const enviando = p === "frases" ? !!(F.guardando && F.guardando.size) : !!v.guardando;   // en Frases `guardando` es un Set
+  return !!((a && (a.enVuelo || a.timer)) || enviando || v.marcando);
+}
+
+/** La rev que muestra la pestaña `p`, según `GET /api/estado` (o null si no se sabe). */
+function revDeEstado(p, e) {
+  if (!e || !e.ficheros) return null;
+  if (p === "escenas") return E.sid ? e.ficheros[`estudio/${E.sid}.json`] : null;
+  if (p === "fotos") return P.sid ? e.ficheros[`estudio/${P.sid}.json`] : null;
+  if (p === "frases") return e.ficheros["frases.json"];
+  if (p === "musica") return e.conjuntos ? e.conjuntos.musica : null;
+  return null;
+}
+
+let sondeando = false;
+/** Solo en el estudio web (en la app avisa el vigilante de Rust) y solo con la página visible: una petición barata
+ * (`estado`: hashes de unos pocos JSON) cada SONDEO_MS. Si la rev de lo que muestra la pestaña cambió y no fue un
+ * guardado propio, enseña la barra «cambiado fuera». */
+async function sondearCambios() {
+  if (EN_APP || sondeando || document.visibilityState !== "visible" || !st.proyecto) return;
+  const p = st.pestana, v = vistaDe(p);
+  if (!v || !v.rev || v.conflicto || !$("#aviso-fuera").hidden || guardandoAhora(p)) return;
+  sondeando = true;
+  try {
+    const rev0 = v.rev;
+    const { status, d } = await pedirSeguro("GET", "/api/estado");
+    if (status !== 200 || st.pestana !== p || v.rev !== rev0 || guardandoAhora(p)) return;   // lo propio o ya viejo
+    const actual = revDeEstado(p, d);
+    if (actual && actual !== v.rev) $("#aviso-fuera").hidden = false;
+  } finally {
+    sondeando = false;
+  }
 }
 
 function pintarPestanas() {
@@ -520,6 +642,7 @@ async function cargarEscenas(sid, nav) {
   cerrarAnadir();
   E.seqVista++;                                       // una vista del segmento anterior ya no vale
   E.sid = sid; E.datos = d; E.catalogo = null;
+  adoptarRev("escenas", d);
   E.trozos = d.trozos.map(t => ({ ...t, _id: st.sigId++ }));
   ordenar();
   pintarInfoEscenas();
@@ -782,7 +905,7 @@ function tocado(inmediato = false) {
 
 function marcarGuardado(texto, sucio) {
   E.sucio = sucio;
-  textoEstado($("#esc-estado-guardado"), texto);
+  estadoPestana("escenas", texto);
   pintarPestanas();
 }
 
@@ -909,8 +1032,9 @@ async function guardarEscenas() {
   const sid = E.sid, ed = E.ediciones;
   E.guardando = true;
   try {
-    const { status, d } = await pedir("POST", `/api/segmento/${encodeURIComponent(sid)}`, { trozos: paraServidor() });
+    const { status, d } = await pedir("POST", `/api/segmento/${encodeURIComponent(sid)}`, conRev("escenas", { trozos: paraServidor() }));
     if (sid !== E.sid) return;
+    if (tratarRev("escenas", status, d)) return;                 // cambió fuera: nada se pierde, Arturo elige
     if (status === 200) {
       if (E.ediciones === ed) marcarGuardado("Guardado", false);
       else marcarGuardado("Guardando…", true);                 // lo tocado mientras tanto sale en el siguiente guardado
@@ -1057,6 +1181,7 @@ async function cargarFrases(sid, nav) {
     return;
   }
   F.sid = sid; F.datos = r.d;
+  adoptarRev("frases", r.d);
   F.frases = r.d.frases.map(f => ({ ...f, _id: st.sigId++, _ini: f.inicio_s, _fin: f.fin_s, _sucia: false,
                                     _lead: f.inicio_s - f.desde_s, _cola: f.hasta_s - f.fin_s }));
   pintarInfoFrases();
@@ -1226,9 +1351,9 @@ function tocadaFrase(f, inmediato = false) {
 }
 
 function marcarFrasesGuardadas(texto) {
-  const sucias = F.frases.filter(f => f._sucia), e = $("#fra-estado-guardado");
+  const sucias = F.frases.filter(f => f._sucia || f._estadoPend !== undefined);
   const fallida = sucias.find(f => f._error);
-  textoEstado(e, !sucias.length ? (texto || "") : fallida ? `No guardado: ${fallida._error}` : "Guardando…");
+  estadoPestana("frases", !sucias.length ? (texto || "") : fallida ? `No guardado: ${fallida._error}` : "Guardando…");
   pintarPestanas();
 }
 
@@ -1238,13 +1363,39 @@ function mensajeFrase(f, errs, texto) {
   if (texto !== undefined) { ef.textContent = texto; ef.dataset.fijo = "1"; }
 }
 
-/** POST /api/frases/<id>; actualiza la frase con la respuesta. -> true si se guardó. */
+/** Los guardados de frases van de uno en uno en toda la pestaña: frases.json es un solo fichero con una sola `rev`, y
+ * dos en vuelo a la vez harían que el segundo llegara con la `rev_base` del primero. */
 async function enviarFrase(f, cuerpo) {
-  F.guardando.add(f); pintarFrase(f);
-  const ed = f._ediciones || 0;
+  const ed = f._ediciones || 0;                    // lo tocado desde aquí (ya se armó `cuerpo`) no está en el envío
+  const espera = (F.enCola || 0) > 0 ? F.cadena : null;     // sin otro en vuelo, sale en el acto
+  F.enCola = (F.enCola || 0) + 1;
+  let soltar;
+  F.cadena = new Promise(r => { soltar = r; });
   try {
-    const { status, d } = await pedir("POST", `/api/frases/${encodeURIComponent(f.id)}`, cuerpo);
+    if (espera) await espera;
+    return await enviarFraseYa(f, cuerpo, ed);
+  } finally {
+    F.enCola--;
+    soltar();
+  }
+}
+
+/** POST /api/frases/<id>; actualiza la frase con la respuesta. -> true si se guardó. */
+async function enviarFraseYa(f, cuerpo, ed) {
+  if (F.conflicto && !F.forzar) {                     // cambió fuera: se espera la decisión de Arturo
+    if (cuerpo.estado !== undefined) f._estadoPend = cuerpo.estado;
+    return false;
+  }
+  F.guardando.add(f); pintarFrase(f);
+  try {
+    const { status, d } = await pedir("POST", `/api/frases/${encodeURIComponent(f.id)}`, conRev("frases", cuerpo));
     if (!F.frases.includes(f)) return false;          // se recargó la lista mientras tanto
+    if (tratarRev("frases", status, d)) {
+      f._error = CAMBIADO_FUERA;
+      if (cuerpo.estado !== undefined) f._estadoPend = cuerpo.estado;      // sigue pendiente: «Guardar de todos modos» lo reenvía
+      mensajeFrase(f, [CAMBIADO_FUERA]);
+      return false;
+    }
     if (status !== 200) { const es = errores(d, status); f._error = es.join("; "); mensajeFrase(f, es); return false; }
     f._error = null;
     const r = d.frase;
@@ -1307,12 +1458,12 @@ function estadoFrase(f, estado) {
 }
 
 function guardarFrase(f) {
-  if (!f._sucia) return f._turno || Promise.resolve(true);
+  if (!f._sucia && f._estadoPend === undefined) return f._turno || Promise.resolve(true);
   return colaFrase(f);
 }
 
 async function guardarFrases() {
-  const sucias = F.frases.filter(f => f._sucia);
+  const sucias = F.frases.filter(f => f._sucia || f._estadoPend !== undefined);
   if (!sucias.length) return;
   let fallos = 0;
   for (const f of sucias) if (!(await guardarFrase(f))) fallos++;
@@ -1400,6 +1551,7 @@ async function cargarFotos(sid, nav) {
   }
   const d = r.d;
   P.sid = sid; P.datos = d;
+  adoptarRev("fotos", d);
   P.porNombre = new Map(d.candidatas.map(c => [c.archivo, c]));
   P.fotos = d.fotos.slice(); P.final = d.final; P.cpf = d.compases_por_foto || 2;
   P.giros = Object.assign({}, d.giros || {});
@@ -1419,7 +1571,7 @@ function fijarFinal() {
 
 function marcarFotos(texto, sucio) {
   P.sucio = sucio;
-  textoEstado($("#fot-estado-guardado"), texto);
+  estadoPestana("fotos", texto);
   pintarPestanas();
 }
 
@@ -1673,8 +1825,9 @@ async function guardarFotos() {
   try {
     const giros = Object.fromEntries(Object.entries(P.giros || {}).filter(([, g]) => g));
     const cuerpo = { fotos: P.fotos.slice(), final: P.fotos.length ? P.final : null, compases_por_foto: P.cpf, giros };
-    const { status, d } = await pedir("POST", `/api/fotos/${encodeURIComponent(sid)}`, cuerpo);
+    const { status, d } = await pedir("POST", `/api/fotos/${encodeURIComponent(sid)}`, conRev("fotos", cuerpo));
     if (sid !== P.sid) return;
+    if (tratarRev("fotos", status, d)) return;
     if (status === 200) {
       if (P.ediciones === ed) marcarFotos("Guardado", false);
       else marcarFotos("Guardando…", true);
@@ -2806,6 +2959,7 @@ async function cargarMusica(sid, nav) {
   }
   M.datos = r.d;
   M.sid = sid;
+  adoptarRev("musica", r.d);
   const s = st.proyecto.segmentos.find(x => x.id === sid);
   const elegido = (sid !== null && r.d.segmentos[sid]) || null;
   M.cancion = (elegido && elegido.cancion) || (s && s.cancion) || null;
@@ -2848,7 +3002,7 @@ function pintarSelectorCanciones() {
 
 function marcarMusica(texto, sucio) {
   M.sucio = sucio;
-  textoEstado($("#mus-estado-guardado"), texto);
+  estadoPestana("musica", texto);
   pintarPestanas();
 }
 
@@ -3063,7 +3217,11 @@ async function marcarEstribillo(t, quitar = false) {
   if (!confirm(`${que}\nVale para todos los segmentos que usan esta canción.`)) return;
   M.marcando = true;
   try {
-    const { status, d } = await pedir("POST", "/api/musica/ajustar", { cancion: c.cancion, estribillo_s: quitar ? null : redondear(t) });
+    const { status, d } = await pedir("POST", "/api/musica/ajustar", conRev("musica", { cancion: c.cancion, estribillo_s: quitar ? null : redondear(t) }));
+    if (tratarRev("musica", status, d)) {
+      lista($("#mus-errores"), [`${CAMBIADO_FUERA}: no se ${quitar ? "quitó" : "marcó"} el estribillo. Recarga y vuelve a intentarlo.`]);
+      return;
+    }
     if (status !== 200) { lista($("#mus-errores"), errores(d, status)); return; }
     const i = M.datos.canciones.findIndex(x => x.cancion === c.cancion);
     if (i >= 0) M.datos.canciones[i] = d.cancion;
@@ -3085,8 +3243,9 @@ async function guardarMusica() {
   M.guardando = true;
   try {
     const { status, d } = await pedir("POST", `/api/musica/${encodeURIComponent(sid)}`,
-      { cancion: c.cancion, inicio_s: redondear(M.ini), fin_s: redondear(M.fin) });
+      conRev("musica", { cancion: c.cancion, inicio_s: redondear(M.ini), fin_s: redondear(M.fin) }));
     if (sid !== M.sid) return;
+    if (tratarRev("musica", status, d)) return;
     if (status === 200) {
       M.datos.segmentos[sid] = { cancion: d.cancion, tramo: { inicio_s: d.inicio_s, fin_s: d.fin_s }, auto: false };
       if (M.ediciones === ed) {
@@ -3490,10 +3649,13 @@ async function iniciar() {
   instalarDivisores();
   instalarPanelClaude();
   cargarPaneles();
-  if (!EN_APP) instalarCalidad(null);
+  $("#aviso-fuera-recargar").addEventListener("click", recargarDatos);
+  if (!EN_APP) {
+    instalarCalidad(null);
+    window.setInterval(sondearCambios, SONDEO_MS);       // en la app avisa el vigilante de Rust
+  }
   if (EN_APP) {
     $("#inicio-abrir").addEventListener("click", () => window.__TAURI__.core.invoke("abrir_proyecto"));
-    $("#aviso-fuera-recargar").addEventListener("click", recargarDatos);
     escucharCambiosDeFuera();
     let estado = null;
     try { estado = await window.__TAURI__.core.invoke("estado_app"); } catch (e) { estado = null; }

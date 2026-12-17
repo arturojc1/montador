@@ -3366,3 +3366,324 @@ class TestInspector(unittest.TestCase):
         self.assertEqual(e["ir"], ["escenas", "d1"])
         self.assertTrue(e["resaltada"])
         self.assertTrue(e["visto"])
+
+
+ARNES_REV = r"""
+const fs = require("fs"), vm = require("vm");
+const modo = process.argv[process.argv.length - 2];       // "web" o "app"
+function U() {
+  const guardado = {};
+  return new Proxy(function () {}, {
+    get(t, k) {
+      if (k in guardado) return guardado[k];
+      if (k === Symbol.toPrimitive) return () => 0;
+      if (k === Symbol.iterator) return function* () {};
+      if (k === "then") return undefined;
+      if (k === "length") return 0;
+      return (guardado[k] = U());
+    },
+    set(t, k, v) { guardado[k] = v; return true; },
+    apply() { return U(); },
+    construct() { return U(); },
+  });
+}
+// Un elemento con texto, hijos, clases, oyentes y «hidden»; lo que no conoce es un comodín.
+class ElBase {
+  constructor() {
+    this.children = []; this.oy = {}; this.hidden = true; this._t = ""; this.cl = new Set(); this.dataset = {};
+    this.classList = { add: c => this.cl.add(c), remove: c => this.cl.delete(c), contains: c => this.cl.has(c),
+                       toggle: (c, f) => { if (f === undefined ? !this.cl.has(c) : f) this.cl.add(c); else this.cl.delete(c); } };
+  }
+  set textContent(v) { this._t = String(v); this.children = []; }
+  get textContent() { return this._t + this.children.map(c => c.textContent).join(""); }
+  append(...c) { this.children.push(...c); }
+  addEventListener(t, f) { this.oy[t] = f; }
+}
+function El() {
+  return new Proxy(new ElBase(), { get(t, k) {
+    if (k in t) return t[k];
+    if (typeof k === "symbol" || k === "then") return undefined;
+    return (t[k] = U());
+  } });
+}
+const pendientes = [], peticiones = [];
+function fetch(ruta, op) {
+  peticiones.push(ruta);
+  return new Promise(res => pendientes.push({ ruta, op, responder: (d, status = 200) => res({ status, json: async () => d }) }));
+}
+let reloj = 0, sigId = 1; const temporizadores = new Map();
+const setTimeout_ = (f, ms) => { const id = sigId++; temporizadores.set(id, { f, en: reloj + ms }); return id; };
+const clearTimeout_ = id => { temporizadores.delete(id); };
+const esperar = () => new Promise(r => setImmediate(r));
+const avanzar = async ms => {
+  reloj += ms;
+  for (const [id, t] of [...temporizadores]) if (t.en <= reloj) { temporizadores.delete(id); t.f(); }
+  for (let k = 0; k < 20; k++) await esperar();
+};
+const document = U(), elementos = {};
+document.querySelector = sel => elementos[sel] || (elementos[sel] = El());
+document.createElement = () => El();
+document.visibilityState = "visible";
+const window = U();
+window.__TAURI__ = modo === "app" ? { core: { invoke: async () => ({ estado: 200, cuerpo: {} }) } } : undefined;
+const ctx = vm.createContext({
+  document, window, location: { hash: "" }, fetch, confirm: () => true, URLSearchParams,
+  setTimeout: setTimeout_, clearTimeout: clearTimeout_, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, performance, Date, Math, JSON, Promise, Map, Set, Array, Object,
+  Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp, setInterval: () => 0,
+});
+vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
+const run = code => vm.runInContext(code, ctx);
+async function responder(trozo, d, status) {
+  for (let i = 0; i < 50 && !pendientes.some(p => p.ruta.includes(trozo)); i++) await esperar();
+  const i = pendientes.findIndex(p => p.ruta.includes(trozo));
+  if (i < 0) throw new Error("sin petición a " + trozo);
+  const q = pendientes.splice(i, 1)[0];
+  q.responder(d, status);
+  for (let k = 0; k < 20; k++) await esperar();
+  return q.op && q.op.body ? JSON.parse(q.op.body) : null;
+}
+const cuantas = trozo => peticiones.filter(r => r.includes(trozo)).length;
+const sin = trozo => pendientes.filter(p => p.ruta.includes(trozo)).length;
+const cuerpos = trozo => pendientes.filter(p => p.ruta.includes(trozo)).map(p => JSON.parse(p.op.body));
+const barra = id => { const el = elementos[id]; return { texto: el.textContent, botones: el.children.map(b => b.textContent), el }; };
+const clic = (id, i) => { elementos[id].children[i].oy.click(); };
+const res = {};
+(async () => {
+  for (let k = 0; k < 20; k++) await esperar();
+  pendientes.length = 0; peticiones.length = 0; temporizadores.clear();
+  res.en_app = run(`EN_APP`);
+  run(`st.proyecto = { titulo: "P", segmentos: [] }; st.pestana = "escenas"; irA = async (...a) => { globalThis.irAArgs = a; };`);
+  res.ruta_estado = run(`rutaAOp("GET", "/api/estado")`);
+  res.ruta_guardar = run(`[rutaAOp("POST", "/api/segmento/s1", { trozos: [1], rev_base: "r1", forzar: true }),
+                           rutaAOp("POST", "/api/segmento/s1", { trozos: [1] }),
+                           rutaAOp("POST", "/api/frases/f1", { estado: "elegida", rev_base: "r1" })]`);
+
+  // --- sondeo: solo en la web y solo con la página visible ---
+  const prepE = () => run(`E.sid = "s1"; E.datos = {}; E.trozos = []; E.guardando = false; E.sucio = false; E.rev = "r1";
+                           E.conflicto = false; E.forzar = false; AUTO.escenas = undefined; globalThis.irAArgs = undefined;
+                           $("#aviso-fuera").hidden = true;`);
+  prepE(); peticiones.length = 0; pendientes.length = 0;
+  const p0 = run(`sondearCambios()`);
+  res.sondeo_peticiones = peticiones.filter(r => r.includes("/api/estado")).length;
+  if (modo === "app") { await p0; console.log(JSON.stringify(res)); return; }
+  await responder("/api/estado", { ficheros: { "estudio/s1.json": "r1" }, conjuntos: { musica: "m1" } });
+  await p0;
+  res.sondeo_igual = run(`$("#aviso-fuera").hidden`);
+  const p1 = run(`sondearCambios()`);
+  await responder("/api/estado", { ficheros: { "estudio/s1.json": "r9" }, conjuntos: { musica: "m1" } });
+  await p1;
+  res.sondeo_distinto = run(`$("#aviso-fuera").hidden`);
+  // con la barra ya visible no pregunta más
+  peticiones.length = 0;
+  run(`sondearCambios()`);
+  res.sondeo_con_barra = peticiones.length;
+  // página oculta: ni una petición
+  prepE(); peticiones.length = 0;
+  document.visibilityState = "hidden";
+  run(`sondearCambios()`);
+  res.sondeo_oculto = peticiones.length;
+  document.visibilityState = "visible";
+  // un guardado propio en vuelo no es «cambiado fuera»
+  prepE(); peticiones.length = 0; pendientes.length = 0;
+  run(`tocado(true)`);
+  run(`sondearCambios()`);
+  res.sondeo_en_vuelo = peticiones.filter(r => r.includes("/api/estado")).length;
+  await responder("/api/segmento/s1", { trozos: [], rev: "r2" });
+  // la rev cambió por un guardado propio mientras volaba el sondeo
+  prepE(); peticiones.length = 0; pendientes.length = 0;
+  const p2 = run(`sondearCambios()`);
+  run(`E.rev = "r2"`);
+  await responder("/api/estado", { ficheros: { "estudio/s1.json": "r2" }, conjuntos: {} });
+  await p2;
+  res.sondeo_propio = run(`$("#aviso-fuera").hidden`);
+  // música (conjunto) y frases (frases.json)
+  run(`M.sid = "s1"; M.rev = "m1"; M.guardando = false; st.pestana = "musica"; $("#aviso-fuera").hidden = true`);
+  const p3 = run(`sondearCambios()`);
+  await responder("/api/estado", { ficheros: {}, conjuntos: { musica: "m2" } });
+  await p3;
+  res.sondeo_musica = run(`$("#aviso-fuera").hidden`);
+  run(`F.sid = "s1"; F.rev = "f1"; F.guardando = new Set(); st.pestana = "frases"; $("#aviso-fuera").hidden = true`);
+  const p4 = run(`sondearCambios()`);
+  await responder("/api/estado", { ficheros: { "frases.json": "f2" }, conjuntos: {} });
+  await p4;
+  res.sondeo_frases = run(`$("#aviso-fuera").hidden`);
+  run(`st.pestana = "escenas"; $("#aviso-fuera").hidden = true`);
+
+  // --- escenas: rev enviada y adoptada ---
+  prepE(); peticiones.length = 0; pendientes.length = 0;
+  run(`tocado(true)`);
+  res.esc_cuerpo1 = await responder("/api/segmento/s1", { trozos: [], rev: "r2" });
+  res.esc_rev_adoptada = run(`E.rev`);
+  run(`tocado(true)`);
+  res.esc_cuerpo2 = await responder("/api/segmento/s1", { trozos: [], rev: "r3" });
+
+  // --- 409: aviso con dos botones y autoguardado suspendido ---
+  prepE(); peticiones.length = 0; pendientes.length = 0;
+  run(`tocado(true)`);
+  await responder("/api/segmento/s1", { errores: ["ha cambiado fuera del estudio"], rev: "zz", cambiado_fuera: true }, 409);
+  const b = barra("#esc-estado-guardado");
+  res.c409 = { texto: b.texto, botones: b.botones, rev: run(`E.rev`), sucio: run(`E.sucio`), conflicto: run(`E.conflicto`) };
+  peticiones.length = 0;
+  run(`tocado(true)`); run(`tocado()`); await avanzar(1000);
+  run(`programarGuardado("escenas", true)`);
+  res.c409_suspendido = peticiones.length;
+  res.c409_texto_tras_cambio = barra("#esc-estado-guardado").botones;
+  // «Guardar de todos modos»: reenvía con forzar
+  clic("#esc-estado-guardado", 1);
+  res.forzar_cuerpo = await responder("/api/segmento/s1", { trozos: [], rev: "r5" });
+  res.forzar_tras = run(`[E.rev, E.conflicto, E.forzar, E.sucio]`);
+  run(`tocado(true)`);
+  res.forzar_siguiente = await responder("/api/segmento/s1", { trozos: [], rev: "r6" });
+  // «Recargar (perder mis cambios)»
+  prepE(); peticiones.length = 0; pendientes.length = 0;
+  run(`tocado(true)`);
+  await responder("/api/segmento/s1", { errores: ["x"], rev: "zz", cambiado_fuera: true }, 409);
+  peticiones.length = 0;
+  clic("#esc-estado-guardado", 0);
+  for (let k = 0; k < 10; k++) await esperar();
+  res.recargar = { ir: run(`globalThis.irAArgs && [globalThis.irAArgs[0], globalThis.irAArgs[2]]`),
+                   peticiones: peticiones.length, conflicto: run(`E.conflicto`) };
+
+  // --- fotos ---
+  run(`P.sid = "f1"; P.datos = { candidatas: [] }; P.porNombre = new Map(); P.fotos = ["a.jpg"]; P.final = "a.jpg"; P.cpf = 2;
+       P.guardando = false; AUTO.fotos = undefined; P.rev = "p1"; P.conflicto = false; st.pestana = "fotos"`);
+  peticiones.length = 0; pendientes.length = 0;
+  run(`tocadoFotos()`);
+  res.fot_cuerpo = (await responder("/api/fotos/f1", { avisos: [], rev: "p2" })).rev_base;
+  res.fot_rev = run(`P.rev`);
+  run(`tocadoFotos()`);
+  await responder("/api/fotos/f1", { errores: ["x"], rev: "zz", cambiado_fuera: true }, 409);
+  res.fot_conflicto = [run(`P.conflicto`), run(`P.rev`), barra("#fot-estado-guardado").botones];
+
+  // --- música: tramo y estribillo ---
+  run(`M.sid = "s1"; M.cancion = "C"; M.ini = 0; M.fin = 4; M.guardando = false; AUTO.musica = undefined; M.rev = "m1"; M.conflicto = false;
+       M.datos = { segmentos: {}, canciones: [{ cancion: "C", compases: [0, 2, 4, 6, 8] }] }; st.pestana = "musica"`);
+  peticiones.length = 0; pendientes.length = 0;
+  run(`programarGuardado("musica", true)`);
+  res.mus_cuerpo = (await responder("/api/musica/s1", { cancion: "C", inicio_s: 0, fin_s: 4, avisos: [], rev: "m2" })).rev_base;
+  pendientes.length = 0;
+  res.mus_rev = run(`M.rev`);
+  run(`marcarEstribillo(2)`);
+  res.est_cuerpo = await responder("/api/musica/ajustar", { cancion: { cancion: "C" }, rev: "m3" });
+  res.est_rev = run(`M.rev`);
+  run(`marcarEstribillo(4)`);
+  await responder("/api/musica/ajustar", { errores: ["x"], rev: "zz", cambiado_fuera: true }, 409);
+  res.est_conflicto = [run(`M.conflicto`), run(`M.rev`)];
+  run(`M.conflicto = false`);
+
+  // --- frases: una a una, con la rev de la anterior; 409 retiene el estado pendiente ---
+  const frase = id => run(`globalThis.${id} = { id: "${id}", inicio_s: 1, fin_s: 2, _ini: 1, _fin: 2, _lead: 0.25, _cola: 0.25, duracion_clip_s: 10,
+                           _sucia: false, _el: document, estado: "propuesta" }; ${id}`);
+  frase("fr1"); frase("fr2");
+  run(`F.frases = [fr1, fr2]; F.guardando = new Set(); F.rev = "q1"; F.conflicto = false; F.forzar = false; F.cadena = undefined;
+       AUTO.frases = undefined; st.pestana = "frases"; fr1._sucia = false; fr2._sucia = false`);
+  peticiones.length = 0; pendientes.length = 0;
+  run(`estadoFrase(fr1, "elegida")`); run(`estadoFrase(fr2, "elegida")`);
+  for (let k = 0; k < 5; k++) await esperar();
+  res.fra_en_vuelo = [sin("/api/frases/fr1"), sin("/api/frases/fr2")];
+  res.fra_cuerpo1 = await responder("/api/frases/fr1", { frase: { estado: "elegida" }, rev: "q2" });
+  res.fra_cuerpo2 = await responder("/api/frases/fr2", { frase: { estado: "elegida" }, rev: "q3" });
+  res.fra_rev = run(`F.rev`);
+  run(`estadoFrase(fr1, "descartada")`);
+  await responder("/api/frases/fr1", { errores: ["x"], rev: "zz", cambiado_fuera: true }, 409);
+  res.fra_409 = { conflicto: run(`F.conflicto`), rev: run(`F.rev`), pend: run(`fr1._estadoPend`), botones: barra("#fra-estado-guardado").botones };
+  peticiones.length = 0;
+  run(`estadoFrase(fr2, "descartada")`);                 // mientras dura el conflicto no sale nada
+  for (let k = 0; k < 5; k++) await esperar();
+  res.fra_suspendida = peticiones.length;
+  clic("#fra-estado-guardado", 1);
+  res.fra_forzar1 = await responder("/api/frases/fr1", { frase: { estado: "descartada" }, rev: "q4" });
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+def _rev(modo):
+    import json
+    r = subprocess.run([NODE, "-e", ARNES_REV, "--", modo, JS], capture_output=True, text=True, timeout=60,
+                       stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestControlDeRevision(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.web = _rev("web")
+        cls.app = _rev("app")
+
+    def test_rutaAOp_estado_y_rev_base(self):
+        self.assertEqual(self.web["ruta_estado"], {"op": "estado", "args": {}})
+        a, b, c = self.web["ruta_guardar"]
+        self.assertEqual(a, {"op": "guardar", "args": {"sid": "s1", "trozos": [1], "rev_base": "r1", "forzar": True}})
+        self.assertEqual(b, {"op": "guardar", "args": {"sid": "s1", "trozos": [1]}})
+        self.assertEqual(c, {"op": "frase", "args": {"fid": "f1", "cuerpo": {"estado": "elegida", "rev_base": "r1"}}})
+
+    def test_rev_enviada_y_adoptada(self):
+        w = self.web
+        self.assertEqual(w["esc_cuerpo1"]["rev_base"], "r1")
+        self.assertEqual(w["esc_rev_adoptada"], "r2")
+        self.assertEqual(w["esc_cuerpo2"]["rev_base"], "r2")
+        self.assertEqual(w["fot_cuerpo"], "p1")
+        self.assertEqual(w["fot_rev"], "p2")
+        self.assertEqual(w["mus_cuerpo"], "m1")
+        self.assertEqual(w["mus_rev"], "m2")
+        self.assertEqual(w["est_cuerpo"]["rev_base"], "m2")
+        self.assertEqual(w["est_rev"], "m3")
+
+    def test_409_avisa_con_dos_botones_y_suspende_el_autoguardado(self):
+        w = self.web
+        self.assertTrue(w["c409"]["texto"].startswith("Ha cambiado fuera del estudio"))
+        self.assertEqual(w["c409"]["botones"], ["Recargar (perder mis cambios)", "Guardar de todos modos"])
+        self.assertEqual((w["c409"]["rev"], w["c409"]["sucio"], w["c409"]["conflicto"]), ("r1", True, True))  # nada se pierde ni se adopta
+        self.assertEqual(w["c409_suspendido"], 0)
+        self.assertEqual(len(w["c409_texto_tras_cambio"]), 2)          # un cambio más no borra los botones
+
+    def test_guardar_de_todos_modos_manda_forzar(self):
+        w = self.web
+        self.assertIs(w["forzar_cuerpo"]["forzar"], True)
+        self.assertEqual(w["forzar_cuerpo"]["rev_base"], "r1")
+        self.assertEqual(w["forzar_tras"], ["r5", False, False, False])
+        self.assertNotIn("forzar", w["forzar_siguiente"])               # solo ese guardado
+        self.assertEqual(w["forzar_siguiente"]["rev_base"], "r5")
+
+    def test_recargar_vuelve_a_leer_sin_guardar(self):
+        self.assertEqual(self.web["recargar"], {"ir": ["escenas", {"preguntar": False}], "peticiones": 0, "conflicto": False})
+
+    def test_fotos_y_musica_ante_409(self):
+        w = self.web
+        self.assertEqual(w["fot_conflicto"][0:2], [True, "p2"])
+        self.assertEqual(len(w["fot_conflicto"][2]), 2)
+        self.assertEqual(w["est_conflicto"], [True, "m3"])
+
+    def test_frases_van_de_una_en_una_con_la_rev_de_la_anterior(self):
+        w = self.web
+        self.assertEqual(w["fra_en_vuelo"], [1, 0])
+        self.assertEqual(w["fra_cuerpo1"]["rev_base"], "q1")
+        self.assertEqual(w["fra_cuerpo2"]["rev_base"], "q2")
+        self.assertEqual(w["fra_rev"], "q3")
+
+    def test_frases_409_retiene_el_estado_y_forzar_lo_reenvia(self):
+        w = self.web
+        self.assertEqual(w["fra_409"]["conflicto"], True)
+        self.assertEqual(w["fra_409"]["rev"], "q3")
+        self.assertEqual(w["fra_409"]["pend"], "descartada")
+        self.assertEqual(len(w["fra_409"]["botones"]), 2)
+        self.assertEqual(w["fra_suspendida"], 0)
+        self.assertEqual(w["fra_forzar1"]["estado"], "descartada")
+        self.assertIs(w["fra_forzar1"]["forzar"], True)
+
+    def test_sondeo_solo_en_la_web_y_solo_visible(self):
+        w = self.web
+        self.assertIs(self.app["en_app"], True)
+        self.assertEqual(self.app["sondeo_peticiones"], 0)              # en la app avisa el vigilante de Rust
+        self.assertEqual(w["sondeo_oculto"], 0)
+        self.assertEqual(w["sondeo_con_barra"], 0)
+        self.assertEqual(w["sondeo_en_vuelo"], 0)
+        self.assertIs(w["sondeo_igual"], True)                         # barra oculta: nada cambió
+        self.assertIs(w["sondeo_distinto"], False)                     # rev distinta: barra visible
+        self.assertIs(w["sondeo_propio"], True)                        # un guardado propio mientras volaba no avisa
+        self.assertIs(w["sondeo_musica"], False)
+        self.assertIs(w["sondeo_frases"], False)

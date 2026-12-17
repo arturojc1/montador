@@ -147,7 +147,12 @@ Para compilar:
   También funciona con **Ctrl+Z** en la pestaña Línea, salvo cuando se está escribiendo en un campo. *(Decisión de
   Claude: Ctrl+Z no estaba en la lista elegida, pero sin él el arrastre se hace incómodo.)*
 - **Las ediciones propias no levantan el aviso de «cambiado fuera».** Se reutiliza la guarda `Propia` de la app.
-  En el estudio web, el servidor ya distingue sus propias escrituras.
+  En el estudio web el servidor **no** distingue sus escrituras (no hay equivalente a `Propia`): el sondeo de
+  `GET /api/estado` compara la `rev` que leyó la pestaña con la actual, y un guardado propio adopta la `rev` nueva de
+  su respuesta, así que solo avisa lo que cambió por fuera. Cada lectura trae `rev` (sha256 corto de los ficheros que
+  la respaldan) y cada guardado manda `rev_base`: si ya no coincide, 409 `cambiado_fuera` sin escribir, y la pestaña
+  ofrece «Recargar (perder mis cambios)» o «Guardar de todos modos» (`forzar`). Entre procesos, `estudio/.cerrojo`
+  (`flock`, reentrante en el mismo hilo) serializa leer-modificar-escribir del estudio, del CLI y de la app.
 
 ### 9. Calidad de previsualización
 

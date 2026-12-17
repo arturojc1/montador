@@ -7,7 +7,14 @@ Operaciones (op: args):
   catalogo: {sid}              frases: {segmento}            frase: {fid, cuerpo}       fotos: {sid}
   guardar_fotos: {sid, cuerpo} musica: {}                    ajustar: {cuerpo}          tramo: {sid, cuerpo}
   linea: {}                    vista_foto: {fid} -> {"ruta": "vistas/<fid>.jpg"} (relativa al proyecto)
+  estado: {} -> {ficheros: {rel: rev}, conjuntos: {musica, proyecto}}   (el sondeo del estudio web; no escribe)
+
+Revisión: las lecturas segmento, fotos, musica, frases y proyecto devuelven `rev` (revision.rev_de de los ficheros que
+las respaldan). guardar, guardar_fotos, frase, tramo y ajustar aceptan `rev_base` (y `forzar: true`) y, dentro del
+cerrojo, si la revisión actual es otra devuelven 409 {errores, rev, cambiado_fuera: true} sin escribir. Los guardados
+200 devuelven la `rev` nueva.
 """
+import contextlib
 import json
 import math
 import os
@@ -15,7 +22,7 @@ import re
 import subprocess
 import threading
 
-from . import catalogo, elecciones, fotos as mod_fotos, musica, propuesta, proxies, proyecto, voces
+from . import catalogo, elecciones, fotos as mod_fotos, musica, propuesta, proxies, proyecto, revision, voces
 
 MAX_PUNTOS_ENERGIA = 400
 
@@ -28,6 +35,13 @@ def _dimensiones_catalogo(e):
     w, h = int(m.group(1)), int(m.group(2))
     return (h, w) if abs(int(e.get("rotacion") or 0)) % 180 == 90 else (w, h)
 
+
+CAMBIADO_FUERA = "ha cambiado fuera del estudio"
+REV_PROYECTO = ["proyecto.json", os.path.join(elecciones.DIR_ESTUDIO, elecciones.MUSICA_ESTUDIO)]
+REV_MUSICA = [os.path.join(elecciones.DIR_ESTUDIO, elecciones.MUSICA_ESTUDIO), "musica.json"]   # tramos y canciones
+REV_FRASES = ["frases.json"]
+
+OPS_CON_REV = ("guardar", "guardar_fotos", "frase", "tramo", "ajustar")   # aceptan rev_base y forzar
 
 ACCIONES_FOTOS = ("fotos_orden", "foto_estado", "foto_giro", "foto_final", "fotos_compases")
 
@@ -85,6 +99,29 @@ class Api:
         self.lotes = True                    # cada guardado deja un lote de deshacer (edicion.py lo quita: lleva el suyo)
         self.cerrojo = threading.Lock()      # las escrituras (leer, cambiar y guardar) van de una en una
         self.cerrojo_vistas = threading.Lock()   # las copias grandes de las fotos, de una en una
+
+    @contextlib.contextmanager
+    def _escritura(self):
+        """Una escritura (leer, cambiar y guardar): de una en una en este proceso y, con el cerrojo de fichero, entre
+        procesos (el CLI, otra ventana). Reentrante: `edicion` vuelve a pedir el cerrojo de fichero sin bloquearse."""
+        with self.cerrojo, revision.cerrojo_proyecto(self.d):
+            yield
+
+    def _rev(self, ficheros):
+        return revision.rev_de(self.d, ficheros)
+
+    def _rev_segmento(self, sid):
+        return self._rev([elecciones.ruta_rel(sid)])
+
+    def _conflicto(self, rev_base, forzar, ficheros):
+        """Dentro del cerrojo: (409, cuerpo) si el cliente leyó otra versión de `ficheros` y no fuerza; si no, None.
+        Sin `rev_base` (clientes antiguos, CLI) no se comprueba nada."""
+        if rev_base is None or forzar:
+            return None
+        actual = self._rev(ficheros)
+        if actual == rev_base:
+            return None
+        return 409, {"errores": [CAMBIADO_FUERA], "rev": actual, "cambiado_fuera": True}
 
     # --- datos del proyecto (se leen en cada petición: el CLI puede haberlos cambiado) ---
     def _proyecto(self):
@@ -194,6 +231,7 @@ class Api:
 
     # --- proyecto ---
     def api_proyecto(self):
+        rev = self._rev(REV_PROYECTO)       # antes de leer: si cambia entremedias, la rev queda vieja (409 de más, no de menos)
         p = self._proyecto()
         me = elecciones.cargar_musica_estudio(self.d)["segmentos"]
         res = []
@@ -207,7 +245,7 @@ class Api:
                         "cancion": m.get("cancion") or s.get("cancion"), "auto": m.get("auto") if m else None,
                         "tramo": {"inicio_s": tr.get("inicio_s"), "fin_s": tr.get("fin_s")} if tr else None,
                         "duracion_s": dur, "guardado": self._guardado(sid)})
-        return {"titulo": p.get("titulo", ""), "segmentos": res}
+        return {"titulo": p.get("titulo", ""), "segmentos": res, "rev": rev}
 
     # --- escenas (segmentos clips) ---
     def _enriquecer(self, sid, trozos, idx, vs):
@@ -259,6 +297,7 @@ class Api:
     def api_segmento(self, sid):
         p = self._proyecto()
         seg = self._segmento(sid, "clips", p)
+        rev = self._rev_segmento(sid)       # antes de leer los datos
         entradas = catalogo.cargar(self.d)
         idx = elecciones.indice(entradas)
         vs = elecciones.voces_del_proyecto(self.d)
@@ -266,7 +305,7 @@ class Api:
         trozos = guardados or []
         canciones = musica.cargar(self.d)
         tramo, error = self._tramo(sid, p, canciones)
-        res = {"segmento": sid, "titulo": seg.get("titulo", ""), "guardado": guardados is not None,
+        res = {"segmento": sid, "rev": rev, "titulo": seg.get("titulo", ""), "guardado": guardados is not None,
                "trozos": self._enriquecer(sid, trozos, idx, vs), "tramo_error": error,
                "cancion": None, "audio": None, "inicio_s": None, "fin_s": None, "pulsos": None,
                "tiempos_compas": None, "compas_s": None, "estribillo_s": None, "revisar": None,
@@ -306,8 +345,8 @@ class Api:
         with edicion.lote_propio():
             return edicion.con_lote(self.d, ficheros, fn)
 
-    def guardar_segmento(self, sid, trozos):
-        """-> (estado HTTP, cuerpo)."""
+    def guardar_segmento(self, sid, trozos, rev_base=None, forzar=False):
+        """-> (estado HTTP, cuerpo). Con `rev_base`: 409 {cambiado_fuera} si estudio/<sid>.json ya no es el que leyó."""
         p = self._proyecto()
         self._segmento(sid, "clips", p)
         tramo, error = self._tramo(sid, p)
@@ -319,16 +358,20 @@ class Api:
         errores = elecciones.validar(trozos, tramo, vs)
         if errores:
             return 400, {"errores": errores}
-        with self.cerrojo:
+        with self._escritura():
+            fuera = self._conflicto(rev_base, forzar, [elecciones.ruta_rel(sid)])
+            if fuera:
+                return fuera
             try:
                 self._con_lote([elecciones.ruta_rel(sid)], lambda: elecciones.guardar(self.d, sid, trozos, tramo, vs))
             except ValueError as x:
                 return 400, {"errores": [str(x)]}
+            rev = self._rev_segmento(sid)
         try:
             avisos = elecciones.componer(trozos, tramo, entradas, vs)["avisos"]
         except ValueError as x:
             avisos = [str(x)]
-        return 200, {"avisos": avisos}
+        return 200, {"avisos": avisos, "rev": rev}
 
     # --- catálogo ---
     def api_catalogo(self, sid):
@@ -342,6 +385,7 @@ class Api:
     # --- frases ---
     def api_frases(self, sid):
         seg = self._segmento(sid, "clips")
+        rev = self._rev(REV_FRASES)
         entradas = catalogo.cargar(self.d)
         idx = elecciones.indice(entradas)
         trozos = self._leer_estudio(sid, "clips") or []
@@ -374,9 +418,9 @@ class Api:
                         "dia": e.get("dia"), "fecha": e.get("fecha", ""),
                         "proxy": elecciones._proxy(self.d, e) if e else None,
                         "duracion_clip_s": e.get("duracion_s")})
-        return {"segmento": sid, "frases": res}
+        return {"segmento": sid, "frases": res, "rev": rev}
 
-    def guardar_frase(self, fid, cuerpo):
+    def guardar_frase(self, fid, cuerpo, rev_base=None, forzar=False):
         """Estado y límites de una frase, retocados por el autor, en frases.json (bajo el cerrojo). Los límites
         quedan en inicio_s/fin_s (y en inicio_autor_s/fin_autor_s, que catalogar conserva); los primeros límites
         automáticos, en inicio_auto_s/fin_auto_s."""
@@ -388,7 +432,10 @@ class Api:
         for k in ("inicio_s", "fin_s"):
             if k in cuerpo and not _num(cuerpo[k]):
                 return 400, {"errores": [f"«{k}» debe ser un número"]}
-        with self.cerrojo:
+        with self._escritura():
+            fuera = self._conflicto(rev_base, forzar, REV_FRASES)
+            if fuera:
+                return fuera
             lista = voces.cargar_frases(self.d)
             f = next((f for f in lista if isinstance(f, dict) and f.get("id") == fid), None)
             if f is None:
@@ -412,8 +459,9 @@ class Api:
                 f["inicio_s"] = f[voces.INICIO_AUTOR] = ini
                 f["fin_s"] = f[voces.FIN_AUTOR] = fin
             self._con_lote(["frases.json"], lambda: voces.guardar_frases(self.d, lista))
-        return 200, {"frase": {k: f.get(k) for k in ("id", "archivo", "entrada", "texto", "estado", "inicio_s",
-                                                     "fin_s", "inicio_auto_s", "fin_auto_s")}}
+            rev = self._rev(REV_FRASES)
+        return 200, {"rev": rev, "frase": {k: f.get(k) for k in ("id", "archivo", "entrada", "texto", "estado", "inicio_s",
+                                                                  "fin_s", "inicio_auto_s", "fin_auto_s")}}
 
     # --- fotos ---
     def _avisos_fotos(self, sid, datos, tramo, error, entradas):
@@ -556,6 +604,7 @@ class Api:
     def api_fotos(self, sid):
         p = self._proyecto()
         seg = self._segmento(sid, "fotos", p)
+        rev = self._rev_segmento(sid)       # antes de leer los datos
         entradas = catalogo.cargar(self.d)
         idx = elecciones.indice(entradas)
         datos = self._leer_estudio(sid, "fotos")
@@ -574,7 +623,7 @@ class Api:
                 candidatas.append(dict(self._ficha(e, idx, celdas), en_material=False) if e else
                                   {"archivo": nombre, "en_material": False, "en_catalogo": False})
         tramo, error = self._tramo(sid, p)
-        res = dict(eleccion, segmento=sid, titulo=seg.get("titulo", ""), guardado=guardado,
+        res = dict(eleccion, segmento=sid, rev=rev, titulo=seg.get("titulo", ""), guardado=guardado,
                    candidatas=candidatas, tramo_error=error, cancion=None, inicio_s=None, fin_s=None,
                    compas_s=None, compases_tramo=None,
                    avisos=self._avisos_fotos(sid, eleccion, tramo, error, entradas) if tramo else [])
@@ -583,7 +632,7 @@ class Api:
                        compas_s=tramo["compas_s"], compases_tramo=len(mod_fotos._inicios_compas(tramo)) - 1)
         return res
 
-    def guardar_fotos(self, sid, cuerpo):
+    def guardar_fotos(self, sid, cuerpo, rev_base=None, forzar=False):
         p = self._proyecto()
         self._segmento(sid, "fotos", p)
         datos = {k: cuerpo.get(k) for k in ("fotos", "final", "compases_por_foto", "giros")}
@@ -599,13 +648,17 @@ class Api:
                     errores.append(f"«{f}» no es una foto")
         if errores:
             return 400, {"errores": errores}
-        with self.cerrojo:
+        with self._escritura():
+            fuera = self._conflicto(rev_base, forzar, [elecciones.ruta_rel(sid)])
+            if fuera:
+                return fuera
             try:
                 self._con_lote([elecciones.ruta_rel(sid)], lambda: elecciones.guardar_fotos(self.d, sid, datos))
             except ValueError as x:
                 return 400, {"errores": [str(x)]}
+            rev = self._rev_segmento(sid)
         tramo, error = self._tramo(sid, p)
-        return 200, {"avisos": self._avisos_fotos(sid, datos, tramo, error, entradas)}
+        return 200, {"avisos": self._avisos_fotos(sid, datos, tramo, error, entradas), "rev": rev}
 
     # --- música ---
     def _cancion_web(self, e):
@@ -619,10 +672,11 @@ class Api:
                 "revisar": bool(e.get("revisar")), "energia": reducir_energia(e.get("energia"))}
 
     def api_musica(self):
+        rev = self._rev(REV_MUSICA)         # antes de leer
         return {"canciones": [self._cancion_web(e) for e in musica.cargar(self.d)],
-                "segmentos": elecciones.cargar_musica_estudio(self.d)["segmentos"]}
+                "segmentos": elecciones.cargar_musica_estudio(self.d)["segmentos"], "rev": rev}
 
-    def elegir_tramo(self, sid, cuerpo):
+    def elegir_tramo(self, sid, cuerpo, rev_base=None, forzar=False):
         """El tramo que elige el autor, de compás a compás, en estudio/musica.json con "auto": false."""
         p = self._proyecto()
         seg = self._segmento(sid, p=p)
@@ -643,7 +697,10 @@ class Api:
             t = musica.tramo(e, ini, fin)
         except ValueError as x:
             return 400, {"errores": [str(x)]}
-        with self.cerrojo:
+        with self._escritura():
+            fuera = self._conflicto(rev_base, forzar, REV_MUSICA)
+            if fuera:
+                return fuera
             me = elecciones.cargar_musica_estudio(self.d)
             me["segmentos"][sid] = {"cancion": e["cancion"],
                                     "tramo": {"inicio_s": t["inicio_s"], "fin_s": t["fin_s"]}, "auto": False}
@@ -652,6 +709,7 @@ class Api:
                                lambda: elecciones.guardar_musica_estudio(self.d, me))
             except ValueError as x:
                 return 400, {"errores": [str(x)]}
+            rev = self._rev(REV_MUSICA)
         tramo, error = self._tramo(sid, p, canciones)
         entradas = catalogo.cargar(self.d)
         tipo = "fotos" if seg.get("tipo") == "fotos" else "clips"
@@ -675,23 +733,27 @@ class Api:
         return 200, {"segmento": sid, "cancion": e["cancion"], "inicio_s": t["inicio_s"], "fin_s": t["fin_s"],
                      "duracion_s": round(t["fin_s"] - t["inicio_s"], 3),
                      "compases": (len(t["pulsos"]) - 1) // t["tiempos_compas"],
-                     "estribillo_s": t.get("estribillo_s"), "auto": False, "avisos": avisos}
+                     "estribillo_s": t.get("estribillo_s"), "auto": False, "avisos": avisos, "rev": rev}
 
-    def ajustar_musica(self, cuerpo):
+    def ajustar_musica(self, cuerpo, rev_base=None, forzar=False):
         nombre = cuerpo.get("cancion")
         if not isinstance(nombre, str) or not nombre or "estribillo_s" not in cuerpo:
             return 400, {"errores": ["el cuerpo debe ser {\"cancion\": ..., \"estribillo_s\": s o null}"]}
         est = cuerpo["estribillo_s"]
         if est is not None and not _num(est):
             return 400, {"errores": ["«estribillo_s» debe ser un número o null"]}
-        with self.cerrojo:
+        with self._escritura():
+            fuera = self._conflicto(rev_base, forzar, REV_MUSICA)
+            if fuera:
+                return fuera
             try:
                 e = self._con_lote(["musica.json"], lambda: (
                     musica.ajustar_en_proyecto(self.d, nombre, sin_estribillo=True) if est is None
                     else musica.ajustar_en_proyecto(self.d, nombre, estribillo=est)))
             except ValueError as x:
                 return 400, {"errores": [str(x)]}
-        return 200, {"cancion": self._cancion_web(e)}
+            rev = self._rev(REV_MUSICA)
+        return 200, {"cancion": self._cancion_web(e), "rev": rev}
 
     # --- edición directa por refs (montador/edicion.py) ---
     def editar(self, a):
@@ -704,7 +766,7 @@ class Api:
             return 400, {"errores": ["«refs» debe ser una lista de refs"]}
         ref = refs[0] if len(refs) == 1 else None
         try:
-            with self.cerrojo, edicion.lote_propio():   # edicion usa su propia Api (otro cerrojo): sin reentrada
+            with self._escritura(), edicion.lote_propio():   # edicion usa su propia Api: el cerrojo de fichero es reentrante
                 return self._editar_bajo_cerrojo(edicion, accion, refs, ref, a)
         except edicion.ErrorEdicion as x:
             return 400, {"errores": x.errores}
@@ -760,7 +822,7 @@ class Api:
         """{lote?, forzar?} -> 200 {lote, ficheros, pisados} | 400 {errores} | 409 {errores, necesita_forzar}."""
         from . import edicion
         try:
-            with self.cerrojo:
+            with self._escritura():
                 return 200, edicion.deshacer(self.d, lote=a.get("lote"), forzar=bool(a.get("forzar")))
         except edicion.ErrorEdicion as x:
             if any("usa forzar" in e for e in x.errores):
@@ -784,6 +846,28 @@ class Api:
         fuentes += [t for t, f in mtimes(self.d, ".json") if f == "proyecto.json"]
         return {"al_dia": all(t <= t_previa for t in fuentes), "previa": nombre}
 
+    def api_estado(self):
+        """{ficheros: {rel: rev}, conjuntos: {nombre: rev}}: la revisión de cada fichero que lee la página (el sondeo del
+        estudio web la compara con la que leyó). `conjuntos.musica` es la de la pestaña Música (dos ficheros)."""
+        ficheros = ["proyecto.json", "frases.json", "musica.json", os.path.join(elecciones.DIR_ESTUDIO, elecciones.MUSICA_ESTUDIO)]
+        try:
+            segmentos = self._proyecto().get("segmentos", ())
+        except (OSError, ValueError):
+            segmentos = ()
+        for s in segmentos:
+            try:
+                ficheros.append(elecciones.ruta_rel(s.get("id")))
+            except (ValueError, AttributeError):
+                continue
+        try:
+            propios = sorted(f for f in os.listdir(os.path.join(self.d, elecciones.DIR_ESTUDIO))
+                             if f.endswith(".json") and not f.startswith("."))
+        except OSError:
+            propios = []
+        ficheros += [os.path.join(elecciones.DIR_ESTUDIO, f) for f in propios]
+        return {"ficheros": {rel: self._rev([rel]) for rel in dict.fromkeys(ficheros)},
+                "conjuntos": {"musica": self._rev(REV_MUSICA), "proyecto": self._rev(REV_PROYECTO)}}
+
     # --- despacho único (HTTP y rpc) ---
     def comprobar_segmento(self, op, sid):
         """Existe el segmento `sid` y su tipo es el que pide la operación (ErrorApi si no)."""
@@ -805,6 +889,19 @@ class Api:
             return 400, {"errores": ["el cuerpo debe ser un objeto JSON"]}
         if op in ("guardar", "vista") and "trozos" not in a:
             return 400, {"errores": ["el cuerpo debe ser un JSON con {\"trozos\": [...]}"]}
+        rev_base = forzar = None
+        if op in OPS_CON_REV:
+            # `rev_base` y `forzar` viajan en el cuerpo; no son campos del guardado
+            origen = a if op == "guardar" else a["cuerpo"]
+            rev_base, forzar = origen.get("rev_base"), origen.get("forzar", False)
+            if rev_base is not None and not isinstance(rev_base, str):
+                return 400, {"errores": ["«rev_base» debe ser un texto"]}
+            if not isinstance(forzar, bool):
+                return 400, {"errores": ["«forzar» debe ser true o false"]}
+            if op != "guardar":
+                a = dict(a, cuerpo={k: v for k, v in a["cuerpo"].items() if k not in ("rev_base", "forzar")})
+        if op == "estado":
+            return 200, self.api_estado()
         if op == "proyecto":
             return 200, self.api_proyecto()
         if op == "musica":
@@ -828,15 +925,15 @@ class Api:
         if op == "vista":
             return 200, self.vista(a["sid"], a["trozos"])
         if op == "guardar":
-            return self.guardar_segmento(a["sid"], a["trozos"])
+            return self.guardar_segmento(a["sid"], a["trozos"], rev_base, forzar)
         if op == "guardar_fotos":
-            return self.guardar_fotos(a["sid"], a["cuerpo"])
+            return self.guardar_fotos(a["sid"], a["cuerpo"], rev_base, forzar)
         if op == "frase":
-            return self.guardar_frase(a.get("fid"), a["cuerpo"])
+            return self.guardar_frase(a.get("fid"), a["cuerpo"], rev_base, forzar)
         if op == "ajustar":
-            return self.ajustar_musica(a["cuerpo"])
+            return self.ajustar_musica(a["cuerpo"], rev_base, forzar)
         if op == "tramo":
-            return self.elegir_tramo(a["sid"], a["cuerpo"])
+            return self.elegir_tramo(a["sid"], a["cuerpo"], rev_base, forzar)
         if op == "editar":
             return self.editar(a)
         if op == "deshacer":

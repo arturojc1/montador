@@ -31,6 +31,7 @@ import time
 from . import catalogo as cat
 from . import elecciones
 from .api import Api, ErrorApi
+from .revision import con_cerrojo
 
 TOLERANCIA_S = 0.6       # s: lo que puede errar la entrada de una ref (llevan 1 decimal); más lejos no es esa ref
 EXACTA_S = 0.05          # s: desempate: si un solo trozo está a menos de esto de la ref, gana aunque otros estén
@@ -212,10 +213,11 @@ def _revertir_lote(carpeta, previo, ficheros):
     elecciones._escribir_json(os.path.join(carpeta, LOTE_JSON), previo)
 
 
+@con_cerrojo
 def con_lote(d, ficheros, fn, lote=None):
     """Ejecuta `fn()` guardando antes una instantánea de `ficheros` (rutas relativas a `d`) en el lote de esta llamada
     (`$MONTADOR_LOTE` o uno nuevo). -> lo que devuelva `fn`. Si `fn` falla, los ficheros vuelven a como estaban y no
-    queda lote; si `fn` no cambia ninguno, tampoco. El llamador sostiene el cerrojo de la API. `lote`: el id, si
+    queda lote; si `fn` no cambia ninguno, tampoco. Va bajo el cerrojo del proyecto (reentrante). `lote`: el id, si
     quien llama ya lo ha dado a conocer."""
     lote = lote or lote_actual()
     carpeta = _dir_lote(d, lote)
@@ -249,6 +251,7 @@ def con_lote(d, ficheros, fn, lote=None):
     return r
 
 
+@con_cerrojo
 def deshacer(d, lote=None, forzar=False):
     """Devuelve los ficheros del lote (el último si no se dice) a como estaban antes. -> {"lote", "ficheros",
     "pisados"}; `pisados` son los que alguien había cambiado después de la edición (ErrorEdicion si no hay forzar)."""
@@ -304,6 +307,7 @@ def _sin_numero(error):
     return re.sub(r"^trozo \d+ ", "", error)
 
 
+@con_cerrojo
 def _editar(d, refs, mutar):
     """Resuelve `refs`, aplica `mutar(k, trozo, ctx, avisos)` (devuelve {campo: nuevo valor} o None) al k-ésimo,
     reescribe los `tras` que apuntaban a trozos cambiados y guarda todo (o nada). `ctx` = [(sid, índice, trozo)] de las refs."""
@@ -402,6 +406,7 @@ def _editar(d, refs, mutar):
 
 # --- fotos ---------------------------------------------------------------------------------------------------------
 
+@con_cerrojo
 def _editar_fotos(d, sid, mutar):
     """Aplica `mutar(datos, idx)` a la elección de fotos de `sid` ({fotos, final, compases_por_foto, giros}), la
     guarda con la misma validación que `Api.guardar_fotos` y devuelve {lote, cambios, avisos}. Una foto se nombra

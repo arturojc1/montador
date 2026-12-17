@@ -28,11 +28,13 @@ API (todo JSON, UTF-8; los errores son {"errores": [mensaje, ...]}):
                                       200 {lote, cambios: [{ref_antes, ref, campos}], avisos} | 400 {errores}
   POST /api/deshacer                  {lote?, forzar?} -> 200 {lote, ficheros, pisados} | 400 {errores} |
                                       409 {errores, necesita_forzar: true}
+  GET  /api/estado                    {ficheros: {rel: rev}, conjuntos}: lo que cambia el sondeo de la página (no escribe)
   GET  /api/previa                    {al_dia, previa}: la previa más reciente es más nueva que estudio/ y proyecto.json
   GET  /api/musica                    {canciones (energía reducida a ~400 puntos), segmentos (estudio/musica.json)}
   POST /api/musica/ajustar            {cancion, estribillo_s} -> 200 {cancion} | 400 {errores}
   POST /api/musica/<id_segmento>      {cancion, inicio_s, fin_s} -> 200 {segmento, cancion, inicio_s, fin_s, ...}
-Ver el informe de la Task 7 para los cuerpos completos.
+Revisión: las lecturas (proyecto, segmento, fotos, frases, musica) traen `rev`; los POST de guardado aceptan `rev_base`
+(y `forzar`) y devuelven 409 {errores, rev, cambiado_fuera} si cambió fuera. Ver el informe de la Task 7 para los cuerpos.
 
 La lógica de la API vive en montador/api.py (clase Api, que comparte con `montador rpc`); aquí solo van las rutas.
 """
@@ -172,7 +174,7 @@ class Manejador(BaseHTTPRequestHandler):
 
     def _api_get(self, p):
         llamar = self.server.api.llamar
-        if p in (["proyecto"], ["musica"], ["linea"]):
+        if p in (["proyecto"], ["musica"], ["linea"], ["estado"]):
             return self._json(*llamar(p[0], {}))
         if p == ["previa"]:
             return self._json(*llamar("previa_al_dia", {}))
@@ -239,6 +241,7 @@ class Manejador(BaseHTTPRequestHandler):
                 args = d
             elif accion in ("guardar", "vista"):
                 args = {"sid": sid, "trozos": d["trozos"]} if "trozos" in d else {"sid": sid}
+                args.update({k: d[k] for k in ("rev_base", "forzar") if k in d})
             else:
                 args = {"fid" if accion == "frase" else "sid": sid, "cuerpo": d}
             estado, cuerpo = srv.api.llamar(op, args)
