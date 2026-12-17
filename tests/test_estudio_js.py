@@ -2009,6 +2009,7 @@ const seg = { id: "d1", tipo: "clips" };
   poner(false, false);
   await run(`fijarCalidad("normal")`); await run(`fijarCalidad("ligera")`);
   res.lanza = invocaciones.slice();
+  res.aviso = estado.textContent;
   await run(`lanzarLigeros()`);
   res.no_repite = invocaciones.length;
   // 5. fin de la tarea: se pone proxy_ligero sin recargar la línea
@@ -2068,6 +2069,8 @@ class TestCalidad(unittest.TestCase):
     def test_web_guarda_en_localStorage(self):
         self.assertEqual(self.web["guardado"], "ligera")
         self.assertEqual(self.web["web_sin_invocar"], 0)               # la web no genera: usa los que haya
+        self.assertIn("no los genera", self.web["aviso"])              # y avisa de que faltan
+        self.assertNotIn("no los genera", self.app["aviso"])           # (la app sí los genera)
 
     def test_la_url_del_ligero_es_proxies_240(self):
         with open(JS, encoding="utf-8") as f:

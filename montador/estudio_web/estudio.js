@@ -2111,9 +2111,15 @@ function textoCalidad(t, error = false) {
   e.textContent = t; e.hidden = !t; e.classList.toggle("error", error);
 }
 
-/** Genera (solo en la app, una vez por elección) los ligeros que faltan; se avisa con `tarea-progreso`/`tarea-fin`. */
+/** Genera (solo en la app, una vez por elección) los ligeros que faltan; en la web solo avisa de que faltan; se avisa con `tarea-progreso`/`tarea-fin`. */
 async function lanzarLigeros() {
-  if (!EN_APP || CAL.generando || CAL.intentado || CAL.actual !== "ligera" || !faltanLigeros()) return;
+  if (!EN_APP) {
+    // el estudio web no los genera: usa los que haya y avisa de que faltan
+    if (CAL.actual === "ligera") textoCalidad(faltanLigeros()
+      ? "Faltan proxies ligeros: esta vista usa los que haya y no los genera (créalos con la app o con «montador proxies --ligeros»)." : "");
+    return;
+  }
+  if ( CAL.generando || CAL.intentado || CAL.actual !== "ligera" || !faltanLigeros()) return;
   CAL.generando = true; CAL.intentado = true;
   textoCalidad("Preparando la vista ligera…");
   try { await window.__TAURI__.core.invoke("generar_ligeros"); }

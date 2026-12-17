@@ -105,7 +105,8 @@ anterior al encargo.
   12 fotogramas) están en `.cache/proxies-240/` y se generan al elegir «Ligera» (comando `generar_ligeros`, eventos
   `tarea-*` con `tipo: "ligeros"`); mientras faltan se usa el normal de cada toma. El servidor de medios los sirve
   como `proxies-240/<nombre>.mp4`. Cambiar la calidad en plena reproducción no corta el clip que suena: se aplica
-  al siguiente.
+  al siguiente. Ocupan ~60 % de los normales (en Picos: 79,5 MB frente a 132,9 MB); la mejora de fluidez al saltar no
+  está medida. El estudio web no los genera: usa los que existan y avisa cuando faltan.
 
 ## Motor: `src/motor.rs`
 

@@ -154,9 +154,10 @@ Para compilar:
 - En el menú Ver: **«Calidad de previsualización: Normal | Ligera»**. La opción se guarda en los ajustes de la
   app, y en el estudio web en `localStorage`.
   - **Normal:** los proxies de hoy, 768×432.
-  - **Ligera:** proxies de 426×240, `crf 30`, sin B-frames y con keyframe cada 12 fotogramas. Pesan poco, se
-    decodifican con muy poca CPU y se saltan rápido de un punto a otro (scrub y cambios de toma), que es lo que
-    más cuesta en un equipo lento.
+  - **Ligera:** proxies de 426×240, `crf 30`, sin B-frames y con keyframe cada 12 fotogramas. Ocupan en
+    disco ~60 % de los normales (medido en Picos: 79,5 MB frente a 132,9 MB) y piden menos resolución al
+    decodificador; que se salten más rápido (scrub y cambios de toma) no está medido. En el estudio web «Ligera»
+    usa los que existan y no los genera (la interfaz avisa cuando faltan).
 - **Los proxies ligeros se generan bajo demanda**, la primera vez que se elige «Ligera»:
   - se usa una orden nueva, `montador proxies --ligeros`, en segundo plano y con `nice`;
   - hay progreso en la barra de estado;
@@ -186,8 +187,9 @@ Para compilar:
 
 - **El cuadre al compás puede rechazar la duración elegida** en ciertos sitios (se vio en Día 1 con 2 s). El imán
   ayuda, pero el motor manda. El rechazo tiene que ser claro y no dejar nada a medias.
-- **Los proxies ligeros ocupan disco.** Calculo un 25 % de los normales; hay que medirlo en el proyecto de Picos
-  antes de darlo por bueno.
+- **Los proxies ligeros ocupan disco.** Se calculó un 25 % de los normales; medido en Picos
+  de Europa son 79,5 MB frente a 132,9 MB: un **60 %**, no un 25 % (el `crf 30` a 240p no baja tanto como la
+  resolución).
 - **La compilación final puede tardar mucho en un equipo lento.** Con prioridad baja tarda más, pero la app sigue
   usable, y eso es lo que pide Arturo.
 
