@@ -2266,7 +2266,9 @@ function pintarLinea() {
       // el entrante se coloca una sola vez (suele estar ya en su entrada, precargado)
       if (!cambio.alineado && v.readyState >= 1 && !v.seeking) {
         cambio.alineado = true;
-        if (Math.abs(v.currentTime - desde) > DERIVA_VIDEO) { v.currentTime = desde; reiniciarCambio(cambio); }
+        // en pausa, el cabezal manda con precisión (no el fotograma de la entrada, que puede estar a casi 0,5 s)
+        const tol = L.jugando ? DERIVA_VIDEO : 0.05;
+        if (Math.abs(v.currentTime - desde) > tol) { v.currentTime = desde; reiniciarCambio(cambio); }
       }
     } else if (v.readyState >= 1) {
       // deriva en mitad de la toma: no durante el arranque (su latencia no es deriva), ni si ya está buscando; un
@@ -2322,7 +2324,9 @@ function pintarLinea() {
     + (x.toma.ancla === "apertura" ? " · apertura sin música" : "")}` : "";
   moverCabezalLinea(t);
   $("#lin-play").textContent = L.jugando ? "Pausa" : "Reproducir";
-  if (L.jugando) L.raf = requestAnimationFrame(pintarLinea);
+  // en pausa, un cambio de toma pendiente (seek del entrante sin acabar) se resuelve en los fotogramas siguientes; si no,
+  // el visor se quedaría con la toma anterior hasta el siguiente gesto. Acaba al resolverse o al vencer CAMBIO_MAX_MS.
+  if (L.jugando || L.cambio) { cancelAnimationFrame(L.raf); L.raf = requestAnimationFrame(pintarLinea); }
 }
 
 function pintarMusicaLinea(t, x, voz) {

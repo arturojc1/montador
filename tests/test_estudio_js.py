@@ -2196,6 +2196,127 @@ const nombres = () => [va, vb].filter(v => v.esDelante()).map(v => v.nombre);
 """
 
 
+ARNES_PAUSA = r"""
+const fs = require("fs"), vm = require("vm");
+function U() {
+  const guardado = {};
+  return new Proxy(function () {}, {
+    get(t, k) {
+      if (k in guardado) return guardado[k];
+      if (k === Symbol.toPrimitive) return () => 0;
+      if (k === Symbol.iterator) return function* () {};
+      if (k === "then") return undefined;
+      if (k === "length") return 0;
+      return (guardado[k] = U());
+    },
+    set(t, k, v) { guardado[k] = v; return true; },
+    apply() { return U(); },
+    construct() { return U(); },
+  });
+}
+async function fetch() { return { status: 200, json: async () => ({}) }; }
+let ahora = 1000;
+// Un <video> cuyo seek tarda: currentTime pone `seeking` hasta que la prueba lo acaba.
+function video(nombre) {
+  const clases = new Set(), v = {
+    nombre, hidden: true, dataset: {}, style: {}, readyState: 0, seeking: false, paused: true, muted: true, seeks: [], _ct: 0,
+    classList: { add: c => clases.add(c), remove: c => clases.delete(c), contains: c => clases.has(c),
+                 toggle: (c, on) => { if (on) clases.add(c); else clases.delete(c); } },
+    get currentTime() { return v._ct; },
+    set currentTime(x) { v._ct = x; v.seeking = true; v.seeks.push(x); },
+    set src(s) { v._src = s; v.readyState = 0; }, get src() { return v._src; },
+    play() { v.paused = false; return Promise.resolve(); }, pause() { v.paused = true; },
+    addEventListener() {}, removeEventListener() {},
+    cargar(ct) { v.readyState = 4; v._ct = ct; v.seeks.length = 0; },
+    acabarSeek() { v.seeking = false; v.readyState = 4; },
+    esDelante: () => clases.has("delante"),
+  };
+  return v;
+}
+const va = video("a"), vb = video("b"), els = { "#lin-va": va, "#lin-vb": vb };
+const document = U();
+document.querySelector = sel => els[sel] || (els[sel] = U());
+const window = U(); window.__TAURI__ = undefined;
+let rafs = [];
+const ctx = vm.createContext({
+  document, window, location: { hash: "" }, fetch, confirm: () => true, performance: { now: () => ahora },
+  setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(),
+  requestAnimationFrame: f => { rafs.push(f); return rafs.length; }, cancelAnimationFrame: () => {},
+  console, Date, Math, JSON, Promise, Map, Set, Array, Object, Number, String, Infinity, Symbol,
+});
+vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
+const run = code => vm.runInContext(code, ctx);
+const esperar = () => new Promise(r => setImmediate(r));
+const seg = { id: "d1", titulo: "Día 1" };
+const toma = (archivo, entrada) => ({ archivo, proxy: "proxies/" + archivo, entrada_s: entrada, salida_s: entrada + 5, voz: false, ancla: null });
+const nombres = () => [va, vb].filter(v => v.esDelante()).map(v => v.nombre);
+const fotograma = () => { const f = rafs; rafs = []; ahora += 16; for (const g of f) g(); };
+(async () => {
+  for (let k = 0; k < 20; k++) await esperar();
+  run(`L.items = [
+    { clave: "d1#0", tipo: "video", seg: ${JSON.stringify(seg)}, ini: 0, fin: 5, toma: ${JSON.stringify(toma("A.mp4", 10))} },
+    { clave: "d1#1", tipo: "video", seg: ${JSON.stringify(seg)}, ini: 5, fin: 10, toma: ${JSON.stringify(toma("B.mp4", 20))} },
+    { clave: "d1#2", tipo: "video", seg: ${JSON.stringify(seg)}, ini: 10, fin: 15, toma: ${JSON.stringify(toma("C.mp4", 40))} },
+  ]; L.total = 15; L.t = 0; st.pestana = "linea";`);
+  const res = {};
+  run(`pintarLinea()`); va.cargar(10); va.readyState = 4;     // en pausa, delante A; B se precarga detrás
+  run(`pintarLinea()`); vb.cargar(20);
+  rafs = [];
+  // salto en pausa a C (no precargada): carga su src y busca; mientras busca, delante sigue A
+  run(`buscarLinea(12)`);
+  vb.cargar(40); vb.seeks.length = 0;                          // metadatos de C en el otro <video> (b)
+  fotograma();                                                  // alinea: busca 42
+  res.c_seeks = vb.seeks.slice();
+  res.mientras_busca = { delante: nombres(), rafs: rafs.length };
+  vb.acabarSeek();
+  fotograma();
+  res.tras_seek = { delante: nombres(), rafs: rafs.length };
+  // salto en pausa a 0,3 s de la entrada de la toma B (dentro de la tolerancia de reproducción): busca el cabezal
+  run(`buscarLinea(2)`); va.cargar(10); va.seeks.length = 0; fotograma(); va.acabarSeek(); fotograma();
+  vb.cargar(20); vb.readyState = 4; vb.seeks.length = 0; va.seeks.length = 0;
+  run(`buscarLinea(5.3)`);
+  res.cerca_de_entrada = { b: vb.seeks.slice(), a: va.seeks.slice() };
+  // un seek que nunca acaba no deja el bucle para siempre: vence CAMBIO_MAX_MS
+  run(`buscarLinea(12)`);
+  for (let k = 0; k < 200 && rafs.length; k++) { ahora += 20; fotograma(); }
+  res.vencido = { rafs: rafs.length, cambio: run(`L.cambio === null`) };
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+def _pausa():
+    import json
+    r = subprocess.run([NODE, "-e", ARNES_PAUSA, "--", JS], capture_output=True, text=True, timeout=60,
+                       stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestSaltoEnPausa(unittest.TestCase):
+    """PT-09: en pausa, un salto a una toma no precargada acaba mostrando la toma nueva en el punto del cabezal."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.a = _pausa()
+
+    def test_el_salto_busca_el_cabezal_y_se_resuelve_solo(self):
+        a = self.a
+        self.assertEqual(a["c_seeks"], [42])
+        self.assertEqual(a["mientras_busca"]["delante"], ["a"])      # aún con la toma anterior...
+        self.assertEqual(a["mientras_busca"]["rafs"], 1)             # ...pero repintando hasta que acabe el seek
+        self.assertEqual(a["tras_seek"]["delante"], ["b"])           # acabado el seek, delante la nueva
+        self.assertEqual(a["tras_seek"]["rafs"], 0)                  # y ya no repinta
+
+    def test_en_pausa_se_muestra_el_fotograma_del_cabezal_no_el_de_la_entrada(self):
+        self.assertEqual(self.a["cerca_de_entrada"]["b"], [20.3])
+
+    def test_un_seek_que_no_acaba_vence_por_tiempo(self):
+        self.assertEqual(self.a["vencido"], {"rafs": 0, "cambio": True})
+
+
 def _cambio(modo):
     import json
     r = subprocess.run([NODE, "-e", ARNES_CAMBIO, "--", modo, JS], capture_output=True, text=True, timeout=60,
