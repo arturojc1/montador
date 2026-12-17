@@ -2404,7 +2404,7 @@ function U() {
   });
 }
 const invocaciones = [], oyentes = {}, clics = {}, mensajes = [];
-let respuestas = {}, alDia = true, respuestaConfirm = () => true, finalRechazada = false;
+let respuestas = {}, alDia = true, respuestaConfirm = () => true, finalRechazada = false, previaFalla = false;
 async function fetch() { return { status: 200, json: async () => ({ segmentos: [] }) }; }
 const els = {};
 const document = U();
@@ -2422,6 +2422,7 @@ window.__TAURI__ = enApp ? {
     invocaciones.push({ nombre, a });
     if (nombre === "estado_app") return { tema: "oscuro", generacion: 1, proyecto: "/v/P/montaje", recientes: [] };
     if (nombre === "api") {
+      if (a.op === "previa_al_dia" && previaFalla) throw new Error("sin red");
       if (a.op === "previa_al_dia") return { estado: 200, cuerpo: { al_dia: alDia, previa: null } };
       return { estado: 200, cuerpo: { segmentos: [], titulo: "Picos" } };
     }
@@ -2499,6 +2500,12 @@ const llamadas = nombre => invocaciones.filter(i => i.nombre === nombre).map(i =
   finalRechazada = false; alDia = true;
   await clics["#compilar-final"](); await pausa();
   res.final_al_dia = llamadas("compilar").pop();
+  oyentes["tarea-fin"]({ payload: { tipo: "final", ok: false, error: "x" } });
+  // si falla la consulta de la previa, la final sigue y el diálogo avisa
+  previaFalla = true;
+  await clics["#compilar-final"](); await pausa();
+  res.final_previa_falla = llamadas("compilar").pop();
+  previaFalla = false;
   oyentes["tarea-fin"]({ payload: { tipo: "final", ok: false, error: "x" } });
   alDia = false;
   await clics["#compilar-final"](); await pausa();
@@ -2595,6 +2602,7 @@ class TestCompilar(unittest.TestCase):
         self.assertEqual(a["final_al_dia"], {"tipo": "final", "avisoPrevia": False})
         self.assertEqual(a["final_si"][-1], {"tipo": "final", "avisoPrevia": True})
         self.assertEqual(a["confirm_final"], 0)
+        self.assertEqual(a["final_previa_falla"], {"tipo": "final", "avisoPrevia": True})
 
     def test_progreso_pinta_barra(self):
         a = self.app

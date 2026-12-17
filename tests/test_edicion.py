@@ -357,6 +357,14 @@ class TestSegmentoRoto(te.Base):
             edicion.ajustar(self.d, ["s1/B.MP4@3.0"], duracion=0.2)     # un error nuevo en otro trozo
         self.assertEqual(open(self.fichero("s1"), "rb").read(), antes)
 
+    def test_un_error_repetido_cuenta_como_nuevo(self):
+        # el error de A ya existía una vez; copiar el trozo lo duplica (mismo texto, otro número) y se rechaza
+        with mock.patch.object(edicion, "_vista_sin_lanzar") as v:
+            e1 = "trozo 1 (A.MP4 10.0–10.5): X"
+            v.side_effect = [{"errores": [e1], "avisos": []}, {"errores": [e1, "trozo 2 (A.MP4 10.0–10.5): X"], "avisos": []}]
+            with self.assertRaises(ErrorEdicion):
+                edicion.fijar_voz(self.d, [self.ref_malo], True)
+
     def test_comprobar_devuelve_errores_sin_lanzar(self):
         c = edicion.comprobar(self.d, "s1")
         self.assertTrue(c["errores"])

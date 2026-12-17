@@ -679,7 +679,9 @@ async fn compilar(
     if tipo != "previa" && tipo != "final" {
         return Err(format!("tipo de compilación desconocido: {tipo}"));
     }
-    let titulo = estado(&app).puente.proyecto().map(|m| nombre_proyecto(&m)).unwrap_or_default();
+    // sin proyecto abierto, error antes de cualquier diálogo
+    let montaje = estado(&app).puente.proyecto().ok_or("no hay ningún proyecto abierto")?;
+    let titulo = tareas::titulo_del_proyecto(&montaje);
     let preguntar = |texto: &str| {
         let mut d = app
             .dialog()

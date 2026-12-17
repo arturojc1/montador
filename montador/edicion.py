@@ -16,6 +16,7 @@ de cada fichero). `deshacer` los devuelve a ese estado; si alguien los tocó des
 Se guardan los MAX_LOTES últimos.
 """
 import contextlib
+import collections
 import contextvars
 import hashlib
 import json
@@ -364,10 +365,13 @@ def _editar(d, refs, mutar):
         # un segmento que ya tenía errores no bloquea su reparación: solo cuentan los errores NUEVOS
         v_antes = _vista_sin_lanzar(api, sid, antes[sid])
         v_despues = _vista_sin_lanzar(api, sid, datos[sid])
-        previos_err = set(_sin_numero(e) for e in v_antes.get("errores", ()))
-        nuevos = [e for e in v_despues.get("errores", ()) if _sin_numero(e) not in previos_err]
-        if nuevos:
-            raise ErrorEdicion(nuevos)
+        # regla: se rechaza si crece el número de algún error (texto sin «trozo N»); un duplicado de uno existente cuenta
+        # como nuevo y los que desaparecen o se repiten menos no molestan
+        previos_err = collections.Counter(_sin_numero(e) for e in v_antes.get("errores", ()))
+        ahora_err = collections.Counter(_sin_numero(e) for e in v_despues.get("errores", ()))
+        crecidos = {e for e, n in ahora_err.items() if n > previos_err[e]}
+        if crecidos:
+            raise ErrorEdicion([e for e in v_despues["errores"] if _sin_numero(e) in crecidos])
         previos = set(v_antes.get("avisos", ()))
         avisos += [x for x in v_despues.get("avisos", ()) if x not in previos]
     ficheros = [_rel(sid) for sid in cambios]

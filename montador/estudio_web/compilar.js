@@ -120,6 +120,7 @@ async function compilarFinal() {
   try {
     const r = await pedirSeguro("GET", "/api/previa");
     avisoPrevia = !(r.status === 200 && r.d && r.d.al_dia !== false);
+  } catch (e) { avisoPrevia = true;   // sin saberlo, el diálogo avisa
   } finally { COMP.consultando = false; }
   await lanzarCompilar("final", { avisoPrevia });
 }

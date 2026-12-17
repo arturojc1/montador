@@ -146,6 +146,22 @@ fn el_texto_de_la_final_y_su_aviso() {
 }
 
 #[test]
+fn el_titulo_sale_de_proyecto_json_y_no_de_la_carpeta() {
+    let d = std::env::temp_dir().join(format!("montador-titulo-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    let m = d.join("Picos de Europa 26'/montaje");
+    fs::create_dir_all(&m).unwrap();
+    fs::write(m.join("proyecto.json"), r#"{"titulo": "Picos de Europa '26"}"#).unwrap();
+    assert_eq!(tareas::titulo_del_proyecto(&m), "Picos de Europa '26");
+    // sin título legible: el nombre de la carpeta del proyecto
+    fs::write(m.join("proyecto.json"), "no es json").unwrap();
+    assert_eq!(tareas::titulo_del_proyecto(&m), "Picos de Europa 26'");
+    fs::write(m.join("proyecto.json"), "{}").unwrap();
+    assert_eq!(tareas::titulo_del_proyecto(&m), "Picos de Europa 26'");
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
 fn la_final_sin_aceptar_no_lanza_nada() {
     let b = banco("final-no", "ok");
     let preguntas = Mutex::new(Vec::new());

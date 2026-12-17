@@ -52,6 +52,20 @@ pub fn texto_confirmacion_final(titulo: &str, aviso_previa: bool) -> String {
     t
 }
 
+/// El título del proyecto (`titulo` de `<montaje>/proyecto.json`): la carpeta de la final es `Montajes/<titulo>/`. Si no se
+/// puede leer, el nombre de la carpeta del proyecto (la del montaje, o su padre si se llama `montaje`).
+pub fn titulo_del_proyecto(montaje: &Path) -> String {
+    let leido = std::fs::read(montaje.join("proyecto.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v["titulo"].as_str().map(str::to_string))
+        .filter(|t| !t.is_empty());
+    leido.unwrap_or_else(|| {
+        let n = if montaje.file_name().is_some_and(|n| n == "montaje") { montaje.parent().unwrap_or(montaje) } else { montaje };
+        n.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| montaje.display().to_string())
+    })
+}
+
 /// La carpeta de Montajes: `$MONTADOR_MONTAJES` si está definida y no vacía; si no, `~/Vídeos/Montajes`.
 pub fn carpeta_montajes() -> PathBuf {
     match std::env::var_os("MONTADOR_MONTAJES").filter(|v| !v.is_empty()) {

@@ -25,7 +25,7 @@ Cada petición va precedida de un bloque `<seleccion>{json}</seleccion>` con lo 
 - `montador trozo volumen REF… --db X --json`: volumen del sonido propio del clip, de -30 a 0 dB (0 = sin cambio; solo atenúa). Ej.: `montador trozo volumen dia1/GX01.MP4@11.9 --db -8 --json`
 - `montador trozo duck REF… --db -20|-14|0 --json`: cuánto baja la música mientras suena la voz del clip: -14 normal, -20 más baja, 0 sin bajar.
 - `montador trozo fundidos REF… [--entrada S] [--salida S] --json`: fundido del sonido del clip al entrar y/o al salir, de 0 a 1 s (lo que no das no se toca; 0 lo quita).
-- `montador segmento comprobar SID --json`: falta o sobra material, avisos y tomas con su duración real. No guarda nada.
+- `montador segmento comprobar SID --json`: falta o sobra material, avisos y tomas con su duración real. No guarda nada. Si el segmento no se puede montar sale con código 0 igualmente, con `errores` llenos y `tomas` vacía: lee siempre `errores`, no te fíes del código de salida (para repararlo, `trozo ver SID --todos`).
 - `montador foto orden SID ARCHIVO… --json`: nuevo orden de las fotos elegidas (todas, una vez cada una).
 - `montador foto estado REF elegida|quitada --json`: pone la foto (al final) o la quita del montaje.
 - `montador foto girar REF 90|-90 --json`: gira 90° a la derecha o a la izquierda, sumando al giro que ya tenga.
