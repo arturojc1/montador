@@ -711,9 +711,13 @@ def analizar_proyecto(d, rehacer=False, progreso=None):
     ausentes = [c for c in previas if id(c) not in usadas and any(_dentro(c["ruta"], f) for f in faltan)]
     for c in ausentes:
         c["ausente"] = True
+        base[c["ruta"]] = c.get("ajustes")      # un ajuste concurrente a una ausente tampoco se pierde
         if c.get("audio"):
             usados.add(os.path.basename(c["audio"]))
     for ruta, prev in emparejadas:
+        base[ruta] = (prev or {}).get("ajustes")     # antes de analizar: si el análisis falla, el ajuste concurrente tampoco se pierde
+        if prev is not None and prev.get("ruta") != ruta:
+            base[prev["ruta"]] = prev.get("ajustes")
         try:
             vigente = (prev is not None and not rehacer and prev.get("huella") == _huella(ruta)
                        and prev.get("version_analisis") == VERSION_ANALISIS)
@@ -726,7 +730,6 @@ def analizar_proyecto(d, rehacer=False, progreso=None):
                 cruda = analizar(ruta)
                 crudas[ruta] = copy.deepcopy(cruda)
                 e = reaplicar(cruda, (prev or {}).get("ajustes"))
-            base[ruta] = (prev or {}).get("ajustes")
             audio = (prev or {}).get("audio")
             if not audio or os.path.basename(audio) in usados:
                 audio = _nombre_audio(e, usados)
@@ -753,7 +756,10 @@ def analizar_proyecto(d, rehacer=False, progreso=None):
                     nuevo = reaplicar(copy.deepcopy(crudas[e["ruta"]]), cur.get("ajustes"))
                 else:
                     nuevo = dict(cur, ruta=e["ruta"], archivo=os.path.basename(e["ruta"]))
-                    nuevo.pop("ausente", None)
+                    if e.get("ausente"):
+                        nuevo["ausente"] = True
+                    else:
+                        nuevo.pop("ausente", None)
                 nuevo["audio"] = e.get("audio")
                 canciones[i] = nuevo
         guardar(d, canciones)
