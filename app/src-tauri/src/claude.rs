@@ -120,6 +120,9 @@ pub fn orden_conversacion(bin: &Path, montador: &Path, montaje: &Path, sesion: &
     for (k, v) in ENTORNO_PUESTO {
         o.push(format!("{k}={v}"));
     }
+    for (k, v) in entorno_encerrado(montaje) {
+        o.push(format!("{k}={v}"));
+    }
     o.push(bin.to_string_lossy().into_owned());
     o.extend(argumentos_interactivos(montador, sesion));
     o
@@ -159,15 +162,27 @@ pub const ENTORNO_QUITADO: [&str; 15] = [
 pub const ENTORNO_PUESTO: [(&str, &str); 2] =
     [("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"), ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1")];
 
+/// Lo que encierra al `claude` del panel y de la terminal en su proyecto: `MONTADOR_PROYECTO_FIJO` (la ruta canónica del
+/// montaje; el CLI rechaza cualquier otro `--proyecto`) y `MONTADOR_SIN_FORZAR` (el CLI rechaza `deshacer --forzar`: solo
+/// el botón Deshacer de la app, que no lleva estas variables, puede forzar).
+pub fn entorno_encerrado(montaje: &Path) -> [(String, String); 2] {
+    let fijo = montaje.canonicalize().unwrap_or_else(|_| montaje.to_path_buf());
+    [
+        ("MONTADOR_PROYECTO_FIJO".to_string(), fijo.to_string_lossy().into_owned()),
+        ("MONTADOR_SIN_FORZAR".to_string(), "1".to_string()),
+    ]
+}
+
 /// Lo que se añade al entorno de `claude`: `PATH` con `<montador>/bin` delante (así `montador` es el del montador
-/// configurado), `MONTADOR_LOTE` y `MONTADOR_PYTHON` si la app lo tiene.
-pub fn entorno(montador: &Path, lote: &str) -> Vec<(String, String)> {
+/// configurado), `MONTADOR_LOTE`, el encierro en el proyecto (`entorno_encerrado`) y `MONTADOR_PYTHON` si la app lo tiene.
+pub fn entorno(montador: &Path, montaje: &Path, lote: &str) -> Vec<(String, String)> {
     let path = std::env::var("PATH").unwrap_or_default();
     let mut e = vec![
         ("PATH".to_string(), format!("{}:{path}", montador.join("bin").display())),
         ("MONTADOR_LOTE".to_string(), lote.to_string()),
     ];
     e.extend(ENTORNO_PUESTO.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+    e.extend(entorno_encerrado(montaje));
     if let Ok(py) = std::env::var("MONTADOR_PYTHON") {
         e.push(("MONTADOR_PYTHON".to_string(), py));
     }
@@ -589,7 +604,7 @@ impl Claude {
         let hijo = orden
             .args(argumentos(montador, sesion))
             .current_dir(montaje)
-            .envs(entorno(montador, &ej.lote))
+            .envs(entorno(montador, montaje, &ej.lote))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -720,7 +735,11 @@ impl Claude {
         let montaje = self.puente.proyecto().ok_or("no hay ningún proyecto abierto")?;
         let montador = self.puente.montador();
         let mut c = Command::new(montador.join("bin").join("montador"));
-        c.args(["deshacer", "--json", "--proyecto"]).arg(&montaje).env_remove("MONTADOR_LOTE");
+        c.args(["deshacer", "--json", "--proyecto"]).arg(&montaje).env_remove("MONTADOR_LOTE")
+            // el botón es quien puede forzar y quien sale del proyecto abierto: sin el encierro de Claude, aunque la app
+            // se haya lanzado desde una terminal que lo tuviera
+            .env_remove("MONTADOR_PROYECTO_FIJO")
+            .env_remove("MONTADOR_SIN_FORZAR");
         if forzar {
             c.arg("--forzar");
         }

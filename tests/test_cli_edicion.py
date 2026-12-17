@@ -1,8 +1,10 @@
 """CLI de edición (linea, trozo, segmento, deshacer) lanzando bin/montador sobre un proyecto temporal."""
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -43,6 +45,47 @@ class TestCliEdicion(te.Base):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         r = self.run_cli("trozo", "ver", REF, "--todos", "--json")
         self.assertEqual(r.returncode, 2)
+
+    def run_encerrado(self, *args, proyecto=None, cwd=None, sin_forzar=False):
+        """Como el Claude de la app: con MONTADOR_PROYECTO_FIJO (y, si se pide, MONTADOR_SIN_FORZAR)."""
+        env = dict(os.environ, MONTADOR_PYTHON=sys.executable, MONTADOR_PROYECTO_FIJO=os.path.realpath(self.d))
+        env.pop("MONTADOR_LOTE", None)
+        if sin_forzar:
+            env["MONTADOR_SIN_FORZAR"] = "1"
+        orden = [LANZADOR, *args] + (["--proyecto", proyecto] if proyecto else [])
+        return subprocess.run(orden, capture_output=True, text=True, env=env, cwd=cwd)
+
+    def test_proyecto_fijo_rechaza_otro_proyecto(self):
+        otro = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, otro, True)
+        with open(os.path.join(otro, "proyecto.json"), "w") as f:
+            f.write("{}")
+        r = self.run_encerrado("linea", "--json", proyecto=otro)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertEqual(json.loads(r.stdout), {"errores": ["este Claude solo puede trabajar en el proyecto abierto"]})
+        # tampoco vale estar en el directorio de otro proyecto: se usa el fijo
+        r = self.run_encerrado("linea", "--json", cwd=otro)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("s1", [s["id"] for s in json.loads(r.stdout)["segmentos"]])
+        # el propio proyecto (ruta distinta pero la misma canónica) sí
+        enlace = otro + "-enlace"
+        os.symlink(self.d, enlace)
+        self.addCleanup(os.unlink, enlace)
+        r = self.run_encerrado("linea", "--json", proyecto=enlace)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_sin_forzar_rechaza_forzar_pero_no_deshacer(self):
+        r = self.run_encerrado("trozo", "voz", REF, "on", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = self.run_encerrado("deshacer", "--forzar", "--json", sin_forzar=True)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertEqual(json.loads(r.stdout), {"errores": ["forzar solo se puede desde el botón Deshacer"]})
+        r = self.run_encerrado("deshacer", "--json", sin_forzar=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # el botón de la app (sin las variables) sí puede forzar
+        r = self.run_cli("deshacer", "--forzar", "--json")
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(json.loads(r.stdout)["errores"], ["no hay nada que deshacer"])
 
     def test_linea_json(self):
         r = self.run_cli("linea", "--json")

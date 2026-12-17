@@ -36,6 +36,10 @@ if os.path.basename(sys.argv[0]) == "montador":
     ap.add_argument("--forzar", action="store_true")
     ap.add_argument("--proyecto", required=True)
     m = ap.parse_args()
+    # el botón Deshacer no lleva el encierro de Claude: si llegara, el CLI de verdad rechazaría --forzar o el proyecto
+    if os.environ.get("MONTADOR_SIN_FORZAR") or os.environ.get("MONTADOR_PROYECTO_FIJO"):
+        print(json.dumps({"errores": ["el botón Deshacer lleva el entorno encerrado de Claude"]}))
+        sys.exit(3)
     base = os.path.join(m.proyecto, ".cache", "deshacer")
     lotes = sorted(os.listdir(base), key=lambda n: os.path.getmtime(os.path.join(base, n))) \
         if os.path.isdir(base) else []

@@ -11,9 +11,10 @@ Cada petición va precedida de un bloque `<seleccion>{json}</seleccion>` con lo 
 - Las fotos (`tipo: "foto"`) se nombran `<sid>/<archivo>` (p. ej. `fotos/IMG_1.jpg`) y se editan con `montador foto …`, no con `trozo`.
 - Sin selección y sin ref clara, mira `montador linea --json` o pregunta.
 
-## Órdenes (todas con `--json`; usa el proyecto del directorio actual, o `--proyecto D`)
+## Órdenes (todas con `--json`; trabajan siempre sobre el proyecto abierto; no se puede cambiar de proyecto)
 - `montador linea --json`: segmentos y sus tomas en orden, con ref, duración, voz, ancla y descripción del catálogo (úsala para buscar por contenido).
-- `montador trozo ver REF… --json`: todos los campos, descripción del catálogo, frases y toma resultante.
+- `montador trozo ver REF… --json`: los campos de cada trozo (rango, estado, voz, ancla…), la duración del clip y su descripción del catálogo.
+- `montador trozo ver SID --todos --json`: todos los trozos de un segmento con su ref y, si el segmento no se puede montar, el error de cada uno (`linea` también los trae cuando un segmento tiene `errores`): así se repara un trozo roto con `ajustar` o `estado … descartado`.
 - `montador trozo ajustar REF… --entrada S --salida S --json`: cambia el rango. Ej.: `montador trozo ajustar dia1/GX01.MP4@11.9 --salida 18.5 --json`
 - `montador trozo ajustar REF… --duracion S [--anclar inicio|centro|fin] --json`: fija la duración manteniendo el inicio (por defecto), el centro o el fin.
 - `montador trozo voz REF… on|off --json`: con o sin voz. Ej.: `montador trozo voz dia1/GX01.MP4@11.9 off --json`
@@ -30,7 +31,7 @@ Cada petición va precedida de un bloque `<seleccion>{json}</seleccion>` con lo 
 - `montador foto girar REF 90|-90 --json`: gira 90° a la derecha o a la izquierda, sumando al giro que ya tenga.
 - `montador foto final REF --json`: la foto del cierre (una sola; debe estar elegida).
 - `montador foto compases SID N --json`: compases por foto de todo el segmento (N ≥ 1).
-- `montador deshacer [--lote ID] [--forzar] --json`: restaura el último lote (o el indicado).
+- `montador deshacer [--lote ID] --json`: restaura el último lote (o el indicado).
 
 ## Peticiones típicas
 - «Acórtalo / alárgalo / que dure N s»: `ajustar --duracion N` (con `--anclar fin` o `centro` si dice que recortes por el principio o por ambos lados); para «2 s menos» calcula la duración a partir de `duracion_linea_s`. Si pide un rango exacto: `--entrada` y `--salida`.
@@ -38,7 +39,7 @@ Cada petición va precedida de un bloque `<seleccion>{json}</seleccion>` con lo 
 - «Quita el sonido / la voz»: `trozo voz REF on|off` (`off` quita el sonido propio).
 - «Llévalo al principio»: `mover REF --inicio`. «Al final»: `mover REF --tras` el último trozo del segmento (míralo con `linea`). «Devuélvelo a su hora»: `--en-su-hora`.
 - «Quítalo / descártalo»: `estado REF descartado` (quita el ancla; se puede recuperar con `elegido`).
-- «Deshaz eso»: `montador deshacer --json`. Si dice que alguien cambió los ficheros, cuéntaselo y espera su confirmación antes de usar `--forzar`.
+- «Deshaz eso»: `montador deshacer --json`. Si dice que alguien cambió los ficheros, cuéntaselo y dile que use el botón «Deshacer» de la app, que es quien puede forzarlo: `--forzar` no funciona desde aquí.
 
 ## Siempre
 - Solo se ejecuta una orden `montador …` por llamada, sin tuberías (`|`), `$(…)`, `&&` ni redirecciones: cualquier otra forma se deniega. Para buscar un trozo por lo que muestra («la tienda», «el del puente»), `montador linea --json` ya trae la `descripcion` (corta) de cada toma y de cada foto: búscala ahí. Solo si hace falta el texto completo, pasa a `montador trozo ver REF… --json` las refs candidatas (varias en la misma orden).

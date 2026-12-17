@@ -177,6 +177,9 @@ fn orden_de_la_conversacion_sin_claves_ni_lote() {
     }
     assert!(o.iter().any(|x| x.starts_with("PATH=/opt/montador/bin:")));
     assert!(!o.iter().any(|x| x.contains("MONTADOR_LOTE")));
+    // encerrado en su proyecto y sin poder forzar (la ruta no existe: se queda como está)
+    assert!(o.iter().any(|x| x == "MONTADOR_PROYECTO_FIJO=/p/montaje"));
+    assert!(o.iter().any(|x| x == "MONTADOR_SIN_FORZAR=1"));
     let i = o.iter().position(|x| x == "/bin/claude").unwrap();
     assert_eq!(o[i + 1..], claude::argumentos_interactivos(Path::new("/opt/montador"), &s)[..]);
     assert!(!o.iter().any(|x| x == "-p"));
@@ -211,8 +214,10 @@ fn la_terminal_envuelve_a_claude_con_un_guion_constante() {
 
 #[test]
 fn entorno_con_el_bin_del_montador_delante_y_el_lote() {
-    let e = claude::entorno(Path::new("/opt/montador"), "claude-1");
+    let e = claude::entorno(Path::new("/opt/montador"), Path::new("/p/montaje"), "claude-1");
     let v = |k: &str| e.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    assert_eq!(v("MONTADOR_PROYECTO_FIJO").as_deref(), Some("/p/montaje"));
+    assert_eq!(v("MONTADOR_SIN_FORZAR").as_deref(), Some("1"));
     assert!(v("PATH").unwrap().starts_with("/opt/montador/bin:"));
     assert_eq!(v("MONTADOR_LOTE").as_deref(), Some("claude-1"));
     assert_eq!(v("CLAUDE_CODE_DISABLE_AUTO_MEMORY").as_deref(), Some("1"));
@@ -535,11 +540,16 @@ fn deshacer_avisa_si_pisa_y_deja_la_nota_para_el_siguiente_encargo() {
     let lote = b.fin(1)["lote"].as_str().unwrap().to_string();
     // alguien cambió el fichero después: no se deshace sin forzar
     fs::write(b.d.join("A/montaje/pisado"), "").unwrap();
+    // aunque la app se hubiera lanzado desde una terminal encerrada, el botón no hereda el encierro de Claude
+    std::env::set_var("MONTADOR_SIN_FORZAR", "1");
+    std::env::set_var("MONTADOR_PROYECTO_FIJO", "/otro/montaje");
     let r = b.claude.deshacer(false).unwrap();
     assert!(r["errores"][0].as_str().unwrap().contains("usa forzar"), "{r}");
     assert_eq!(r["necesita_forzar"], json!(true));
     assert!(b.d.join("A/montaje/.cache/deshacer").join(&lote).is_dir());
     let r = b.claude.deshacer(true).unwrap();
+    std::env::remove_var("MONTADOR_SIN_FORZAR");
+    std::env::remove_var("MONTADOR_PROYECTO_FIJO");
     assert_eq!(r["lote"], json!(lote));
     assert!(!b.d.join("A/montaje/.cache/deshacer").join(&lote).exists());
     // la nota va delante del siguiente encargo (y solo de ese)

@@ -14,8 +14,24 @@ def cmd_nuevo(args):
     print(f"Proyecto creado en {d}")
 
 
+ENCERRADO = "este Claude solo puede trabajar en el proyecto abierto"
+
+
+def _canonica(ruta):
+    return os.path.realpath(os.path.expanduser(ruta))
+
+
 def _dir_proyecto(args):
-    """--proyecto, o el directorio actual, o su montaje/."""
+    """--proyecto, o el directorio actual, o su montaje/. Con `MONTADOR_PROYECTO_FIJO` (el Claude de la app) solo vale ese
+    proyecto: no se mira el directorio actual y cualquier `--proyecto` de otra ruta canónica se rechaza (código 2)."""
+    fijo = os.environ.get("MONTADOR_PROYECTO_FIJO")
+    if fijo:
+        fijo = _canonica(fijo)
+        if args.proyecto and _canonica(args.proyecto) != fijo:
+            raise edicion.ErrorEdicion(ENCERRADO)
+        if not os.path.exists(os.path.join(fijo, "proyecto.json")):
+            raise FileNotFoundError(f"no hay proyecto.json en {fijo}")
+        return fijo
     for d in ([args.proyecto] if args.proyecto else [os.getcwd(), os.path.join(os.getcwd(), "montaje")]):
         d = os.path.abspath(os.path.expanduser(d))
         if os.path.exists(os.path.join(d, "proyecto.json")):
@@ -359,6 +375,8 @@ def cmd_foto_compases(args):
 
 
 def cmd_deshacer(args):
+    if args.forzar and os.environ.get("MONTADOR_SIN_FORZAR"):
+        raise edicion.ErrorEdicion("forzar solo se puede desde el botón Deshacer")
     r = edicion.deshacer(_dir_proyecto(args), lote=args.lote, forzar=args.forzar)
     texto = f"Deshecho el lote {r['lote']}: {len(r['ficheros'])} fichero(s) restaurados."
     if r.get("pisados"):
