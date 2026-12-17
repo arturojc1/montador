@@ -3569,6 +3569,7 @@ const res = {};
   run(`marcarEstribillo(4)`);
   await responder("/api/musica/ajustar", { errores: ["x"], rev: "zz", cambiado_fuera: true }, 409);
   res.est_conflicto = [run(`M.conflicto`), run(`M.rev`)];
+  res.est_botones = barra("#mus-estado-guardado").botones;
   run(`M.conflicto = false`);
 
   // --- frases: una a una, con la rev de la anterior; 409 retiene el estado pendiente ---
@@ -3591,8 +3592,15 @@ const res = {};
   run(`estadoFrase(fr2, "descartada")`);                 // mientras dura el conflicto no sale nada
   for (let k = 0; k < 5; k++) await esperar();
   res.fra_suspendida = peticiones.length;
+  res.fra_sucia_409 = run(`sucia("frases")`);               // un estado atascado cuenta como cambio sin guardar
   clic("#fra-estado-guardado", 1);
   res.fra_forzar1 = await responder("/api/frases/fr1", { frase: { estado: "descartada" }, rev: "q4" });
+  await responder("/api/frases/fr2", { frase: { estado: "descartada" }, rev: "q5" });      // «de todos modos» reenvía también la fr2
+  res.fra_sucia_tras = run(`sucia("frases")`);
+  run(`estadoFrase(fr1, "elegida")`);
+  await responder("/api/frases/fr1", { errores: ["x"], rev: "zz", cambiado_fuera: true }, 409);
+  run(`descartarCambios("frases")`);
+  res.fra_descartada = [run(`sucia("frases")`), run(`fr1._estadoPend === undefined`)];
   console.log(JSON.stringify(res));
 })().catch(e => { console.error(e && e.stack || e); process.exit(1); });
 """
@@ -3664,6 +3672,14 @@ class TestControlDeRevision(unittest.TestCase):
         self.assertEqual(w["fra_cuerpo1"]["rev_base"], "q1")
         self.assertEqual(w["fra_cuerpo2"]["rev_base"], "q2")
         self.assertEqual(w["fra_rev"], "q3")
+
+    def test_estado_atascado_en_409_cuenta_como_sin_guardar(self):
+        self.assertIs(self.web["fra_sucia_409"], True)
+        self.assertIs(self.web["fra_sucia_tras"], False)
+        self.assertEqual(self.web["fra_descartada"], [False, True])
+
+    def test_409_del_estribillo_solo_ofrece_recargar(self):
+        self.assertEqual(self.web["est_botones"], ["Recargar (perder mis cambios)"])
 
     def test_frases_409_retiene_el_estado_y_forzar_lo_reenvia(self):
         w = self.web

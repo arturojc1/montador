@@ -204,7 +204,7 @@ function segmentosDe(p) {
 
 function sucia(p) {
   if (p === "escenas") return st.esc.sucio;
-  if (p === "frases") return st.fra.frases.some(f => f._sucia);
+  if (p === "frases") return st.fra.frases.some(f => f._sucia || f._estadoPend !== undefined);   // un estado atascado (409) cuenta
   if (p === "fotos") return st.fot.sucio;
   if (p === "musica") return st.mus.sucio;
   return false;
@@ -286,7 +286,7 @@ function conRev(p, cuerpo) {
 /** Una lectura nueva (la pestaña se recarga): se adopta su `rev` y se olvida un conflicto anterior. */
 function adoptarRev(p, d) {
   const v = vistaDe(p);
-  v.rev = (d && d.rev) || null; v.conflicto = false; v.forzar = false;
+  v.rev = (d && d.rev) || null; v.conflicto = false; v.forzar = false; v.soloRecargar = false;
   if (!EN_APP) $("#aviso-fuera").hidden = true;       // datos recién leídos: lo que avisó el sondeo ya no cuenta
 }
 
@@ -319,7 +319,8 @@ function pintarConflicto(p) {
   forzar.type = "button"; forzar.textContent = "Guardar de todos modos";
   recargar.addEventListener("click", () => recargarTrasConflicto(p));
   forzar.addEventListener("click", () => guardarDeTodosModos(p));
-  el.append(recargar, forzar);
+  if (vistaDe(p).soloRecargar) el.append(recargar);       // lo que se perdió no es lo que guardaría «de todos modos»
+  else el.append(recargar, forzar);
 }
 
 /** «Recargar (perder mis cambios)»: descarta lo local y vuelve a leer la pestaña. */
@@ -438,7 +439,7 @@ async function puedeDejar(que) {
 function descartarCambios(p) {
   if (AUTO[p]) { clearTimeout(AUTO[p].timer); AUTO[p].timer = null; AUTO[p].pendiente = false; }
   if (p === "escenas") { st.esc.sucio = false; clearTimeout(st.esc.timerVista); st.esc.seqVista++; }
-  if (p === "frases") for (const f of st.fra.frases) f._sucia = false;
+  if (p === "frases") for (const f of st.fra.frases) { f._sucia = false; f._estadoPend = undefined; }
   if (p === "fotos") st.fot.sucio = false;
   if (p === "musica") st.mus.sucio = false;
 }
@@ -3219,6 +3220,7 @@ async function marcarEstribillo(t, quitar = false) {
   try {
     const { status, d } = await pedir("POST", "/api/musica/ajustar", conRev("musica", { cancion: c.cancion, estribillo_s: quitar ? null : redondear(t) }));
     if (tratarRev("musica", status, d)) {
+      M.soloRecargar = true; pintarConflicto("musica");     // «Guardar de todos modos» guardaría el tramo, no el estribillo
       lista($("#mus-errores"), [`${CAMBIADO_FUERA}: no se ${quitar ? "quitó" : "marcó"} el estribillo. Recarga y vuelve a intentarlo.`]);
       return;
     }

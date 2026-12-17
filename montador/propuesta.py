@@ -19,6 +19,7 @@ Nunca se pisa un estudio/<id>.json que ya existe, salvo con `rehacer`.
 import os
 
 from . import elecciones as el
+from .revision import con_cerrojo
 
 DURACION_CLIPS_S = 60.0     # duración objetivo de un segmento `clips` sin `duracion_s`
 COMPASES_POR_FOTO = 2
@@ -371,6 +372,7 @@ def proponer_clips(seg, tramo, cancion, clips, frases, idx, umbral=None):
 
 # --- proyecto ------------------------------------------------------------------------------------------------------
 
+@con_cerrojo        # lee estudio/ y lo escribe: un guardado del estudio no puede colarse en medio
 def proponer(d, p=None, catalogo=None, musica=None, frases=None, rehacer=()):
     """Para cada segmento sin estudio/<id>.json (o en `rehacer`), crea su propuesta; elige y guarda el tramo de
     música que falte en estudio/musica.json. `p`, `catalogo` (lista de entradas), `musica` (canciones de

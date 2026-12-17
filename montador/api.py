@@ -865,8 +865,11 @@ class Api:
         except OSError:
             propios = []
         ficheros += [os.path.join(elecciones.DIR_ESTUDIO, f) for f in propios]
-        return {"ficheros": {rel: self._rev([rel]) for rel in dict.fromkeys(ficheros)},
-                "conjuntos": {"musica": self._rev(REV_MUSICA), "proyecto": self._rev(REV_PROYECTO)}}
+        huellas = {}        # cada fichero se lee y se hashea una sola vez por sondeo
+        revs = {rel: revision.rev_de(self.d, [rel], huellas) for rel in dict.fromkeys(ficheros)}
+        return {"ficheros": revs,
+                "conjuntos": {"musica": revision.rev_de(self.d, REV_MUSICA, huellas),
+                              "proyecto": revision.rev_de(self.d, REV_PROYECTO, huellas)}}
 
     # --- despacho único (HTTP y rpc) ---
     def comprobar_segmento(self, op, sid):

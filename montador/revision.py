@@ -22,19 +22,30 @@ LARGO_REV = 12
 _hilo = threading.local()
 
 
-def rev_de(d, ficheros):
+def _huella_fichero(d, rel):
+    h = hashlib.sha256(rel.encode("utf-8") + b"\0")
+    try:
+        with open(os.path.join(d, rel), "rb") as f:
+            datos = f.read()
+    except OSError:
+        h.update(b"-\0")
+    else:
+        h.update(b"+" + str(len(datos)).encode() + b"\0" + datos)
+    return h.digest()
+
+
+def rev_de(d, ficheros, huellas=None):
     """sha256 corto del contenido de `ficheros` (relativos a `d`, en ese orden). Un fichero que no existe cuenta como
-    «ausente»: crearlo o borrarlo cambia la revisión."""
+    «ausente»: crearlo o borrarlo cambia la revisión. `huellas` ({rel: huella}) deja a quien pide varias revs sobre los
+    mismos ficheros leerlos y hashearlos una sola vez."""
     h = hashlib.sha256()
     for rel in ficheros:
-        h.update(rel.encode("utf-8") + b"\0")
-        try:
-            with open(os.path.join(d, rel), "rb") as f:
-                datos = f.read()
-        except OSError:
-            h.update(b"-\0")
+        if huellas is None:
+            h.update(_huella_fichero(d, rel))
         else:
-            h.update(b"+" + str(len(datos)).encode() + b"\0" + datos)
+            if rel not in huellas:
+                huellas[rel] = _huella_fichero(d, rel)
+            h.update(huellas[rel])
     return h.hexdigest()[:LARGO_REV]
 
 

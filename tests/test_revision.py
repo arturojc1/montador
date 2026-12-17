@@ -84,6 +84,7 @@ class TestRev(Base):
         self.assertEqual(d["ficheros"]["frases.json"], self.a.llamar("frases", {"segmento": "s1"})[1]["rev"])
         self.assertEqual(d["conjuntos"]["musica"], self.a.llamar("musica", {})[1]["rev"])
         self.assertNotIn("estudio/.cerrojo", d["ficheros"])
+        self.assertEqual(d["conjuntos"]["proyecto"], self.a.llamar("proyecto", {})[1]["rev"])
         self.assertEqual(antes, {rel: os.stat(os.path.join(self.d, rel)).st_mtime_ns for rel in antes})
         # un segmento que aún no se guardó está en la lista (con la rev de «ausente»)
         self.assertEqual(self.api("GET", "/api/estado")[1]["ficheros"], d["ficheros"])
@@ -259,6 +260,23 @@ class TestCerrojo(Base):
         for nombre, accion in (
                 ("edicion", lambda: edicion.fijar_comentario(self.d, "s1/A.MP4@10.0", "tras el cerrojo")),
                 ("api", lambda: self.a.llamar("guardar", {"sid": "s1", "trozos": [te.trozo("A.MP4", 12.0, 20.0)]}))):
+            with self.subTest(nombre):
+                p = self.py(HOLD.format(raiz=RAIZ, d=self.d, seg=1.5))
+                self.assertEqual(p.stdout.readline().strip(), "dentro")
+                t0 = time.monotonic()
+                accion()
+                self.assertGreaterEqual(time.monotonic() - t0, 0.8, "no esperó al otro proceso")
+                p.communicate(timeout=15)
+
+    def test_los_otros_escritores_esperan_al_cerrojo(self):
+        """proponer (estudio/), voces.frases (frases.json) y musica ajustar (musica.json) toman el mismo cerrojo."""
+        from montador import musica, propuesta, voces
+        casos = (
+            ("proponer", lambda: propuesta.proponer(self.d, rehacer=["s1"])),
+            ("frases", lambda: voces.frases([], te.ENTRADAS, d=self.d)),
+            ("musica_ajustar", lambda: musica.ajustar_en_proyecto(self.d, "Clics", estribillo=100.0)),
+        )
+        for nombre, accion in casos:
             with self.subTest(nombre):
                 p = self.py(HOLD.format(raiz=RAIZ, d=self.d, seg=1.5))
                 self.assertEqual(p.stdout.readline().strip(), "dentro")

@@ -6,12 +6,15 @@
 
 `d` es el directorio del proyecto (`montaje/`), como en `catalogo.proxies`/`hojas`.
 """
+import contextlib
 import json
 import math
 import os
 import re
 import subprocess
 import tempfile
+
+from .revision import cerrojo_proyecto
 
 # Frases candidatas
 DUR_MIN_S = 2.0
@@ -352,31 +355,33 @@ def frases(transcripciones, catalogo, d=None, fallidos=()):
                         "dia": e.get("dia"), "fecha": e.get("fecha"),
                         "inicio_s": s["inicio_s"], "fin_s": s["fin_s"], "texto": s["texto"].strip(),
                         "confianza": s.get("confianza"), "motivos": motivos, "puntuacion": punt})
-    if d is not None:
-        viejas = cargar_frases(d)
-        por_id_vieja = {f.get("id"): f for f in viejas}
-        for f in res:
-            for k, v in (por_id_vieja.get(f["id"]) or {}).items():
-                if k not in CAMPOS_FRASE:
-                    f[k] = v
-            aplicar_limites_del_autor(f)
-        # Las frases de originales que ya no están (disco desenchufado…) se conservan tal cual, marcadas
-        # «ausente», si su entrada sigue en el catálogo o si tienen algo anotado.
-        nuevas = {f["entrada"] for f in res}
-        fallidos = set(fallidos or ())
-        for f in viejas:
-            if f.get("entrada") in nuevas:
-                continue
-            if fallidos & {f.get("archivo"), f.get("ruta"), f.get("entrada")} - {None}:
-                res.append(dict(f))         # no se ha podido transcribir esta vez: se queda lo de antes
-                continue
-            if os.path.exists(f.get("ruta") or ""):
-                continue
-            e = por_id.get(f.get("entrada")) or por_ruta.get(f.get("ruta"))
-            anotada = any(k not in CAMPOS_FRASE for k in f)
-            if e is not None or anotada:
-                res.append(dict(f, ausente=True))
-    res.sort(key=lambda f: (f.get("fecha") or "", f.get("ruta") or "", f["inicio_s"]))
-    if d is not None:
-        guardar_frases(d, res)
+    # leer lo viejo, fusionar y escribir va bajo el cerrojo del proyecto (el estudio también guarda frases.json)
+    with cerrojo_proyecto(d) if d is not None else contextlib.nullcontext():
+        if d is not None:
+            viejas = cargar_frases(d)
+            por_id_vieja = {f.get("id"): f for f in viejas}
+            for f in res:
+                for k, v in (por_id_vieja.get(f["id"]) or {}).items():
+                    if k not in CAMPOS_FRASE:
+                        f[k] = v
+                aplicar_limites_del_autor(f)
+            # Las frases de originales que ya no están (disco desenchufado…) se conservan tal cual, marcadas
+            # «ausente», si su entrada sigue en el catálogo o si tienen algo anotado.
+            nuevas = {f["entrada"] for f in res}
+            fallidos = set(fallidos or ())
+            for f in viejas:
+                if f.get("entrada") in nuevas:
+                    continue
+                if fallidos & {f.get("archivo"), f.get("ruta"), f.get("entrada")} - {None}:
+                    res.append(dict(f))         # no se ha podido transcribir esta vez: se queda lo de antes
+                    continue
+                if os.path.exists(f.get("ruta") or ""):
+                    continue
+                e = por_id.get(f.get("entrada")) or por_ruta.get(f.get("ruta"))
+                anotada = any(k not in CAMPOS_FRASE for k in f)
+                if e is not None or anotada:
+                    res.append(dict(f, ausente=True))
+        res.sort(key=lambda f: (f.get("fecha") or "", f.get("ruta") or "", f["inicio_s"]))
+        if d is not None:
+            guardar_frases(d, res)
     return res
