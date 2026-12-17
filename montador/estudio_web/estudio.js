@@ -275,9 +275,13 @@ const SONDEO_MS = 5000;
 
 function vistaDe(p) { return p === "escenas" ? E : p === "frases" ? F : p === "fotos" ? P : p === "musica" ? M : null; }
 
-/** `cuerpo` con la revisión que leyó la pestaña (y `forzar` si Arturo pidió «Guardar de todos modos»). */
+const SIN_REV = "No guardado: recarga la pestaña";
+
+/** `cuerpo` con la revisión que leyó la pestaña (y `forzar` si Arturo pidió «Guardar de todos modos»). Si la pestaña no
+ *  conoce su `rev` (la lectura falló) y no se fuerza, -> null: guardar sin protección podría pisar cambios de fuera. */
 function conRev(p, cuerpo) {
   const v = vistaDe(p), r = { ...cuerpo };
+  if (!v.rev && !v.forzar) return null;
   if (v.rev) r.rev_base = v.rev;
   if (v.forzar) r.forzar = true;
   return r;
@@ -1033,7 +1037,9 @@ async function guardarEscenas() {
   const sid = E.sid, ed = E.ediciones;
   E.guardando = true;
   try {
-    const { status, d } = await pedir("POST", `/api/segmento/${encodeURIComponent(sid)}`, conRev("escenas", { trozos: paraServidor() }));
+    const cuerpo = conRev("escenas", { trozos: paraServidor() });
+    if (!cuerpo) { marcarGuardado(SIN_REV, true); return; }
+    const { status, d } = await pedir("POST", `/api/segmento/${encodeURIComponent(sid)}`, cuerpo);
     if (sid !== E.sid) return;
     if (tratarRev("escenas", status, d)) return;                 // cambió fuera: nada se pierde, Arturo elige
     if (status === 200) {
@@ -1387,9 +1393,15 @@ async function enviarFraseYa(f, cuerpo, ed) {
     if (cuerpo.estado !== undefined) f._estadoPend = cuerpo.estado;
     return false;
   }
+  const conrev = conRev("frases", cuerpo);
+  if (!conrev) {                                      // sin `rev` no se guarda sin protección
+    if (cuerpo.estado !== undefined) f._estadoPend = cuerpo.estado;
+    f._error = SIN_REV; mensajeFrase(f, [SIN_REV]);
+    return false;
+  }
   F.guardando.add(f); pintarFrase(f);
   try {
-    const { status, d } = await pedir("POST", `/api/frases/${encodeURIComponent(f.id)}`, conRev("frases", cuerpo));
+    const { status, d } = await pedir("POST", `/api/frases/${encodeURIComponent(f.id)}`, conrev);
     if (!F.frases.includes(f)) return false;          // se recargó la lista mientras tanto
     if (tratarRev("frases", status, d)) {
       f._error = CAMBIADO_FUERA;
@@ -1826,7 +1838,9 @@ async function guardarFotos() {
   try {
     const giros = Object.fromEntries(Object.entries(P.giros || {}).filter(([, g]) => g));
     const cuerpo = { fotos: P.fotos.slice(), final: P.fotos.length ? P.final : null, compases_por_foto: P.cpf, giros };
-    const { status, d } = await pedir("POST", `/api/fotos/${encodeURIComponent(sid)}`, conRev("fotos", cuerpo));
+    const conrev = conRev("fotos", cuerpo);
+    if (!conrev) { marcarFotos(SIN_REV, true); return; }
+    const { status, d } = await pedir("POST", `/api/fotos/${encodeURIComponent(sid)}`, conrev);
     if (sid !== P.sid) return;
     if (tratarRev("fotos", status, d)) return;
     if (status === 200) {
@@ -2798,6 +2812,23 @@ function claudeFin(p) {
   }
 }
 
+const ESPERA_EDICION_MS = 10000;     // tope de la espera a que acabe una edición de la línea en vuelo
+
+/** Antes de compilar o deshacer: manda lo que esté por guardar (pestañas y deslizadores del inspector) y espera a que
+ *  acabe la edición de la línea en vuelo (`EDL.ocupado`), con un tope. -> null si todo está en disco, o el motivo
+ *  (texto) si no se pudo y no hay que seguir. */
+async function vaciarPendiente() {
+  try {
+    await Promise.all(PESTANAS.map(vaciarGuardados));
+    if (typeof insVaciar === "function") await insVaciar();
+  } catch (e) { /* el error ya se ve en la pestaña */ }
+  if (typeof EDL === "undefined") return null;
+  for (let t = 0; EDL.ocupado && t < ESPERA_EDICION_MS; t += 50) await new Promise(r => setTimeout(r, 50));
+  if (EDL.ocupado) return "Hay una edición sin terminar de guardar; espera un momento y vuelve a intentarlo.";
+  if (typeof insVaciar === "function") await insVaciar();      // lo que se tocó mientras esperaba
+  return null;
+}
+
 /** Deshace el último lote (de la línea, de otra pestaña o de Claude) y recarga la línea. Lo usan Ctrl+Z y, más
  * adelante, el botón «Deshacer» de la barra. En la app va por Rust (`claude_deshacer`), que deja a Claude la nota «se
  * deshizo el lote…» y la entrada del historial; en el estudio web (sin Claude), por `/api/deshacer`. */
@@ -2812,6 +2843,8 @@ async function deshacerUltimo() {
     if (EN_APP) mensajeClaude("app", txt).m.classList.toggle("error", error);
     else estadoLinea(txt, error);
   };
+  const motivo = await vaciarPendiente();
+  if (motivo) { aviso(`No se deshizo nada: ${motivo}`, true); return; }
   try {
     let r = await invocar(false);
     if (r && r.necesita_forzar) {
@@ -3218,7 +3251,9 @@ async function marcarEstribillo(t, quitar = false) {
   if (!confirm(`${que}\nVale para todos los segmentos que usan esta canción.`)) return;
   M.marcando = true;
   try {
-    const { status, d } = await pedir("POST", "/api/musica/ajustar", conRev("musica", { cancion: c.cancion, estribillo_s: quitar ? null : redondear(t) }));
+    const conrev = conRev("musica", { cancion: c.cancion, estribillo_s: quitar ? null : redondear(t) });
+    if (!conrev) { lista($("#mus-errores"), [`${SIN_REV}: no se ${quitar ? "quitó" : "marcó"} el estribillo.`]); return; }
+    const { status, d } = await pedir("POST", "/api/musica/ajustar", conrev);
     if (tratarRev("musica", status, d)) {
       M.soloRecargar = true; pintarConflicto("musica");     // «Guardar de todos modos» guardaría el tramo, no el estribillo
       lista($("#mus-errores"), [`${CAMBIADO_FUERA}: no se ${quitar ? "quitó" : "marcó"} el estribillo. Recarga y vuelve a intentarlo.`]);
@@ -3244,8 +3279,9 @@ async function guardarMusica() {
   const sid = M.sid, ed = M.ediciones;
   M.guardando = true;
   try {
-    const { status, d } = await pedir("POST", `/api/musica/${encodeURIComponent(sid)}`,
-      conRev("musica", { cancion: c.cancion, inicio_s: redondear(M.ini), fin_s: redondear(M.fin) }));
+    const conrev = conRev("musica", { cancion: c.cancion, inicio_s: redondear(M.ini), fin_s: redondear(M.fin) });
+    if (!conrev) { marcarMusica(SIN_REV, true); return; }
+    const { status, d } = await pedir("POST", `/api/musica/${encodeURIComponent(sid)}`, conrev);
     if (sid !== M.sid) return;
     if (tratarRev("musica", status, d)) return;
     if (status === 200) {

@@ -7,7 +7,7 @@
 
 const TIPOS_COMPILAR = ["previa", "final"];
 const PASOS_COMPILAR = { unir: "uniendo", previa: "previsualización 540p", movil: "versión móvil", mlt: "proyecto de Shotcut" };
-const COMP = { instalado: false, enCurso: null, paso: null, hecho: 0, carpeta: null, consultando: false };
+const COMP = { instalado: false, enCurso: null, paso: null, hecho: 0, carpeta: null, consultando: false, vaciando: false };
 /** Tramo (% de toda la tarea) de cada paso; `segmento` se reparte a partes iguales entre sus i de n. La barra no retrocede. */
 const TRAMOS_COMPILAR = {
   previa: { segmento: [0, 90], unir: [90, 100] },
@@ -95,6 +95,11 @@ function carpetaDeAviso(aviso) {
 const FINAL_NO_CONFIRMADA = "la versión final no se ha confirmado";
 
 async function lanzarCompilar(tipo, args) {
+  if (COMP.enCurso || COMP.vaciando) return;
+  COMP.vaciando = true;
+  let motivo;
+  try { motivo = await vaciarPendiente(); } finally { COMP.vaciando = false; }   // lo pendiente va a disco antes de compilar
+  if (motivo) { mostrarFinCompilar(`No se pudo compilar: ${motivo}`, { error: true }); return; }
   if (COMP.enCurso) return;
   COMP.enCurso = tipo; COMP.paso = null; COMP.hecho = 0;
   $("#compilar-fin").hidden = true;
@@ -114,10 +119,12 @@ async function compilarPrevia() { await lanzarCompilar("previa"); }
 /** La final: el diálogo de confirmación lo muestra Rust dentro de `compilar` (esta página no puede saltárselo); aquí solo
  *  se averigua si hay una previa al día para que el diálogo lo avise. */
 async function compilarFinal() {
-  if (COMP.enCurso || COMP.consultando) return;
+  if (COMP.enCurso || COMP.consultando || COMP.vaciando) return;
   COMP.consultando = true;
   let avisoPrevia = true;
   try {
+    const motivo = await vaciarPendiente();          // `previa_al_dia` se consulta con todo ya en disco
+    if (motivo) { mostrarFinCompilar(`No se pudo compilar: ${motivo}`, { error: true }); return; }
     const r = await pedirSeguro("GET", "/api/previa");
     avisoPrevia = !(r.status === 200 && r.d && r.d.al_dia !== false);
   } catch (e) { avisoPrevia = true;   // sin saberlo, el diálogo avisa

@@ -136,8 +136,9 @@ function insValor(campo, real, refs) {
 }
 
 /** Un deslizador con etiqueta de valor. `local(v)` aplica el valor a las tomas en memoria y devuelve cómo deshacerlo. */
-function insRango(campo, { min, max, paso, valor, texto, refs, cuerpo, local }) {
+function insRango(campo, { min, max, paso, valor, texto, refs, cuerpo, local, desactivado = false }) {
   const r = ins("input", "ins-rango"), t = ins("span", "ins-valor");
+  r.disabled = desactivado;
   r.type = "range"; r.min = String(min); r.max = String(max); r.step = String(paso);
   const v0 = insValor(campo, valor, refs);
   r.value = String(v0); t.textContent = texto(v0);
@@ -169,21 +170,26 @@ function insAyuda() {
 function insSonido(xs, refs, unico) {
   const caja = ins("div", "ins-grupo");
   const t0 = xs[0].toma, localVol = insLocal(xs, "volumen_db");
+  // un clip sin sonido (ni voz ni apertura) no suena: su volumen y sus fundidos no hacen nada (el duck sí vale: actúa en la música)
+  const sinSonido = xs.every(x => !x.toma.voz && x.toma.ancla !== "apertura");
   const [rv, tv] = insRango("volumen", { min: -30, max: 0, paso: 1, valor: t0.volumen_db || 0, texto: textoVolumen, refs,
-    cuerpo: (v, r) => ({ accion: "volumen", refs: r, db: v }), local: localVol });
+    cuerpo: (v, r) => ({ accion: "volumen", refs: r, db: v }), local: localVol, desactivado: sinSonido });
+  if (sinSonido) caja.append(ins("p", "ins-ayuda", xs.length > 1 ? "Estos clips no llevan sonido" : "Este clip no lleva sonido"));
   caja.append(insFila("Volumen", rv, tv));
   const duck = insSelect([[-14, "Normal"], [-20, "Más baja"], [0, "Sin bajar"]], t0.duck_db == null ? -14 : t0.duck_db, v => {
     const db = Number(v);
-    insLocal(xs, "duck_db")(db);
-    insEditar({ accion: "duck", refs, db }, refs);
+    const restaurar = insLocal(xs, "duck_db")(db);
+    // si el motor lo rechaza, el valor local vuelve a lo que había (como los deslizadores)
+    insEditar({ accion: "duck", refs, db }, refs).then(ok => { if (!ok) { restaurar(); pintarInspector(); } },
+      () => { restaurar(); pintarInspector(); });
   });
   duck.title = "Cuánto baja la música mientras habla este clip";
   caja.append(insFila("Música bajo el clip", duck));
   if (unico) {
     const [re, te] = insRango("fundido_entrada", { min: 0, max: 1, paso: 0.05, valor: t0.fundido_entrada_s || 0, texto: textoFundido, refs,
-      cuerpo: (v, r) => ({ accion: "fundidos", refs: r, entrada_s: v }), local: insLocal(xs, "fundido_entrada_s") });
+      cuerpo: (v, r) => ({ accion: "fundidos", refs: r, entrada_s: v }), local: insLocal(xs, "fundido_entrada_s"), desactivado: sinSonido });
     const [rs, ts] = insRango("fundido_salida", { min: 0, max: 1, paso: 0.05, valor: t0.fundido_salida_s || 0, texto: textoFundido, refs,
-      cuerpo: (v, r) => ({ accion: "fundidos", refs: r, salida_s: v }), local: insLocal(xs, "fundido_salida_s") });
+      cuerpo: (v, r) => ({ accion: "fundidos", refs: r, salida_s: v }), local: insLocal(xs, "fundido_salida_s"), desactivado: sinSonido });
     caja.append(insFila("Fundido al entrar", re, te), insFila("Fundido al salir", rs, ts));
   }
   return caja;
