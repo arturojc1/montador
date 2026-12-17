@@ -136,6 +136,44 @@ fn la_final_lleva_confirmado() {
 }
 
 #[test]
+fn el_texto_de_la_final_y_su_aviso() {
+    let base = "Vas a renderizar la versión final (1080p, móvil y Shotcut) en Montajes/Picos/. Tarda bastante. ¿Seguro?";
+    assert_eq!(tareas::texto_confirmacion_final("Picos", false), base);
+    assert_eq!(
+        tareas::texto_confirmacion_final("Picos", true),
+        format!("{base} No has visto una previa con los últimos cambios.")
+    );
+}
+
+#[test]
+fn la_final_sin_aceptar_no_lanza_nada() {
+    let b = banco("final-no", "ok");
+    let preguntas = Mutex::new(Vec::new());
+    let r = b.tareas.iniciar_confirmado(b.emisor(), "final", "Picos", true, &|t| {
+        preguntas.lock().unwrap().push(t.to_string());
+        false
+    });
+    assert!(r.is_err());
+    assert_eq!(preguntas.lock().unwrap().len(), 1);
+    assert!(preguntas.lock().unwrap()[0].contains("No has visto una previa"));
+    assert!(b.tareas.en_curso().is_none());
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(b.llamadas().is_empty(), "no debe lanzarse el montador");
+    assert!(b.de("tarea-fin").is_empty());
+}
+
+#[test]
+fn la_final_aceptada_se_lanza_y_la_previa_no_pregunta() {
+    let b = banco("final-si", "ok");
+    b.tareas.iniciar_confirmado(b.emisor(), "final", "Picos", false, &|_| true).unwrap();
+    assert_eq!(b.fin(1, 10)["tipo"], "final");
+    assert_eq!(b.llamadas()[0]["args"], json!(["final", "--confirmado", "--progreso"]));
+    b.esperar("sin tarea", || b.tareas.en_curso().is_none());
+    b.tareas.iniciar_confirmado(b.emisor(), "previa", "Picos", false, &|_| panic!("la previa no pregunta")).unwrap();
+    assert_eq!(b.fin(2, 10)["tipo"], "previa");
+}
+
+#[test]
 fn una_a_la_vez() {
     let b = banco("una", "lento");
     b.lanzar("previa").unwrap();

@@ -40,6 +40,18 @@ pub fn orden_tarea(montador: &Path, tipo: &str) -> Option<Vec<String>> {
     Some(o)
 }
 
+/// El texto del diálogo nativo que pide confirmar la versión final. `aviso_previa` (que dice la página) solo añade
+/// una frase: no cambia que el diálogo se muestre siempre.
+pub fn texto_confirmacion_final(titulo: &str, aviso_previa: bool) -> String {
+    let mut t = format!(
+        "Vas a renderizar la versión final (1080p, móvil y Shotcut) en Montajes/{titulo}/. Tarda bastante. ¿Seguro?"
+    );
+    if aviso_previa {
+        t.push_str(" No has visto una previa con los últimos cambios.");
+    }
+    t
+}
+
 /// La carpeta de Montajes: `$MONTADOR_MONTAJES` si está definida y no vacía; si no, `~/Vídeos/Montajes`.
 pub fn carpeta_montajes() -> PathBuf {
     match std::env::var_os("MONTADOR_MONTAJES").filter(|v| !v.is_empty()) {
@@ -123,6 +135,27 @@ impl Tareas {
     /// El tipo de la tarea en curso, si hay una.
     pub fn en_curso(&self) -> Option<String> {
         self.en_curso.lock().unwrap().as_ref().filter(|e| !e.emitido.load(Ordering::SeqCst)).map(|e| e.tipo.clone())
+    }
+
+    /// Como `iniciar`, pero la final solo se lanza si `confirmar(texto)` dice que sí (el diálogo nativo de la app): ningún
+    /// script de la página puede saltárselo. La previa y los ligeros no preguntan. Bloquea mientras dura la pregunta.
+    pub fn iniciar_confirmado(
+        self: &Arc<Self>,
+        emitir: Emisor,
+        tipo: &str,
+        titulo: &str,
+        aviso_previa: bool,
+        confirmar: &dyn Fn(&str) -> bool,
+    ) -> Result<(), String> {
+        if tipo == "final" {
+            if self.en_curso().is_some() {
+                return Err(YA_HAY.to_string());
+            }
+            if !confirmar(&texto_confirmacion_final(titulo, aviso_previa)) {
+                return Err("la versión final no se ha confirmado".to_string());
+            }
+        }
+        self.iniciar(emitir, tipo)
     }
 
     /// Lanza la tarea y vuelve enseguida; lo demás llega por eventos. Error si ya hay una o no se puede lanzar.

@@ -2280,7 +2280,7 @@ function U() {
   });
 }
 const invocaciones = [], oyentes = {}, clics = {}, mensajes = [];
-let respuestas = {}, alDia = true, respuestaConfirm = () => true;
+let respuestas = {}, alDia = true, respuestaConfirm = () => true, finalRechazada = false;
 async function fetch() { return { status: 200, json: async () => ({ segmentos: [] }) }; }
 const els = {};
 const document = U();
@@ -2302,6 +2302,7 @@ window.__TAURI__ = enApp ? {
       return { estado: 200, cuerpo: { segmentos: [], titulo: "Picos" } };
     }
     if (nombre === "claude_historial") return [];
+    if (nombre === "compilar" && a.tipo === "final" && finalRechazada) throw "la versión final no se ha confirmado";
     if (nombre in respuestas) { const r = respuestas[nombre]; if (typeof r === "function") return r(a); return r; }
     return null;
   } },
@@ -2366,16 +2367,19 @@ const llamadas = nombre => invocaciones.filter(i => i.nombre === nombre).map(i =
   await clics["#compilar-carpeta"](); await pausa();
   res.abrir_carpeta = llamadas("abrir_carpeta");
 
-  // final: confirmación (con al_dia false añade el aviso); si dice que no, no se invoca
-  mensajes.length = 0; respuestaConfirm = () => false; alDia = false;
+  // final: la página ya no pregunta (lo hace Rust dentro de `compilar`); solo pasa `avisoPrevia` y, si Rust dice que
+  // no, vuelve al reposo sin mostrar un error
+  mensajes.length = 0; finalRechazada = true; alDia = false;
   await clics["#compilar-final"](); await pausa();
-  res.final_no = { invoca: llamadas("compilar").length, texto: mensajes[0] };
-  mensajes.length = 0; alDia = true;
+  res.final_no = { invocaciones: llamadas("compilar").slice(1), en_curso: els["#compilar-boton"].disabled, fin_visible: els["#compilar-fin"].hidden === false };
+  finalRechazada = false; alDia = true;
   await clics["#compilar-final"](); await pausa();
-  res.final_al_dia = { invoca: llamadas("compilar").length, texto: mensajes[0] };
-  respuestaConfirm = () => true;
+  res.final_al_dia = llamadas("compilar").pop();
+  oyentes["tarea-fin"]({ payload: { tipo: "final", ok: false, error: "x" } });
+  alDia = false;
   await clics["#compilar-final"](); await pausa();
   res.final_si = llamadas("compilar");
+  res.confirm_final = mensajes.length;
   res.cancelar_reactivado = els["#compilar-cancelar"].disabled;
   const anchos = [];
   const ev = e => { oyentes["tarea-progreso"]({ payload: { tipo: "final", evento: e } }); anchos.push(parseInt(els["#compilar-relleno"].style.width)); };
@@ -2393,10 +2397,10 @@ const llamadas = nombre => invocaciones.filter(i => i.nombre === nombre).map(i =
 
   // doble clic en Final: una sola confirmación
   oyentes["tarea-fin"]({ payload: { tipo: "final", ok: false, error: "x" } });
-  mensajes.length = 0;
+  const antesDoble = llamadas("compilar").length;
   const d1 = clics["#compilar-final"](), d2 = clics["#compilar-final"]();
   await d1; await d2; await pausa();
-  res.doble_confirm = mensajes.length;
+  res.doble_confirm = llamadas("compilar").length - antesDoble;
   oyentes["tarea-fin"]({ payload: { tipo: "final", ok: false, error: "x" } });
 
   // menú: Escape y clic fuera lo cierran
@@ -2459,16 +2463,14 @@ class TestCompilar(unittest.TestCase):
         self.assertEqual(self.app["previa"], [{"tipo": "previa"}])
         self.assertEqual(self.app["previa_confirm"], 0)
 
-    def test_final_pide_confirmacion(self):
+    def test_final_la_confirma_rust_no_la_pagina(self):
         a = self.app
-        base = "Vas a renderizar la versión final (1080p, móvil y Shotcut) en Montajes/Picos/."
-        self.assertEqual(a["final_no"]["invoca"], 1)               # solo la previa de antes
-        self.assertIn(base, a["final_no"]["texto"])
-        self.assertIn("No has visto una previa con los últimos cambios.", a["final_no"]["texto"])
-        self.assertIn(base, a["final_al_dia"]["texto"])
-        self.assertNotIn("No has visto una previa", a["final_al_dia"]["texto"])
-        self.assertEqual(a["final_al_dia"]["invoca"], 1)
-        self.assertEqual(a["final_si"], [{"tipo": "previa"}, {"tipo": "final"}])
+        # rechazada por Rust: se invocó con el aviso (no hay previa al día), sin error visible y sin confirm() de la página
+        self.assertEqual(a["final_no"]["invocaciones"], [{"tipo": "final", "avisoPrevia": True}])
+        self.assertFalse(a["final_no"]["fin_visible"])
+        self.assertEqual(a["final_al_dia"], {"tipo": "final", "avisoPrevia": False})
+        self.assertEqual(a["final_si"][-1], {"tipo": "final", "avisoPrevia": True})
+        self.assertEqual(a["confirm_final"], 0)
 
     def test_progreso_pinta_barra(self):
         a = self.app

@@ -666,13 +666,33 @@ fn emisor_tarea(app: &AppHandle) -> Emisor {
     })
 }
 
-/// Compila la previa (540p) o la final (la página ya ha confirmado). Vuelve enseguida.
+/// Compila la previa (540p) o la final. La final la confirma aquí mismo el diálogo nativo (solo sigue con «Sí,
+/// renderiza»); `aviso_previa` es informativo (la página sabe si hay previa al día) y solo añade texto al diálogo.
+/// Es `async` para poder esperar al diálogo sin bloquear el hilo principal. Vuelve en cuanto la tarea arranca.
 #[tauri::command]
-fn compilar(tipo: String, app: AppHandle, tareas: State<'_, Arc<Tareas>>) -> Result<(), String> {
+async fn compilar(
+    tipo: String,
+    aviso_previa: Option<bool>,
+    app: AppHandle,
+    tareas: State<'_, Arc<Tareas>>,
+) -> Result<(), String> {
     if tipo != "previa" && tipo != "final" {
         return Err(format!("tipo de compilación desconocido: {tipo}"));
     }
-    tareas.iniciar(emisor_tarea(&app), &tipo)
+    let titulo = estado(&app).puente.proyecto().map(|m| nombre_proyecto(&m)).unwrap_or_default();
+    let preguntar = |texto: &str| {
+        let mut d = app
+            .dialog()
+            .message(texto)
+            .title("Versión final")
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom("Sí, renderiza".into(), "No".into()));
+        if let Some(w) = ventana(&app) {
+            d = d.parent(&w);
+        }
+        d.blocking_show()
+    };
+    tareas.iniciar_confirmado(emisor_tarea(&app), &tipo, &titulo, aviso_previa.unwrap_or(false), &preguntar)
 }
 
 /// Genera los proxies ligeros (426×240) que faltan. Vuelve enseguida.

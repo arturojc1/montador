@@ -91,39 +91,37 @@ function carpetaDeAviso(aviso) {
   return m ? carpetaDe(m[1]) : null;
 }
 
-async function lanzarCompilar(tipo) {
+/** Lo que devuelve `compilar` cuando Rust pregunta por la final y se contesta que no (no es un fallo). */
+const FINAL_NO_CONFIRMADA = "la versión final no se ha confirmado";
+
+async function lanzarCompilar(tipo, args) {
   if (COMP.enCurso) return;
   COMP.enCurso = tipo; COMP.paso = null; COMP.hecho = 0;
   $("#compilar-fin").hidden = true;
   $("#compilar-cancelar").disabled = false;
   pintarCompilar();
   try {
-    await invocarCompilar("compilar", { tipo });
+    await invocarCompilar("compilar", { tipo, ...(args || {}) });
   } catch (e) {
     // si Rust no la ha lanzado (otra tarea en curso, por ejemplo) no hay `tarea-fin`: se vuelve al reposo aquí
     if (COMP.enCurso === tipo && !COMP.paso) { COMP.enCurso = null; pintarCompilar(); }
-    mostrarFinCompilar(`No se pudo compilar: ${e}`, { error: true });
+    if (String(e) !== FINAL_NO_CONFIRMADA) mostrarFinCompilar(`No se pudo compilar: ${e}`, { error: true });
   }
 }
 
 async function compilarPrevia() { await lanzarCompilar("previa"); }
 
+/** La final: el diálogo de confirmación lo muestra Rust dentro de `compilar` (esta página no puede saltárselo); aquí solo
+ *  se averigua si hay una previa al día para que el diálogo lo avise. */
 async function compilarFinal() {
   if (COMP.enCurso || COMP.consultando) return;
   COMP.consultando = true;
-  let sigue = false;
-  try { sigue = await confirmarFinal(); } finally { COMP.consultando = false; }
-  if (sigue) await lanzarCompilar("final");
-}
-
-async function confirmarFinal() {
-  const titulo = (st.proyecto && st.proyecto.titulo) || "el proyecto";
-  let alDia = true;
-  const r = await pedirSeguro("GET", "/api/previa");
-  if (r.status === 200 && r.d) alDia = r.d.al_dia !== false; else alDia = false;
-  let texto = `Vas a renderizar la versión final (1080p, móvil y Shotcut) en Montajes/${titulo}/. Tarda bastante. ¿Seguro?`;
-  if (!alDia) texto += " No has visto una previa con los últimos cambios.";
-  return confirm(texto);
+  let avisoPrevia = true;
+  try {
+    const r = await pedirSeguro("GET", "/api/previa");
+    avisoPrevia = !(r.status === 200 && r.d && r.d.al_dia !== false);
+  } finally { COMP.consultando = false; }
+  await lanzarCompilar("final", { avisoPrevia });
 }
 
 async function cancelarCompilar() {
