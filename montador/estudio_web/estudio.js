@@ -3501,7 +3501,7 @@ function mostrarInicio() {
 }
 
 // ---------------------------------------------------------------- zonas redimensionables de la Línea de tiempo
-const PAN_DEF = { izq: 300, claude: 360, linea: null };        // linea null: la altura natural de la línea de tiempo
+const PAN_DEF = { izq: 340, claude: 360, linea: null };        // linea null: la altura natural de la línea de tiempo
 const PAN_MIN = { izq: 260, visor: 320, claude: 260, linea: 140 };
 const PAN_AGARRE = 6;
 const PAN = { izq: PAN_DEF.izq, claude: PAN_DEF.claude, linea: PAN_DEF.linea };   // lo elegido

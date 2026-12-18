@@ -917,7 +917,7 @@ class TestSeleccionYPanelClaude(unittest.TestCase):
 
     def test_paneles_limite(self):
         a = self.app
-        self.assertEqual(a["pan_inicial"], {"izq": 300, "claude": 360, "linea": None})
+        self.assertEqual(a["pan_inicial"], {"izq": 340, "claude": 360, "linea": None})
         self.assertEqual(a["pan_limites"], {"izq": 260, "claude": 260, "linea": 140})
         self.assertEqual(a["pan_limites_css"], {"--p-izq": "260px", "--p-claude": "260px", "--p-linea": "140px"})
 
@@ -942,8 +942,8 @@ class TestSeleccionYPanelClaude(unittest.TestCase):
 
     def test_doble_clic_restablece(self):
         a = self.app
-        self.assertEqual(a["pan_dbl_izq"], {"izq": 300, "claude": 400, "linea": 200})
-        self.assertEqual(a["pan_dbl_linea"], {"izq": 300, "claude": 400, "linea": None})
+        self.assertEqual(a["pan_dbl_izq"], {"izq": 340, "claude": 400, "linea": 200})
+        self.assertEqual(a["pan_dbl_linea"], {"izq": 340, "claude": 400, "linea": None})
         self.assertIs(a["pan_dbl_linea_css"], False)
 
     def test_panel_solo_en_app(self):
@@ -3280,7 +3280,7 @@ class TestInspector(unittest.TestCase):
         css = open(os.path.join(RAIZ, "montador", "estudio_web", "estudio.css"), encoding="utf-8").read()
         for e in ("Entrada", "Salida", "Duración", "En el montaje", "Con sonido", "Volumen", "Estado", "Posición"):
             self.assertIn(e, r["etiquetas"])
-        self.assertRegex(css, r"\.ins-etq \{[^}]*flex: 0 0 7\.5em")
+        self.assertRegex(css, r"\.ins-etq \{[^}]*flex: 0 0 9em")
         self.assertRegex(css, r"\.ins-fila \{[^}]*min-height: 28px")
         self.assertRegex(css, r"input\[type=range\] \+ \.ins-valor")       # el valor del deslizador, en la misma fila
         self.assertEqual(r["vol_etq"], "−12 dB")
