@@ -1902,7 +1902,7 @@ function tiempoLinea() { return L.jugando ? L.t0 + (performance.now() - L.reloj0
 
 async function cargarLinea(sid, nav) {
   const seq = ++L.seqCarga;
-  lista($("#lin-errores"), []);
+  erroresLinea([]);
   estadoLinea("Cargando el montaje…");
   const { status, d } = await pedirSeguro("GET", "/api/linea");
   if (seq !== L.seqCarga || !vigente(nav)) return;
@@ -1918,7 +1918,7 @@ async function cargarLinea(sid, nav) {
     L.items.push(...xs);
   }
   const errs = d.segmentos.flatMap(s => s.errores.map(e => `${s.titulo || s.id}: ${e}`));
-  lista($("#lin-errores"), errs);
+  erroresLinea(errs);
   for (const k of [...L.seleccion]) if (!L.items.some(x => x.clave === k)) L.seleccion.delete(k);
   if (L.ancla && !L.seleccion.has(L.ancla)) L.ancla = null;
   pintarPista();
@@ -1934,23 +1934,63 @@ function estadoLinea(texto, error = false) {
   const el = $("#lin-estado");
   el.textContent = texto;
   el.classList.toggle("error", error);
+  barraLinea();
 }
 
-/** La lista de segmentos de la columna izquierda: nombre, canción y duración; un clic lleva el cabezal al principio. */
+/** Los errores de carga de la Línea, bajo el mensaje de estado. */
+function erroresLinea(errs) {
+  lista($("#lin-errores"), errs);
+  L.nErrores = errs.length;
+  barraLinea();
+}
+
+/** La franja de estado de la pestaña solo ocupa sitio si hay un mensaje o algún error. */
+function barraLinea() {
+  $("#lin-barra").hidden = !($("#lin-estado").textContent || L.nErrores);
+}
+
+/** Atajos de teclado: el botón «?» abre y cierra el cuadro; Escape lo cierra. */
+function ayudaLinea(abrir) {
+  const caja = $("#lin-ayuda");
+  const ver = abrir === undefined ? caja.hidden : abrir;
+  const estaba = !caja.hidden;
+  caja.hidden = !ver;
+  $("#lin-ayuda-btn").setAttribute("aria-expanded", ver ? "true" : "false");
+  if (ver && !estaba) $("#lin-ayuda-cerrar").focus();          // el foco entra en el cuadro
+  else if (!ver && estaba) $("#lin-ayuda-btn").focus();        // y vuelve al botón al cerrarlo
+}
+function instalarAyudaLinea() {
+  $("#lin-ayuda-btn").addEventListener("click", () => ayudaLinea());
+  $("#lin-ayuda-cerrar").addEventListener("click", () => ayudaLinea(false));
+}
+
+/** La lista de segmentos (sección «Segmentos» del lateral): una línea por segmento, con el título a la izquierda (recortado
+ * con «…») y la duración a la derecha; un clic lleva el cabezal al principio. La canción va en el `title`. */
 function pintarListaSegmentos() {
   const ul = $("#lin-segs");
   ul.textContent = "";
   L.segActivo = null;
   for (const s of L.datos.segmentos) {
     const li = document.createElement("li"), b = document.createElement("button");
-    const n = document.createElement("span"), c = document.createElement("em"), d = document.createElement("b");
+    const n = document.createElement("span"), d = document.createElement("b");
     li.dataset.sid = s.id; b.type = "button";
     n.className = "n"; n.textContent = s.titulo || s.id;
-    c.textContent = s.musica ? s.musica.cancion : "";
     d.textContent = mmss(s.duracion_s).replace(",", ".");
-    b.append(n, c, d); li.append(b); ul.append(li);
+    b.title = `${s.titulo || s.id}${s.musica && s.musica.cancion ? ` · ${s.musica.cancion}` : ""}`;
+    b.append(n, d); li.append(b); ul.append(li);
     b.addEventListener("click", () => buscarLinea(s.inicio_s));
   }
+}
+
+/** El segmento y el clip de la derecha del transporte: el CSS los recorta con «…» y el title lleva el texto completo. */
+function pintarActualLinea(x) {
+  const el = $("#lin-actual");
+  const texto = x ? `${x.seg.titulo || x.seg.id} · ${x.tipo === "foto" ? x.foto.archivo : x.toma.archivo
+    + (x.toma.ancla === "apertura" ? " · apertura sin música" : "")}` : "";
+  if (L.actualTexto === texto) return;      // se llama en cada fotograma: solo se toca el DOM al cambiar
+  L.actualTexto = texto;
+  el.textContent = texto;
+  el.title = texto;
 }
 
 /** El tiempo actual y el total junto a los controles del visor, y el segmento activo de la lista. */
@@ -1958,8 +1998,8 @@ function pintarMarcoLinea(t, x) {
   const r = relojLinea(t);
   const cifras = $("#lin-tiempo .d"), decima = $("#lin-tiempo .f");
   if (L.relojCifras !== r.cifras) { L.relojCifras = r.cifras; cifras.textContent = r.cifras; }
-  if (L.relojDecima !== r.decima) { L.relojDecima = r.decima; decima.textContent = `.${r.decima}`; }
-  if (L.relojTotal !== L.total) { const o = relojLinea(L.total); L.relojTotal = L.total; $("#lin-tiempo .t").textContent = ` de ${o.cifras}.${o.decima}`; }
+  if (L.relojDecima !== r.decima) { L.relojDecima = r.decima; decima.textContent = `,${r.decima}`; }
+  if (L.relojTotal !== L.total) { const o = relojLinea(L.total); L.relojTotal = L.total; $("#lin-tiempo .t").textContent = ` / ${o.cifras},${o.decima}`; }
   const s = x ? x.seg : null;
   const sid = s ? s.id : null;
   if (L.segActivo !== sid) {
@@ -2492,10 +2532,8 @@ function pintarLinea() {
     } else img.hidden = true;
   }
   pintarMusicaLinea(t, x, vozActiva);
-  const s = x ? x.seg : null;
   pintarMarcoLinea(t, x);
-  $("#lin-actual").textContent = x ? `${s.titulo || s.id} · ${x.tipo === "foto" ? x.foto.archivo : x.toma.archivo
-    + (x.toma.ancla === "apertura" ? " · apertura sin música" : "")}` : "";
+  pintarActualLinea(x);
   moverCabezalLinea(t);
   $("#lin-play").textContent = L.jugando ? "Pausa" : "Reproducir";
   // en pausa, un cambio de toma pendiente (seek del entrante sin acabar) se resuelve en los fotogramas siguientes; si no,
@@ -2550,6 +2588,7 @@ function escribiendoEn(el) {
 }
 document.addEventListener("keydown", ev => {
   if (st.pestana !== "linea" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  if (ev.key === "Escape" && !$("#lin-ayuda").hidden) { ayudaLinea(false); ev.preventDefault(); ev.stopPropagation(); return; }   // también desde un campo
   if (escribiendoEn(ev.target)) return;
   if (ev.key === "Escape" && typeof MENU_FOTO !== "undefined" && MENU_FOTO.el) { cerrarMenuFoto(); return; }
   if (ev.key === "Escape") { if (typeof edicionCancelar === "function" && edicionCancelar()) return; limpiarSeleccion(); return; }
@@ -2924,6 +2963,8 @@ function zoomSiguiente(actual, dir) {
 /** El cambio ya está hecho (lo llama también Rust, desde el menú Ver): indicador y repintado de la línea. */
 function zoomAplicado(z) {
   ZOOM.actual = z;
+  medirCabeza();                                   // el zoom cambia el alto de la cabecera, y con él el de la Línea
+  if (st.pestana === "linea") aplicarPaneles({}, false);
   let el = document.getElementById("zoom-indicador");
   if (!el) {
     el = document.createElement("div");
@@ -3460,8 +3501,8 @@ function mostrarInicio() {
 }
 
 // ---------------------------------------------------------------- zonas redimensionables de la Línea de tiempo
-const PAN_DEF = { izq: 220, claude: 360, linea: null };        // linea null: la altura natural de la línea de tiempo
-const PAN_MIN = { izq: 160, visor: 320, claude: 260, linea: 140 };
+const PAN_DEF = { izq: 340, claude: 360, linea: null };        // linea null: la altura natural de la línea de tiempo
+const PAN_MIN = { izq: 260, visor: 320, claude: 260, linea: 140 };
 const PAN_AGARRE = 6;
 const PAN = { izq: PAN_DEF.izq, claude: PAN_DEF.claude, linea: PAN_DEF.linea };   // lo elegido
 const PAN_APL = { izq: PAN_DEF.izq, claude: PAN_DEF.claude };                      // lo que cabe ahora en la ventana
@@ -3487,7 +3528,10 @@ function aplicarPaneles(t, guardar = true) {
   const raiz = $("#p-linea").style;
   raiz.setProperty("--p-izq", aIzq + "px");
   raiz.setProperty("--p-claude", aClaude + "px");
-  if (linea === null) raiz.removeProperty("--p-linea"); else raiz.setProperty("--p-linea", linea + "px");
+  // la línea nunca pasa de lo que deja la ventana a la zona de trabajo (200 px) y al divisor (6 px); PAN conserva lo elegido
+  const alto = Number(window.innerHeight) || 0;
+  const tope = alto > 0 ? Math.max(PAN_MIN.linea, alto - (Number($(".cabeza").offsetHeight) || 0) - 206) : Infinity;
+  if (linea === null) raiz.removeProperty("--p-linea"); else raiz.setProperty("--p-linea", Math.min(linea, tope) + "px");
   if (guardar) {
     try { localStorage.setItem("estudio.paneles", JSON.stringify({ izq, claude, linea })); } catch (e) { /* sin almacenamiento */ }
   }
@@ -3599,6 +3643,7 @@ async function iniciar() {
   $("#lin-atras").addEventListener("click", () => buscarLinea(tiempoLinea() - 5));
   $("#lin-adelante").addEventListener("click", () => buscarLinea(tiempoLinea() + 5));
   $("#lin-deshacer").addEventListener("click", deshacerUltimo);
+  instalarAyudaLinea();
   $("#lin-recargar").addEventListener("click", () => cargarLinea(st.seg.todos, st.seqNav));
   const sc = $("#tl-scroll");
   sc.addEventListener("pointerdown", ev => {

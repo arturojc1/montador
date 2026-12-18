@@ -27,8 +27,37 @@ function ins(tag, clase, texto) {
 /** Una fila «etiqueta · control». */
 function insFila(etiqueta, ...controles) {
   const f = ins("div", "ins-fila"), l = ins("span", "ins-etq", etiqueta);
+  l.title = etiqueta;                                   // si la etiqueta se recorta con «…», aquí está entera
   f.append(l, ...controles);
   return f;
+}
+
+// --- secciones plegables que recuerdan su estado ----------------------------------------------------------------------
+
+const INS_CLAVE = "estudio.ins.secciones";     // {clave: false} por cada sección plegada; las demás están abiertas
+
+function insLeerSecciones() {
+  try { const e = JSON.parse(localStorage.getItem(INS_CLAVE)); return e && typeof e === "object" ? e : {}; } catch (e) { return {}; }
+}
+
+/** Abre o pliega un `<details>` según lo guardado y guarda lo que haga quien lo use. */
+function insRecordar(det, clave) {
+  det.open = insLeerSecciones()[clave] !== false;
+  det.addEventListener("toggle", () => {
+    const e = insLeerSecciones();
+    if ((e[clave] !== false) === !!det.open) return;
+    if (det.open) delete e[clave]; else e[clave] = false;
+    try { localStorage.setItem(INS_CLAVE, JSON.stringify(e)); } catch (err) { /* sin almacenamiento */ }
+  });
+}
+
+/** Una sección plegable del inspector. */
+function insSeccion(clave, titulo, ...hijos) {
+  const d = ins("details", "ins-sec"), cuerpo = ins("div", "ins-sec-cuerpo");
+  cuerpo.append(...hijos);
+  d.append(ins("summary", "", titulo), cuerpo);
+  insRecordar(d, clave);
+  return d;
 }
 
 function insBoton(texto, clic, { titulo, activo = false, desactivado = false } = {}) {
@@ -136,9 +165,8 @@ function insValor(campo, real, refs) {
 }
 
 /** Un deslizador con etiqueta de valor. `local(v)` aplica el valor a las tomas en memoria y devuelve cómo deshacerlo. */
-function insRango(campo, { min, max, paso, valor, texto, refs, cuerpo, local, desactivado = false }) {
+function insRango(campo, { min, max, paso, valor, texto, refs, cuerpo, local }) {
   const r = ins("input", "ins-rango"), t = ins("span", "ins-valor");
-  r.disabled = desactivado;
   r.type = "range"; r.min = String(min); r.max = String(max); r.step = String(paso);
   const v0 = insValor(campo, valor, refs);
   r.value = String(v0); t.textContent = texto(v0);
@@ -166,15 +194,18 @@ function insAyuda() {
   return ins("p", "ins-ayuda", "Elige un clip o una foto en la línea de tiempo para ver y editar sus datos. Con Ctrl o Mayús eliges varios a la vez.");
 }
 
-/** Volumen, música bajo el clip y (con un solo clip) fundidos: lo que vale para uno o para varios. */
+/** Volumen, música bajo el clip y (con un solo clip) fundidos: lo que vale para uno o para varios. Un clip que no suena
+ * (ni voz ni apertura) no tiene nada de esto que ajustar: solo se dice que no lleva sonido. */
 function insSonido(xs, refs, unico) {
   const caja = ins("div", "ins-grupo");
   const t0 = xs[0].toma, localVol = insLocal(xs, "volumen_db");
-  // un clip sin sonido (ni voz ni apertura) no suena: su volumen y sus fundidos no hacen nada (el duck sí vale: actúa en la música)
   const sinSonido = xs.every(x => !x.toma.voz && x.toma.ancla !== "apertura");
+  if (sinSonido) {
+    caja.append(ins("p", "ins-ayuda", xs.length > 1 ? "Estos clips no llevan sonido" : "Este clip no lleva sonido"));
+    return caja;
+  }
   const [rv, tv] = insRango("volumen", { min: -30, max: 0, paso: 1, valor: t0.volumen_db || 0, texto: textoVolumen, refs,
-    cuerpo: (v, r) => ({ accion: "volumen", refs: r, db: v }), local: localVol, desactivado: sinSonido });
-  if (sinSonido) caja.append(ins("p", "ins-ayuda", xs.length > 1 ? "Estos clips no llevan sonido" : "Este clip no lleva sonido"));
+    cuerpo: (v, r) => ({ accion: "volumen", refs: r, db: v }), local: localVol });
   caja.append(insFila("Volumen", rv, tv));
   const duck = insSelect([[-14, "Normal"], [-20, "Más baja"], [0, "Sin bajar"]], t0.duck_db == null ? -14 : t0.duck_db, v => {
     const db = Number(v);
@@ -187,9 +218,9 @@ function insSonido(xs, refs, unico) {
   caja.append(insFila("Música bajo el clip", duck));
   if (unico) {
     const [re, te] = insRango("fundido_entrada", { min: 0, max: 1, paso: 0.05, valor: t0.fundido_entrada_s || 0, texto: textoFundido, refs,
-      cuerpo: (v, r) => ({ accion: "fundidos", refs: r, entrada_s: v }), local: insLocal(xs, "fundido_entrada_s"), desactivado: sinSonido });
+      cuerpo: (v, r) => ({ accion: "fundidos", refs: r, entrada_s: v }), local: insLocal(xs, "fundido_entrada_s") });
     const [rs, ts] = insRango("fundido_salida", { min: 0, max: 1, paso: 0.05, valor: t0.fundido_salida_s || 0, texto: textoFundido, refs,
-      cuerpo: (v, r) => ({ accion: "fundidos", refs: r, salida_s: v }), local: insLocal(xs, "fundido_salida_s"), desactivado: sinSonido });
+      cuerpo: (v, r) => ({ accion: "fundidos", refs: r, salida_s: v }), local: insLocal(xs, "fundido_salida_s") });
     caja.append(insFila("Fundido al entrar", re, te), insFila("Fundido al salir", rs, ts));
   }
   return caja;
@@ -228,32 +259,36 @@ function insPanelClip(x) {
   const tm = x.toma, ref = refDe(x), refs = [ref], caja = ins("div", "ins-panel");
   const cab = ins("div", "ins-cab");
   const datos = ins("div", "ins-datos");
-  datos.append(ins("div", "ins-archivo", tm.archivo), ins("div", "ins-desc", tm.descripcion || ""));
+  const arch = ins("div", "ins-archivo", tm.archivo), desc = ins("div", "ins-desc", tm.descripcion || "");
+  arch.title = tm.archivo; desc.title = tm.descripcion || "";
+  datos.append(arch, desc);
   cab.append(insMiniatura(x), datos);
-  caja.append(cab);
   const ent = tm.trozo_entrada_s != null ? tm.trozo_entrada_s : tm.entrada_s;
   const sal = tm.trozo_salida_s != null ? tm.trozo_salida_s : tm.salida_s;
-  caja.append(insFila("Entrada", insCampoTiempo(x, "entrada", ref), ins("span", "ins-unidad", "s")),
+  caja.append(insSeccion("clip", "Clip", cab,
+    insFila("Entrada", insCampoTiempo(x, "entrada", ref), ins("span", "ins-unidad", "s")),
     insFila("Salida", insCampoTiempo(x, "salida", ref), ins("span", "ins-unidad", "s")),
     insFila("Duración", ins("span", "ins-valor", seg(sal - ent))),
-    insFila("En el montaje", ins("span", "ins-valor", seg(x.fin - x.ini))));
+    insFila("En el montaje", ins("span", "ins-valor", seg(x.fin - x.ini)))));
   const voz = ins("input"); voz.type = "checkbox"; voz.checked = !!tm.voz;
   voz.addEventListener("change", () => insEditar({ accion: "voz", refs, on: voz.checked }, refs));
-  const lv = ins("label", "casilla"); lv.append(voz, ins("span", "", "con sonido"));
-  caja.append(insFila("Sonido", lv));
-  caja.append(insSonido([x], refs, true));
-  caja.append(insFila("Estado", insSelect([["elegido", "Elegido"], ["descartado", "Descartado"]], "elegido",
-    v => insEditar({ accion: "estado", refs, estado: v }, refs))));
-  caja.append(insFila("Ancla", insSelect([["ninguna", "Ninguna"], ["apertura", "Apertura"], ["estribillo", "Estribillo"], ["final", "Final"]],
-    tm.ancla || "ninguna", v => insEditar({ accion: "ancla", refs, ancla: v === "ninguna" ? null : v }, refs))));
-  caja.append(insFila("Posición", ins("span", "ins-valor", insPosicion(x.toma)),
-    insBoton("Volver a su hora", () => insEditar({ accion: "mover", refs, en_su_hora: true }, refs),
-      { desactivado: !tm.tras, titulo: "Quita el «tras» y lo deja en su hora" })));
+  const lv = ins("label", "casilla"); lv.append(voz);
+  caja.append(insSeccion("sonido", "Sonido", insFila("Con sonido", lv), insSonido([x], refs, true)));
+  const pos = ins("span", "ins-valor", insPosicion(x.toma));
+  pos.title = pos.textContent;
   const com = ins("textarea", "ins-comentario"); com.rows = 2; com.value = tm.comentario || "";
   com.placeholder = "Comentario (no cambia el montaje)";
   com.addEventListener("change", () => insEditar({ accion: "comentario", refs, texto: com.value }, refs));
-  caja.append(insFila("Comentario", com));
-  caja.append(insBoton("Ver en Escenas", () => insVerEnEscenas(x), { titulo: "Abre la pestaña Escenas con este trozo a la vista" }));
+  caja.append(insSeccion("montaje", "Montaje",
+    insFila("Estado", insSelect([["elegido", "Elegido"], ["descartado", "Descartado"]], "elegido",
+      v => insEditar({ accion: "estado", refs, estado: v }, refs))),
+    insFila("Ancla", insSelect([["ninguna", "Ninguna"], ["apertura", "Apertura"], ["estribillo", "Estribillo"], ["final", "Final"]],
+      tm.ancla || "ninguna", v => insEditar({ accion: "ancla", refs, ancla: v === "ninguna" ? null : v }, refs))),
+    insFila("Posición", pos,
+      insBoton("Volver a su hora", () => insEditar({ accion: "mover", refs, en_su_hora: true }, refs),
+        { desactivado: !tm.tras, titulo: "Quita el «tras» y lo deja en su hora" })),
+    insFila("Comentario", com),
+    insBoton("Ver en Escenas", () => insVerEnEscenas(x), { titulo: "Abre la pestaña Escenas con este trozo a la vista" })));
   return caja;
 }
 
@@ -286,14 +321,17 @@ function insCompasesPorFoto(s, refs) {
 }
 
 function insPanelFoto(xs) {
-  const caja = ins("div", "ins-panel"), refs = xs.map(refDe);
+  const caja = ins("div", "ins-panel"), refs = xs.map(refDe), hijos = [];
   if (xs.length === 1) {
     const x = xs[0], cab = ins("div", "ins-cab"), datos = ins("div", "ins-datos");
-    datos.append(ins("div", "ins-archivo", x.foto.archivo), ins("div", "ins-desc", x.foto.descripcion || ""));
+    const arch = ins("div", "ins-archivo", x.foto.archivo), desc = ins("div", "ins-desc", x.foto.descripcion || "");
+    arch.title = x.foto.archivo; desc.title = x.foto.descripcion || "";
+    datos.append(arch, desc);
     cab.append(insMiniatura(x), datos);
-    caja.append(cab, insFila("En el montaje", ins("span", "ins-valor", seg(x.fin - x.ini))));
-  } else caja.append(ins("div", "ins-cuenta", `${xs.length} fotos elegidas`));
-  caja.append(insAccionesFotos(xs), insCompasesPorFoto(xs[0].seg, refs));
+    hijos.push(cab, insFila("En el montaje", ins("span", "ins-valor", seg(x.fin - x.ini))));
+  } else hijos.push(ins("div", "ins-cuenta", `${xs.length} fotos elegidas`));
+  hijos.push(insAccionesFotos(xs));
+  caja.append(insSeccion("foto", "Foto", ...hijos), insSeccion("segmento", "Segmento", insCompasesPorFoto(xs[0].seg, refs)));
   return caja;
 }
 
@@ -307,12 +345,14 @@ function insPanelVarios(xs) {
   const refs = xs.map(refDe);
   caja.append(ins("div", "ins-cuenta", `${xs.length} clips elegidos`));
   const botones = (etq, pares) => { const c = ins("div", "ins-botones"); for (const [t, f] of pares) c.append(insBoton(t, f)); return insFila(etq, c); };
-  caja.append(botones("Sonido", [["Con sonido", () => insEditar({ accion: "voz", refs, on: true }, refs)],
-    ["Sin sonido", () => insEditar({ accion: "voz", refs, on: false }, refs)]]));
-  caja.append(botones("Estado", [["Elegidos", () => insEditar({ accion: "estado", refs, estado: "elegido" }, refs)],
-    ["Descartados", () => insEditar({ accion: "estado", refs, estado: "descartado" }, refs)]]));
-  caja.append(botones("Posición", [["Volver a su hora", () => insEditar({ accion: "mover", refs, en_su_hora: true }, refs)]]));
-  caja.append(insSonido(xs, refs, false));
+  caja.append(insSeccion("sonido", "Sonido",
+    botones("Sonido", [["Con sonido", () => insEditar({ accion: "voz", refs, on: true }, refs)],
+      ["Sin sonido", () => insEditar({ accion: "voz", refs, on: false }, refs)]]),
+    insSonido(xs, refs, false)));
+  caja.append(insSeccion("montaje", "Montaje",
+    botones("Estado", [["Elegidos", () => insEditar({ accion: "estado", refs, estado: "elegido" }, refs)],
+      ["Descartados", () => insEditar({ accion: "estado", refs, estado: "descartado" }, refs)]]),
+    botones("Posición", [["Volver a su hora", () => insEditar({ accion: "mover", refs, en_su_hora: true }, refs)]])));
   return caja;
 }
 
@@ -350,4 +390,6 @@ function pintarInspector() {
   else cont.append(xs[0].tipo === "foto" ? insPanelFoto(xs) : insPanelClip(xs[0]));
 }
 
+// la sección «Segmentos» es fija (está en index.html): solo hay que engancharle la memoria del estado
+{ const sec = $("#sec-segs"); if (sec) insRecordar(sec, "segmentos"); }
 pintarInspector();

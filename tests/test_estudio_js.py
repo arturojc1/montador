@@ -917,13 +917,13 @@ class TestSeleccionYPanelClaude(unittest.TestCase):
 
     def test_paneles_limite(self):
         a = self.app
-        self.assertEqual(a["pan_inicial"], {"izq": 220, "claude": 360, "linea": None})
-        self.assertEqual(a["pan_limites"], {"izq": 160, "claude": 260, "linea": 140})
-        self.assertEqual(a["pan_limites_css"], {"--p-izq": "160px", "--p-claude": "260px", "--p-linea": "140px"})
+        self.assertEqual(a["pan_inicial"], {"izq": 340, "claude": 360, "linea": None})
+        self.assertEqual(a["pan_limites"], {"izq": 260, "claude": 260, "linea": 140})
+        self.assertEqual(a["pan_limites_css"], {"--p-izq": "260px", "--p-claude": "260px", "--p-linea": "140px"})
 
     def test_paneles_se_guardan_y_cargan(self):
         a = self.app
-        self.assertEqual(a["pan_guardado"], {"izq": 160, "claude": 260, "linea": 140})
+        self.assertEqual(a["pan_guardado"], {"izq": 260, "claude": 260, "linea": 140})
         self.assertEqual(a["pan_guardado2"], {"izq": 300, "claude": 400, "linea": 200})
         self.assertEqual(a["pan_cargado"], {"izq": 300, "claude": 400, "linea": 200})
         self.assertEqual(a["pan_cargado_css"]["--p-izq"], "300px")
@@ -934,7 +934,7 @@ class TestSeleccionYPanelClaude(unittest.TestCase):
 
     def test_ventana_estrecha_no_pisa_lo_elegido(self):
         a = self.app
-        self.assertEqual(a["pan_estrecho"]["css"], {"izq": "160px", "claude": "260px"})
+        self.assertEqual(a["pan_estrecho"]["css"], {"izq": "260px", "claude": "260px"})
         self.assertEqual(a["pan_estrecho"]["pan"], {"izq": 300, "claude": 400, "linea": 200})
         self.assertEqual(a["pan_estrecho"]["guardado"], {"izq": 300, "claude": 400, "linea": 200})
         self.assertEqual(a["pan_ancho"], {"izq": "300px", "claude": "400px"})
@@ -942,8 +942,8 @@ class TestSeleccionYPanelClaude(unittest.TestCase):
 
     def test_doble_clic_restablece(self):
         a = self.app
-        self.assertEqual(a["pan_dbl_izq"], {"izq": 220, "claude": 400, "linea": 200})
-        self.assertEqual(a["pan_dbl_linea"], {"izq": 220, "claude": 400, "linea": None})
+        self.assertEqual(a["pan_dbl_izq"], {"izq": 340, "claude": 400, "linea": 200})
+        self.assertEqual(a["pan_dbl_linea"], {"izq": 340, "claude": 400, "linea": None})
         self.assertIs(a["pan_dbl_linea_css"], False)
 
     def test_panel_solo_en_app(self):
@@ -2913,6 +2913,7 @@ class El {
   remove() { this.quitado = true; }
   scrollIntoView() { this.visto = true; }
 }
+const almacen = {};
 const fetches = [], escuchas = {}, teclas = [], rafs = [], timers = [];
 let respEditar = { status: 200, d: { lote: "L1", cambios: [] } }, datosLinea = null, retener = null, idTimer = 0;
 async function fetch(ruta, op) {
@@ -2938,7 +2939,7 @@ window.__MONTADOR_MEDIOS__ = undefined;
 window.__TAURI__ = undefined;
 class HTMLElement { constructor(escribe) { this.escribe = escribe; } matches() { return this.escribe; } }
 const ctx = vm.createContext({
-  HTMLElement, document, window, localStorage: { getItem: () => null, setItem: () => {} }, location: { hash: "" }, fetch, URLSearchParams,
+  HTMLElement, document, window, localStorage: { getItem: k => (k in almacen ? almacen[k] : null), setItem: (k, v) => { almacen[k] = String(v); } }, location: { hash: "" }, fetch, URLSearchParams,
   confirm: () => true, console, performance, Date, Math, JSON, Promise,
   setTimeout: (f, ms) => { timers.push({ f, ms, id: ++idTimer }); return idTimer; },
   clearTimeout: id => { const i = timers.findIndex(t => t.id === id); if (i >= 0) timers.splice(i, 1); },
@@ -2969,6 +2970,8 @@ const editar = () => fetches.filter(f => f.ruta.includes("/api/editar")).map(f =
 const hallar = (el, pred, acc = []) => { if (pred(el)) acc.push(el); for (const c of el.children) hallar(c, pred, acc); return acc; };
 const insp = () => els["#inspector"];
 const fila = etq => hallar(insp(), e => e.className === "ins-fila" && e.children[0].textContent === etq)[0];
+const secciones = () => hallar(insp(), e => e.tag === "details");
+const tituloSec = d => d.children[0].textContent;
 const etiquetas = () => hallar(insp(), e => e.className === "ins-fila").map(e => e.children[0].textContent);
 const boton = txt => hallar(insp(), e => e.tag === "button" && e.textContent === txt)[0];
 const rango = etq => fila(etq).children.find(c => c.tag === "input");
@@ -2978,7 +2981,8 @@ const A = "d1/A.mp4@20.0", B = "d1/B.mp4@20.0", C = "d1/C.mp4@20.0";
 (async () => {
   for (let k = 0; k < 40; k++) await esperar();
   const res = {};
-  run(`buscarLinea = () => {}; pintarPista = () => {}; pintarListaSegmentos = () => {}; pintarFichas = () => {};`);
+  run(`globalThis.__pls = pintarListaSegmentos; globalThis.__llevados = []; buscarLinea = t => globalThis.__llevados.push(t);
+    pintarPista = () => {}; pintarListaSegmentos = () => {}; pintarFichas = () => {};`);
   run(`st.pestana = "linea"; st.proyecto = { titulo: "P" }; L.pps = 10;`);
   await cargar();
   const sel = (...cl) => { run(`limpiarSeleccion()`); cl.forEach((c, i) => run(`seleccionar(${JSON.stringify(c)}, { aditivo: ${i > 0} })`)); };
@@ -2991,6 +2995,7 @@ const A = "d1/A.mp4@20.0", B = "d1/B.mp4@20.0", C = "d1/C.mp4@20.0";
   sel("d1#0");
   res.etiquetas = etiquetas();
   res.archivo = hallar(insp(), e => e.className === "ins-archivo")[0].textContent;
+  res.archivo_title = hallar(insp(), e => e.className === "ins-archivo")[0].title;
   res.descripcion = hallar(insp(), e => e.className === "ins-desc")[0].textContent;
   res.entrada = rango && fila("Entrada").children[1].value; res.salida = fila("Salida").children[1].value;
   res.duracion = textoFila("Duración"); res.en_montaje = textoFila("En el montaje");
@@ -3018,7 +3023,7 @@ const A = "d1/A.mp4@20.0", B = "d1/B.mp4@20.0", C = "d1/C.mp4@20.0";
 
   // sonido
   fetches.length = 0;
-  const cas = fila("Sonido").children.find(c => c.tag === "label").children[0];
+  const cas = fila("Con sonido").children.find(c => c.tag === "label").children[0];
   cas.checked = true; cas.oy.change(); await pausa();
   res.voz = editar();
 
@@ -3110,16 +3115,48 @@ const A = "d1/A.mp4@20.0", B = "d1/B.mp4@20.0", C = "d1/C.mp4@20.0";
   boton("Volver a su hora").oy.click(); await pausa();
   res.varios_comunes = editar();
 
-  // --- un clip que no suena: volumen y fundidos desactivados, el duck no ---
+  // --- un clip que no suena: solo «Con sonido» y la nota; no hay deslizadores ni música bajo el clip ---
   await cargar({ voz: false }); sel("d1#0");
-  res.sinsonido = { vol: rango("Volumen").disabled, fe: rango("Fundido al entrar").disabled, fs: rango("Fundido al salir").disabled,
-                    duck: fila("Música bajo el clip").children[1].disabled,
-                    nota: hallar(insp(), e => e.className === "ins-ayuda").map(e => e.textContent) };
+  res.sinsonido = { etq: etiquetas(), rangos: hallar(insp(), e => e.tag === "input" && e.type === "range").length,
+                    nota: hallar(insp(), e => e.className === "ins-ayuda").map(e => e.textContent),
+                    selects: hallar(insp(), e => e.tag === "select").length };
   await cargar({ voz: false, ancla: "apertura" }); sel("d1#0");
-  res.apertura_suena = [rango("Volumen").disabled, rango("Fundido al entrar").disabled];
+  res.apertura_suena = [etiquetas().includes("Volumen"), etiquetas().includes("Fundido al entrar")];
   await cargar(); sel("d1#0");
-  res.con_sonido = [rango("Volumen").disabled, rango("Fundido al salir").disabled,
+  res.con_sonido = [etiquetas().includes("Volumen"), etiquetas().includes("Fundido al salir"), etiquetas().includes("Música bajo el clip"),
                     hallar(insp(), e => e.className === "ins-ayuda").length];
+
+  // --- secciones plegables: se recuerdan al cambiar de clip y al recargar ---
+  await cargar(); sel("d1#0");
+  res.sec_titulos = secciones().map(tituloSec);
+  res.sec_abiertas = secciones().map(d => d.open);
+  const dsonido = secciones().find(d => tituloSec(d) === "Sonido");
+  dsonido.open = false; dsonido.oy.toggle();
+  res.sec_guardado = JSON.parse(almacen["estudio.ins.secciones"]);
+  sel("d1#1");
+  res.sec_otro_clip = secciones().map(d => [tituloSec(d), d.open]);
+  sel("f1#0");
+  res.sec_foto = secciones().map(d => [tituloSec(d), d.open]);
+  secciones().find(d => tituloSec(d) === "Foto").oy.toggle();       // sin cambiar: no escribe de más
+  res.sec_guardado_foto = JSON.parse(almacen["estudio.ins.secciones"]);
+  run(`pintarInspector()`);                                         // «recargar»: se lee de lo guardado
+  res.sec_recarga = secciones().map(d => [tituloSec(d), d.open]);
+  const dsonido2 = (sel("d1#0"), secciones().find(d => tituloSec(d) === "Sonido"));
+  dsonido2.open = true; dsonido2.oy.toggle();
+  res.sec_reabierta = JSON.parse(almacen["estudio.ins.secciones"]);
+  almacen["estudio.ins.secciones"] = "{roto";
+  res.sec_roto = (sel("d1#0"), secciones().map(d => d.open));
+
+  // --- la lista de segmentos: una línea por segmento y un clic lleva el cabezal ---
+  els["#lin-segs"] = new El("ul");
+  run(`__pls()`);
+  const lis = els["#lin-segs"].children;
+  res.segs_filas = lis.map(li => li.children[0].children.map(c => c.textContent));
+  res.segs_titulos = lis.map(li => li.children[0].title);
+  run(`globalThis.__llevados.length = 0`);
+  lis[1].children[0].oy.click();
+  res.segs_clic = run(`globalThis.__llevados`);
+  res.segs_dentro = lis.length;
 
   // --- el duck de varios clips vuelve a lo que había si el motor lo rechaza ---
   await cargar(); sel("d1#0", "d1#2"); fetches.length = 0;
@@ -3215,7 +3252,7 @@ class TestInspector(unittest.TestCase):
 
     def test_un_clip_campos(self):
         r = self.r
-        for e in ("Entrada", "Salida", "Duración", "En el montaje", "Sonido", "Volumen", "Música bajo el clip", "Fundido al entrar",
+        for e in ( "Volumen", "Música bajo el clip", "Fundido al entrar",
                   "Fundido al salir", "Estado", "Ancla", "Posición", "Comentario"):
             self.assertIn(e, r["etiquetas"])
         self.assertEqual((r["archivo"], r["descripcion"]), ("A.mp4", "Descripción de A.mp4"))
@@ -3237,6 +3274,54 @@ class TestInspector(unittest.TestCase):
         self.assertEqual(r["intro"], [{"accion": "ajustar", "refs": ["d1/A.mp4@20.0"], "entrada": 22.5}])
         self.assertEqual(r["intro_unica"], 1)                       # el `change` posterior no repite la edición
         self.assertEqual((r["basura_valor"], r["basura_llamadas"]), ("30", 0))
+
+    def test_filas_de_dos_columnas(self):
+        r = self.r
+        css = open(os.path.join(RAIZ, "montador", "estudio_web", "estudio.css"), encoding="utf-8").read()
+        for e in ("Entrada", "Salida", "Duración", "En el montaje", "Con sonido", "Volumen", "Estado", "Posición"):
+            self.assertIn(e, r["etiquetas"])
+        self.assertRegex(css, r"\.ins-etq \{[^}]*flex: 0 0 9em")
+        self.assertRegex(css, r"\.ins-fila \{[^}]*min-height: 28px")
+        self.assertRegex(css, r"input\[type=range\] \+ \.ins-valor")       # el valor del deslizador, en la misma fila
+        self.assertEqual(r["vol_etq"], "−12 dB")
+
+    def test_secciones_plegables_recordadas(self):
+        r = self.r
+        self.assertEqual(r["sec_titulos"], ["Clip", "Sonido", "Montaje"])
+        self.assertEqual(r["sec_abiertas"], [True, True, True])
+        self.assertEqual(r["sec_guardado"], {"sonido": False})
+        self.assertEqual(r["sec_otro_clip"], [["Clip", True], ["Sonido", False], ["Montaje", True]])
+        self.assertEqual(r["sec_foto"], [["Foto", True], ["Segmento", True]])
+        self.assertEqual(r["sec_guardado_foto"], {"sonido": False})
+        self.assertEqual(r["sec_recarga"], [["Foto", True], ["Segmento", True]])
+        self.assertEqual(r["sec_reabierta"], {})
+        self.assertEqual(r["sec_roto"], [True, True, True])           # un valor guardado roto no estropea nada
+
+    def test_sin_sonido_oculta_controles(self):
+        s = self.r["sinsonido"]
+        self.assertEqual(s["etq"], ["Entrada", "Salida", "Duración", "En el montaje", "Con sonido", "Estado", "Ancla", "Posición", "Comentario"])
+        self.assertEqual((s["rangos"], s["selects"]), (0, 2))          # solo Estado y Ancla: ni volumen, fundidos ni música
+        self.assertEqual(s["nota"], ["Este clip no lleva sonido"])
+        self.assertEqual(self.r["apertura_suena"], [True, True])       # la apertura suena aunque no sea «voz»
+        self.assertEqual(self.r["con_sonido"], [True, True, True, 0])
+
+    def test_clip_cabecera(self):
+        css = open(os.path.join(RAIZ, "montador", "estudio_web", "estudio.css"), encoding="utf-8").read()
+        self.assertRegex(css, r"\.ins-mini \{[^}]*flex: 0 0 96px; width: 96px")
+        self.assertRegex(css, r"\.ins-archivo \{[^}]*text-overflow: ellipsis; white-space: nowrap")
+        self.assertRegex(css, r"\.ins-desc \{[^}]*-webkit-line-clamp: 2")
+        self.assertEqual(self.r["archivo_title"], "A.mp4")
+
+    def test_segmentos_en_seccion(self):
+        html = open(os.path.join(RAIZ, "montador", "estudio_web", "index.html"), encoding="utf-8").read()
+        lateral = html[html.index('<aside class="lin-lateral">'):html.index("</aside>")]
+        sec = lateral[lateral.index('<details id="sec-segs"'):lateral.index("</details>")]
+        self.assertIn("<summary>Segmentos</summary>", sec)
+        self.assertIn('id="lin-segs"', sec)
+        r = self.r
+        self.assertEqual(r["segs_filas"], [["Día 1", "0:12.0"], ["Fotos", "0:08.0"]])
+        self.assertIn("Día 1 · x", r["segs_titulos"][0])
+        self.assertEqual(r["segs_clic"][0], 12)                       # el clic lleva el cabezal al principio del segmento
 
     def test_sonido_llama_editar_voz(self):
         self.assertEqual(self.r["voz"], [{"accion": "voz", "refs": ["d1/A.mp4@20.0"], "on": True}])
@@ -3300,7 +3385,7 @@ class TestInspector(unittest.TestCase):
         controles = html[html.index('<div class="lin-controles">'):]
         controles = controles[:controles.index("</div>")]
         self.assertIn('id="lin-tiempo"', controles)
-        self.assertEqual(self.r["tiempo"], ["1:15", ".3", " de 0:20.0"])
+        self.assertEqual(self.r["tiempo"], ["1:15", ",3", " / 0:20,0"])
 
     def test_volumen_llama_editar_y_aplica_al_video(self):
         r = self.r
@@ -3312,14 +3397,6 @@ class TestInspector(unittest.TestCase):
         self.assertEqual(r["vol_editar"], [{"accion": "volumen", "refs": ["d1/A.mp4@20.0"], "db": -12}])
         self.assertTrue(r["fuente_volume"])
         self.assertEqual(r["silencio_etq"], "Silencio")
-
-    def test_clip_sin_sonido_desactiva_volumen_y_fundidos_pero_no_el_duck(self):
-        r = self.r
-        s = r["sinsonido"]
-        self.assertEqual((s["vol"], s["fe"], s["fs"], s["duck"]), (True, True, True, False))
-        self.assertIn("Este clip no lleva sonido", s["nota"])
-        self.assertEqual(r["apertura_suena"], [False, False])          # la apertura suena aunque no sea «voz»
-        self.assertEqual(r["con_sonido"], [False, False, 0])
 
     def test_duck_de_varios_clips_se_restaura_si_el_motor_lo_rechaza(self):
         r = self.r
@@ -3898,3 +3975,264 @@ class TestVaciarYSinRev(unittest.TestCase):
     def test_con_rev_o_forzando_si_se_guarda(self):
         self.assertEqual(self.web["esc_con_rev"], "r1")
         self.assertIs(self.web["esc_forzar"], True)
+
+
+ARNES_DISTRIBUCION = r"""
+const fs = require("fs"), vm = require("vm");
+function U() {
+  const guardado = {};
+  return new Proxy(function () {}, {
+    get(t, k) {
+      if (k in guardado) return guardado[k];
+      if (k === Symbol.toPrimitive) return () => 0;
+      if (k === Symbol.iterator) return function* () {};
+      if (k === "then") return undefined;
+      if (k === "length") return 0;
+      return (guardado[k] = U());
+    },
+    set(t, k, v) { guardado[k] = v; return true; },
+    apply() { return U(); },
+    construct() { return U(); },
+  });
+}
+class El {
+  constructor() {
+    this.children = []; this.dataset = {}; this.oy = {}; this.hidden = false; this._t = ""; this.className = ""; this.title = "";
+    const cl = new Set(); this.cl = cl;
+    this.classList = { add: c => cl.add(c), remove: c => cl.delete(c), contains: c => cl.has(c),
+                       toggle: (c, f) => { if (f === undefined ? !cl.has(c) : f) cl.add(c); else cl.delete(c); } };
+    this.attrs = {};
+    this.style = { setProperty() {}, removeProperty() {} };
+  }
+  set textContent(v) { this._t = String(v); this.children = []; }
+  get textContent() { return this._t + this.children.map(c => c.textContent).join(""); }
+  append(...c) { this.children.push(...c); }
+  addEventListener(t, f) { this.oy[t] = f; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  remove() {}
+}
+const reales = ["#lin-barra", "#lin-estado", "#lin-errores", "#lin-tiempo .d", "#lin-tiempo .f", "#lin-tiempo .t", "#lin-actual",
+                "#lin-ayuda", "#lin-ayuda-btn", "#lin-ayuda-cerrar"];
+const els = {}, teclas = [], focos = [];
+for (const r of reales) { els[r] = new El(); els[r].focus = () => focos.push(r); }
+els["#lin-barra"].hidden = true; els["#lin-ayuda"].hidden = true;
+const document = U();
+document.querySelector = sel => els[sel] || (els[sel] = U());
+document.createElement = () => new El();
+document.addEventListener = (tipo, f) => { if (tipo === "keydown") teclas.push(f); };
+const window = U();
+window.addEventListener = () => {};
+window.__TAURI__ = undefined;
+window.innerHeight = 0;
+class HTMLElement { constructor(escribe) { this.escribe = escribe; } matches() { return this.escribe; } }
+async function fetch() { return { status: 200, json: async () => ({}) }; }
+const ctx = vm.createContext({
+  HTMLElement, document, window, localStorage: { getItem: () => null, setItem: () => {} }, location: { hash: "" }, fetch, URLSearchParams,
+  confirm: () => true, setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console,
+  performance, Date, Math, JSON, Promise, Map, Set, Array, Object, Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp,
+});
+vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
+const run = code => vm.runInContext(code, ctx);
+const esperar = () => new Promise(r => setImmediate(r));
+const tecla = (key, extra = {}) => { const ev = { key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, target: null,
+  preventDefault() {}, stopPropagation() {}, ...extra }; for (const f of teclas) f(ev); };
+(async () => {
+  for (let k = 0; k < 40; k++) await esperar();
+  const res = {};
+  const barra = els["#lin-barra"];
+  // la barra de estado: oculta sin mensaje, visible con uno o con un error
+  run(`estadoLinea("")`); res.barra_vacia = barra.hidden;
+  run(`estadoLinea("Cargando el montaje…")`); res.barra_cargando = barra.hidden;
+  run(`estadoLinea("")`); res.barra_otra_vez_vacia = barra.hidden;
+  run(`estadoLinea("no se pudo montar", true)`); res.barra_error = [barra.hidden, els["#lin-estado"].cl.has("error")];
+  run(`estadoLinea("")`);
+  run(`erroresLinea(["Día 1: falta un vídeo"])`); res.barra_con_errores = [barra.hidden, els["#lin-errores"].children.length];
+  run(`erroresLinea([])`); res.barra_sin_errores = barra.hidden;
+  // el tiempo: «m:ss,d / m:ss,d»
+  run(`L.total = 391.5; L.relojCifras = null; L.relojDecima = null; L.relojTotal = null`);
+  run(`pintarMarcoLinea(23.3, null)`);
+  res.tiempo = ["#lin-tiempo .d", "#lin-tiempo .f", "#lin-tiempo .t"].map(s => els[s].textContent).join("");
+  // el segmento y el clip, con el texto completo en el title
+  run(`pintarActualLinea({ tipo: "video", seg: { id: "d1", titulo: "Día 1" }, toma: { archivo: "GX011193.MP4", ancla: "apertura" } })`);
+  res.actual = [els["#lin-actual"].textContent, els["#lin-actual"].title];
+  run(`pintarActualLinea(null)`);
+  res.actual_vacio = [els["#lin-actual"].textContent, els["#lin-actual"].title];
+  // «?»: abre el diálogo, Escape lo cierra, y no hace nada más
+  const ayuda = els["#lin-ayuda"], btn = els["#lin-ayuda-btn"];
+  run(`st.pestana = "linea"`);
+  res.ayuda_inicial = ayuda.hidden;
+  btn.oy.click(); res.ayuda_abierta = [ayuda.hidden, btn.attrs["aria-expanded"]];
+  tecla("Escape"); res.ayuda_escape = [ayuda.hidden, btn.attrs["aria-expanded"]];
+  btn.oy.click(); btn.oy.click(); res.ayuda_alterna = ayuda.hidden;
+  btn.oy.click(); els["#lin-ayuda-cerrar"].oy.click(); res.ayuda_cerrar = ayuda.hidden;
+  // foco: entra en el cuadro al abrir, vuelve al botón al cerrar, y Escape cierra aunque se escriba en un campo
+  focos.length = 0;
+  btn.oy.click(); res.foco_abre = focos.slice();
+  focos.length = 0;
+  tecla("Escape", { target: new HTMLElement(true) }); res.foco_escape_en_campo = [ayuda.hidden, focos.slice()];
+  // la línea nunca pasa de lo que cabe: ventana de 700, cabecera de 60 → 700 - 60 - 206 = 434 px en el CSS, lo elegido se guarda
+  run(`L.total = 0`);
+  window.innerHeight = 700; els[".cabeza"] = new El(); els[".cabeza"].offsetHeight = 60;
+  const css = {}; els["#p-linea"] = new El(); els["#p-linea"].style = { setProperty: (k, v) => { css[k] = v; }, removeProperty: k => { delete css[k]; } };
+  const r1 = run(`aplicarPaneles({ linea: 900 }, false)`); res.tope = [css["--p-linea"], r1.linea, run(`PAN.linea`)];
+  run(`aplicarPaneles({ linea: 300 }, false)`); res.tope_cabe = css["--p-linea"];
+  window.innerHeight = 300; run(`aplicarPaneles({}, false)`); res.tope_minimo = css["--p-linea"];
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+def _distribucion():
+    import json
+    r = subprocess.run([NODE, "-e", ARNES_DISTRIBUCION, "--", "web", JS], capture_output=True, text=True, timeout=60,
+                       stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+def _arbol_html(texto):
+    """El index.html como árbol mínimo: cada nodo es {tag, attrs, hijos, texto}."""
+    from html.parser import HTMLParser
+    VACIOS = {"meta", "link", "input", "img", "br", "hr", "source"}
+
+    class P(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.raiz = {"tag": "#raiz", "attrs": {}, "hijos": [], "texto": ""}
+            self.pila = [self.raiz]
+
+        def handle_starttag(self, tag, attrs):
+            n = {"tag": tag, "attrs": dict(attrs), "hijos": [], "texto": ""}
+            self.pila[-1]["hijos"].append(n)
+            if tag not in VACIOS:
+                self.pila.append(n)
+
+        def handle_endtag(self, tag):
+            if tag in VACIOS:
+                return
+            for i in range(len(self.pila) - 1, 0, -1):
+                if self.pila[i]["tag"] == tag:
+                    del self.pila[i:]
+                    return
+
+        def handle_data(self, d):
+            for n in self.pila:
+                n["texto"] += d
+
+    p = P()
+    p.feed(texto)
+    return p.raiz
+
+
+def _buscar(n, pred):
+    if pred(n):
+        yield n
+    for h in n["hijos"]:
+        yield from _buscar(h, pred)
+
+
+def _clases(n):
+    return (n["attrs"].get("class") or "").split()
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestDistribucionLinea(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.r = _distribucion()
+        with open(os.path.join(WEB, "index.html"), encoding="utf-8") as f:
+            cls.html = f.read()
+        with open(os.path.join(WEB, "estudio.css"), encoding="utf-8") as f:
+            cls.css = f.read()
+        cls.arbol = _arbol_html(cls.html)
+        cls.linea = next(_buscar(cls.arbol, lambda n: n["attrs"].get("id") == "p-linea"))
+
+    def _id(self, i):
+        return next(_buscar(self.linea, lambda n: n["attrs"].get("id") == i), None)
+
+    def test_barra_de_estado_oculta_sin_mensaje(self):
+        r = self.r
+        barra = self._id("lin-barra")
+        self.assertIn("barra", _clases(barra))
+        self.assertIn("hidden", barra["attrs"])                       # nace oculta
+        self.assertIs(r["barra_vacia"], True)
+        self.assertIs(r["barra_cargando"], False)
+        self.assertIs(r["barra_otra_vez_vacia"], True)
+        self.assertEqual(r["barra_error"], [False, True])
+        self.assertEqual(r["barra_con_errores"], [False, 1])
+        self.assertIs(r["barra_sin_errores"], True)
+
+    def test_transporte_una_fila(self):
+        r = self.r
+        self.assertEqual(r["tiempo"], "0:23,3 / 6:31,5")
+        self.assertEqual(r["actual"], ["Día 1 · GX011193.MP4 · apertura sin música"] * 2)
+        self.assertEqual(r["actual_vacio"], ["", ""])
+        controles = next(_buscar(self.linea, lambda n: "lin-controles" in _clases(n)))
+        hijos = [h for h in controles["hijos"]]
+        self.assertEqual(len(hijos), 3)                                # tiempo · botones · segmento y ayuda
+        ids = [i["attrs"].get("id") for h in hijos for i in _buscar(h, lambda n: "id" in n["attrs"])]
+        self.assertEqual(ids, ["lin-tiempo", "lin-atras", "lin-play", "lin-adelante", "lin-actual", "lin-ayuda-btn"])
+        self.assertRegex(self.css, r"\.lin-controles\s*\{[^}]*height:\s*36px")
+
+    def test_pantalla_sin_formula_de_alto(self):
+        self.assertNotIn("100vh - var(--alto-cabeza, 120px) - 420px", self.css)
+        self.assertRegex(self.css, r"\.lin-pantalla\s*\{[^}]*flex:\s*1 1 0")
+        self.assertRegex(self.css, r"#p-linea(?::not\(\[hidden\]\))?\s*\{[^}]*display:\s*grid")
+        self.assertRegex(self.css, r"#p-linea(?::not\(\[hidden\]\))?\s*\{[^}]*--alto-cabeza")
+
+    def test_sin_nota_de_atajos_y_boton_ayuda(self):
+        r = self.r
+        visor = next(_buscar(self.linea, lambda n: "lin-visor" in _clases(n)))
+        self.assertEqual([n for n in _buscar(visor, lambda n: "nota" in _clases(n))], [])
+        self.assertNotIn("clic o arrastrar en la línea: mover el cabezal ·", self.html)
+        btn = self._id("lin-ayuda-btn")
+        self.assertEqual(btn["texto"].strip(), "?")
+        dlg = self._id("lin-ayuda")
+        self.assertEqual(dlg["attrs"].get("role"), "dialog")
+        self.assertIn("hidden", dlg["attrs"])
+        for atajo in ("Espacio", "←", "→", "Ctrl + rueda", "Ctrl+Z"):
+            self.assertIn(atajo, dlg["texto"])
+        self.assertIs(r["ayuda_inicial"], True)
+        self.assertEqual(r["ayuda_abierta"], [False, "true"])
+        self.assertEqual(r["ayuda_escape"], [True, "false"])
+        self.assertIs(r["ayuda_alterna"], True)                        # dos clics: abre y vuelve a cerrar
+        self.assertIs(r["ayuda_cerrar"], True)
+        self.assertEqual(r["foco_abre"], ["#lin-ayuda-cerrar"])
+        self.assertEqual(r["foco_escape_en_campo"], [True, ["#lin-ayuda-btn"]])
+
+    def test_la_linea_no_pasa_de_lo_que_cabe(self):
+        r = self.r
+        self.assertEqual(r["tope"], ["434px", 900, 900])        # solo se acorta el CSS, no lo elegido
+        self.assertEqual(r["tope_cabe"], "300px")
+        self.assertEqual(r["tope_minimo"], "140px")             # ni por debajo del mínimo
+        self.assertRegex(self.css, r"\.lin-pie\s*\{[^}]*max-height:\s*calc\(100vh - var\(--alto-cabeza, 0px\) - 206px\)")
+
+    def test_ancho_minimo_y_transporte_estrecho(self):
+        self.assertRegex(self.css, r"body:has\(#p-linea:not\(\[hidden\]\)\)\s*\{\s*min-width:\s*1000px")
+        self.assertRegex(self.css, r"\.lin-controles\s*\{[^}]*minmax\(28px, 1fr\)")
+        self.assertRegex(self.css, r"@container \(max-width: 480px\)\s*\{[^}]*\.lin-actual\s*\{\s*display:\s*none")
+        self.assertRegex(self.css, r"\.lin-visor\s*\{[^}]*container-type:\s*inline-size")
+
+    def test_barra_linea_agrupada(self):
+        herr = next(_buscar(self.linea, lambda n: "tl-herramientas" in _clases(n)))
+        grupos = [h for h in herr["hijos"] if "grupo" in _clases(h)]
+        self.assertEqual(len(grupos), 3)
+        ids = [[n["attrs"]["id"] for n in _buscar(g, lambda n: "id" in n["attrs"] and n["tag"] in ("button", "select", "input", "span"))]
+               for g in grupos]
+        self.assertEqual(ids[0], ["tl-menos", "tl-zoom", "tl-mas", "tl-ajustar"])
+        self.assertEqual(ids[1], ["lin-deshacer", "lin-recargar"])
+        self.assertEqual(ids[2][0], "tl-seguir")
+        self.assertIn("tl-calidad", ids[2])
+        barra = self._id("lin-barra")
+        self.assertIsNone(next(_buscar(barra, lambda n: n["attrs"].get("id") == "lin-recargar"), None))
+        self.assertRegex(self.css, r"\.tl-herramientas\s*\{[^}]*flex-wrap:\s*wrap")
+        self.assertRegex(self.css, r"\.tl-herramientas \.grupo\s*\{[^}]*flex-wrap:\s*nowrap")
+        self.assertRegex(self.css, r"\.tl-herramientas \.grupo \+ \.grupo[^{]*\{[^}]*border-left:\s*1px solid var\(--hilo-f\)")
+
+    def test_paneles_siguen_funcionando(self):
+        # los divisores y sus tamaños siguen en su sitio; lo demás lo prueban TestSeleccionYPanelClaude
+        for i in ("div-izq", "div-claude", "div-linea"):
+            self.assertIsNotNone(self._id(i), i)
+        self.assertIsNotNone(next(_buscar(self.linea, lambda n: "lin-d1" in _clases(n)), None))
+        self.assertRegex(self.css, r"var\(--p-linea")
