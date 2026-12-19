@@ -191,6 +191,8 @@ def _opciones_final(args):
         raise ValueError("--segmento y --desde/--hasta son excluyentes: o un segmento o un tramo")
     if (args.desde is None) != (args.hasta is None):
         raise ValueError("un tramo necesita --desde y --hasta a la vez")
+    if args.perfil is not None and args.perfil not in montaje.PERFILES:
+        raise ValueError(f"perfil no válido: {args.perfil!r} (vale {' o '.join(montaje.PERFILES)})")
     alcance = None
     if args.segmento is not None:
         alcance = {"tipo": "segmento", "id": args.segmento}
@@ -486,7 +488,7 @@ def construir_parser():
     p.add_argument("--proyecto", help="carpeta del proyecto (montaje/); por defecto, la actual")
     p.add_argument("--confirmado", action="store_true",
                    help="el autor ha visto la versión en baja y ha dado el visto bueno al render en alta")
-    p.add_argument("--perfil", choices=["4k", "1080"],
+    p.add_argument("--perfil", metavar="4k|1080",
                    help="alto del máster (por defecto 1080; con 4k, sin --extras: copia1080,capitulos,miniaturas)")
     p.add_argument("--segmento", metavar="ID", help="exporta solo ese segmento")
     p.add_argument("--desde", type=float, metavar="S", help="inicio del tramo (s de la Línea); pide --hasta")

@@ -362,6 +362,19 @@ class TestMontaje(unittest.TestCase):
         args = cli.construir_parser().parse_args(["final", "--confirmado", "--desde=1.5", "--hasta=-0", "--extras="])
         self.assertEqual((args.desde, args.extras), (1.5, ""))
 
+    def test_cli_perfil_no_valido_error_en_espanol(self):
+        with mock.patch.object(montaje, "final") as final:
+            codigo, texto = capturar_cli(["final", "--confirmado", "--perfil", "8k", "--progreso", "--proyecto", self.d])
+            self.assertEqual(codigo, 1)
+            self.assertEqual(json.loads(texto.splitlines()[-1]),
+                             {"error": "perfil no válido: '8k' (vale 4k o 1080)"})
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                codigo, _ = capturar_cli(["final", "--confirmado", "--perfil", "8k", "--proyecto", self.d])
+            self.assertEqual(codigo, 1)
+            self.assertIn("perfil no válido", err.getvalue())
+            final.assert_not_called()
+
     def test_cli_progreso_sin_proyecto_da_error_json(self):
         vacio = tempfile.mkdtemp(dir=self.tmp)
         codigo, texto = capturar_cli(["montar", "--baja", "--progreso", "--proyecto", vacio])
