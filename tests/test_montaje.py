@@ -621,5 +621,66 @@ class TestMontaje(unittest.TestCase):
         self.assertEqual(render.escapar_filtro("a'b:c,d"), "a\\\\\\'b\\\\:c\\,d")
 
 
+class TestAlto2160(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="montador-2160-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        os.makedirs(os.path.join(self.tmp, ".cache"))
+
+    def _unir(self, alto, techo=None):
+        capturado = []
+        segs = [({"seg": {"id": "a"}, "tramo": {}}, {"ruta": "a.mp4", "frames": 100})]
+        kw = {} if techo is None else {"techo": techo}
+        with mock.patch.object(render, "ffmpeg", lambda args, *a, **k: capturado.append(list(args))):
+            montaje.unir(self.tmp, {"transicion": {"tipo": "corte"}}, segs,
+                         os.path.join(self.tmp, "s.mp4"), alto, **kw)
+        return capturado[0]
+
+    def test_tamano_2160(self):
+        self.assertEqual(render.tamano(2160), (3840, 2160))
+        self.assertEqual(render.INTERMEDIA_CRF[2160], "12")
+        self.assertEqual(render.codificacion(2160), render.codificacion(1080))
+
+    def test_unir_pasa_el_techo_al_maestro(self):
+        cmd = self._unir(2160, montaje.PERFILES["4k"]["techo"])
+        self.assertEqual(cmd[cmd.index("-maxrate") + 1], "40M")
+        self.assertEqual(cmd[cmd.index("-level") + 1], "5.1")
+        self.assertIn("bt709", cmd)
+
+    def test_unir_1080_lleva_techo_20M(self):
+        cmd = self._unir(1080, montaje.PERFILES["1080"]["techo"])
+        self.assertEqual(cmd[cmd.index("-maxrate") + 1], "20M")
+        self.assertEqual(cmd[cmd.index("-level") + 1], "4.1")
+
+    def test_unir_sin_techo_no_lo_lleva(self):
+        self.assertNotIn("-maxrate", self._unir(540))
+
+    def test_fotos_a_2160(self):
+        cap = []
+        with mock.patch.object(render, "codificar", lambda cmd, partes, *a, **k: cap.append(list(partes))), \
+                mock.patch.object(render, "entrada_musica", lambda *a, **k: []), \
+                mock.patch.object(render, "cadena_musica", lambda *a, **k: "anull[mus]"), \
+                mock.patch.object(render, "limitador", lambda *a, **k: "anull[aout]"), \
+                mock.patch.object(render, "frames_total", lambda t: 50), \
+                mock.patch.object(fotos, "orientacion_exif", lambda r: 1):
+            foto = os.path.join(self.tmp, "f.jpg")
+            open(foto, "wb").close()
+            pl = {"fotos": [{"archivo": "f.jpg", "ruta": foto, "t_segmento_s": 0.0}], "avisos": []}
+            fotos.segmento_fotos(self.tmp, {"id": "f"}, pl, {"inicio_s": 0, "fin_s": 2}, "x.mp4", 2160)
+        self.assertIn("3840:2160", cap[0][0])
+
+    def test_comprobar_espacio_rechaza_con_gb(self):
+        libre = mock.Mock(free=int(5e9))
+        with mock.patch.object(montaje.shutil, "disk_usage", return_value=libre):
+            with self.assertRaises(montaje.EspacioInsuficiente) as c:
+                montaje.comprobar_espacio(["/x"], 600, 2160)
+        self.assertEqual(str(c.exception), "Hacen falta unos 27,0 GB libres en /x y hay 5,0 GB.")
+
+    def test_comprobar_espacio_admite(self):
+        libre = mock.Mock(free=int(100e9))
+        with mock.patch.object(montaje.shutil, "disk_usage", return_value=libre):
+            montaje.comprobar_espacio(["/x", "/y"], 600, 2160)
+
+
 if __name__ == "__main__":
     unittest.main()

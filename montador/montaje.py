@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 
@@ -35,6 +36,28 @@ MOVIL = (1280, 720, ["-c:v", "libx264", "-preset", "slow", "-b:v", "3300k", "-ma
 
 class SinConfirmar(ValueError):
     """`final` sin confirmación explícita."""
+
+
+class EspacioInsuficiente(ValueError):
+    """No hay disco libre para el render."""
+
+
+# Perfiles de exportación: alto y techo de tasa (maxrate/bufsize/profile/level) del máster.
+PERFILES = {"4k": {"alto": 2160, "techo": ["-maxrate", "40M", "-bufsize", "80M", "-profile:v", "high",
+                                           "-level", "5.1"]},
+            "1080": {"alto": 1080, "techo": ["-maxrate", "20M", "-bufsize", "40M", "-profile:v", "high",
+                                             "-level", "4.1"]}}
+MB_POR_S = {540: 2, 1080: 8, 2160: 30}      # disco estimado por segundo de vídeo y alto (con intermedias)
+
+
+def comprobar_espacio(rutas_dirs, dur_s, alto):
+    """Lanza EspacioInsuficiente si en alguno de los directorios queda menos de 1,5× el espacio estimado."""
+    necesario = dur_s * MB_POR_S[alto] * 1e6 * 1.5
+    for dir_ in rutas_dirs:
+        libre = shutil.disk_usage(dir_).free
+        if libre < necesario:
+            gb = lambda b: f"{b / 1e9:.1f}".replace(".", ",")
+            raise EspacioInsuficiente(f"Hacen falta unos {gb(necesario)} GB libres en {dir_} y hay {gb(libre)} GB.")
 
 
 def _s(x):
@@ -256,11 +279,12 @@ def piezas(p, segs):
     return lista, hueco, pos
 
 
-def unir(d, p, segs, salida, alto, progreso=None):
+def unir(d, p, segs, salida, alto, progreso=None, techo=()):
     """Une los segmentos renderizados (y las tarjetas) en `salida` con la transición de proyecto.json:
     «fundido» = el vídeo se funde a negro en sus últimos dur_s y siguen dur_s de negro en silencio; «corte» = uno
     detrás de otro. Escribe en el temporal «….en_curso.mp4» junto a `salida` (no la toca).
     `progreso`: callable (evento: dict) -> None; recibe {"hecho_s", "total_s"}.
+    `techo`: opciones de ffmpeg con el techo de tasa del máster (ver PERFILES).
     -> (piezas, frames totales, ruta del temporal)."""
     W, H = render.tamano(alto)
     lista, hueco, total_f = piezas(p, segs)
@@ -313,10 +337,10 @@ def unir(d, p, segs, salida, alto, progreso=None):
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(";\n".join(partes) + "\n")
             extra = (["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
-                     if alto == 1080 else [])
+                     if alto in (1080, 2160) else [])
             try:
                 render.ffmpeg(cmd + ["-filter_complex_script", script, "-map", "[vout]", "-map", "[aout]",
-                                     "-r", str(FPS), *render.codificacion(alto), "-pix_fmt", "yuv420p", *extra,
+                                     "-r", str(FPS), *render.codificacion(alto), "-pix_fmt", "yuv420p", *techo, *extra,
                                      *render.AUDIO, "-frames:v", str(total_f), "-map_chapters", "-1",
                                      "-movflags", "+faststart", tmp], "unión de los segmentos",
                               progreso=_avance(progreso, total_f / FPS))

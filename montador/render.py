@@ -28,12 +28,13 @@ OBJETIVO_MUSICA_LUFS = -16.0
 OBJETIVO_VOZ_LUFS = -16.0
 GANANCIA_MUSICA_DB = (-12.0, 12.0)
 GANANCIA_VOZ_DB = (-6.0, 15.0)
-ALTOS = (540, 1080)
+ALTOS = (540, 1080, 2160)
 # Codificación de los segmentos y de la unión según el alto (los tests la abrevian con mock.patch.dict).
 CODIFICACION = {540: ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"],
-                1080: ["-c:v", "libx264", "-preset", "medium", "-crf", "18"]}
+                1080: ["-c:v", "libx264", "-preset", "medium", "-crf", "18"],
+                2160: ["-c:v", "libx264", "-preset", "medium", "-crf", "18"]}
 AUDIO = ["-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
-INTERMEDIA_CRF = {540: "16", 1080: "10"}   # tomas sueltas antes de unirlas: casi sin pérdida
+INTERMEDIA_CRF = {540: "16", 1080: "10", 2160: "12"}   # tomas sueltas antes de unirlas: casi sin pérdida
 VERSION_RENDER = 4         # súbela si cambia el render: invalida las huellas de los segmentos (4: −30 dB = silencio)
 HORIZONTAL_MIN = 1.2       # w/h desde el que una toma no 16:9 se recorta para llenar el cuadro (4:3 = 1,33)
 
