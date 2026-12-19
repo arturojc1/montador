@@ -370,7 +370,17 @@ def _editar(d, refs, mutar, anadir=None):
             if nuevo is not None:
                 nuevos.append((sid, i, nuevo))
         for sid, i, nuevo in sorted(nuevos, key=lambda x: -x[1]):      # de atrás adelante: los índices no se mueven
+            previo = antes[sid][i]
             datos[sid].insert(i + 1, nuevo)
+            if nuevo.get("tras") and not nuevo.get("ancla") and not previo.get("ancla"):
+                # lo que iba tras el trozo partido va tras su segunda mitad: así la segunda queda siempre pegada a la
+                # primera, esté lo que depende de ella antes o después en la lista
+                viejo = {"archivo": previo["archivo"], "entrada_s": previo["entrada_s"]}
+                for t in datos[sid]:
+                    if t is not nuevo and t.get("tras") == viejo:
+                        t["tras"] = {"archivo": nuevo["archivo"], "entrada_s": nuevo["entrada_s"]}
+                        resultado.append({"ref_antes": ref_de(sid, t), "ref": ref_de(sid, t), "campos": {
+                            "tras": {"antes": viejo, "despues": t["tras"]}}})
             resultado.append({"ref_antes": None, "ref": ref_de(sid, nuevo),
                               "campos": {c: {"antes": None, "despues": v} for c, v in sorted(nuevo.items())}})
             cambios[sid] = True
@@ -581,9 +591,14 @@ def ajustar(d, refs, entrada=None, salida=None, duracion=None, anclar="inicio"):
     return _editar(d, refs, mutar)
 
 
+def _arriba(x):
+    """Segundos redondeados HACIA ARRIBA a una décima («1,94» → «2,0 s»): lo que se propone ha de valer."""
+    return f"{math.ceil(round(x * 10, 6)) / 10:.1f}".replace(".", ",") + " s"
+
+
 def dividir(d, ref, en_s):
     """Parte un trozo en dos en el instante `en_s` (tiempo del original, dentro de su rango). La primera mitad queda con
-    el ancla, los fundidos de entrada y lo que apuntaba al trozo; la segunda, justo detrás (`tras` = la primera), copia
+    los fundidos de entrada y el ancla (salvo «final», que pasa a la segunda); lo que iba tras el trozo pasa a ir tras la segunda; la segunda, justo detrás (`tras` = la primera), copia
     voz, volumen, duck y estado y se queda con el fundido de salida. Cada mitad ha de llegar a un compás."""
     en_s = round(_num(en_s, "en_s"), 3)
     sid, archivo, entrada = _partir(ref)
@@ -598,16 +613,24 @@ def dividir(d, ref, en_s):
             raise ErrorEdicion(f"{nombre}: el corte ({en_s:g}) debe estar dentro del trozo "
                                f"({t['entrada_s']:g}–{t['salida_s']:g})")
         if minimo is not None and min(en_s - t["entrada_s"], t["salida_s"] - en_s) < minimo - elecciones.EPS:
-            raise ErrorEdicion(f"{nombre}: cada mitad necesita al menos {elecciones._s(minimo)}")
+            raise ErrorEdicion(f"{nombre}: cada mitad necesita al menos {_arriba(minimo)}")
         cambio = {"salida_s": en_s}
         if "fundido_salida_s" in t:
             cambio["fundido_salida_s"] = None
+        if original.get("ancla") == "final":
+            cambio["ancla"] = None          # el cierre es la segunda mitad
+            avisos.append(f"{nombre}: el ancla «final» pasa a la segunda mitad; la primera va en su hora")
+        elif original.get("ancla"):
+            avisos.append(f"{nombre}: el ancla «{original['ancla']}» se queda en la primera mitad; "
+                          f"la segunda va en su hora (no detrás de la primera)")
         return cambio
 
     def anadir(k, primera):
         nuevo = {"archivo": primera["archivo"], "entrada_s": en_s, "salida_s": original["salida_s"],
-                 "estado": primera["estado"], "ancla": None, "voz": primera.get("voz", False),
-                 "tras": {"archivo": primera["archivo"], "entrada_s": primera["entrada_s"]}}
+                 "estado": primera["estado"], "ancla": original["ancla"] if original.get("ancla") == "final" else None,
+                 "voz": primera.get("voz", False)}
+        if not original.get("ancla"):      # un trozo con ancla no entra en el orden por `tras`
+            nuevo["tras"] = {"archivo": primera["archivo"], "entrada_s": primera["entrada_s"]}
         for c in ("origen", "volumen_db", "duck_db", "fundido_salida_s"):
             if c in original:
                 nuevo[c] = original[c]

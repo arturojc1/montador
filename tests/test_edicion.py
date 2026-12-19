@@ -236,16 +236,54 @@ class TestEdicion(te.Base):
         self.assertFalse(os.path.isdir(os.path.join(self.d, edicion.DIR_DESHACER)) and
                          os.listdir(os.path.join(self.d, edicion.DIR_DESHACER)))
 
-    def test_dividir_conserva_ancla_y_tras_en_la_primera(self):
-        t = te.trozo("A.MP4", 10.0, 18.0, ancla="final")
+    def test_dividir_conserva_ancla_en_la_primera_y_tras_van_a_la_segunda(self):
+        t = te.trozo("A.MP4", 10.0, 18.0, ancla="apertura")
         otro = te.trozo("B.MP4", 5.0, 9.0)
         otro["tras"] = {"archivo": "A.MP4", "entrada_s": 10.0}
         self.poner([t, otro])
         edicion.dividir(self.d, "s1/A.MP4@10.0", 14.0)
         ts = {(x["archivo"], x["entrada_s"]): x for x in self.trozos()}
-        self.assertEqual(ts[("A.MP4", 10.0)]["ancla"], "final")
+        self.assertEqual(ts[("A.MP4", 10.0)]["ancla"], "apertura")
         self.assertIsNone(ts[("A.MP4", 14.0)]["ancla"])
-        self.assertEqual(ts[("B.MP4", 5.0)]["tras"], {"archivo": "A.MP4", "entrada_s": 10.0})
+        self.assertEqual(ts[("B.MP4", 5.0)]["tras"], {"archivo": "A.MP4", "entrada_s": 10.0})   # el ancla no ordena
+
+    def _orden(self):
+        a = Api(self.d)
+        return [(t["archivo"], t["entrada_s"]) for t in a.llamar("vista", {"sid": "s1", "trozos": self.trozos()})[1]["tomas"]]
+
+    def test_dividir_con_dependientes_antes_y_despues(self):
+        b = te.trozo("B.MP4", 5.0, 9.0)
+        b["tras"] = {"archivo": "A.MP4", "entrada_s": 10.0}
+        c = te.trozo("Móvil/C.MP4", 20.0, 24.0)
+        c["tras"] = {"archivo": "A.MP4", "entrada_s": 10.0}
+        self.poner([b, te.trozo("A.MP4", 10.0, 18.0), c])      # B antes de A en la lista; C después
+        edicion.dividir(self.d, "s1/A.MP4@10.0", 14.0)
+        ts = {(t["archivo"], t["entrada_s"]): t for t in self.trozos()}
+        self.assertEqual(ts[("B.MP4", 5.0)]["tras"], {"archivo": "A.MP4", "entrada_s": 14.0})
+        self.assertEqual(ts[("Móvil/C.MP4", 20.0)]["tras"], {"archivo": "A.MP4", "entrada_s": 14.0})
+        o = self._orden()
+        self.assertEqual(o[:2], [("A.MP4", 10.0), ("A.MP4", 14.0)])
+
+    def test_dividir_ancla_final_va_a_la_segunda(self):
+        self.poner([te.trozo("A.MP4", 10.0, 18.0, ancla="final")])
+        r = edicion.dividir(self.d, "s1/A.MP4@10.0", 14.0)
+        a, b = self.trozos()
+        self.assertEqual((a["ancla"], b["ancla"], "tras" in b), (None, "final", False))
+        self.assertTrue(any("final" in x for x in r["avisos"]), r["avisos"])
+        self.assertFalse(any("ya no está elegido" in x for x in r["avisos"]))
+
+    def test_dividir_ancla_apertura_se_queda_en_la_primera(self):
+        self.poner([te.trozo("A.MP4", 10.0, 18.0, ancla="apertura")])
+        r = edicion.dividir(self.d, "s1/A.MP4@10.0", 14.0)
+        a, b = self.trozos()
+        self.assertEqual((a["ancla"], b["ancla"], "tras" in b), ("apertura", None, False))
+        self.assertTrue(any("apertura" in x for x in r["avisos"]), r["avisos"])
+        self.assertFalse(any("ya no está elegido" in x for x in r["avisos"]))
+
+    def test_minimo_se_redondea_hacia_arriba(self):
+        self.assertEqual(edicion._arriba(1.94), "2,0 s")
+        self.assertEqual(edicion._arriba(2.0), "2,0 s")
+        self.assertEqual(edicion._arriba(2.01), "2,1 s")
 
     def test_dividir_copia_sonido(self):
         t = te.trozo("A.MP4", 10.0, 18.0, voz=True)
