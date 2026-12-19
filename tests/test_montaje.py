@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import xml.etree.ElementTree as ET
 from unittest import mock
@@ -1189,6 +1190,11 @@ class TestFinalPerfil(unittest.TestCase):
         with open(ruta, encoding="utf-8") as f:
             self.assertEqual(json.load(f), {"4k": 0.5})
 
+    def test_final_barre_restos_al_empezar(self):
+        with mock.patch.object(montaje, "barrer_restos") as b:
+            self.final()
+        b.assert_called_once_with(self.d)
+
     def test_perfil_y_alcance_invalidos(self):
         for kw in ({"perfil": "8k"}, {"alcance": "parcial"}, {"extras": ["tele"]}):
             with self.assertRaises(ValueError):
@@ -1315,6 +1321,78 @@ class TestFinalPerfil(unittest.TestCase):
         t = montaje.instantes_miniatura(lista, edls, 25, ventana=(250, 400))
         self.assertEqual(len(t), 4)
         self.assertTrue(all(0 <= x <= 6.0 for x in t))
+
+
+class TestBarrerRestos(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp(prefix="montador-restos-")
+        self.addCleanup(shutil.rmtree, self.d, True)
+        self.seg = os.path.join(self.d, "previas", "segmentos")
+        self.cache = os.path.join(self.d, ".cache")
+        os.makedirs(self.seg)
+        os.makedirs(self.cache)
+        h = subprocess.Popen(["true"])
+        h.wait()
+        self.muerto = h.pid                      # un PID que ya no existe
+        self.vivo = os.getpid()
+
+    def _crea(self, carpeta, nombre, dir_=False, antiguo=False):
+        ruta = os.path.join(carpeta, nombre)
+        if dir_:
+            os.makedirs(ruta)
+            open(os.path.join(ruta, "t0.mp4"), "w").close()
+        else:
+            open(ruta, "w").close()
+        if antiguo:
+            t = time.time() - (montaje.RESTOS_HORAS + 1) * 3600
+            os.utime(ruta, (t, t))
+        return ruta
+
+    def test_borra_lo_de_pids_muertos_y_respeta_lo_de_vivos(self):
+        muertos = [self._crea(self.seg, f".tomas_{self.muerto}_ab", True),
+                   self._crea(self.seg, f"grafo_{self.muerto}_x.txt"),
+                   self._crea(self.cache, f"tarjetas.{self.muerto}.zz", True),
+                   self._crea(self.cache, f"grafo_{self.muerto}_y.txt"),
+                   self._crea(self.cache, f"concat_{self.muerto}.txt")]
+        vivos = [self._crea(self.seg, f".tomas_{self.vivo}_ab", True),
+                 self._crea(self.cache, f"tarjetas.{self.vivo}.zz", True),
+                 self._crea(self.cache, f"concat_{self.vivo}.txt"),
+                 self._crea(self.seg, "dia1_540.mp4"),                 # la caché de segmentos no se toca
+                 self._crea(self.cache, "tiempos.json")]
+        borradas = montaje.barrer_restos(self.d)
+        self.assertEqual(sorted(borradas), sorted(muertos))
+        self.assertTrue(all(not os.path.exists(r) for r in muertos))
+        self.assertTrue(all(os.path.exists(r) for r in vivos))
+
+    def test_sin_pid_solo_si_es_antiguo(self):
+        nuevo = self._crea(self.seg, ".tomas_zzz", True)
+        viejo = self._crea(self.seg, ".tomas_yyy", True)
+        os.utime(viejo, (0, 0))
+        en_curso_nuevo = self._crea(self.seg, "dia2_540.en_curso.mp4")
+        en_curso_viejo = self._crea(self.seg, "dia1_540.en_curso.mp4", antiguo=True)
+        montaje.barrer_restos(self.d)
+        self.assertTrue(os.path.exists(nuevo) and os.path.exists(en_curso_nuevo))
+        self.assertFalse(os.path.exists(viejo) or os.path.exists(en_curso_viejo))
+
+    def test_sin_carpetas_no_falla(self):
+        self.assertEqual(montaje.barrer_restos(os.path.join(self.d, "nada")), [])
+
+    def test_montar_barre_al_empezar(self):
+        class Corte(Exception):
+            pass
+        with mock.patch.object(proyecto, "cargar", lambda d: {"titulo": "T", "segmentos": []}), \
+                mock.patch.object(montaje, "preparar", side_effect=Corte), \
+                mock.patch.object(montaje, "barrer_restos") as b:
+            with self.assertRaises(Corte):
+                montaje.montar(self.d)
+        b.assert_called_once_with(self.d)
+
+    def test_los_nombres_de_trabajo_llevan_el_pid(self):
+        with render.directorio_de_trabajo(os.path.join(self.seg, "a.mp4")) as t:
+            self.assertTrue(os.path.basename(t).startswith(f".tomas_{os.getpid()}_"))
+        g = render._escribir_grafo(["a[vout]"], self.cache)
+        self.assertTrue(os.path.basename(g).startswith(f"grafo_{os.getpid()}_"))
+        os.unlink(g)
 
 
 class TestAlto2160(unittest.TestCase):

@@ -462,7 +462,7 @@ def unir(d, p, segs, salida, alto, progreso=None, techo=(), codif=None):
     tmp = render.temporal_junto(salida)
     if os.path.exists(tmp):
         os.unlink(tmp)                      # restos de un intento anterior (nuestros)
-    tmpdir = tempfile.mkdtemp(prefix="tarjetas.", dir=os.path.join(d, ".cache")) \
+    tmpdir = tempfile.mkdtemp(prefix=f"tarjetas.{os.getpid()}.", dir=os.path.join(d, ".cache")) \
         if any(pz["tipo"] == "tarjeta" for pz in lista) else None
     try:
         rutas, frames, info = [], [], dict((x["seg"]["id"], i) for x, i in segs)
@@ -534,6 +534,60 @@ def huecos_segmentos(p, ids, p_completo=None):
     return [(aqui[sid], aqui[sid] != completo.get(sid, aqui[sid])) for sid in ids]
 
 
+# --- restos de una ejecución que murió sin poder limpiar (SIGKILL, apagón, falta de memoria) ---------------------------
+
+# Las carpetas y ficheros de trabajo llevan el PID de quien los creó en el nombre; sin PID legible (o de una versión
+# anterior) solo se tocan si tienen más de RESTOS_HORAS horas: ninguna ejecución normal dura tanto sin escribir en ellos.
+RESTOS_HORAS = 6
+_RX_RESTO = re.compile(r"^(?:\.tomas_(?:(\d+)_)?|tarjetas\.(?:(\d+)\.)?|grafo_(?:(\d+)_)?|concat_(?:(\d+)\.txt$)?)")
+
+
+def _pid_vivo(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True                         # existe, es de otro usuario
+    return True
+
+
+def barrer_restos(d, ahora=None):
+    """Borra los restos de ejecuciones muertas: `.tomas_*` y `grafo_*` en previas/segmentos, `tarjetas.*`, `grafo_*` y
+    `concat_*.txt` en .cache, y los «….en_curso.mp4» de previas/segmentos con más de RESTOS_HORAS horas. Nunca toca lo
+    de un PID que sigue vivo (otra exportación en curso); sin PID en el nombre, solo si es antiguo.
+    -> lista de las rutas borradas."""
+    ahora = time.time() if ahora is None else ahora
+    borradas = []
+    for sub in (os.path.join("previas", "segmentos"), ".cache"):
+        carpeta = os.path.join(d, sub)
+        try:
+            nombres = os.listdir(carpeta)
+        except OSError:
+            continue
+        for n in nombres:
+            m = _RX_RESTO.match(n)
+            en_curso = sub != ".cache" and ".en_curso." in n
+            if not (m or en_curso):
+                continue
+            ruta = os.path.join(carpeta, n)
+            try:
+                pid = next((int(g) for g in m.groups() if g), None) if m else None
+                if pid is not None:
+                    if _pid_vivo(pid):
+                        continue
+                elif ahora - os.lstat(ruta).st_mtime < RESTOS_HORAS * 3600:
+                    continue
+                if os.path.isdir(ruta) and not os.path.islink(ruta):
+                    shutil.rmtree(ruta)
+                else:
+                    os.unlink(ruta)
+                borradas.append(ruta)
+            except OSError:
+                pass                        # otra ejecución lo está borrando, o no se puede: no es grave
+    return borradas
+
+
 def _render_segmentos(d, xs, alto, progreso, hoja=False, huecos=None):
     """Renderiza cada segmento avisando del paso («segmento», i, n, id) y de su avance. `huecos`: [(hueco_f,
     aparte)] por segmento (ver huecos_segmentos); sin él, sin transición horneada."""
@@ -565,6 +619,7 @@ def montar(d, baja=True, progreso=None):
     p = proyecto.cargar(d)
     titulo = p["titulo"]
     proyecto._validar_titulo(titulo)
+    barrer_restos(d)
     xs = preparar(d, p)
     os.makedirs(os.path.join(d, ".cache"), exist_ok=True)
     segs = _render_segmentos(d, xs, 540, progreso, hoja=True,
@@ -892,6 +947,7 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
     comprobar_espacio([d, os.path.dirname(rutas["final"])],
                       unida_f / FPS + (plan["dur_f"] / FPS if plan["tipo"] == "tramo" else 0), alto)
     os.makedirs(os.path.join(d, ".cache"), exist_ok=True)
+    barrer_restos(d)
     t0 = time.monotonic()
     segs = _render_segmentos(d, xs, alto, progreso,
                              huecos=huecos_segmentos(p_unir, [x["seg"]["id"] for x in xs], p))

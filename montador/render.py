@@ -413,7 +413,7 @@ def cola_transicion(partes, frames, hueco_f):
 
 def _escribir_grafo(partes, dir=None):
     """Escribe el grafo en un script temporal (en `dir` si se da: el proyecto, no /tmp)."""
-    fd, script = tempfile.mkstemp(prefix="grafo_", suffix=".txt", dir=dir)
+    fd, script = tempfile.mkstemp(prefix=f"grafo_{os.getpid()}_", suffix=".txt", dir=dir)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(";\n".join(partes) + "\n")
     return script
@@ -556,7 +556,7 @@ def video_por_tandas(frames_tomas, preparar, tomas_dir, W, H, alto, que, hueco_f
 def directorio_de_trabajo(salida):
     """Una carpeta temporal junto a `salida` para las tomas intermedias y las tandas; se borra al salir."""
     os.makedirs(os.path.dirname(os.path.abspath(salida)), exist_ok=True)
-    tomas_dir = tempfile.mkdtemp(prefix=".tomas_", dir=os.path.dirname(os.path.abspath(salida)))
+    tomas_dir = tempfile.mkdtemp(prefix=f".tomas_{os.getpid()}_", dir=os.path.dirname(os.path.abspath(salida)))
     try:
         yield tomas_dir
     finally:
