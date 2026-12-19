@@ -778,6 +778,10 @@ class Api:
         elif accion == "mover":
             r = edicion.mover(self.d, refs, tras=a.get("tras"), inicio=bool(a.get("inicio")),
                               en_su_hora=bool(a.get("en_su_hora")))
+        elif accion == "dividir":
+            if ref is None:
+                return 400, {"errores": ["dividir: da exactamente una ref"]}
+            r = edicion.dividir(self.d, ref, a.get("en_s"))
         elif accion == "voz":
             r = edicion.fijar_voz(self.d, refs, a.get("on"))
         elif accion == "estado":

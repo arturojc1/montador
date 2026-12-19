@@ -1866,7 +1866,13 @@ async function guardarFotos() {
 const L = { datos: null, items: [], total: 0, t: 0, jugando: false, t0: 0, reloj0: 0, raf: 0, cargado: new Map(),
             audioSeg: null, seqCarga: 0, seleccion: new Set(), ancla: null,
             delante: null, cambio: null, gracia: 0, forzar: false,
-            ajustado: true };       // «Ajustar» es el zoom por defecto: todo el montaje cabe en el ancho
+            ajustado: true,       // «Ajustar» es el zoom por defecto: todo el montaje cabe en el ancho
+            iconoJugando: undefined,         // el estado que muestra el botón ▶/⏸ (solo se toca el DOM al cambiar)
+            pistas: { v1: { oculta: false }, a1: { silencio: false }, a2: { silencio: false } },   // solo la vista previa (nunca el render)
+            marcas: { a: null, b: null },    // entrada y salida sobre la regla (s; siempre a < b); solo la vista previa
+            bucle: false,                    // 🔁: al llegar a la marca de salida, vuelve a la de entrada (único mecanismo de bucle de la Línea)
+            tPrev: null,                     // el instante del fotograma anterior al reproducir (para detectar que se cruza la salida)
+            medidor: { musica: NaN, voz: NaN } };            // lo último escrito en el medidor (solo se toca el DOM al cambiar)
 const DUCK = Math.pow(10, -14 / 20);   // la música baja 14 dB bajo las voces (como el render)
 const FUNDIDO_ENTRADA = 0.4, FUNDIDO_SALIDA = 3.0, DERIVA_MAX = 0.3;
 const DERIVA_VIDEO = 0.5, GRACIA_MS = 1000, CAMBIO_MAX_MS = 1500;   // vídeo: deriva tolerada, arranque sin seeks, tope de espera del cambio
@@ -1896,6 +1902,171 @@ function duckToma(tm) {
   const db = tm.duck_db == null ? -14 : tm.duck_db;
   if (tm._dk !== db) { tm._dk = db; tm._dg = Math.pow(10, db / 20); }
   return tm._dg;
+}
+
+// --- cabeceras de pista: ocultar el vídeo y silenciar voces o música (solo la vista previa, nunca el render) ---------
+
+const CLAVE_PISTAS = "estudio.pistas";
+const MEDIDOR_MIN_DB = -40;      // la escala del medidor va de −40 a 0 dB
+
+/** Las pistas recordadas; cualquier valor que no sea un booleano cuenta como «no». */
+function leerPistas() {
+  let g = null;
+  try { g = JSON.parse(localStorage.getItem(CLAVE_PISTAS)); } catch (e) { /* sin guardar o roto */ }
+  const b = (o, k) => !!(o && typeof o === "object" && o[k] === true);
+  return { v1: { oculta: b(g && g.v1, "oculta") }, a1: { silencio: b(g && g.a1, "silencio") }, a2: { silencio: b(g && g.a2, "silencio") } };
+}
+
+/** El aviso del transporte: «Vista previa: vídeo oculto, voces y música silenciadas» (vacío si no hay nada activo). */
+function textoAvisoPistas(p) {
+  const partes = [];
+  if (p.v1.oculta) partes.push("vídeo oculto");
+  const sil = [p.a1.silencio ? "voces" : null, p.a2.silencio ? "música" : null].filter(Boolean);
+  if (sil.length) partes.push(`${sil.join(" y ")} ${sil.length === 1 && sil[0] === "música" ? "silenciada" : "silenciadas"}`);
+  return partes.length ? `Vista previa: ${partes.join(", ")}` : "";
+}
+
+/** Pone al día botones, aviso, visor y audio de la música según `L.pistas`. Sin API. */
+function aplicarPistas() {
+  const p = L.pistas;
+  for (const b of $$("#tl-nombres .tl-pista-btn")) {
+    const id = b.dataset.pista;
+    b.setAttribute("aria-pressed", p[id][id === "v1" ? "oculta" : "silencio"] ? "true" : "false");
+  }
+  const aviso = $("#lin-aviso"), texto = textoAvisoPistas(p);
+  aviso.textContent = texto; aviso.title = texto; aviso.hidden = !texto;
+  $(".lin-pantalla").classList.toggle("v1-oculta", p.v1.oculta);
+  pintarLinea();
+}
+
+function fijarPista(id, valor) {
+  if (!L.pistas[id]) return;
+  L.pistas[id][id === "v1" ? "oculta" : "silencio"] = !!valor;
+  try { localStorage.setItem(CLAVE_PISTAS, JSON.stringify(L.pistas)); } catch (e) { /* sin almacenamiento */ }
+  aplicarPistas();
+}
+
+function instalarPistas() {
+  L.pistas = leerPistas();
+  for (const b of $$("#tl-nombres .tl-pista-btn")) {
+    const id = b.dataset.pista, campo = id === "v1" ? "oculta" : "silencio";
+    b.addEventListener("click", () => fijarPista(id, !L.pistas[id][campo]));
+  }
+  aplicarPistas();
+}
+
+// --- marcas de entrada y salida y bucle (solo la vista previa: nunca estudio/*.json ni el render) ----------------------
+
+const CLAVE_MARCAS = "estudio.marcas";
+
+/** ¿Hay las dos marcas? */
+function hayMarcas() { const m = L.marcas; return m.a !== null && m.b !== null && m.a < m.b; }
+
+function guardarMarcas() {
+  try { localStorage.setItem(CLAVE_MARCAS, JSON.stringify({ proyecto: st.proyecto ? st.proyecto.titulo : null, a: L.marcas.a, b: L.marcas.b, bucle: L.bucle })); }
+  catch (e) { /* sin almacenamiento */ }
+}
+
+/** Lo recordado, solo si es del mismo proyecto (lo que no cabe en el montaje lo recorta `recortarMarcas`); si no, sin marcas.
+ * Anota de qué proyecto son las marcas que hay ahora (`L.marcasProyecto`). */
+function leerMarcas() {
+  let g = null;
+  try { g = JSON.parse(localStorage.getItem(CLAVE_MARCAS)); } catch (e) { /* sin guardar o roto */ }
+  const num_ = v => typeof v === "number" && isFinite(v);
+  const titulo = st.proyecto ? st.proyecto.titulo : null;
+  const vale = !!g && typeof g === "object" && g.proyecto === titulo && num_(g.a) && num_(g.b) && g.a >= 0 && g.a < g.b;
+  L.marcas = vale ? { a: g.a, b: g.b } : { a: null, b: null };
+  L.bucle = !!(vale && g.bucle === true);
+  L.marcasProyecto = titulo;
+}
+
+/** Las marcas han de caber en el montaje: `b` se limita al total y, si la entrada ya no cabe, se descartan las dos.
+ * -> si cambió algo (para repintar y guardar). */
+function recortarMarcas() {
+  const m = L.marcas, total = L.total || 0, a0 = m.a, b0 = m.b;
+  if (m.b !== null && m.b > total) m.b = total;
+  if (m.a !== null && (m.a >= total || (m.b !== null && m.a >= m.b))) { m.a = null; m.b = null; }
+  return m.a !== a0 || m.b !== b0;
+}
+
+/** Pone la marca `cual` («a» entrada, «b» salida) en `t` sin tocar el DOM ni lo guardado (lo usa el arrastre); si quedan
+ * cruzadas se ordenan, y si coinciden se quita la otra. */
+function ponerMarca(cual, t) {
+  const m = L.marcas;
+  m[cual] = r3(limitar(t, 0, L.total || 0));
+  const otra = cual === "a" ? "b" : "a";
+  if (m[otra] !== null) {
+    if (m.a > m.b) [m.a, m.b] = [m.b, m.a];
+    else if (m.a === m.b) m[otra] = null;
+  }
+}
+
+function fijarMarca(cual, t) { ponerMarca(cual, t); aplicarMarcas(); }
+
+function quitarMarcas() { L.marcas = { a: null, b: null }; aplicarMarcas(); }
+
+function alternarBucle() { if (hayMarcas()) { L.bucle = !L.bucle; aplicarMarcas(); } }
+
+/** Coloca la franja y las asas (solo `hidden`, `left` y `width`: es lo único que se toca mientras se arrastra una marca). */
+function colocarMarcas() {
+  const e = L.marcaEls, m = L.marcas;
+  if (!e) return;
+  for (const k of ["a", "b"]) { e[k].hidden = m[k] === null; if (m[k] !== null) e[k].style.left = `${x_(m[k])}px`; }
+  e.franja.hidden = !hayMarcas();
+  if (hayMarcas()) { e.franja.style.left = `${x_(m.a)}px`; e.franja.style.width = `${x_(m.b) - x_(m.a)}px`; }
+}
+
+/** Pone al día franja, asas y botón 🔁, sin guardar (lo usa el repintado de la pista). Sin API. */
+function colocarEstadoMarcas() {
+  if (!hayMarcas()) L.bucle = false;
+  colocarMarcas();
+  const b = $("#lin-repetir");
+  b.disabled = !hayMarcas();
+  b.setAttribute("aria-pressed", String(L.bucle));
+  b.title = hayMarcas() ? `${tituloDe("alternar_bucle")}${L.bucle ? " (activo)" : ""}` : "Repetir entre marcas (marca primero una entrada y una salida)";
+}
+
+/** Lo anterior más lo recordado: se llama solo cuando las marcas cambian. */
+function aplicarMarcas() {
+  colocarEstadoMarcas();
+  if (L.marcasProyecto !== undefined) guardarMarcas();      // antes de leer lo recordado no se pisa
+}
+
+/** Las marcas son de un proyecto y de un largo de montaje: se releen al cambiar de proyecto y se recortan al cambiar el total. */
+function sincronizarMarcas() {
+  const titulo = st.proyecto ? st.proyecto.titulo : null;
+  const otro = L.marcasProyecto !== titulo;
+  if (otro) leerMarcas();
+  if (recortarMarcas() || otro) aplicarMarcas();
+}
+
+/** Crea la franja y las dos asas dentro de la regla (se llama al pintar la línea). */
+function pintarMarcas(regla) {
+  const franja = document.createElement("div"); franja.className = "tl-franja"; franja.hidden = true;
+  const mk = (k, cls, titulo) => { const d = document.createElement("div"); d.className = `tl-marca ${cls}`; d.dataset.marca = k; d.title = titulo; d.hidden = true; return d; };
+  const a = mk("a", "entrada", "Marca de entrada: arrastra para moverla (Mayús: sin ajuste al compás)"),
+        b = mk("b", "salida", "Marca de salida: arrastra para moverla (Mayús: sin ajuste al compás)");
+  regla.append(franja, a, b);
+  L.marcaEls = { franja, a, b };
+  colocarEstadoMarcas();
+}
+
+/** Nivel lineal (0–1) a dB, acotado a la escala del medidor y redondeado a 0,5 dB. */
+function dbMedidor(lineal) {
+  if (!(lineal > 0)) return MEDIDOR_MIN_DB;
+  return Math.round(limitar(20 * Math.log10(lineal), MEDIDOR_MIN_DB, 0) * 2) / 2;
+}
+
+/** Las dos barras del medidor de mezcla, con los niveles lineales que la vista previa da a la música y a la voz.
+ * Solo aritmética, y solo se toca el DOM cuando el valor redondeado cambia. */
+function pintarMedidorLinea(musica, voz) {
+  const m = L.medidor;
+  for (const [k, lin, id] of [["musica", musica, "#med-musica"], ["voz", voz, "#med-voz"]]) {
+    const db = dbMedidor(lin);
+    if (m[k] === db) continue;
+    m[k] = db;
+    $(id).style.height = `${((db - MEDIDOR_MIN_DB) / -MEDIDOR_MIN_DB * 100).toFixed(1)}%`;
+  }
 }
 
 function tiempoLinea() { return L.jugando ? L.t0 + (performance.now() - L.reloj0) / 1000 : L.t; }
@@ -1959,7 +2130,36 @@ function ayudaLinea(abrir) {
   if (ver && !estaba) $("#lin-ayuda-cerrar").focus();          // el foco entra en el cuadro
   else if (!ver && estaba) $("#lin-ayuda-btn").focus();        // y vuelve al botón al cerrarlo
 }
+/** La lista del diálogo «?», generada desde el registro de órdenes, más los gestos con el ratón. */
+function pintarAyudaLinea() {
+  const ul = $("#lin-ayuda-lista");
+  ul.textContent = "";
+  const fila = (teclas, texto) => {
+    const li = document.createElement("li");
+    for (const t of teclas) { const k = document.createElement("kbd"); k.textContent = t; li.append(k, " "); }
+    li.append(texto);
+    ul.append(li);
+  };
+  for (const o of listaAyuda("linea")) fila(o.teclas, o.texto);
+  fila(["Clic"], "o arrastrar en la línea: mover el cabezal");
+  fila(["Ctrl + rueda"], "zoom de la línea");
+}
+/** Los botones del transporte: su `title` sale del registro y el clic ejecuta la orden. */
+const BOTONES_TRANSPORTE = { "lin-inicio": "inicio_segmento", "lin-anterior": "corte_anterior", "lin-play": "reproducir",
+  "lin-siguiente": "corte_siguiente", "lin-fin": "fin_segmento" };
+function instalarTransporteLinea() {
+  for (const [id, orden] of Object.entries(BOTONES_TRANSPORTE)) {
+    const b = $("#" + id);
+    b.title = tituloDe(orden);
+    b.addEventListener("click", () => ejecutar(orden));
+  }
+  $("#lin-repetir").addEventListener("click", () => ejecutar("alternar_bucle"));
+  aplicarMarcas();
+  iconoPlayLinea();
+}
 function instalarAyudaLinea() {
+  pintarAyudaLinea();
+  instalarTransporteLinea();
   $("#lin-ayuda-btn").addEventListener("click", () => ayudaLinea());
   $("#lin-ayuda-cerrar").addEventListener("click", () => ayudaLinea(false));
 }
@@ -2017,6 +2217,7 @@ const ALTO_MINI = 56;                        // alto de las miniaturas de la pis
 function ppsAjustado() { return Math.max(($("#tl-scroll").clientWidth - 2) / Math.max(L.total, 1), 0.5); }
 
 function fijarZoom(pps, ancla) {
+  if (L.arrastreMarca) return;                       // el zoom a mitad de arrastre desfasaría el origen de la marca
   const sc = $("#tl-scroll"), min = ppsAjustado();
   const t = ancla !== undefined ? (sc.scrollLeft + ancla) / L.pps : null;
   L.pps = limitar(pps, min, PPS_MAX);
@@ -2090,6 +2291,7 @@ function pintarPista() {
   const lienzo = $("#tl-lienzo");
   lienzo.textContent = "";
   if (!L.total) return;
+  sincronizarMarcas();
   if (!L.pps || L.ajustado) L.pps = ppsAjustado();
   const W = x_(L.total);
   lienzo.style.width = `${W}px`;
@@ -2107,6 +2309,7 @@ function pintarPista() {
     regla.append(tk);
   }
   lienzo.append(regla);
+  pintarMarcas(regla);
 
   const pista = cls => { const p = document.createElement("div"); p.className = `tl-pista ${cls}`; lienzo.append(p); return p; };
   const pSeg = pista("tl-p-seg"), pVid = pista("tl-p-video"), pVoz = pista("tl-p-voz"), pMus = pista("tl-p-musica");
@@ -2448,12 +2651,16 @@ function armarCambio(c) {
 
 function pintarLinea() {
   const t = tiempoLinea();
+  // el bucle (único): al cruzar la marca de salida, vuelve a la de entrada con el mismo salto que cualquier otro (también si es
+  // un scrub del usuario más allá de la salida: con 🔁 activo, el cabezal no pasa de la marca de salida)
+  if (L.jugando && L.bucle && hayMarcas() && L.tPrev !== null && L.tPrev < L.marcas.b && t >= L.marcas.b) { L.tPrev = null; buscarLinea(L.marcas.a); return; }
+  L.tPrev = L.jugando ? t : null;
   if (L.jugando && t >= L.total) { pausarLinea(); L.t = L.total; }
   const x = itemEn(Math.min(t, L.total - 1e-3));
   const [va, vb] = videosLinea(), img = $("#lin-foto");
   const ahora = performance.now(), forzar = L.forzar;
   L.forzar = false;
-  let vozActiva = false;
+  let vozActiva = false, nivelVoz = 0;
   if (x && x.tipo === "video" && x.toma.proxy) {
     img.hidden = true;
     // Sin parpadeo, como en un editor: al cruzar una frontera el entrante (precargado, detrás) empieza a reproducir
@@ -2495,10 +2702,12 @@ function pintarLinea() {
     }
     vozActiva = x.toma.ancla === "apertura"
       || (x.toma.voz && x.toma.voz_inicio_s != null && desde >= x.toma.voz_inicio_s && desde <= x.toma.voz_fin_s);
-    v.muted = !vozActiva;
+    const silenciada = L.pistas.a1.silencio;
+    v.muted = !vozActiva || silenciada;
     if (vozActiva) {
       const vol = volumenToma(x.toma, desde);
       if (Math.abs(v.volume - vol) > 0.004) v.volume = vol;
+      nivelVoz = silenciada ? 0 : vol;
     }
     if (L.jugando && v.paused) v.play().catch(() => {});
     if (!L.jugando && !v.paused) v.pause();
@@ -2531,36 +2740,52 @@ function pintarLinea() {
       img.hidden = false;
     } else img.hidden = true;
   }
-  pintarMusicaLinea(t, x, vozActiva);
+  const nivelMusica = pintarMusicaLinea(t, x, vozActiva);
+  pintarMedidorLinea(nivelMusica, nivelVoz);
   pintarMarcoLinea(t, x);
   pintarActualLinea(x);
   moverCabezalLinea(t);
-  $("#lin-play").textContent = L.jugando ? "Pausa" : "Reproducir";
+  iconoPlayLinea();
   // en pausa, un cambio de toma pendiente (seek del entrante sin acabar) se resuelve en los fotogramas siguientes; si no,
   // el visor se quedaría con la toma anterior hasta el siguiente gesto. Acaba al resolverse o al vencer CAMBIO_MAX_MS.
   if (L.jugando || L.cambio) { cancelAnimationFrame(L.raf); L.raf = requestAnimationFrame(pintarLinea); }
 }
 
+/** Pone la música del segmento y devuelve su nivel lineal en el cabezal (0 si no suena o está silenciada en la vista previa). */
 function pintarMusicaLinea(t, x, voz) {
   const a = $("#lin-audio"), s = x ? x.seg : null, m = s && s.musica;
   const tm = s ? t - s.inicio_s - s.apertura_s : -1;
-  if (!m || !m.audio || tm < 0 || tm > m.duracion_s) { if (!a.paused) a.pause(); return; }
+  const sil = L.pistas.a2.silencio;
+  if (a.muted !== sil) a.muted = sil;
+  if (!m || !m.audio || tm < 0 || tm > m.duracion_s) { if (!a.paused) a.pause(); return 0; }
   const src = url(m.audio);
   if (a.dataset.src !== src) { a.dataset.src = src; a.src = src; }
   const desde = m.desde_s + tm;
   if (a.readyState >= 1 && Math.abs(a.currentTime - desde) > DERIVA_MAX) a.currentTime = desde;
   const fundido = Math.min(1, tm / FUNDIDO_ENTRADA, (m.duracion_s - tm) / FUNDIDO_SALIDA);
-  a.volume = limitar(Math.min(1, Math.pow(10, (m.ganancia_db || 0) / 20)) * Math.max(fundido, 0) * (voz && x && x.toma ? duckToma(x.toma) : voz ? DUCK : 1), 0, 1);
+  const nivel = limitar(Math.min(1, Math.pow(10, (m.ganancia_db || 0) / 20)) * Math.max(fundido, 0) * (voz && x && x.toma ? duckToma(x.toma) : voz ? DUCK : 1), 0, 1);
+  a.volume = nivel;
   if (L.jugando && a.paused) a.play().catch(() => {});
   if (!L.jugando && !a.paused) a.pause();
+  return sil ? 0 : nivel;
 }
 
 function reproducirLinea() {
   if (!L.total) return;
   if (L.t >= L.total - 0.05) L.t = 0;
   L.jugando = true; L.t0 = L.t; L.reloj0 = performance.now(); L.gracia = L.reloj0 + GRACIA_MS;
+  iconoPlayLinea();
   cancelAnimationFrame(L.raf);
   L.raf = requestAnimationFrame(pintarLinea);
+}
+
+/** ▶ o ⏸ según el estado; solo toca el DOM cuando el estado cambia (no en cada fotograma). */
+function iconoPlayLinea() {
+  if (L.iconoJugando === L.jugando) return;
+  L.iconoJugando = L.jugando;
+  const b = $("#lin-play");
+  b.dataset.estado = L.jugando ? "pausa" : "play";
+  b.setAttribute("aria-label", L.jugando ? "Pausar" : "Reproducir");
 }
 
 function pausarLinea() {
@@ -2582,28 +2807,58 @@ function buscarLinea(t) {
   pintarLinea();
 }
 
-/** ¿El foco está en un campo donde se escribe? Los atajos de teclado no deben dispararse ahí. */
-function escribiendoEn(el) {
-  return el instanceof HTMLElement && (el.isContentEditable || el.matches("input:not([type=checkbox]), textarea, select"));
+/** El segmento que suena (el del cabezal) y sus clips, en orden; null si no hay montaje. */
+function segmentoQueSuena() {
+  const x = itemEn(Math.min(tiempoLinea(), L.total - 1e-3));
+  return x ? { seg: x.seg, clips: L.items.filter(i => i.seg === x.seg) } : null;
 }
-document.addEventListener("keydown", ev => {
-  if (st.pestana !== "linea" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
-  if (ev.key === "Escape" && !$("#lin-ayuda").hidden) { ayudaLinea(false); ev.preventDefault(); ev.stopPropagation(); return; }   // también desde un campo
-  if (escribiendoEn(ev.target)) return;
-  if (ev.key === "Escape" && typeof MENU_FOTO !== "undefined" && MENU_FOTO.el) { cerrarMenuFoto(); return; }
-  if (ev.key === "Escape") { if (typeof edicionCancelar === "function" && edicionCancelar()) return; limpiarSeleccion(); return; }
-  if (ev.key === " ") L.jugando ? pausarLinea() : reproducirLinea();
-  else if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") buscarLinea(tiempoLinea() + (ev.key === "ArrowLeft" ? -5 : 5));
-  else return;
-  ev.preventDefault(); ev.stopPropagation();
-}, true);
+const TOLERANCIA_CORTE = 0.05;   // s: el cabezal que acaba de llegar a un corte no cuenta como «antes» ni «después» de él
+/** Un corte es la frontera entre dos clips consecutivos del segmento que suena. ↑ sin corte antes: inicio del segmento. */
+function corteAnterior() {
+  const s = segmentoQueSuena(); if (!s) return;
+  const t = tiempoLinea(), antes = s.clips.slice(1).map(c => c.ini).filter(i => i < t - TOLERANCIA_CORTE);
+  buscarLinea(antes.length ? antes[antes.length - 1] : s.seg.inicio_s);
+}
+/** ↓ sin corte después: final del segmento (apenas antes, para no caer en el segmento siguiente). */
+function corteSiguiente() {
+  const s = segmentoQueSuena(); if (!s) return;
+  const t = tiempoLinea(), despues = s.clips.slice(1).map(c => c.ini).find(i => i > t + TOLERANCIA_CORTE);
+  buscarLinea(despues !== undefined ? despues : finDeSegmento(s.seg));
+}
+function finDeSegmento(seg) { return Math.max(seg.inicio_s, seg.inicio_s + seg.duracion_s - 1e-3); }
+function inicioSegmento() { const s = segmentoQueSuena(); if (s) buscarLinea(s.seg.inicio_s); }
+function finSegmento() { const s = segmentoQueSuena(); if (s) buscarLinea(finDeSegmento(s.seg)); }
+
+// Las órdenes de la Línea (el teclado, los `title` del transporte y el diálogo «?» salen de este registro).
+registrar({ id: "reproducir", zona: "linea", texto: "Reproducir o parar", teclas: ["Espacio"], hacer: () => (L.jugando ? pausarLinea() : reproducirLinea()) });
+registrar({ id: "atras5", zona: "linea", texto: "5 s atrás", teclas: ["←"], hacer: () => buscarLinea(tiempoLinea() - 5) });
+registrar({ id: "adelante5", zona: "linea", texto: "5 s adelante", teclas: ["→"], hacer: () => buscarLinea(tiempoLinea() + 5) });
+registrar({ id: "corte_anterior", zona: "linea", texto: "Corte anterior", teclas: ["↑"], hacer: corteAnterior });
+registrar({ id: "corte_siguiente", zona: "linea", texto: "Corte siguiente", teclas: ["↓"], hacer: corteSiguiente });
+registrar({ id: "inicio_segmento", zona: "linea", texto: "Inicio del segmento", teclas: ["Inicio"], hacer: inicioSegmento });
+registrar({ id: "fin_segmento", zona: "linea", texto: "Fin del segmento", teclas: ["Fin"], hacer: finSegmento });
+registrar({ id: "deshacer", zona: "linea", texto: "Deshacer el último cambio", teclas: ["Ctrl+Z"], hacer: () => deshacerUltimo() });
+// las herramientas de la columna de la Línea (edicion_linea.js)
+for (const [h, texto, tecla] of [["seleccion", "Herramienta Selección", "V"], ["recorte", "Herramienta Recorte", "T"], ["cuchilla", "Herramienta Cuchilla", "C"]])
+  registrar({ id: "herramienta_" + h, zona: "linea", texto, teclas: [tecla], hacer: () => { if (typeof fijarHerramienta === "function") fijarHerramienta(h); } });
+
+// las marcas de entrada y salida y el bucle (arriba)
+registrar({ id: "marcar_entrada", zona: "linea", texto: "Marcar entrada", teclas: ["I"], hacer: () => { if (L.total) fijarMarca("a", tiempoLinea()); } });
+registrar({ id: "marcar_salida", zona: "linea", texto: "Marcar salida", teclas: ["O"], hacer: () => { if (L.total) fijarMarca("b", tiempoLinea()); } });
+registrar({ id: "quitar_marcas", zona: "linea", texto: "Quitar marcas", teclas: ["Alt+X"], hacer: quitarMarcas });
+registrar({ id: "alternar_bucle", zona: "linea", texto: "Repetir entre marcas", teclas: [], disponible: hayMarcas, hacer: alternarBucle });
 
 document.addEventListener("keydown", ev => {
-  if (st.pestana !== "linea" || !(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.shiftKey) return;
-  if (String(ev.key).toLowerCase() !== "z" || escribiendoEn(ev.target)) return;
-  ev.preventDefault();
-  deshacerUltimo();
-});
+  if (st.pestana !== "linea") return;
+  const sola = !(ev.ctrlKey || ev.metaKey || ev.altKey);
+  if (sola && ev.key === "Escape" && !$("#lin-ayuda").hidden) { ayudaLinea(false); ev.preventDefault(); ev.stopPropagation(); return; }   // también desde un campo
+  if (sola && !enCampo(ev.target) && ev.key === "Escape") {
+    if (typeof MENU_FOTO !== "undefined" && MENU_FOTO.el) { cerrarMenuFoto(); return; }
+    if (typeof edicionCancelar === "function" && edicionCancelar()) return;
+    limpiarSeleccion(); return;
+  }
+  if (despachar(ev, "linea")) { ev.preventDefault(); ev.stopPropagation(); }
+}, true);
 
 // --- selección de fragmentos en la línea ----------------------------------------------------------------------------
 
@@ -2732,8 +2987,10 @@ function contextoSeleccion() {
              entrada_s: tm.entrada_s, salida_s: tm.salida_s, ...base, voz: !!tm.voz, ancla: tm.ancla || null,
              tras: tm.tras || null, descripcion: tm.descripcion || "", tipo: "video" };
   });
-  return { proyecto: { titulo: st.proyecto ? st.proyecto.titulo : null }, cabezal_s: r3(tiempoLinea()),
-           deshecho: CL.deshecho, fragmentos };
+  const ctx = { proyecto: { titulo: st.proyecto ? st.proyecto.titulo : null }, cabezal_s: r3(tiempoLinea()),
+                deshecho: CL.deshecho, fragmentos };
+  if (hayMarcas()) ctx.rango = { desde_s: r3(L.marcas.a), hasta_s: r3(L.marcas.b) };
+  return ctx;
 }
 function r3(x) { return Math.round(x * 1000) / 1000; }
 
@@ -2998,7 +3255,7 @@ function instalarZoomInterfaz() {
     if (ev.deltaY) pedirZoom(ev.deltaY < 0 ? 1 : -1);
   }, { passive: false, capture: true });
   document.addEventListener("keydown", ev => {
-    if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || escribiendoEn(ev.target)) return;
+    if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || enCampo(ev.target)) return;
     const dir = ev.key === "=" || ev.key === "+" ? 1 : ev.key === "-" || ev.key === "_" ? -1 : ev.key === "0" ? 0 : null;
     if (dir === null) return;
     ev.preventDefault();
@@ -3639,18 +3896,19 @@ async function iniciar() {
   // Frases
   // Fotos
   // Línea de tiempo
-  $("#lin-play").addEventListener("click", () => (L.jugando ? pausarLinea() : reproducirLinea()));
-  $("#lin-atras").addEventListener("click", () => buscarLinea(tiempoLinea() - 5));
-  $("#lin-adelante").addEventListener("click", () => buscarLinea(tiempoLinea() + 5));
   $("#lin-deshacer").addEventListener("click", deshacerUltimo);
   instalarAyudaLinea();
+  instalarPistas();
   $("#lin-recargar").addEventListener("click", () => cargarLinea(st.seg.todos, st.seqNav));
   const sc = $("#tl-scroll");
   sc.addEventListener("pointerdown", ev => {
     if (ev.button !== 0 || !L.total) return;
     if (ev.target === sc) return;                      // la barra de desplazamiento
+    const asa = ev.target && typeof ev.target.closest === "function" ? ev.target.closest(".tl-marca") : null;
+    if (asa && typeof marcaPulsar === "function") { ev.preventDefault(); sc.setPointerCapture(ev.pointerId); marcaPulsar(ev, asa); return; }   // arrastrar una marca (edicion_linea.js)
     const clip = ev.target && typeof ev.target.closest === "function" ? ev.target.closest(".tl-clip") : null;
     const gesto = clip && typeof edicionPulsar === "function" ? edicionPulsar(ev, clip) : null;   // recortar o mover (edicion_linea.js)
+    if (gesto && gesto.cuchilla) return;                 // la Cuchilla solo corta: ni elige ni mueve el cabezal
     if (clip && clip.dataset.clave && !(gesto && gesto.diferirSel))
       seleccionar(clip.dataset.clave, gesto && gesto.borde ? {} : { aditivo: ev.ctrlKey || ev.metaKey, rango: ev.shiftKey });
     sc.setPointerCapture(ev.pointerId);
@@ -3667,11 +3925,12 @@ async function iniciar() {
     resaltar(null);
   });
   sc.addEventListener("pointermove", ev => {
+    if (typeof marcaMover === "function" && marcaMover(ev)) return;
     if (typeof edicionMover === "function" && edicionMover(ev)) return;
     if (L.arrastrando) scrubLinea(ev);
   });
-  sc.addEventListener("pointerup", ev => { if (typeof edicionSoltar === "function") edicionSoltar(ev); L.arrastrando = false; });
-  sc.addEventListener("pointercancel", () => { if (typeof edicionCancelar === "function") edicionCancelar(); L.arrastrando = false; });
+  sc.addEventListener("pointerup", ev => { if (typeof marcaSoltar === "function") marcaSoltar(); if (typeof edicionSoltar === "function") edicionSoltar(ev); L.arrastrando = false; });
+  sc.addEventListener("pointercancel", () => { if (typeof marcaSoltar === "function") marcaSoltar(); if (typeof edicionCancelar === "function") edicionCancelar(); L.arrastrando = false; });
   sc.addEventListener("scroll", () => { programarMinis(); if (typeof cerrarMenuFoto === "function") cerrarMenuFoto(); });
   sc.addEventListener("contextmenu", ev => {
     const clip = clipDe(ev);
@@ -3722,7 +3981,7 @@ async function iniciar() {
     if ((ev.ctrlKey || ev.metaKey) && (ev.key === "s" || ev.key === "S")) { ev.preventDefault(); guardarActual(); }
     // Ctrl+1…5: las pestañas, en la app (en el navegador son las del navegador)
     else if (EN_APP && (ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && /^[1-5]$/.test(ev.key) && st.proyecto
-             && !escribiendoEn(ev.target)) {
+             && !enCampo(ev.target)) {
       ev.preventDefault();
       const p = PESTANAS[Number(ev.key) - 1];
       if (p !== st.pestana) irA(p);

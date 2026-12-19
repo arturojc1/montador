@@ -46,6 +46,17 @@ class TestCliEdicion(te.Base):
         r = self.run_cli("trozo", "ver", REF, "--todos", "--json")
         self.assertEqual(r.returncode, 2)
 
+    def test_cli_trozo_dividir_json(self):
+        r = self.run_cli("trozo", "dividir", REF, "--en", "14", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        j = json.loads(r.stdout)
+        self.assertEqual([c["ref"] for c in j["cambios"]], ["s1/A.MP4@10.0", "s1/A.MP4@14.0"])
+        r = self.run_cli("trozo", "dividir", REF, "--en", "10.5", "--json")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("cada mitad necesita", json.loads(r.stdout)["errores"][0])
+        r = self.run_cli("deshacer", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
     def run_encerrado(self, *args, proyecto=None, cwd=None, sin_forzar=False):
         """Como el Claude de la app: con MONTADOR_PROYECTO_FIJO (y, si se pide, MONTADOR_SIN_FORZAR)."""
         env = dict(os.environ, MONTADOR_PYTHON=sys.executable, MONTADOR_PROYECTO_FIJO=os.path.realpath(self.d))
@@ -195,7 +206,7 @@ class TestCliEdicion(te.Base):
         with open(os.path.join(RAIZ, "montador", "claude", "linea.md"), encoding="utf-8") as f:
             md = f.read()
         for orden in ("montador linea", "montador trozo ver", "montador trozo ajustar", "montador trozo voz",
-                      "montador trozo estado", "montador trozo mover", "montador trozo ancla",
+                      "montador trozo estado", "montador trozo mover", "montador trozo dividir", "montador trozo ancla",
                       "montador trozo comentario", "montador segmento comprobar", "montador deshacer",
                       "montador foto orden", "montador foto estado", "montador foto girar",
                       "montador foto final", "montador foto compases"):
