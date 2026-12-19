@@ -44,7 +44,7 @@ impl Banco {
     }
 
     fn lanzar(&self, tipo: &str) -> Result<(), String> {
-        self.tareas.iniciar(self.emisor(), tipo)
+        self.tareas.iniciar(self.emisor(), tipo, None)
     }
 
     fn de(&self, nombre: &str) -> Vec<Value> {
@@ -138,9 +138,9 @@ fn la_final_lleva_confirmado() {
 #[test]
 fn el_texto_de_la_final_y_su_aviso() {
     let base = "Vas a renderizar la versión final (1080p, móvil y Shotcut) en Montajes/Picos/. Tarda bastante. ¿Seguro?";
-    assert_eq!(tareas::texto_confirmacion_final("Picos", false), base);
+    assert_eq!(tareas::texto_confirmacion_final("Picos", false, None), base);
     assert_eq!(
-        tareas::texto_confirmacion_final("Picos", true),
+        tareas::texto_confirmacion_final("Picos", true, None),
         format!("{base} No has visto una previa con los últimos cambios.")
     );
 }
@@ -165,7 +165,7 @@ fn el_titulo_sale_de_proyecto_json_y_no_de_la_carpeta() {
 fn la_final_sin_aceptar_no_lanza_nada() {
     let b = banco("final-no", "ok");
     let preguntas = Mutex::new(Vec::new());
-    let r = b.tareas.iniciar_confirmado(b.emisor(), "final", "Picos", true, &|t| {
+    let r = b.tareas.iniciar_confirmado(b.emisor(), "final", "Picos", true, None, &|t| {
         preguntas.lock().unwrap().push(t.to_string());
         false
     });
@@ -181,11 +181,11 @@ fn la_final_sin_aceptar_no_lanza_nada() {
 #[test]
 fn la_final_aceptada_se_lanza_y_la_previa_no_pregunta() {
     let b = banco("final-si", "ok");
-    b.tareas.iniciar_confirmado(b.emisor(), "final", "Picos", false, &|_| true).unwrap();
+    b.tareas.iniciar_confirmado(b.emisor(), "final", "Picos", false, None, &|_| true).unwrap();
     assert_eq!(b.fin(1, 10)["tipo"], "final");
     assert_eq!(b.llamadas()[0]["args"], json!(["final", "--confirmado", "--progreso"]));
     b.esperar("sin tarea", || b.tareas.en_curso().is_none());
-    b.tareas.iniciar_confirmado(b.emisor(), "previa", "Picos", false, &|_| panic!("la previa no pregunta")).unwrap();
+    b.tareas.iniciar_confirmado(b.emisor(), "previa", "Picos", false, None, &|_| panic!("la previa no pregunta")).unwrap();
     assert_eq!(b.fin(2, 10)["tipo"], "previa");
 }
 
@@ -279,13 +279,13 @@ fn sin_proyecto_o_tipo_raro_da_error() {
     let d2 = std::env::temp_dir().join(format!("montador-tareas-{}-sinproy", std::process::id()));
     let p = Arc::new(Puente::new(d2));
     let t = Tareas::new(p);
-    assert_eq!(t.iniciar(b.emisor(), "previa").unwrap_err(), "no hay ningún proyecto abierto");
+    assert_eq!(t.iniciar(b.emisor(), "previa", None).unwrap_err(), "no hay ningún proyecto abierto");
 }
 
 #[test]
 fn lanza_con_nice_y_ionice() {
     let m = std::path::Path::new("/m");
-    let o = |t| tareas::orden_tarea(m, t).unwrap();
+    let o = |t| tareas::orden_tarea_con(m, t, None, None).unwrap();
     assert_eq!(
         o("previa"),
         ["nice", "-n", "10", "ionice", "-c", "3", "/m/bin/montador", "montar", "--baja", "--progreso"]
@@ -298,7 +298,7 @@ fn lanza_con_nice_y_ionice() {
         o("ligeros"),
         ["nice", "-n", "10", "ionice", "-c", "3", "/m/bin/montador", "proxies", "--ligeros", "--progreso"]
     );
-    assert!(tareas::orden_tarea(m, "otra").is_none());
+    assert!(tareas::orden_tarea_con(m, "otra", None, None).is_none());
 }
 
 #[test]
@@ -368,10 +368,10 @@ fn se_puede_lanzar_otra_al_recibir_el_fin_y_el_fin_va_antes_que_su_progreso() {
         if n == "tarea-fin" && !std::mem::replace(&mut *r2.lock().unwrap(), true) {
             let ev2 = ev.clone();
             let e2: Emisor = Arc::new(move |n: &str, c: Value| ev2.lock().unwrap().push((n.to_string(), c)));
-            t.iniciar(e2, "ligeros").expect("a tarea-fin ya se puede lanzar otra");
+            t.iniciar(e2, "ligeros", None).expect("a tarea-fin ya se puede lanzar otra");
         }
     });
-    b.tareas.iniciar(emisor, "previa").unwrap();
+    b.tareas.iniciar(emisor, "previa", None).unwrap();
     assert_eq!(b.fin(2, 10)["tipo"], "ligeros");
     let nombres: Vec<(String, String)> =
         b.eventos.lock().unwrap().iter().map(|(n, c)| (n.clone(), c["tipo"].as_str().unwrap().to_string())).collect();
@@ -387,7 +387,7 @@ fn padre_de_la_tarea_ayudante() {
     puente.cambiar(Cambio::Proyecto(d.join("A/montaje")));
     let t = Tareas::new(puente);
     let e: Emisor = Arc::new(|_: &str, _: Value| {});
-    t.iniciar(e, "previa").unwrap();
+    t.iniciar(e, "previa", None).unwrap();
     std::thread::sleep(Duration::from_secs(120));
 }
 
@@ -413,4 +413,236 @@ fn muere_la_app_y_la_tarea_con_ella() {
     let nieto: i32 = fs::read_to_string(&pidf).unwrap().trim().parse().unwrap();
     // el nieto (sleep) no recibe TERM del kernel, solo el hijo directo: se limpia aquí
     unsafe { libc::kill(nieto, libc::SIGKILL) };
+}
+
+
+// --- exportar con opciones (Task 6) -------------------------------------------------------------------------------
+
+use tareas::OpcionesExportar;
+
+fn op(perfil: &str, alcance: &str, extras: &[&str]) -> OpcionesExportar {
+    OpcionesExportar {
+        perfil: perfil.into(),
+        alcance: alcance.into(),
+        segmento: None,
+        desde: None,
+        hasta: None,
+        extras: extras.iter().map(|s| s.to_string()).collect(),
+    }
+}
+
+fn tramo(d: f64, h: f64) -> OpcionesExportar {
+    OpcionesExportar { desde: Some(d), hasta: Some(h), ..op("1080", "tramo", &[]) }
+}
+
+fn segmento(id: &str) -> OpcionesExportar {
+    OpcionesExportar { segmento: Some(id.into()), ..op("1080", "segmento", &[]) }
+}
+
+#[test]
+fn valida_lista_cerrada() {
+    assert!(tareas::validar_opciones(&op("4k", "todo", &["copia1080", "capitulos", "miniaturas"])).is_ok());
+    assert!(tareas::validar_opciones(&op("1080", "todo", &[])).is_ok());
+    assert!(tareas::validar_opciones(&op("1080", "todo", &tareas::EXTRAS)).is_ok());
+    assert!(tareas::validar_opciones(&segmento("dia_1-b")).is_ok());
+    assert!(tareas::validar_opciones(&tramo(90.0, 175.5)).is_ok());
+    assert!(tareas::validar_opciones(&op("8k", "todo", &[])).is_err());
+    assert!(tareas::validar_opciones(&op("4k", "mitad", &[])).is_err());
+    for malo in ["", "a b", "a;b", "../x", "ñ", &"a".repeat(65)] {
+        assert!(tareas::validar_opciones(&segmento(malo)).is_err(), "{malo:?}");
+    }
+    assert!(tareas::validar_opciones(&OpcionesExportar { segmento: None, ..segmento("x") }).is_err());
+    for (d, h) in [(5.0, 5.0), (6.0, 5.0), (-1.0, 5.0), (f64::NAN, 5.0), (0.0, f64::INFINITY)] {
+        assert!(tareas::validar_opciones(&tramo(d, h)).is_err(), "{d} {h}");
+    }
+    assert!(tareas::validar_opciones(&OpcionesExportar { hasta: None, ..tramo(1.0, 2.0) }).is_err());
+    assert!(tareas::validar_opciones(&tramo(0.0, 0.5)).is_ok());
+    // repetidos
+    assert!(tareas::validar_opciones(&op("4k", "todo", &["mlt", "mlt"])).is_err());
+}
+
+#[test]
+fn rechaza_segmento_con_tramo() {
+    // segmento fuera de su alcance
+    assert!(tareas::validar_opciones(&OpcionesExportar { segmento: Some("dia1".into()), ..op("4k", "todo", &[]) }).is_err());
+    assert!(tareas::validar_opciones(&OpcionesExportar { segmento: Some("dia1".into()), ..tramo(1.0, 2.0) }).is_err());
+    // tramo fuera de su alcance
+    assert!(tareas::validar_opciones(&OpcionesExportar { desde: Some(1.0), ..op("4k", "todo", &[]) }).is_err());
+    assert!(tareas::validar_opciones(&OpcionesExportar { desde: Some(1.0), hasta: Some(2.0), ..segmento("dia1") }).is_err());
+}
+
+#[test]
+fn rechaza_extra_desconocido() {
+    let e = tareas::validar_opciones(&op("4k", "todo", &["capitulos", "$(rm -rf)"])).unwrap_err();
+    assert!(e.contains("extra no válido"), "{e}");
+    assert!(tareas::validar_opciones(&op("4k", "todo", &["", "mlt"])).is_err());
+    assert!(tareas::validar_opciones(&op("4k", "todo", &["MLT"])).is_err());
+}
+
+#[test]
+fn extras_coinciden_con_montaje_py() {
+    let py = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../montador/montaje.py")).unwrap();
+    let lista = |nombre: &str| -> Vec<String> {
+        let l = py.lines().find(|l| l.starts_with(&format!("{nombre} = ("))).expect(nombre);
+        let dentro = &l[l.find('(').unwrap() + 1..l.find(')').unwrap()];
+        dentro.split(',').map(|s| s.trim().trim_matches('"').to_string()).filter(|s| !s.is_empty()).collect()
+    };
+    assert_eq!(lista("EXTRAS"), tareas::EXTRAS);
+    let mut a = lista("ORDEN_EXTRAS");
+    let mut b = lista("EXTRAS");
+    a.sort();
+    b.sort();
+    assert_eq!(a, b);
+}
+
+#[test]
+fn orden_final_con_opciones() {
+    let m = std::path::Path::new("/m");
+    let base = ["nice", "-n", "10", "ionice", "-c", "3", "/m/bin/montador", "final", "--confirmado"];
+    let o = |o: &OpcionesExportar| tareas::orden_tarea_con(m, "final", Some(o), None).unwrap();
+    let con = |extra: &[&str]| -> Vec<String> {
+        base.iter().chain(extra.iter()).chain(["--progreso"].iter()).map(|s| s.to_string()).collect()
+    };
+    assert_eq!(o(&op("4k", "todo", &["copia1080", "capitulos"])), con(&["--perfil", "4k", "--extras", "copia1080,capitulos"]));
+    // sin extras: --extras vacío y explícito
+    assert_eq!(o(&op("1080", "todo", &[])), con(&["--perfil", "1080", "--extras", ""]));
+    assert_eq!(
+        o(&OpcionesExportar { extras: vec!["mlt".into()], ..segmento("dia1") }),
+        con(&["--perfil", "1080", "--segmento", "dia1", "--extras", "mlt"])
+    );
+    assert_eq!(
+        o(&tramo(90.0, 175.5)),
+        con(&["--perfil", "1080", "--desde", "90", "--hasta", "175.5", "--extras", ""])
+    );
+    // las opciones solo afectan a la final
+    assert_eq!(
+        tareas::orden_tarea_con(m, "previa", Some(&op("4k", "todo", &[])), None).unwrap(),
+        tareas::orden_tarea_con(m, "previa", None, None).unwrap()
+    );
+}
+
+#[test]
+fn orden_final_sin_opciones_igual_que_hoy() {
+    let m = std::path::Path::new("/m");
+    assert_eq!(
+        tareas::orden_tarea_con(m, "final", None, None).unwrap(),
+        ["nice", "-n", "10", "ionice", "-c", "3", "/m/bin/montador", "final", "--confirmado", "--progreso"]
+    );
+}
+
+#[test]
+fn orden_con_tope_de_memoria() {
+    let m = std::path::Path::new("/m");
+    let o = tareas::orden_tarea_con(m, "final", None, Some(9_000_000_000)).unwrap();
+    assert_eq!(
+        o,
+        [
+            "systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=9000000000", "-p", "MemorySwapMax=0", "nice", "-n",
+            "10", "ionice", "-c", "3", "/m/bin/montador", "final", "--confirmado", "--progreso"
+        ]
+    );
+    assert_eq!(tareas::orden_tarea_con(m, "previa", None, Some(1)).unwrap()[0], "systemd-run");
+    // los proxies ligeros no llevan tope
+    assert_eq!(tareas::orden_tarea_con(m, "ligeros", None, Some(1)).unwrap()[0], "nice");
+}
+
+#[test]
+fn orden_sin_systemd_run_como_hoy() {
+    let m = std::path::Path::new("/m");
+    for t in ["previa", "final", "ligeros"] {
+        let o = tareas::orden_tarea_con(m, t, None, None).unwrap();
+        assert_eq!(&o[..6], ["nice", "-n", "10", "ionice", "-c", "3"], "{t}");
+        assert!(!o.iter().any(|a| a.contains("systemd")), "{t}");
+    }
+}
+
+#[test]
+fn mensaje_sin_memoria() {
+    assert_eq!(
+        tareas::SIN_MEMORIA,
+        "La exportación se ha quedado sin memoria; prueba con 1080p o cierra otras aplicaciones"
+    );
+    assert!(tareas::murio_sin_memoria(Some(137), None, ""));
+    assert!(tareas::murio_sin_memoria(None, Some(9), ""));
+    assert!(tareas::murio_sin_memoria(Some(1), None, "systemd: run-r1.scope: A process of this unit has been killed by the OOM killer. oom-kill"));
+    assert!(!tareas::murio_sin_memoria(Some(1), None, "ffmpeg falló"));
+    assert!(!tareas::murio_sin_memoria(Some(0), None, ""));
+    assert!(!tareas::murio_sin_memoria(None, Some(15), ""));
+}
+
+#[test]
+fn confirmacion_nombra_perfil_alcance_y_extras() {
+    let t = |o: &OpcionesExportar| tareas::texto_confirmacion_final("Picos", false, Some(o));
+    assert_eq!(
+        t(&op("4k", "todo", &["miniaturas", "copia1080", "capitulos"])),
+        "Vas a exportar en 4K todo el montaje, con copia 1080p, capítulos y miniaturas, en Montajes/Picos/. Tarda bastante. ¿Seguro?"
+    );
+    assert_eq!(
+        t(&tramo(90.0, 175.0)),
+        "Vas a exportar en 1080p el tramo 1:30–2:55, en Montajes/Picos/. Tarda bastante. ¿Seguro?"
+    );
+    assert_eq!(
+        t(&OpcionesExportar { extras: vec!["movil".into(), "previa".into(), "mlt".into()], ..segmento("dia1") }),
+        "Vas a exportar en 1080p el segmento «dia1», con previsualización 540p, versión de móvil y proyecto de Shotcut, en Montajes/Picos/. Tarda bastante. ¿Seguro?"
+    );
+    assert!(t(&op("1080", "todo", &[])).contains("todo el montaje, en Montajes/"));
+    assert!(!t(&op("1080", "todo", &[])).contains("con "));
+    assert!(t(&op("1080", "todo", &["mlt"])).contains("con proyecto de Shotcut,"));
+    assert!(tareas::texto_confirmacion_final("Picos", true, Some(&tramo(0.0, 61.0))).ends_with("No has visto una previa con los últimos cambios."));
+    assert!(tareas::texto_confirmacion_final("Picos", false, Some(&tramo(0.0, 61.0))).contains("0:00–1:01"));
+}
+
+#[test]
+fn opciones_invalidas_no_preguntan_ni_lanzan() {
+    let b = banco("opc-mal", "ok");
+    let mala = op("4k", "todo", &["rm"]);
+    let r = b.tareas.iniciar_confirmado(b.emisor(), "final", "Picos", false, Some(&mala), &|_| panic!("sin diálogo"));
+    assert!(r.unwrap_err().contains("extra no válido"));
+    // la previa no admite opciones
+    let r = b.tareas.iniciar_confirmado(b.emisor(), "previa", "Picos", false, Some(&op("4k", "todo", &[])), &|_| panic!());
+    assert!(r.is_err());
+    assert!(b.llamadas().is_empty());
+}
+
+#[test]
+fn la_final_con_opciones_llega_al_cli_y_el_texto_al_dialogo() {
+    let b = banco("opc-ok", "ok");
+    let o = op("4k", "todo", &["copia1080", "capitulos", "miniaturas"]);
+    let textos = Mutex::new(Vec::new());
+    b.tareas
+        .iniciar_confirmado(b.emisor(), "final", "Picos", false, Some(&o), &|t| {
+            textos.lock().unwrap().push(t.to_string());
+            true
+        })
+        .unwrap();
+    assert_eq!(b.fin(1, 10)["ok"], true);
+    assert!(textos.lock().unwrap()[0].starts_with("Vas a exportar en 4K todo el montaje, con copia 1080p"));
+    assert_eq!(
+        b.llamadas()[0]["args"],
+        json!(["final", "--confirmado", "--perfil", "4k", "--extras", "copia1080,capitulos,miniaturas", "--progreso"])
+    );
+}
+
+#[test]
+fn con_el_tope_activo_cancelar_y_el_entorno_siguen_funcionando() {
+    // El banco ya usa orden_tarea real: si systemd-run funciona aquí, esto pasa por el ámbito (y el pid del montador
+    // es el del grupo que se mata). Con el tope activo se comprueba además que el ámbito deja pasar el entorno.
+    if tareas::tope_de_memoria().is_some() {
+        let o = std::process::Command::new("systemd-run")
+            .args(["--user", "--scope", "-q", "sh", "-c", "echo $MONTADOR_PYTHON"])
+            .env("MONTADOR_PYTHON", "/py")
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "/py");
+    }
+    eprintln!("tope de memoria: {:?}", tareas::tope_de_memoria());
+    let b = banco("tope-cancelar", "lento");
+    b.lanzar("previa").unwrap();
+    b.esperar("primer evento", || !b.de("tarea-progreso").is_empty());
+    let pid = b.llamadas()[0]["pid"].as_i64().unwrap() as i32;
+    let t0 = Instant::now();
+    b.tareas.cancelar();
+    assert_eq!(b.fin(1, 10)["error"], "cancelado");
+    assert!(t0.elapsed() < Duration::from_secs(5));
+    assert!(!vivo(pid));
 }
