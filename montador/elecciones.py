@@ -660,13 +660,14 @@ def componer(trozos, tramo, catalogo, voces):
     return {"tomas": tomas, "avisos": avisos, "falta_s": falta, "sobra_s": sobra, "apertura_s": apertura_s}
 
 
-def componer_segmento(d, segmento_id):
-    """componer con lo guardado del proyecto: estudio/<id>.json, su tramo, catalogo.json y frases.json."""
+def componer_segmento(d, segmento_id, tramo=None):
+    """componer con lo guardado del proyecto: estudio/<id>.json, su tramo, catalogo.json y frases.json. `tramo`: el
+    ya calculado del segmento (si no, se calcula)."""
     from . import catalogo as cat
     trozos = cargar(d, segmento_id)
     if trozos is None:
         raise ValueError(f"no hay estudio/{segmento_id}.json (falta montador proponer)")
-    return componer(trozos, tramo_del_segmento(d, segmento_id), cat.cargar(d), voces_del_proyecto(d))
+    return componer(trozos, tramo or tramo_del_segmento(d, segmento_id), cat.cargar(d), voces_del_proyecto(d))
 
 
 # --- propuestas para el estudio ------------------------------------------------------------------------------------

@@ -291,12 +291,15 @@ def _fuente_tarjeta():
     return next((f for f in FUENTES_TARJETA if os.path.isfile(f)), None)
 
 
-def frames_linea(d, p=None):
+def frames_linea(d, p=None, detalle=None):
     """Los fotogramas de cada segmento en la Línea, como saldrán renderizados, sin renderizar: [(id, frames, error)].
     Es la única fuente de duraciones (la usan /api/linea y las exportaciones parciales): tramo de música más la
     apertura, redondeados a fotograma igual que el `edl["frames"]` de `preparar`. Un segmento sin tramo de música
     vale `None` (cuenta 0 en la Línea) y lleva su motivo; uno al que le falta o le sobra material (o cuya
-    composición falla) conserva su duración y lleva el motivo."""
+    composición falla) conserva su duración y lleva el motivo.
+    `detalle`: un dict que se rellena con {id: {"tramo", "error", "compuesto"}} de lo ya calculado (el tramo de música y, en
+    los segmentos de clips cuya composición salió bien, el resultado de `componer_segmento`), para que /api/linea no
+    lo repita."""
     p = proyecto.cargar(d) if p is None else p
     res = []
     # los ficheros se leen una vez, no por segmento
@@ -315,12 +318,18 @@ def frames_linea(d, p=None):
         try:
             tramo = elecciones.tramo_del_segmento(d, sid, p=p, canciones=canciones, musica_estudio=me)
         except ValueError as e:
+            if detalle is not None:
+                detalle[sid] = {"tramo": None, "error": str(e), "compuesto": None}
             res.append((sid, None, str(e)))
             continue
         error, apertura = None, 0.0
+        if detalle is not None:
+            detalle[sid] = {"tramo": tramo, "error": None, "compuesto": None}
         if seg.get("tipo") == "clips":
             try:
-                r = elecciones.componer_segmento(d, sid)
+                r = elecciones.componer_segmento(d, sid, tramo=tramo)
+                if detalle is not None:
+                    detalle[sid]["compuesto"] = r
                 apertura = r.get("apertura_s", 0.0)
                 if r["falta_s"] or r["sobra_s"]:
                     error = ("falta" if r["falta_s"] else "sobra") + f" material: {round(r['falta_s'] or r['sobra_s'], 1)} s"

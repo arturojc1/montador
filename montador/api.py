@@ -484,7 +484,9 @@ class Api:
         from . import montaje, render
         p = self._proyecto()
         # las duraciones salen de la misma función que las exportaciones: los mismos fotogramas
-        frames = [fr for _, fr, _e in montaje.frames_linea(self.d, p)]
+        # y se reutiliza lo que calcula (el tramo y la composición de cada segmento), no se hace dos veces
+        detalle = {}
+        frames = [fr for _, fr, _e in montaje.frames_linea(self.d, p, detalle=detalle)]
         entradas = catalogo.cargar(self.d)
         idx = elecciones.indice(entradas)
         canciones = musica.cargar(self.d)
@@ -495,7 +497,8 @@ class Api:
             sid = seg.get("id")
             x = {"id": sid, "tipo": seg.get("tipo"), "titulo": seg.get("titulo", ""), "inicio_s": round(t_f / render.FPS, 3),
                  "duracion_s": 0.0, "apertura_s": 0.0, "musica": None, "tomas": [], "fotos": [], "errores": []}
-            tramo, error = self._tramo(sid, p, canciones)
+            previo = detalle.get(sid)
+            tramo, error = (previo["tramo"], previo["error"]) if previo else self._tramo(sid, p, canciones)
             if tramo is None:
                 x["errores"].append(error or "sin tramo de música")
                 res.append(x)
@@ -516,8 +519,11 @@ class Api:
                                         if a <= c_ <= b]}
             try:
                 if seg.get("tipo") == "clips":
-                    trozos = self._leer_estudio(sid, "clips") or []
-                    r = elecciones.componer(trozos, tramo, entradas, vs)
+                    if previo and previo["compuesto"] is not None:
+                        r = previo["compuesto"]
+                    else:
+                        trozos = self._leer_estudio(sid, "clips") or []
+                        r = elecciones.componer(trozos, tramo, entradas, vs)
                     x["apertura_s"] = r.get("apertura_s", 0.0)
                     for tm in r["tomas"]:
                         c = idx.get(tm["archivo"]) or {}
