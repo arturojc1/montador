@@ -891,9 +891,9 @@ class TestCss(unittest.TestCase):
                     self.assertIn("background: var(--acento)", cuerpo, f"borde de acento sin relleno: {sel.strip()}")
 
     def test_css_acento_solo_rellena_reproducir(self):
-        """D1: el acento no es relleno de botón (activo, primario…); solo #lin-play, y el contorno de foco."""
+        """D1: el acento no es relleno de botón (activo, primario…); solo #lin-play y el botón «Exportar» del diálogo, y el contorno de foco."""
         import re
-        permitidos = {"#lin-play", "#lin-play:hover:not(:disabled)"}
+        permitidos = {"#lin-play", "#lin-play:hover:not(:disabled)", ".exp-principal", ".exp-principal:hover:not(:disabled)"}
         for regla in re.findall(r"[^{}]+\{[^{}]*\}", self.css):
             sel, cuerpo = regla.split("{", 1)
             sel = re.sub(r"/\*.*?\*/", "", sel, flags=re.S).strip()

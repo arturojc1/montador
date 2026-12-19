@@ -61,7 +61,7 @@ que usa el Claude de la app.
   directamente**: recortas una toma arrastrando su borde (con imán al compás), reordenas arrastrando, y el
   inspector del lateral izquierdo ajusta voz, volumen, estado y comentarios; todo se guarda solo y se deshace
   (Ctrl+Z o «Deshacer»);
-- **Compilar ▾** en la cabecera: la previa (540p) o la final (1080p, móvil y Shotcut), en segundo plano y con
+- **Compilar ▾** en la cabecera: la previa (540p) o **Exportar…**, un diálogo con el perfil (4K o 1080p), qué exportar (todo, un segmento o lo que hay entre las marcas) y los extras (copia 1080p, capítulos de YouTube, miniaturas, móvil, previa y Shotcut), en segundo plano y con
   prioridad baja, con barra de progreso y **Cancelar** (una previa cancelada no deja nada; una final a medias avisa
   de lo que haya quedado, sin borrar);
 - **Ver › Calidad de previsualización**: «Normal» o «Ligera». La ligera reproduce proxies de 426×240 (los crea la

@@ -101,7 +101,7 @@ anterior al encargo.
   vez) y manda a la página `tarea-progreso` y `tarea-fin` (`{tipo, ok, resultado | error, incompleta?}`). La
   previa se escribe en un temporal y se mueve al acabar, así que cancelarla no deja nada. En la final, el 1080p y
   cada salida se mueven al terminar cada una; cancelar entre medias puede dejar una versión incompleta, que se
-  avisa y no se borra. La carpeta de las versiones finales es `Montajes/` o `$MONTADOR_MONTAJES`.
+  avisa y no se borra. «Exportar…» abre un diálogo (perfil, alcance y extras; recuerda perfil y extras) y Rust valida las opciones y las muestra en la confirmación nativa. La carpeta de las versiones finales es `Montajes/` o `$MONTADOR_MONTAJES`.
 - **Edición directa:** recortar y reordenar tomas en la línea llaman a las operaciones `editar` y `deshacer` de la
   API (las mismas que usa Claude), y todo cambio se puede deshacer.
 - **Calidad de previsualización** (Ver ›): `calidad_previa` en los ajustes, `"normal"` o `"ligera"`; el menú manda
