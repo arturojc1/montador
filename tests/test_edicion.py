@@ -214,6 +214,52 @@ class TestEdicion(te.Base):
         with self.assertRaises(ErrorEdicion):
             edicion.mover(self.d, [r0], tras=r0)
 
+    def test_dividir_en_dos_y_deshacer(self):
+        previo = self.bytes()
+        r = edicion.dividir(self.d, "s1/A.MP4@10.0", 14.0)
+        ts = self.trozos()
+        self.assertEqual([(t["entrada_s"], t["salida_s"]) for t in ts], [(10.0, 14.0), (14.0, 18.0)])
+        self.assertEqual(ts[1]["tras"], {"archivo": "A.MP4", "entrada_s": 10.0})
+        self.assertEqual([c["ref_antes"] for c in r["cambios"]], ["s1/A.MP4@10.0", None])
+        self.assertEqual([c["ref"] for c in r["cambios"]], ["s1/A.MP4@10.0", "s1/A.MP4@14.0"])
+        edicion.deshacer(self.d)
+        self.assertEqual(self.bytes(), previo)
+
+    def test_dividir_mitad_corta_rechaza_sin_lote(self):
+        previo = self.bytes()
+        with self.assertRaises(ErrorEdicion) as c:
+            edicion.dividir(self.d, "s1/A.MP4@10.0", 10.5)
+        self.assertIn("cada mitad necesita al menos 2,0 s", c.exception.errores[0])
+        with self.assertRaises(ErrorEdicion):
+            edicion.dividir(self.d, "s1/A.MP4@10.0", 18.0)
+        self.assertEqual(self.bytes(), previo)
+        self.assertFalse(os.path.isdir(os.path.join(self.d, edicion.DIR_DESHACER)) and
+                         os.listdir(os.path.join(self.d, edicion.DIR_DESHACER)))
+
+    def test_dividir_conserva_ancla_y_tras_en_la_primera(self):
+        t = te.trozo("A.MP4", 10.0, 18.0, ancla="final")
+        otro = te.trozo("B.MP4", 5.0, 9.0)
+        otro["tras"] = {"archivo": "A.MP4", "entrada_s": 10.0}
+        self.poner([t, otro])
+        edicion.dividir(self.d, "s1/A.MP4@10.0", 14.0)
+        ts = {(x["archivo"], x["entrada_s"]): x for x in self.trozos()}
+        self.assertEqual(ts[("A.MP4", 10.0)]["ancla"], "final")
+        self.assertIsNone(ts[("A.MP4", 14.0)]["ancla"])
+        self.assertEqual(ts[("B.MP4", 5.0)]["tras"], {"archivo": "A.MP4", "entrada_s": 10.0})
+
+    def test_dividir_copia_sonido(self):
+        t = te.trozo("A.MP4", 10.0, 18.0, voz=True)
+        t.update(volumen_db=-6.0, duck_db=-20.0, fundido_entrada_s=0.5, fundido_salida_s=0.8, comentario="hola")
+        self.poner([t])
+        edicion.dividir(self.d, "s1/A.MP4@10.0", 14.0)
+        a, b = self.trozos()
+        for x in (a, b):
+            self.assertIs(x["voz"], True)
+            self.assertEqual((x["volumen_db"], x["duck_db"], x["estado"]), (-6.0, -20.0, "elegido"))
+        self.assertEqual((a.get("fundido_entrada_s"), a.get("fundido_salida_s")), (0.5, None))
+        self.assertEqual((b.get("fundido_entrada_s"), b.get("fundido_salida_s")), (None, 0.8))
+        self.assertEqual((a["comentario"], "comentario" in b), ("hola", False))
+
     def test_tras_se_reescribe_al_ajustar(self):
         r0, r1, _ = self.trio()
         edicion.mover(self.d, [r1], tras=r0)

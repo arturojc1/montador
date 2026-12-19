@@ -316,6 +316,10 @@ def cmd_trozo_mover(args):
                                           en_su_hora=args.en_su_hora))
 
 
+def cmd_trozo_dividir(args):
+    _editar(args, lambda d: edicion.dividir(d, args.ref, args.en))
+
+
 def cmd_trozo_ancla(args):
     _editar(args, lambda d: edicion.fijar_ancla(d, args.ref, args.ancla))
 
@@ -493,6 +497,10 @@ def construir_parser():
     g.add_argument("--inicio", action="store_true", help="al principio del segmento")
     g.add_argument("--en-su-hora", action="store_true", help="vuelve al orden por hora de rodaje")
     q.set_defaults(func=cmd_trozo_mover)
+    q = comun(st.add_parser("dividir", help="parte un trozo en dos en un instante del original"))
+    q.add_argument("ref", metavar="REF")
+    q.add_argument("--en", type=float, required=True, metavar="S", help="instante del clip original (dentro del trozo)")
+    q.set_defaults(func=cmd_trozo_dividir)
     q = comun(st.add_parser("ancla", help="pone o quita un ancla"))
     q.add_argument("ref", metavar="REF")
     q.add_argument("ancla", choices=["final", "estribillo", "apertura", "ninguna"])

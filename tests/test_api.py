@@ -238,6 +238,16 @@ class TestEditar(te.Base):
         self.assertEqual(estado, 200, r)
         self.assertIs(self.trozos()[1]["voz"], True)
 
+    def test_api_editar_dividir(self):
+        estado, r = self.a.llamar("editar", {"accion": "dividir", "refs": ["s1/A.MP4@10.0"], "en_s": 14.0})
+        self.assertEqual(estado, 200, r)
+        self.assertEqual([(t["entrada_s"], t["salida_s"]) for t in self.trozos()[:2]], [(10.0, 14.0), (14.0, 18.0)])
+        self.assertIsNone(r["cambios"][-1]["ref_antes"])
+        estado, r = self.a.llamar("editar", {"accion": "dividir", "refs": ["s1/A.MP4@10.0"], "en_s": 10.5})
+        self.assertEqual(estado, 400)
+        estado, r = self.a.llamar("editar", {"accion": "dividir", "refs": ["s1/A.MP4@10.0", "s1/A.MP4@14.0"], "en_s": 12})
+        self.assertEqual(estado, 400)
+
     def test_api_ignora_montador_lote(self):
         os.environ["MONTADOR_LOTE"] = "heredado"
         lotes = []
