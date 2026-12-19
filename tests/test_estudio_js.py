@@ -4304,7 +4304,11 @@ document.querySelector = sel => els[sel] || (els[sel] = new El());
 document.createElement = () => new El();
 document.addEventListener = (tipo, f) => { if (tipo === "keydown") teclas.push(f); };
 const window = U(); window.addEventListener = () => {}; window.__TAURI__ = undefined; window.innerHeight = 0;
-class HTMLElement { constructor(escribe) { this.escribe = escribe; this.isContentEditable = false; } matches() { return this.escribe; } }
+// un `matches` que evalúa de verdad el selector (solo «etiqueta» y «etiqueta:not([type=x])», separados por comas)
+class HTMLElement { constructor(tag, type, propio) { this.tag = tag; this.type = type; this.isContentEditable = false; this.propio = !!propio; }
+  matches(sel) { return sel.split(",").some(p => { const m = /^\s*(\w+)(?::not\(\[type=(\w+)\]\))?\s*$/.exec(p);
+    return !!m && m[1] === this.tag && !(m[2] && this.type === m[2]); }); }
+  closest(sel) { return this.propio && sel.includes("separator") ? this : null; } }
 async function fetch() { return { status: 200, json: async () => ({}) }; }
 let ahora = 1000;
 const ctx = vm.createContext({
@@ -4317,7 +4321,7 @@ vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), 
 const run = code => vm.runInContext(code, ctx);
 const esperar = () => new Promise(r => setImmediate(r));
 const tecla = (key, extra = {}) => { const ev = { key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, target: null, hechos: 0,
-  preventDefault() { this.hechos++; }, stopPropagation() {}, ...extra }; for (const f of teclas) f(ev); return ev; };
+  preventDefault() { this.hechos++; }, stopPropagation() { this.parado = true; }, parado: false, ...extra }; for (const f of teclas) f(ev); return ev; };
 (async () => {
   for (let k = 0; k < 40; k++) await esperar();
   const res = {};
@@ -4335,9 +4339,13 @@ const tecla = (key, extra = {}) => { const ev = { key, ctrlKey: false, metaKey: 
   res.ayuda = els["#lin-ayuda-lista"].children.map(li => li.textContent);
   // despacho y campos
   run(`st.pestana = "linea"; L.total = 100; L.t = 10; L.jugando = false; L.items = []`);
-  res.campos = [];
-  for (const escribe of [false, true]) { run(`L.t = 10`); tecla("ArrowRight", { target: new HTMLElement(escribe) }); res.campos.push(run(`L.t`)); }
-  const ce = new HTMLElement(false); ce.isContentEditable = true; run(`L.t = 10`); tecla("ArrowRight", { target: ce }); res.campos.push(run(`L.t`));
+  res.campos = {};
+  const objetivos = { boton: new HTMLElement("button"), texto: new HTMLElement("input", "text"), checkbox: new HTMLElement("input", "checkbox"),
+    textarea: new HTMLElement("textarea"), select: new HTMLElement("select"), ce: Object.assign(new HTMLElement("div"), { isContentEditable: true }) };
+  for (const [k, target] of Object.entries(objetivos)) { run(`L.t = 10`); tecla("ArrowRight", { target }); res.campos[k] = run(`L.t`); }
+  // un separador (divisor): ↑ no mueve el cabezal y el evento no se consume (llega al manejador del divisor)
+  run(`L.t = 10`); const sep = tecla("ArrowUp", { target: new HTMLElement("div", null, true) });
+  res.separador = [run(`L.t`), sep.hechos, sep.parado];
   run(`st.pestana = "fotos"; L.t = 10`); tecla("ArrowRight"); res.otra_pestana = run(`L.t`);
   run(`st.pestana = "linea"; L.t = 10`); tecla("ArrowRight", { ctrlKey: true }); res.con_ctrl = run(`L.t`);
   const ev = tecla("ArrowLeft"); res.flecha = [run(`L.t`), ev.hechos];
@@ -4397,7 +4405,10 @@ class TestOrdenes(unittest.TestCase):
 
     def test_atajos_no_actuan_en_campos(self):
         r = self.r
-        self.assertEqual(r["campos"], [15, 10, 10])                    # fuera de un campo, sí; en input/textarea/select y contenteditable, no
+        # el selector se evalúa de verdad: fuera de un campo (botón) y en un checkbox sí actúa; en input de texto, textarea,
+        # select y contenteditable no
+        self.assertEqual(r["campos"], {"boton": 15, "checkbox": 15, "texto": 10, "textarea": 10, "select": 10, "ce": 10})
+        self.assertEqual(r["separador"], [10, 0, False])               # el divisor se queda con sus flechas: ni se mueve ni se consume
         self.assertEqual(r["otra_pestana"], 10)                        # la zona «linea» solo con la pestaña Línea visible
         self.assertEqual(r["con_ctrl"], 10)                            # Ctrl+→ no es →
         self.assertEqual(r["flecha"], [5, 1])                          # y la orden hecha cancela el comportamiento del navegador

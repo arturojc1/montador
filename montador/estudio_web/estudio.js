@@ -1866,7 +1866,8 @@ async function guardarFotos() {
 const L = { datos: null, items: [], total: 0, t: 0, jugando: false, t0: 0, reloj0: 0, raf: 0, cargado: new Map(),
             audioSeg: null, seqCarga: 0, seleccion: new Set(), ancla: null,
             delante: null, cambio: null, gracia: 0, forzar: false,
-            ajustado: true };       // «Ajustar» es el zoom por defecto: todo el montaje cabe en el ancho
+            ajustado: true,       // «Ajustar» es el zoom por defecto: todo el montaje cabe en el ancho
+            iconoJugando: undefined };       // el estado que muestra el botón ▶/⏸ (solo se toca el DOM al cambiar)
 const DUCK = Math.pow(10, -14 / 20);   // la música baja 14 dB bajo las voces (como el render)
 const FUNDIDO_ENTRADA = 0.4, FUNDIDO_SALIDA = 3.0, DERIVA_MAX = 0.3;
 const DERIVA_VIDEO = 0.5, GRACIA_MS = 1000, CAMBIO_MAX_MS = 1500;   // vídeo: deriva tolerada, arranque sin seeks, tope de espera del cambio
@@ -2620,11 +2621,6 @@ function buscarLinea(t) {
   pintarLinea();
 }
 
-/** ¿El foco está en un campo donde se escribe? Los atajos de teclado no deben dispararse ahí. */
-function escribiendoEn(el) {
-  return el instanceof HTMLElement && (el.isContentEditable || el.matches("input:not([type=checkbox]), textarea, select"));
-}
-
 /** El segmento que suena (el del cabezal) y sus clips, en orden; null si no hay montaje. */
 function segmentoQueSuena() {
   const x = itemEn(Math.min(tiempoLinea(), L.total - 1e-3));
@@ -2661,7 +2657,7 @@ document.addEventListener("keydown", ev => {
   if (st.pestana !== "linea") return;
   const sola = !(ev.ctrlKey || ev.metaKey || ev.altKey);
   if (sola && ev.key === "Escape" && !$("#lin-ayuda").hidden) { ayudaLinea(false); ev.preventDefault(); ev.stopPropagation(); return; }   // también desde un campo
-  if (sola && !escribiendoEn(ev.target) && ev.key === "Escape") {
+  if (sola && !enCampo(ev.target) && ev.key === "Escape") {
     if (typeof MENU_FOTO !== "undefined" && MENU_FOTO.el) { cerrarMenuFoto(); return; }
     if (typeof edicionCancelar === "function" && edicionCancelar()) return;
     limpiarSeleccion(); return;
@@ -3062,7 +3058,7 @@ function instalarZoomInterfaz() {
     if (ev.deltaY) pedirZoom(ev.deltaY < 0 ? 1 : -1);
   }, { passive: false, capture: true });
   document.addEventListener("keydown", ev => {
-    if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || escribiendoEn(ev.target)) return;
+    if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || enCampo(ev.target)) return;
     const dir = ev.key === "=" || ev.key === "+" ? 1 : ev.key === "-" || ev.key === "_" ? -1 : ev.key === "0" ? 0 : null;
     if (dir === null) return;
     ev.preventDefault();
@@ -3783,7 +3779,7 @@ async function iniciar() {
     if ((ev.ctrlKey || ev.metaKey) && (ev.key === "s" || ev.key === "S")) { ev.preventDefault(); guardarActual(); }
     // Ctrl+1…5: las pestañas, en la app (en el navegador son las del navegador)
     else if (EN_APP && (ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && /^[1-5]$/.test(ev.key) && st.proyecto
-             && !escribiendoEn(ev.target)) {
+             && !enCampo(ev.target)) {
       ev.preventDefault();
       const p = PESTANAS[Number(ev.key) - 1];
       if (p !== st.pestana) irA(p);

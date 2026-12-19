@@ -33,15 +33,22 @@ function teclaDe(ev) {
   return (ctrl ? "Ctrl+" : "") + (ev.altKey ? "Alt+" : "") + (ctrl && ev.shiftKey ? "Mayús+" : "") + k;
 }
 
+const SELECTOR_CAMPO = "input:not([type=checkbox]), textarea, select";   // el checkbox queda fuera a propósito: Espacio reproduce aunque el foco esté en «Seguir el cabezal»
+const SELECTOR_PROPIO = '[role="separator"], [role="listbox"], #lin-segs, ul[tabindex], ol[tabindex]';   // controles que usan las flechas, Inicio y Fin
+
 /** ¿El foco está en un campo donde se escribe? (Sin `instanceof`: este fichero va antes que nada.) */
 function enCampo(el) {
-  return !!el && typeof el.matches === "function" &&
-    (el.isContentEditable === true || el.matches("input:not([type=checkbox]), textarea, select"));
+  return !!el && typeof el.matches === "function" && (el.isContentEditable === true || el.matches(SELECTOR_CAMPO));
+}
+
+/** ¿El foco está en un control con sus propias teclas (divisores, listas desplazables)? Ahí no se consume el evento. */
+function enControlPropio(el) {
+  return !!el && typeof el.closest === "function" && !!el.closest(SELECTOR_PROPIO);
 }
 
 /** Ejecuta la orden de `zona` (o global) cuyo atajo es el del evento. Devuelve si hubo una; el que llama hace `preventDefault`. */
 function despachar(ev, zona) {
-  if (enCampo(ev.target)) return false;
+  if (enCampo(ev.target) || enControlPropio(ev.target)) return false;
   const k = teclaDe(ev);
   if (!k) return false;
   const o = ORDENES.find(x => (x.zona === zona || x.zona === "global") && x.teclas.includes(k) && (!x.disponible || x.disponible()));
