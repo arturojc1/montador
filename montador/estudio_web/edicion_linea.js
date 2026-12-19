@@ -175,8 +175,9 @@ function edicionPulsar(ev, clip) {
     EDL.gesto = { ...base, tipo: "borde", lado: asa.dataset.lado };
     return { borde: true };
   }
-  if (L.herramienta === "cuchilla" && x.tipo === "video") {            // un clic corta: no elige ni mueve el cabezal
-    dividirEn(x, ev);
+  if (L.herramienta === "cuchilla") {                                  // un clic corta: no elige ni mueve el cabezal (el asa de arriba sigue recortando)
+    if (x.tipo === "video") dividirEn(x, ev);
+    else estadoLinea("Las fotos no se dividen", true);
     return { cuchilla: true };
   }
   if (ev.ctrlKey || ev.metaKey || ev.shiftKey) return null;           // Ctrl y Mayús son para elegir
@@ -473,8 +474,8 @@ function cuchillaEn(x, t, sinIman) {
     }
     if (mejor !== null) t = mejor;
   }
-  const tm = x.toma, origen = tm.trozo_entrada_s != null ? tm.trozo_entrada_s : tm.entrada_s;
-  return { t_linea: t, en_s: redondear(origen + (t - x.ini)) };
+  // el clip dibujado va de toma.entrada_s a toma.salida_s (la toma va centrada en el trozo): el motor rechaza lo que caiga fuera del trozo
+  return { t_linea: t, en_s: redondear(x.toma.entrada_s + (t - x.ini)) };
 }
 
 /** Un clic de Cuchilla sobre el clip `x`: manda `dividir` (el rechazo del motor sale por la barra de estado). */

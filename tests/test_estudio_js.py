@@ -4549,6 +4549,18 @@ const tecla = k => { let pv = false; for (const f of teclas) f({ key: k, ctrlKey
   res.mayus = editar();
   res.mayus_sel = run(`L.seleccion.size`);
 
+  // --- el origen es toma.entrada_s (la toma va centrada en el trozo), no trozo_entrada_s ---
+  await cargar(["A", "B", "C"]); fetches.length = 0;
+  run(`L.items[0].toma.entrada_s = 21`);
+  abajo("d1#0", X(2.9), null, { shiftKey: true }); await pausa();
+  res.centrada = editar();
+  // --- una foto no se divide, ni se elige ni se mueve ---
+  await cargar(["A", "B", "C"]); fetches.length = 0; run(`limpiarSeleccion()`);
+  run(`L.items[1].tipo = "foto"; L.items[1].foto = { archivo: "f.jpg" }`);
+  abajo("d1#1", X(5));
+  res.foto = { gesto: run(`EDL.gesto`), sel: sel(), texto: els["#lin-estado"].textContent, error: els["#lin-estado"].cl.has("error") };
+  mover(X(9)); await soltar(X(9)); res.foto_editar = editar().length;
+
   // --- rechazo: se muestra el mensaje del motor tal cual y no se recarga ---
   await cargar(["A", "B", "C"]); fetches.length = 0;
   respEditar = { status: 400, d: { errores: ["d1/A.mp4@20.0: cada mitad necesita al menos 2,0 s"] } };
@@ -4556,6 +4568,7 @@ const tecla = k => { let pv = false; for (const f of teclas) f({ key: k, ctrlKey
   res.rechazo = { texto: els["#lin-estado"].textContent, error: els["#lin-estado"].cl.has("error"), lineas: lineas(), editar: editar().length };
 
   // --- pointermove: ni API ni layout ni recorrer la línea; un solo repintado por fotograma ---
+  run(`quitarCuchilla()`);
   await cargar(["A", "B", "C"]); fetches.length = 0; rafs.length = 0; run(`EDL.pinturas = 0`);
   for (let i = 0; i < 50; i++) mover(X(1) + i * 0.1);
   res.mov_rafs = rafs.length; res.mov_pinturas_antes = run(`EDL.pinturas`);
@@ -4628,6 +4641,14 @@ class TestHerramientas(unittest.TestCase):
 
     def test_cuchilla_mayus_sin_ajuste(self):
         self.assertEqual(self.r["mayus"], [{"accion": "dividir", "refs": ["d1/A.mp4@20.0"], "en_s": 22.9}])
+
+    def test_cuchilla_origen_es_la_entrada_de_la_toma(self):
+        self.assertEqual(self.r["centrada"], [{"accion": "dividir", "refs": ["d1/A.mp4@20.0"], "en_s": 23.9}])   # 21 + 2,9
+
+    def test_cuchilla_no_divide_fotos(self):
+        r = self.r
+        self.assertEqual(r["foto"], {"gesto": None, "sel": [], "texto": "Las fotos no se dividen", "error": True})
+        self.assertEqual(r["foto_editar"], 0)
 
     def test_cuchilla_rechazo_muestra_minimo(self):
         r = self.r["rechazo"]
