@@ -661,11 +661,78 @@ class TestMontaje(unittest.TestCase):
             self.assertEqual(err.getvalue(), "")
             self.assertEqual(total_f, 75 + 12 + 200 + 12 + 300 + 12 + 75)
             self.assertAlmostEqual(dur_video(tmp), total_f / render.FPS, delta=1 / render.FPS + 1e-6)
+            d = {x["codec_type"]: float(x["duration"]) for x in _probe(
+                tmp, "-show_entries", "stream=codec_type,duration")["streams"]}
+            self.assertAlmostEqual(d["audio"], d["video"], delta=0.002)        # sin desfase tras 4 uniones
+            self.assertAlmostEqual(d["audio"], total_f / render.FPS, delta=0.002)
             ultima = ff.call_args_list[-1].args[0]
             self.assertEqual(ultima[ultima.index("-c:v") + 1], "copy")
             self.assertGreater(gris_medio(tmp, 1.5), gris_medio(tmp, 0.0))          # se ve el texto
         finally:
             os.unlink(tmp)
+
+    def test_campos_de_la_firma(self):
+        for campo in ("color_range", "field_order", "channel_layout", "sample_fmt"):
+            self.assertIn(campo, render._CAMPOS_FIRMA)
+
+    def test_audio_exacto_con_muchas_uniones(self):
+        tj = os.path.join(self.tmp, "tj.mp4")
+        os.makedirs(os.path.join(self.d, ".cache"), exist_ok=True)
+        montaje._tarjeta("X", 75, 12, tj, 540, self.tmp, 0, "t")
+        sal = os.path.join(self.tmp, "veinte.mp4")
+        montaje._unir_copia([tj] * 20, sal, 87 * 20, None, "aac", os.path.join(self.d, ".cache"))
+        d = {x["codec_type"]: float(x["duration"]) for x in _probe(
+            sal, "-show_entries", "stream=codec_type,duration")["streams"]}
+        self.assertAlmostEqual(d["video"], 69.6, delta=0.001)
+        self.assertAlmostEqual(d["audio"], d["video"], delta=0.002)
+
+    def test_lista_de_concat_en_cache_y_se_borra(self):
+        vistos = []
+
+        def ffmpeg(args, *a, **k):
+            vistos.append(args[args.index("-i") + 1])
+            self.assertTrue(os.path.isfile(vistos[0]))
+        cache = os.path.join(self.tmp, "cache_lista")
+        os.makedirs(cache)
+        with mock.patch.object(render, "ffmpeg", ffmpeg):
+            montaje._unir_copia(["a.mp4"], os.path.join(self.tmp, "Montajes", "x.en_curso.mp4"), 10, None, "aac", cache)
+        self.assertEqual(os.path.dirname(vistos[0]), cache)
+        self.assertEqual(os.listdir(cache), [])
+        with mock.patch.object(render, "ffmpeg", side_effect=RuntimeError("x")):
+            with self.assertRaises(RuntimeError):
+                montaje._unir_copia(["a.mp4"], os.path.join(self.tmp, "x.mp4"), 10, None, "aac", cache)
+        self.assertEqual(os.listdir(cache), [])
+
+    def test_script_del_grafo_en_el_directorio_pedido(self):
+        ruta = render._escribir_grafo(["a[vout]"], self.tmp)
+        try:
+            self.assertEqual(os.path.dirname(ruta), self.tmp)
+        finally:
+            os.unlink(ruta)
+
+    def test_linea_con_musica_json_roto_no_cae(self):
+        ruta = os.path.join(self.d, "musica.json")
+        with open(ruta, encoding="utf-8") as f:
+            ok = f.read()
+        try:
+            with open(ruta, "w", encoding="utf-8") as f:
+                f.write("{roto")
+            lin = montaje.frames_linea(self.d)
+            self.assertEqual([(l[0], l[1]) for l in lin], [("dia1", None), ("fotos", None)])
+            self.assertTrue(all(l[2] for l in lin))
+        finally:
+            with open(ruta, "w", encoding="utf-8") as f:
+                f.write(ok)
+
+    def test_tanda_final_corta_avisa(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(render.tandas([100, 3], 12, 1), [[0], [1]])    # no cabe el fundido ni moviendo tomas
+        self.assertIn("Aviso", err.getvalue())
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            render.tandas([100] * 8 + [5], 12, 8)
+        self.assertEqual(err.getvalue(), "")
 
     def test_parametros_iguales(self):
         rutas = [self.r1["segmentos"][s]["ruta"] for s in ("dia1", "fotos")]

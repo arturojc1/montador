@@ -12,6 +12,7 @@ import contextlib
 import json
 import os
 import subprocess
+import sys
 import tempfile
 
 from . import elecciones
@@ -208,7 +209,7 @@ def dimensiones(ruta):
 
 
 _CAMPOS_FIRMA = ("codec_type,codec_name,profile,level,width,height,pix_fmt,r_frame_rate,time_base,sample_rate,"
-                 "channels,color_space,color_primaries,color_transfer")
+                 "channels,channel_layout,sample_fmt,color_space,color_primaries,color_transfer,color_range,field_order")
 
 
 def firma_flujos(ruta):
@@ -399,8 +400,9 @@ def cola_transicion(partes, frames, hueco_f):
     return _cola_audio(_cola_video(partes, frames, hueco_f), frames, hueco_f)
 
 
-def _escribir_grafo(partes):
-    fd, script = tempfile.mkstemp(prefix="grafo_", suffix=".txt")
+def _escribir_grafo(partes, dir=None):
+    """Escribe el grafo en un script temporal (en `dir` si se da: el proyecto, no /tmp)."""
+    fd, script = tempfile.mkstemp(prefix="grafo_", suffix=".txt", dir=dir)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(";\n".join(partes) + "\n")
     return script
@@ -492,6 +494,9 @@ def tandas(frames_tomas, hueco_f=0, maximo=None):
         res[-1].insert(0, res[-2].pop())
         if not res[-2]:
             del res[-2]
+    if hueco_f and sum(frames_tomas[i] for i in res[-1]) <= hueco_f:
+        print(f"Aviso: la última tanda ({sum(frames_tomas[i] for i in res[-1])} fotogramas) no cubre el fundido de "
+              f"{hueco_f}: el fundido a negro de la transición será más corto.", file=sys.stderr)
     return res
 
 
@@ -528,7 +533,7 @@ def _tanda_video(tanda, frames_tomas, preparar, tomas_dir, k, W, H, alto, que, h
         partes = _cola_video(partes, frames_tanda, hueco_f)
     partes = con_etiquetas_color(partes)
     salida = os.path.join(tomas_dir, f"tanda{k:03d}.mp4")
-    script = _escribir_grafo(partes)
+    script = _escribir_grafo(partes, tomas_dir)
     try:
         prog = PROGRESO_CODIFICAR
         ffmpeg(cmd + ["-filter_complex_script", script, "-map", "[vout]", "-an", "-r", str(FPS),
@@ -631,7 +636,7 @@ def audio_sobre_video(cmd, partes, salida, frames, que, hueco_f=0):
     os.makedirs(os.path.dirname(os.path.abspath(salida)), exist_ok=True)
     tmp = temporal_junto(salida)
     total = frames + hueco_f
-    script = _escribir_grafo(_cola_audio(partes, frames, hueco_f))
+    script = _escribir_grafo(_cola_audio(partes, frames, hueco_f), os.path.dirname(os.path.abspath(salida)))
     try:
         ffmpeg(cmd + ["-filter_complex_script", script, "-map", "0:v", "-map", "[aout]", "-c:v", "copy", *AUDIO,
                       "-t", f"{total / FPS:.3f}", "-map_chapters", "-1", "-movflags", "+faststart", tmp], que)

@@ -300,9 +300,18 @@ def frames_linea(d, p=None):
     p = proyecto.cargar(d) if p is None else p
     res = []
     # los ficheros se leen una vez, no por segmento
-    canciones, me = musica.cargar(d), elecciones.cargar_musica_estudio(d)
+    try:
+        canciones, me = musica.cargar(d), elecciones.cargar_musica_estudio(d)
+    except (OSError, ValueError) as e:       # un musica.json roto no tumba la Línea: cada segmento lleva el motivo
+        canciones = me = None
+        carga_error = f"no se puede leer la música del proyecto: {e}"
+    else:
+        carga_error = None
     for seg in p.get("segmentos") or ():
         sid = seg.get("id")
+        if carga_error:
+            res.append((sid, None, carga_error))
+            continue
         try:
             tramo = elecciones.tramo_del_segmento(d, sid, p=p, canciones=canciones, musica_estudio=me)
         except ValueError as e:
@@ -369,7 +378,7 @@ def _tarjeta(texto, dur_f, hueco_f, destino, alto, tmpdir, k, que):
               f"fade=t=out:st={dur - FUNDIDO_TARJETA_S:.3f}:d={FUNDIDO_TARJETA_S},"
               f"trim=end_frame={dur_f + hueco_f},setsar=1,{render.ETIQUETAS_COLOR}[vout]",
               f"anullsrc=r=48000:cl=stereo,atrim=duration={dur + td:.3f}[aout]"]
-    script = render._escribir_grafo(partes)
+    script = render._escribir_grafo(partes, tmpdir)
     try:
         render.ffmpeg(["-filter_complex_script", script, "-map", "[vout]", "-map", "[aout]", "-r", str(FPS),
                        *render.salida_video(alto), *render.AUDIO, "-frames:v", str(dur_f + hueco_f),
@@ -378,14 +387,16 @@ def _tarjeta(texto, dur_f, hueco_f, destino, alto, tmpdir, k, que):
         os.unlink(script)
 
 
-def _unir_copia(rutas, tmp, total_f, progreso, audio):
+def _unir_copia(rutas, tmp, total_f, progreso, audio, dir_trabajo):
     """Junta los fragmentos con el demuxer `concat` y `-c:v copy`: memoria casi constante, sin decodificar vídeo.
     `audio`: «copy» o «aac» (recodificar solo el audio de la unión)."""
-    lista = tmp + ".lista.txt"
-    render.lista_concat(rutas, lista)
+    lista = os.path.join(dir_trabajo, f"concat_{os.getpid()}.txt")
     try:
+        render.lista_concat(rutas, lista)
         render.ffmpeg(["-f", "concat", "-safe", "0", "-i", lista, "-map", "0:v", "-map", "0:a", "-c:v", "copy",
-                       *(["-c:a", "copy"] if audio == "copy" else render.AUDIO), "-map_chapters", "-1",
+                       *(["-c:a", "copy"] if audio == "copy" else
+                         ["-af", "aresample=async=1:first_pts=0", *render.AUDIO]),
+                       "-t", f"{total_f / FPS:.3f}", "-map_chapters", "-1",
                        "-movflags", "+faststart", tmp], "unión de los segmentos",
                       progreso=_avance(progreso, total_f / FPS))
     finally:
@@ -393,7 +404,7 @@ def _unir_copia(rutas, tmp, total_f, progreso, audio):
             os.unlink(lista)
 
 
-def _unir_filtro(rutas, frames, tmp, alto, total_f, progreso, techo, codif):
+def _unir_filtro(rutas, frames, tmp, alto, total_f, progreso, techo, codif, dir_trabajo):
     """La unión de siempre, para cuando los fragmentos no tienen los mismos parámetros: los decodifica, los lleva a
     W×H, 25 fps y 48 kHz y los recodifica. Las transiciones ya vienen horneadas: solo concatena."""
     W, H = render.tamano(alto)
@@ -408,7 +419,7 @@ def _unir_filtro(rutas, frames, tmp, alto, total_f, progreso, techo, codif):
     partes.append("".join(etiquetas) + f"concat=n={len(rutas)}:v=1:a=1[vc][ac]")
     partes.append("[vc]format=yuv420p[vout]")
     partes.append(f"[ac]atrim=duration={total_f / FPS:.3f}[aout]")
-    script = render._escribir_grafo(partes)
+    script = render._escribir_grafo(partes, dir_trabajo)
     try:
         extra = COLOR_BT709 if alto in (1080, 2160) else []
         render.ffmpeg(cmd + ["-filter_complex_script", script, "-map", "[vout]", "-map", "[aout]",
@@ -460,10 +471,10 @@ def unir(d, p, segs, salida, alto, progreso=None, techo=(), codif=None):
             frames.append(pz["frames"] + h)
         try:
             if render.parametros_iguales(rutas):
-                _unir_copia(rutas, tmp, total_f, progreso, AUDIO_UNION)
+                _unir_copia(rutas, tmp, total_f, progreso, AUDIO_UNION, os.path.join(d, ".cache"))
             else:
                 print("Aviso: los fragmentos no tienen los mismos parámetros; se unen recodificando.", file=sys.stderr)
-                _unir_filtro(rutas, frames, tmp, alto, total_f, progreso, techo, codif)
+                _unir_filtro(rutas, frames, tmp, alto, total_f, progreso, techo, codif, os.path.join(d, ".cache"))
         except BaseException:               # fallo o cancelación: no dejar «….en_curso.mp4» a medias
             if os.path.exists(tmp):
                 os.unlink(tmp)
