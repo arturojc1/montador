@@ -5035,6 +5035,18 @@ const marcas = () => run(`[L.marcas.a, L.marcas.b]`);
                      lleva_titulo: els["#lin-repetir"].title.includes("activo") };
   rafs.length = 0;
 
+  // --- repintar la pista no escribe en localStorage; Mayús+I no pone marca; el zoom se ignora al arrastrar una marca ---
+  run(`quitarMarcas(); fijarMarca("a", 3); fijarMarca("b", 9)`);
+  const esc1 = escrituras;
+  for (let i = 0; i < 5; i++) run(`pintarMarcas({ append() {} })`);
+  res.repinta_escrituras = escrituras - esc1;
+  run(`quitarMarcas(); L.tPrev = null; tiempoLinea = () => 4`);
+  run(`despachar({ key: "I", shiftKey: true, target: null }, "linea")`); res.mayus_i = marcas();
+  run(`despachar({ key: "I", shiftKey: false, target: null }, "linea")`); res.solo_i = marcas();
+  run(`L.pps = 10; L.arrastreMarca = { cual: "a", origen: 0, rej: [], raf: 0 }; fijarZoom(40)`);
+  res.zoom_arrastrando = run(`L.pps`);
+  run(`L.arrastreMarca = null`);
+
   // --- Claude: el rango solo si hay marcas, y nada de API ---
   fetches.length = 0;
   run(`quitarMarcas(); L.seleccion.clear()`); res.ctx_sin = run(`"rango" in contextoSeleccion()`);
@@ -5109,6 +5121,13 @@ class TestMarcas(unittest.TestCase):
         self.assertEqual(r["otro_proyecto"], [None, None])
         self.assertEqual(r["fuera"], [2, 16])                          # b se limita al total del montaje
         self.assertEqual(r["rotas"], [[None, None], False])
+
+    def test_ajustes_finales_marcas(self):
+        r = self.r
+        self.assertEqual(r["repinta_escrituras"], 0)               # repintar la pista no guarda
+        self.assertEqual(r["mayus_i"], [None, None])               # Mayús+I no es I
+        self.assertEqual(r["solo_i"][0], 4)
+        self.assertEqual(r["zoom_arrastrando"], 10)                # sin zoom mientras se arrastra una marca
 
     def test_marcas_de_otro_proyecto(self):
         r = self.r

@@ -2016,14 +2016,19 @@ function colocarMarcas() {
   if (hayMarcas()) { e.franja.style.left = `${x_(m.a)}px`; e.franja.style.width = `${x_(m.b) - x_(m.a)}px`; }
 }
 
-/** Pone al día franja, asas, botón 🔁 y lo recordado. Sin API. */
-function aplicarMarcas() {
+/** Pone al día franja, asas y botón 🔁, sin guardar (lo usa el repintado de la pista). Sin API. */
+function colocarEstadoMarcas() {
   if (!hayMarcas()) L.bucle = false;
   colocarMarcas();
   const b = $("#lin-repetir");
   b.disabled = !hayMarcas();
   b.setAttribute("aria-pressed", String(L.bucle));
   b.title = hayMarcas() ? `${tituloDe("alternar_bucle")}${L.bucle ? " (activo)" : ""}` : "Repetir entre marcas (marca primero una entrada y una salida)";
+}
+
+/** Lo anterior más lo recordado: se llama solo cuando las marcas cambian. */
+function aplicarMarcas() {
+  colocarEstadoMarcas();
   if (L.marcasProyecto !== undefined) guardarMarcas();      // antes de leer lo recordado no se pisa
 }
 
@@ -2043,7 +2048,7 @@ function pintarMarcas(regla) {
         b = mk("b", "salida", "Marca de salida: arrastra para moverla (Mayús: sin ajuste al compás)");
   regla.append(franja, a, b);
   L.marcaEls = { franja, a, b };
-  aplicarMarcas();
+  colocarEstadoMarcas();
 }
 
 /** Nivel lineal (0–1) a dB, acotado a la escala del medidor y redondeado a 0,5 dB. */
@@ -2212,6 +2217,7 @@ const ALTO_MINI = 56;                        // alto de las miniaturas de la pis
 function ppsAjustado() { return Math.max(($("#tl-scroll").clientWidth - 2) / Math.max(L.total, 1), 0.5); }
 
 function fijarZoom(pps, ancla) {
+  if (L.arrastreMarca) return;                       // el zoom a mitad de arrastre desfasaría el origen de la marca
   const sc = $("#tl-scroll"), min = ppsAjustado();
   const t = ancla !== undefined ? (sc.scrollLeft + ancla) / L.pps : null;
   L.pps = limitar(pps, min, PPS_MAX);

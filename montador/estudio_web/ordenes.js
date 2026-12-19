@@ -28,8 +28,11 @@ const NOMBRE_TECLA = { " ": "Espacio", ArrowLeft: "←", ArrowRight: "→", Arro
 function teclaDe(ev) {
   let k = NOMBRE_TECLA[ev.key] || ev.key;
   if (typeof k !== "string" || ["Control", "Shift", "Alt", "Meta"].includes(k)) return "";
-  if (k.length === 1) k = k.toUpperCase();
   const ctrl = ev.ctrlKey || ev.metaKey;
+  if (k.length === 1) {
+    if (ev.shiftKey && !ctrl) return "";          // Mayús + una letra no es la orden de esa letra
+    k = k.toUpperCase();
+  }
   return (ctrl ? "Ctrl+" : "") + (ev.altKey ? "Alt+" : "") + (ctrl && ev.shiftKey ? "Mayús+" : "") + k;
 }
 
