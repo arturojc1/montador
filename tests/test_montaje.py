@@ -725,7 +725,33 @@ class TestFinalPerfil(unittest.TestCase):
         self.final(perfil="4k", extras=["copia1080"])
         _, (destino, ancho, alto, codif, audio_k) = next(l for l in self.llamadas if l[0] == "recodificar")
         self.assertEqual((ancho, alto, audio_k), (1920, 1080, None))
-        self.assertEqual(codif[-len(montaje.PERFILES["1080"]["techo"]):], montaje.PERFILES["1080"]["techo"])
+        self.assertEqual(codif[-len(montaje.COLOR_BT709):], ["-colorspace", "bt709", "-color_primaries", "bt709",
+                                                              "-color_trc", "bt709"])
+        self.assertIn(montaje.PERFILES["1080"]["techo"][1], codif)
+
+    def test_previa_y_movil_sin_etiquetas_de_color(self):
+        self.final(extras=["previa", "movil"])
+        for _, (destino, _a, _b, codif, _k) in (l for l in self.llamadas if l[0] == "recodificar"):
+            self.assertNotIn("-colorspace", codif)
+
+    def test_aviso_de_capitulo_corto_solo_cambia_la_coma_del_numero(self):
+        lista = [_pieza_seg("a", "Día 1. Llegada", 0, 25 * 6)]
+        _, avisos = montaje.capitulos(lista, 25)
+        self.assertIn("«Día 1. Llegada» dura menos de 10 s (6,0 s)", avisos[-1])
+
+    def test_miniaturas_con_apertura_usan_el_final_del_segmento(self):
+        # segmento de 8 s con apertura de 2 s: tramo de 6 s (150 f) y 200 f en total; tomas en 0 y 5 s (ya desplazadas)
+        pz = _pieza_seg("a", "A", 0, 200)
+        pz["tramo"]["fin_s"] = 6.0
+        edls = {"a": {"tomas": [{"t_segmento_s": 0.0, "ancla": None}, {"t_segmento_s": 5.0, "ancla": "final"}]}}
+        self.assertIn(6.5, montaje.instantes_miniatura([pz], edls, 25))     # centro de 5 s a 8 s
+
+    def test_tiempos_solo_miden_render_y_union(self):
+        reloj = iter([100.0, 110.0, 999.0])          # inicio, tras unir, (cualquier lectura posterior)
+        with mock.patch.object(montaje.time, "monotonic", lambda: next(reloj)):
+            self.final(perfil="4k")
+        with open(os.path.join(self.d, ".cache", "tiempos.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {"4k": 0.5})          # 10 s de render / 20 s de vídeo
 
     def test_recodificar_audio_none_es_copy_y_escala(self):
         cap = []
@@ -811,6 +837,19 @@ class TestFinalPerfil(unittest.TestCase):
         self.assertIn(rutas["copia1080"], faltan)
         self.assertIn(rutas["capitulos"], faltan)
         self.assertIn(rutas["miniaturas"][0], faltan)
+        self.assertFalse(os.path.exists(os.path.join(self.d, ".cache", "tiempos.json")))
+
+    def test_cancelar_con_ctrl_c_deja_el_aviso(self):
+        def cancela(origen, destino, *a, **k):
+            raise KeyboardInterrupt
+        err = io.StringIO()
+        with mock.patch.object(montaje, "recodificar", cancela), contextlib.redirect_stderr(err):
+            with self.assertRaises(KeyboardInterrupt) as cm:
+                self.final(perfil="4k")
+        rutas = proyecto.rutas_salida("T", 1, self.salida, extras=montaje.EXTRAS_4K)
+        self.assertTrue(os.path.isfile(rutas["final"]))
+        self.assertIn(rutas["copia1080"], cm.exception.incompleta.split("Faltan:")[1])
+        self.assertFalse([n for n in self.nombres() if "en_curso" in n])
         self.assertFalse(os.path.exists(os.path.join(self.d, ".cache", "tiempos.json")))
 
     def test_tiempos_se_guardan(self):

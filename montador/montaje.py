@@ -48,6 +48,7 @@ PERFILES = {"4k": {"alto": 2160, "techo": ["-maxrate", "40M", "-bufsize", "80M",
                                            "-level", "5.1"]},
             "1080": {"alto": 1080, "techo": ["-maxrate", "20M", "-bufsize", "40M", "-profile:v", "high",
                                              "-level", "4.1"]}}
+COLOR_BT709 = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
 EXTRAS = ("copia1080", "capitulos", "miniaturas", "movil", "previa", "mlt")
 ORDEN_EXTRAS = ("copia1080", "previa", "movil", "mlt", "capitulos", "miniaturas")    # el orden en que se hacen
 EXTRAS_HOY = ("previa", "movil", "mlt")
@@ -482,8 +483,9 @@ def capitulos(lista, fps=FPS):
         avisos.append(f"YouTube pide al menos 3 capítulos y hay {len(segs)}: no los mostrará")
     for pz in segs:
         if pz["frames"] / fps < 10:
-            avisos.append(f"el capítulo «{pz.get('titulo') or pz['id']}» dura menos de 10 s "
-                          f"({pz['frames'] / fps:.1f} s): YouTube no los muestra".replace(".", ",", 1))
+            dur = f"{pz['frames'] / fps:.1f}".replace(".", ",")
+            avisos.append(f"el capítulo «{pz.get('titulo') or pz['id']}» dura menos de 10 s ({dur} s): "
+                          "YouTube no los muestra")
     return "\n".join(lineas) + "\n", avisos
 
 
@@ -499,7 +501,8 @@ def instantes_miniatura(lista, edls, fps=FPS):
         tomas = (edl or {}).get("tomas") or []
         if not tomas:
             continue
-        ini = render.inicios_frames(tomas, pz["tramo"])
+        # el final de la última toma es el del segmento, que incluye `apertura_s` (t_segmento_s ya la lleva sumada)
+        ini = render.inicios_frames(tomas, pz["tramo"])[:-1] + [pz["frames"]]
         for k, t in enumerate(tomas):
             centro = (pz["en_f"] + (ini[k] + ini[k + 1]) / 2) / fps
             if t.get("ancla") in anclas:
@@ -623,6 +626,7 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
         raise RuntimeError(f"pico real {pico:+.1f} dBTP en el vídeo final (máximo {PICO_MAX_DB:+.1f}): no sigo. "
                            f"Se queda en {tmp} para revisarlo (se borra en el próximo final)")
     proyecto.mover_sin_pisar(tmp, rutas["final"])
+    seg_render = time.monotonic() - t0          # solo render y unión: los extras no cuentan
     resultado = {}
     validado = None
     total_s = total_f / FPS
@@ -632,7 +636,7 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
                 progreso({"paso": extra})
             if extra == "copia1080":
                 recodificar(rutas["final"], rutas["copia1080"], 1920, 1080,
-                            render.CODIFICACION[1080] + PERFILES["1080"]["techo"], None,
+                            render.CODIFICACION[1080] + PERFILES["1080"]["techo"] + COLOR_BT709, None,
                             progreso=progreso, total_s=total_s)
             elif extra in ("previa", "movil"):
                 recodificar(rutas["final"], rutas[extra], *(PREVIA if extra == "previa" else MOVIL),
@@ -665,7 +669,7 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
         e.incompleta = aviso_final_incompleto(rutas, perfil=nombre_perfil)   # lo lee `montador final --progreso`
         raise
     try:
-        _guardar_tiempo(d, nombre_perfil, time.monotonic() - t0, total_s)
+        _guardar_tiempo(d, nombre_perfil, seg_render, total_s)
     except OSError:
         pass                                # el tiempo es solo una estimación: no estropea una final hecha
     return {"version": version, "rutas": rutas, "pico_db": pico, "dur_s": round(total_s, 3),
