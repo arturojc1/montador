@@ -65,13 +65,14 @@ Arturo pasa una o varias carpetas con vídeos, fotos y audio, y recibe un montaj
 - Con lo guardado, comprueba los avisos de falta o sobra antes de montar. Si algo no cabe, díselo: no rellenes ni recortes a escondidas.
 
 **5. Montaje en baja.**
-- Lanza `montar --baja`. Mira las hojas de `previas/`, comprueba las duraciones y los avisos, y pásale los vídeos 540p de cada segmento y el montaje completo.
+- Lanza `montar --baja`. Mira las hojas de `previas/`, comprueba las duraciones y los avisos, y pásale los vídeos 540p de cada segmento y el montaje completo. Los de cada segmento terminan con la transición horneada (fundido a negro y negro después, salvo con «corte»): para ver las transiciones, el montaje completo.
 - Itera en el estudio hasta que te dé el visto bueno.
 - Al pedirle el sí, dile qué saldría: perfil, alcance y las salidas nuevas (máster 4K, copia 1080p, capítulos y miniaturas) además de las de siempre.
 
 **6. Final.**
 - Solo tras el «sí, renderiza»: `final --confirmado`. Ese sí debe nombrar lo que se va a hacer (perfil y alcance); si pide otro perfil o alcance, otro sí.
 - Opciones: `--perfil 4k|1080` (por defecto 1080), `--segmento ID` o `--desde S --hasta S` (segundos de la Línea; no se combinan), `--extras` entre `copia1080,capitulos,miniaturas,movil,previa,mlt` (`--extras ""` = ninguno). Por defecto, sin `--perfil` ni `--extras`: previa, móvil y `.mlt`. Con `--perfil 4k` sin `--extras`: `copia1080,capitulos,miniaturas`. Un `--extras` explícito sustituye a esos valores. `copia1080` se ignora con 1080 y `capitulos` en un parcial (con aviso).
+- **Lánzala siempre con tope de memoria**, porque la CLI no lo lleva (la app sí): `systemd-run --user --scope -p MemoryMax=<~60 % de la RAM> -p MemorySwapMax=0 -p OOMPolicy=continue nice -n 10 montador final --confirmado …`. Si ffmpeg muere sin memoria, dilo y propón 1080p.
 - Antes de lanzar un 4K, avisa de que tarda unas 3-4 veces más que el 1080p y de que ocupa unos 30 MB por segundo de vídeo en disco.
 - Dale las rutas de `Vídeos/Montajes/<Título>/`: el máster (`<Título> vN.mp4`, 1080p o 2160p), y según lo pedido la copia 1080p, la previsualización a 540p, el móvil (720p), el `.mlt` de Shotcut, los capítulos y las cuatro miniaturas. En un parcial los nombres llevan el sufijo del segmento o del tramo.
 - Si se para por un pico de más de −1 dBTP, cuéntaselo.

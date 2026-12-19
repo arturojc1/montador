@@ -54,6 +54,10 @@ Con lo que hayas guardado en el estudio, se monta una versión en **baja resoluc
 `montaje/previas/«<Título> vN (baja).mp4»`. Puedes volver al estudio, cambiar cosas y pedir otra versión en baja
 tantas veces como quieras; solo se rehacen los segmentos que han cambiado.
 
+Ojo: el vídeo 540p de **cada segmento** termina con la transición ya horneada (el fundido a negro y el negro
+posterior, o nada si la transición es «corte»), porque así se une luego sin recodificar. Para ver cómo queda el
+montaje con sus transiciones, mira el **montaje completo** en baja.
+
 ### 6. Final
 **Nada se renderiza en alta resolución sin que tú lo digas expresamente** (por ejemplo, «sí, renderiza la final»).
 Esto vale para cualquier perfil (1080p o 4K) y para cualquier alcance (todo el montaje, un segmento o un tramo):
@@ -96,8 +100,18 @@ En una exportación parcial el nombre lleva el segmento o el tramo («<Título> 
 
 **Cuánto tarda:** el 4K tarda unas 3-4 veces más que el 1080p, y un montaje largo puede ser cuestión de horas. El
 máster se une por fragmentos, así que no hace falta mucha memoria, pero sí disco libre (un 4K ocupa unos 30 MB por
-segundo de vídeo mientras se hace). Si falta espacio, se para antes de empezar. Tras un primer render, la app
-estima el tiempo con lo que tardó el anterior de cada perfil.
+segundo de vídeo mientras se hace). Si falta espacio, se para antes de empezar. Si falta memoria, la exportación se detiene con un aviso
+(prueba con 1080p o cierra otras aplicaciones). Tras un primer render, la app
+estima el tiempo con lo que tardó el anterior de cada perfil (solo cuenta el render del máster, y solo si en
+ese render no se reutilizó ningún segmento de una vez anterior).
+
+**Por la línea de órdenes** no hay tope de memoria (la app sí lo pone). Al lanzar `final` a mano, y sobre todo un
+4K, hazlo así, con un tope de en torno al 60 % de tu RAM:
+
+```
+systemd-run --user --scope -p MemoryMax=<~60 % de la RAM> -p MemorySwapMax=0 -p OOMPolicy=continue \
+  nice -n 10 /home/arturojc/Vídeos/montador/bin/montador final --confirmado …
+```
 
 ## El estudio
 
