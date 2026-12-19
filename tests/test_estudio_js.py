@@ -4181,6 +4181,13 @@ class TestDistribucionLinea(unittest.TestCase):
         self.assertRegex(self.css, r"#p-linea(?::not\(\[hidden\]\))?\s*\{[^}]*display:\s*grid")
         self.assertRegex(self.css, r"#p-linea(?::not\(\[hidden\]\))?\s*\{[^}]*--alto-cabeza")
 
+    def test_el_pie_tiene_capa_propia_para_que_el_video_no_parpadee(self):
+        """La línea de tiempo se actualiza en cada fotograma. Sin capa propia para el pie, WebKitGTK intercala fotogramas
+        viejos del vídeo del visor (medido en la app: ~10 por 40 s sin la capa, 0-2 con ella)."""
+        self.assertRegex(self.css, r"\.lin-pie\s*\{[^}]*will-change:\s*transform")
+        # y el de detrás sigue pintándose (sin hidden/visibility): ocultarlo devolvía los fotogramas negros del cambio
+        self.assertNotRegex(self.css, r"\.lin-pantalla video[^{]*\{[^}]*(visibility:\s*hidden|display:\s*none)")
+
     def test_sin_nota_de_atajos_y_boton_ayuda(self):
         r = self.r
         visor = next(_buscar(self.linea, lambda n: "lin-visor" in _clases(n)))
