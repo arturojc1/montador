@@ -356,7 +356,7 @@ class TestMontaje(unittest.TestCase):
 
     def test_final_a_medias_lleva_incompleta(self):
         with mock.patch.object(montaje, "final", side_effect=RuntimeError("x")) as f:
-            def falla(d, confirmado=False, progreso=None):
+            def falla(d, confirmado=False, progreso=None, **_opciones):
                 e = RuntimeError("falló la móvil")
                 e.incompleta = "AVISO: a medias"
                 raise e
@@ -1394,6 +1394,75 @@ class TestAlto2160(unittest.TestCase):
         libre = mock.Mock(free=int(100e9))
         with mock.patch.object(montaje.shutil, "disk_usage", return_value=libre):
             montaje.comprobar_espacio(["/x", "/y"], 600, 2160)
+
+
+class TestCliFinalOpciones(unittest.TestCase):
+    """`montador final` con las opciones de exportar, con `montaje.final` simulado (nada se renderiza)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="montador-clifinal-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        with open(os.path.join(self.tmp, "proyecto.json"), "w", encoding="utf-8") as f:
+            f.write("{}")
+        self.resultado = {"version": 1, "dur_s": 10.0, "pico_db": -1.5, "segmentos": [], "mlt_validado": True,
+                          "rutas": {"final": "/x/T v1.mp4"}, "extras": [], "perfil": "1080", "alcance": "todo"}
+
+    def final(self, *argv):
+        """(código, stdout, kwargs de la llamada a final o None)."""
+        with mock.patch.object(montaje, "final", return_value=self.resultado) as m, \
+                mock.patch.object(cli, "_lineas_segmentos"):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                codigo, texto = capturar_cli(["final", "--proyecto", self.tmp, *argv])
+        self.err = err.getvalue()
+        return codigo, texto, (m.call_args.kwargs if m.called else None)
+
+    def test_cli_final_sin_opciones_llama_igual_que_hoy(self):
+        codigo, _, kw = self.final("--confirmado")
+        self.assertEqual(codigo, 0)
+        self.assertEqual((kw["confirmado"], kw["perfil"], kw["alcance"], kw["extras"]), (True, None, None, None))
+        codigo, _, kw = self.final()
+        self.assertEqual((codigo, kw), (1, None))
+
+    def test_cli_final_perfil_y_extras(self):
+        _, _, kw = self.final("--confirmado", "--perfil", "4k")
+        self.assertEqual((kw["perfil"], kw["extras"], kw["alcance"]), ("4k", None, None))
+        _, _, kw = self.final("--confirmado", "--perfil", "4k", "--extras", "movil, mlt")
+        self.assertEqual(kw["extras"], ["movil", "mlt"])
+        _, _, kw = self.final("--confirmado", "--extras", "")
+        self.assertEqual(kw["extras"], [])
+        _, _, kw = self.final("--confirmado", "--segmento", "dia1")
+        self.assertEqual(kw["alcance"], {"tipo": "segmento", "id": "dia1"})
+        _, _, kw = self.final("--confirmado", "--desde", "5", "--hasta", "15.5")
+        self.assertEqual(kw["alcance"], {"tipo": "tramo", "desde": 5.0, "hasta": 15.5})
+
+    def test_cli_extra_desconocido(self):
+        codigo, _, kw = self.final("--confirmado", "--extras", "movil,tele")
+        self.assertEqual((codigo, kw), (1, None))
+        self.assertIn("tele", self.err)
+        for valido in montaje.EXTRAS:
+            self.assertIn(valido, self.err)
+        with mock.patch.object(montaje, "final") as m:
+            codigo, texto = capturar_cli(["final", "--confirmado", "--progreso", "--proyecto", self.tmp,
+                                          "--extras", "tele"])
+        self.assertEqual(codigo, 1)
+        self.assertIn("tele", json.loads(texto.splitlines()[-1])["error"])
+        m.assert_not_called()
+
+    def test_cli_segmento_y_tramo_exclusivos(self):
+        for argv in (("--segmento", "a", "--desde", "1", "--hasta", "5"), ("--segmento", "a", "--desde", "1"),
+                     ("--desde", "1"), ("--hasta", "5")):
+            with self.subTest(argv=argv):
+                codigo, _, kw = self.final("--confirmado", *argv)
+                self.assertEqual((codigo, kw), (1, None))
+                self.assertTrue(self.err)
+
+    def test_cli_final_muestra_todas_las_salidas(self):
+        self.resultado.update(rutas={"final": "/x/T v1.mp4", "miniaturas": ["/x/m1.jpg", "/x/m2.jpg"]},
+                              extras=["miniaturas"], avisos=["aviso uno"])
+        _, texto, _ = self.final("--confirmado")
+        for t in ("/x/T v1.mp4", "/x/m1.jpg", "/x/m2.jpg", "aviso uno"):
+            self.assertIn(t, texto)
 
 
 if __name__ == "__main__":
