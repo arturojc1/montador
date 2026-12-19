@@ -1025,6 +1025,8 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
                 texto, avisos = capitulos(lista, FPS)
                 _escribir_atomico(rutas["capitulos"], "".join(f"# Aviso: {a}\n" for a in avisos) + texto)
                 resultado["capitulos"] = texto
+                if avisos:                  # además de en el archivo, para que la interfaz y la CLI los muestren
+                    resultado["avisos"] = resultado.get("avisos", []) + list(avisos)
             elif extra == "miniaturas":
                 instantes = instantes_miniatura(lista_unida, {x["seg"]["id"]: x["edl"] for x in xs}, FPS,
                                                 ventana=plan["ventana"])

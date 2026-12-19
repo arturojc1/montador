@@ -2759,7 +2759,10 @@ const estado = () => {
     estimacion: els["#exp-estimacion"].textContent, extras: x };
 };
 const lineaDe = total => ({ titulo: "Picos", duracion_s: total, segmentos: [
-  { id: "dia1", titulo: "Día 1", inicio_s: 0, duracion_s: 40 }, { id: "dia2", titulo: "Día 2", inicio_s: 40, duracion_s: total - 40 }] });
+  { id: "dia1", titulo: "Día 1", inicio_s: 0, duracion_s: 40, errores: [] }, { id: "dia2", titulo: "Día 2", inicio_s: 40, duracion_s: total - 40 },
+  // no se pueden exportar: con errores (falta material) o sin duración (sin tramo de música)
+  { id: "roto", titulo: "Roto", inicio_s: total, duracion_s: 10, errores: ["falta material: 3 s"] },
+  { id: "vacio", titulo: "Vacío", inicio_s: total, duracion_s: 0, errores: [] }] });
 const SALIDA = {};
 (async () => {
   await pausa();
@@ -2834,7 +2837,8 @@ const SALIDA = {};
   res.paso_miniaturas = els["#compilar-texto"].textContent;
   oyentes["tarea-fin"]({ payload: { tipo: "final", ok: true, resultado: { rutas: {
     final: "/m/Picos/Picos v1.mp4", copia1080: "/m/Picos/Picos v1 (1080p).mp4", capitulos: "/m/Picos/Picos v1 – capítulos.txt",
-    miniaturas: ["/m/Picos/Picos v1 – miniatura 1.jpg", "/m/Picos/Picos v1 – miniatura 2.jpg"] } } } });
+    miniaturas: ["/m/Picos/Picos v1 – miniatura 1.jpg", "/m/Picos/Picos v1 – miniatura 2.jpg"] },
+    avisos: ["YouTube pide al menos 3 capítulos y hay 2: no los mostrará"] } } });
   res.fin_texto = els["#compilar-fin-texto"].textContent;
   res.fin_detalle = els["#compilar-fin-detalle"].textContent;
   res.fin_carpeta = run(`COMP.carpeta`);
@@ -2875,7 +2879,7 @@ class TestExportar(unittest.TestCase):
         marcadas = [k for k, v in d["extras"].items() if v["marcada"]]
         self.assertEqual(sorted(marcadas), ["capitulos", "copia1080", "miniaturas"])
         self.assertFalse(any(v["desactivada"] for v in d["extras"].values()))
-        self.assertEqual(d["titulos"], ["Día 1", "Día 2"])
+        self.assertEqual(d["titulos"], ["Día 1", "Día 2"], "sin los segmentos con errores ni de duración 0")
 
     def test_marcas_habilitan_tramo(self):
         self.assertTrue(self.r["defecto"]["tramo_desactivado"])
@@ -2933,7 +2937,8 @@ class TestExportar(unittest.TestCase):
         self.assertRegex(self.r["paso_miniaturas"], r"^Compilando: miniaturas · \d+ %$")
         self.assertEqual(self.r["fin_texto"], "Exportación lista: Picos v1.mp4")
         self.assertEqual(self.r["fin_detalle"], "Archivos escritos:\n  Picos v1.mp4\n  Picos v1 (1080p).mp4\n  Picos v1 – capítulos.txt\n"
-                                                "  Picos v1 – miniatura 1.jpg\n  Picos v1 – miniatura 2.jpg")
+                                                "  Picos v1 – miniatura 1.jpg\n  Picos v1 – miniatura 2.jpg\n"
+                                                "Aviso: YouTube pide al menos 3 capítulos y hay 2: no los mostrará")
         self.assertEqual(self.r["fin_carpeta"], "/m/Picos")
         self.assertEqual(self.r["fin_memoria"], "No se pudo compilar: La exportación se ha quedado sin memoria; "
                                                 "prueba con 1080p o cierra otras aplicaciones")

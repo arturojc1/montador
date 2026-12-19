@@ -1097,6 +1097,13 @@ class TestFinalPerfil(unittest.TestCase):
         self.assertTrue(lineas[0].startswith("# Aviso: "))
         self.assertEqual(lineas[-2:], ["0:00 A", "0:08 B"])
 
+    def test_avisos_de_capitulos_llegan_al_resultado(self):
+        r = self.final(perfil="4k", extras=["capitulos"])
+        self.assertTrue(r["avisos"] and "al menos 3 capítulos" in r["avisos"][0])
+        with open(r["rutas"]["capitulos"], encoding="utf-8") as f:       # y siguen en el archivo
+            self.assertIn(r["avisos"][0], f.readline())
+        self.assertNotIn("avisos", self.final(perfil="4k", extras=["miniaturas"]))
+
     def test_miniaturas_anclas_y_relleno(self):
         lista = [_pieza_seg("a", "A", 0, 200), _pieza_seg("b", "B", 212, 300)]
         edls = {"a": {"tomas": [{"t_segmento_s": 0.0, "ancla": None}, {"t_segmento_s": 3.0, "ancla": "estribillo"}]},

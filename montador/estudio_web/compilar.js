@@ -232,6 +232,11 @@ function pintarExportar() {
   $("#exp-estimacion").textContent = textoEstimacion();
 }
 
+/** Los segmentos que se pueden exportar solos: sin errores (falta material, sin tramo…) y con duración. */
+function segmentosExportables(segmentos) {
+  return (segmentos || []).filter(s => s && !(s.errores && s.errores.length) && s.duracion_s > 0);
+}
+
 function llenarSegmentosExportar() {
   const ids = EXP.segmentos.map(s => s.id);
   if (!ids.includes(EXP.segmento)) EXP.segmento = ids.length ? ids[0] : null;
@@ -248,7 +253,7 @@ async function abrirExportar() {
   recordadoExportar();
   EXP.alcance = "todo"; EXP.tiempos = null;
   const datos = (typeof L !== "undefined" && L.datos) || null;
-  EXP.segmentos = datos ? datos.segmentos || [] : []; EXP.total = datos ? datos.duracion_s || 0 : 0;
+  EXP.segmentos = datos ? segmentosExportables(datos.segmentos) : []; EXP.total = datos ? datos.duracion_s || 0 : 0;
   llenarSegmentosExportar();
   pintarExportar();
   const dlg = $("#exportar");
@@ -256,7 +261,7 @@ async function abrirExportar() {
   const [t, l] = await Promise.all([pedirSeguro("GET", "/api/tiempos_render"), datos ? null : pedirSeguro("GET", "/api/linea")]);
   if (seq !== EXP.seq) return;                                         // se reabrió mientras llegaba
   if (t.status === 200) EXP.tiempos = t.d;
-  if (l && l.status === 200 && l.d) { EXP.segmentos = l.d.segmentos || []; EXP.total = l.d.duracion_s || 0; llenarSegmentosExportar(); }
+  if (l && l.status === 200 && l.d) { EXP.segmentos = segmentosExportables(l.d.segmentos); EXP.total = l.d.duracion_s || 0; llenarSegmentosExportar(); }
   pintarExportar();
 }
 
