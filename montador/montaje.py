@@ -667,7 +667,9 @@ def _comprobar_pico(ruta, tmp):
 def _recortar(origen, tmp, off_f, dur_f, alto, techo, progreso):
     """Recorta `origen` a [off_f, off_f+dur_f) recodificando (exacto al fotograma) con fundidos de sonido de 0,3 s."""
     dur = dur_f / FPS
-    fade = (f"afade=t=in:st=0:d={FADE_BORDE_S},afade=t=out:st={max(dur - FADE_BORDE_S, 0):.3f}:d={FADE_BORDE_S}")
+    ini = off_f / FPS       # el -ss de salida recorta tras los filtros: los fundidos van en el tiempo del origen
+    fade = (f"afade=t=in:st={ini:.3f}:d={FADE_BORDE_S},"
+            f"afade=t=out:st={ini + max(dur - FADE_BORDE_S, 0):.3f}:d={FADE_BORDE_S}")
     extra = COLOR_BT709 if alto in (1080, 2160) else []
     render.ffmpeg(["-i", origen, "-ss", f"{off_f / FPS:.3f}", "-t", f"{dur:.3f}", "-af", fade,
                    *render.codificacion(alto), "-pix_fmt", "yuv420p", *techo, *extra, *render.AUDIO, "-r", str(FPS),

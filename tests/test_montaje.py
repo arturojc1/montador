@@ -886,7 +886,7 @@ class TestFinalPerfil(unittest.TestCase):
         self.assertEqual(a[a.index("-ss") + 1], "5.000")
         self.assertEqual(a[a.index("-t") + 1], "10.000")
         self.assertLess(a.index("-i"), a.index("-ss"))          # -ss como opción de salida: exacto al fotograma
-        self.assertIn("afade=t=in:st=0:d=0.3,afade=t=out:st=9.700:d=0.3", a[a.index("-af") + 1])
+        self.assertIn("afade=t=in:st=5.000:d=0.3,afade=t=out:st=14.700:d=0.3", a[a.index("-af") + 1])
         self.assertIn("bt709", a)
         self.assertEqual(r["alcance"], "tramo")
         self.assertAlmostEqual(r["dur_s"], 10.0)
