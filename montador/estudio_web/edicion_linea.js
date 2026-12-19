@@ -545,38 +545,60 @@ instalarHerramientas();
 
 // --- arrastrar las marcas de entrada y salida sobre la regla ------------------------------------------------------------
 
-/** El instante al que se ajusta una marca: el compás más cercano del segmento que cubre `t`; sin ajuste con `sinIman` o si el segmento no tiene rejilla. Solo aritmética. */
-function ajustarMarca(t, sinIman) {
-  t = limitar(t, 0, L.total || 0);
-  if (sinIman) return t;
-  const x = itemEn(Math.min(t, (L.total || 0) - 1e-3));
-  const s = x && x.seg, compases = s && s.musica && s.musica.compases;
-  if (!compases || compases.length < 2) return t;
-  const base = s.inicio_s + (s.apertura_s || 0), fin = s.inicio_s + s.duracion_s;
-  let mejor = null;
-  for (const b of compases) {
-    const tb = base + b;
-    if (tb > fin + 1e-6) continue;
-    if (mejor === null || Math.abs(tb - t) < Math.abs(mejor - t)) mejor = tb;
+/** La rejilla de compases de todo el montaje, calculada una vez al empezar un arrastre: [{ini, fin, tb: [s de la línea, en orden]}]
+ * por segmento con música (el compás 0 es el inicio de la música, tras la apertura). */
+function rejillaMarcas() {
+  const vistos = new Set(), rej = [];
+  for (const x of L.items) {
+    const s = x.seg;
+    if (!s || vistos.has(s)) continue;
+    vistos.add(s);
+    const c = s.musica && s.musica.compases;
+    if (!c || c.length < 2) continue;
+    const base = s.inicio_s + (s.apertura_s || 0), fin = s.inicio_s + s.duracion_s;
+    rej.push({ ini: s.inicio_s, fin, tb: c.map(b => base + b).filter(tb => tb <= fin + 1e-6) });
   }
-  return mejor === null ? t : mejor;
+  return rej;
 }
 
-/** `pointerdown` sobre un asa de la regla: empieza a arrastrar esa marca. */
+/** El instante al que se ajusta una marca: el compás más cercano del segmento que cubre `t` (búsqueda binaria en la rejilla
+ * precalculada); sin ajuste con `sinIman` o si el segmento no tiene rejilla. Solo aritmética. */
+function ajustarMarca(t, sinIman, rej = rejillaMarcas()) {
+  t = limitar(t, 0, L.total || 0);
+  if (sinIman) return t;
+  const tt = Math.min(t, (L.total || 0) - 1e-3);
+  const g = rej.find(r => tt >= r.ini && tt < r.fin);
+  if (!g || !g.tb.length) return t;
+  let lo = 0, hi = g.tb.length - 1;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (g.tb[m] < t) lo = m + 1; else hi = m; }
+  const d = g.tb[lo - 1] !== undefined && t - g.tb[lo - 1] < g.tb[lo] - t ? lo - 1 : lo;
+  return g.tb[d];
+}
+
+/** `pointerdown` sobre un asa de la regla: empieza a arrastrar esa marca (con la rejilla de compases precalculada). */
 function marcaPulsar(ev, asa) {
   if (!asa || !asa.dataset || !asa.dataset.marca) return false;
-  L.arrastreMarca = { cual: asa.dataset.marca, origen: origenLienzo() };
+  L.arrastreMarca = { cual: asa.dataset.marca, origen: origenLienzo(), rej: rejillaMarcas(), raf: 0 };
   return true;
 }
 
-/** `pointermove`: mueve la marca (ajustada al compás; Mayús la suelta). Si se cruzan, se ordenan y el asa sigue siendo la que se arrastra. */
+/** `pointermove`: mueve la marca (ajustada al compás; Mayús la suelta). Solo se toca el estado y, una vez por fotograma,
+ * `left` y `width` de la franja y las asas; lo recordado, el `title` del 🔁 y el resto se actualizan al soltar. */
 function marcaMover(ev) {
   const g = L.arrastreMarca;
   if (!g) return false;
-  const t = ajustarMarca((ev.clientX - g.origen) / L.pps, !!ev.shiftKey);
-  fijarMarca(g.cual, t);
+  const t = ajustarMarca((ev.clientX - g.origen) / L.pps, !!ev.shiftKey, g.rej);
+  ponerMarca(g.cual, t);
   g.cual = L.marcas.a === r3(t) ? "a" : "b";          // si se cruzaron, el valor arrastrado quedó en la otra marca
+  if (!g.raf) g.raf = requestAnimationFrame(() => { g.raf = 0; if (L.arrastreMarca === g) colocarMarcas(); });
   return true;
 }
 
-function marcaSoltar() { L.arrastreMarca = null; }
+/** Al soltar: se cancela el fotograma pendiente y se actualiza todo (botón 🔁, `title`, lo recordado). */
+function marcaSoltar() {
+  const g = L.arrastreMarca;
+  if (!g) return;
+  L.arrastreMarca = null;
+  if (g.raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(g.raf);
+  aplicarMarcas();
+}

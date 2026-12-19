@@ -1967,19 +1967,31 @@ function guardarMarcas() {
   catch (e) { /* sin almacenamiento */ }
 }
 
-/** Lo recordado, solo si es del mismo proyecto y cabe en el montaje; si no, sin marcas. */
+/** Lo recordado, solo si es del mismo proyecto (lo que no cabe en el montaje lo recorta `recortarMarcas`); si no, sin marcas.
+ * Anota de qué proyecto son las marcas que hay ahora (`L.marcasProyecto`). */
 function leerMarcas() {
   let g = null;
   try { g = JSON.parse(localStorage.getItem(CLAVE_MARCAS)); } catch (e) { /* sin guardar o roto */ }
   const num_ = v => typeof v === "number" && isFinite(v);
   const titulo = st.proyecto ? st.proyecto.titulo : null;
-  const vale = !!g && typeof g === "object" && g.proyecto === titulo && num_(g.a) && num_(g.b) && g.a >= 0 && g.a < g.b && g.b <= (L.total || Infinity);
+  const vale = !!g && typeof g === "object" && g.proyecto === titulo && num_(g.a) && num_(g.b) && g.a >= 0 && g.a < g.b;
   L.marcas = vale ? { a: g.a, b: g.b } : { a: null, b: null };
   L.bucle = !!(vale && g.bucle === true);
+  L.marcasProyecto = titulo;
 }
 
-/** Pone la marca `cual` («a» entrada, «b» salida) en `t`; si quedan cruzadas se ordenan, y si coinciden se quita la otra. */
-function fijarMarca(cual, t) {
+/** Las marcas han de caber en el montaje: `b` se limita al total y, si la entrada ya no cabe, se descartan las dos.
+ * -> si cambió algo (para repintar y guardar). */
+function recortarMarcas() {
+  const m = L.marcas, total = L.total || 0, a0 = m.a, b0 = m.b;
+  if (m.b !== null && m.b > total) m.b = total;
+  if (m.a !== null && (m.a >= total || (m.b !== null && m.a >= m.b))) { m.a = null; m.b = null; }
+  return m.a !== a0 || m.b !== b0;
+}
+
+/** Pone la marca `cual` («a» entrada, «b» salida) en `t` sin tocar el DOM ni lo guardado (lo usa el arrastre); si quedan
+ * cruzadas se ordenan, y si coinciden se quita la otra. */
+function ponerMarca(cual, t) {
   const m = L.marcas;
   m[cual] = r3(limitar(t, 0, L.total || 0));
   const otra = cual === "a" ? "b" : "a";
@@ -1987,27 +1999,40 @@ function fijarMarca(cual, t) {
     if (m.a > m.b) [m.a, m.b] = [m.b, m.a];
     else if (m.a === m.b) m[otra] = null;
   }
-  aplicarMarcas();
 }
+
+function fijarMarca(cual, t) { ponerMarca(cual, t); aplicarMarcas(); }
 
 function quitarMarcas() { L.marcas = { a: null, b: null }; aplicarMarcas(); }
 
 function alternarBucle() { if (hayMarcas()) { L.bucle = !L.bucle; aplicarMarcas(); } }
 
+/** Coloca la franja y las asas (solo `hidden`, `left` y `width`: es lo único que se toca mientras se arrastra una marca). */
+function colocarMarcas() {
+  const e = L.marcaEls, m = L.marcas;
+  if (!e) return;
+  for (const k of ["a", "b"]) { e[k].hidden = m[k] === null; if (m[k] !== null) e[k].style.left = `${x_(m[k])}px`; }
+  e.franja.hidden = !hayMarcas();
+  if (hayMarcas()) { e.franja.style.left = `${x_(m.a)}px`; e.franja.style.width = `${x_(m.b) - x_(m.a)}px`; }
+}
+
 /** Pone al día franja, asas, botón 🔁 y lo recordado. Sin API. */
 function aplicarMarcas() {
   if (!hayMarcas()) L.bucle = false;
-  const e = L.marcaEls, m = L.marcas;
-  if (e) {
-    for (const k of ["a", "b"]) { e[k].hidden = m[k] === null; if (m[k] !== null) e[k].style.left = `${x_(m[k])}px`; }
-    e.franja.hidden = !hayMarcas();
-    if (hayMarcas()) { e.franja.style.left = `${x_(m.a)}px`; e.franja.style.width = `${x_(m.b) - x_(m.a)}px`; }
-  }
+  colocarMarcas();
   const b = $("#lin-repetir");
   b.disabled = !hayMarcas();
   b.setAttribute("aria-pressed", String(L.bucle));
   b.title = hayMarcas() ? `${tituloDe("alternar_bucle")}${L.bucle ? " (activo)" : ""}` : "Repetir entre marcas (marca primero una entrada y una salida)";
-  if (L.marcasLeidas) guardarMarcas();      // antes de leer lo recordado no se pisa
+  if (L.marcasProyecto !== undefined) guardarMarcas();      // antes de leer lo recordado no se pisa
+}
+
+/** Las marcas son de un proyecto y de un largo de montaje: se releen al cambiar de proyecto y se recortan al cambiar el total. */
+function sincronizarMarcas() {
+  const titulo = st.proyecto ? st.proyecto.titulo : null;
+  const otro = L.marcasProyecto !== titulo;
+  if (otro) leerMarcas();
+  if (recortarMarcas() || otro) aplicarMarcas();
 }
 
 /** Crea la franja y las dos asas dentro de la regla (se llama al pintar la línea). */
@@ -2260,7 +2285,7 @@ function pintarPista() {
   const lienzo = $("#tl-lienzo");
   lienzo.textContent = "";
   if (!L.total) return;
-  if (!L.marcasLeidas) { L.marcasLeidas = true; leerMarcas(); }
+  sincronizarMarcas();
   if (!L.pps || L.ajustado) L.pps = ppsAjustado();
   const W = x_(L.total);
   lienzo.style.width = `${W}px`;
@@ -2620,7 +2645,8 @@ function armarCambio(c) {
 
 function pintarLinea() {
   const t = tiempoLinea();
-  // el bucle (único): al cruzar la marca de salida, vuelve a la de entrada con el mismo salto que cualquier otro
+  // el bucle (único): al cruzar la marca de salida, vuelve a la de entrada con el mismo salto que cualquier otro (también si es
+  // un scrub del usuario más allá de la salida: con 🔁 activo, el cabezal no pasa de la marca de salida)
   if (L.jugando && L.bucle && hayMarcas() && L.tPrev !== null && L.tPrev < L.marcas.b && t >= L.marcas.b) { L.tPrev = null; buscarLinea(L.marcas.a); return; }
   L.tPrev = L.jugando ? t : null;
   if (L.jugando && t >= L.total) { pausarLinea(); L.t = L.total; }

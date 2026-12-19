@@ -4915,7 +4915,9 @@ class TestCabecerasYMedidor(unittest.TestCase):
 
 # --- marcas de entrada y salida y bucle (fase B, Tarea 5) -------------------------------------------------------------
 
-ARNES_MARCAS = _PRELUDIO_HERR + r"""
+ARNES_MARCAS = (_PRELUDIO_HERR
+    .replace("setItem: (k, v) => { almacen[k] = v; }", "setItem: (k, v) => { almacen[k] = v; escrituras++; }")
+    .replace("const almacen = {};", "const almacen = {};\nlet escrituras = 0;", 1)) + r"""
 const teclaCon = (key, extra = {}) => { let pv = false; for (const f of teclas) f({ key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, target: null, preventDefault() { pv = true; }, stopPropagation() {}, ...extra }); return pv; };
 const asa = cual => ({ dataset: { marca: cual } });
 const marcas = () => run(`[L.marcas.a, L.marcas.b]`);
@@ -4926,7 +4928,7 @@ const marcas = () => run(`[L.marcas.a, L.marcas.b]`);
   run(`st.pestana = "linea"; st.proyecto = { titulo: "P" }; L.pps = 10;`);
   await cargar(["A", "B", "C"]);
   res.total = run(`L.total`);
-  run(`L.ajustado = false; L.pps = 10; L.marcasLeidas = true`);          // (pintarPista, que lo hace al pintar, está anulado)
+  run(`L.ajustado = false; L.pps = 10; L.marcasProyecto = "P"`);          // (pintarPista, que sincroniza al pintar, está anulado)
 
   // --- I y O marcan en el cabezal ---
   run(`L.t = 3; L.jugando = false`); res.i = [teclaCon("i"), marcas()];
@@ -4995,8 +4997,43 @@ const marcas = () => run(`[L.marcas.a, L.marcas.b]`);
   almacen["estudio.marcas"] = JSON.stringify({ proyecto: "P", a: 2, b: 5, bucle: true }); run(`leerMarcas()`);
   res.leidas = [marcas(), run(`L.bucle`)];
   almacen["estudio.marcas"] = JSON.stringify({ proyecto: "otro", a: 2, b: 5 }); run(`leerMarcas()`); res.otro_proyecto = marcas();
-  almacen["estudio.marcas"] = JSON.stringify({ proyecto: "P", a: 2, b: 500 }); run(`leerMarcas()`); res.fuera = marcas();
+  almacen["estudio.marcas"] = JSON.stringify({ proyecto: "P", a: 2, b: 500 }); run(`leerMarcas()`); run(`sincronizarMarcas()`); res.fuera = marcas();
   almacen["estudio.marcas"] = "{roto"; run(`leerMarcas()`); res.rotas = [marcas(), run(`L.bucle`)];
+
+  // --- otro proyecto: no se arrastran las marcas del anterior ni se guardan con el título del nuevo ---
+  run(`st.proyecto = { titulo: "P" }; L.marcasProyecto = "P"; quitarMarcas(); fijarMarca("a", 2); fijarMarca("b", 5); L.bucle = true`);
+  run(`st.proyecto = { titulo: "Q" }; sincronizarMarcas()`);
+  res.otro = [marcas(), run(`L.bucle`), JSON.parse(almacen["estudio.marcas"]), run(`L.marcasProyecto`)];
+  run(`fijarMarca("a", 1); fijarMarca("b", 3)`);
+  run(`st.proyecto = { titulo: "P" }; sincronizarMarcas()`);
+  res.vuelve = [marcas(), JSON.parse(almacen["estudio.marcas"]).proyecto];       // (una sola ranura: lo de Q no es de P)
+  // --- el montaje se acorta: b se limita al total; si a ya no cabe, se descartan ---
+  run(`quitarMarcas(); fijarMarca("a", 2); fijarMarca("b", 10); L.total = 6; sincronizarMarcas()`);
+  res.recorta_b = [marcas(), JSON.parse(almacen["estudio.marcas"]).b, run(`hayMarcas()`)];
+  run(`L.total = 2; sincronizarMarcas()`);
+  res.recorta_a = [marcas(), run(`L.bucle`), run(`"rango" in contextoSeleccion()`)];
+  run(`L.total = 16; quitarMarcas(); fijarMarca("a", 5); L.marcas.b = 40; L.total = 16`);
+  run(`sincronizarMarcas()`); res.recorta_rango = run(`contextoSeleccion().rango`);
+  run(`L.marcas.a = 16; L.marcas.b = 30; sincronizarMarcas()`); res.recorta_a_en_total = marcas();
+
+  // --- arrastrar: sin escrituras ni tocar el DOM salvo left/width por fotograma; todo al soltar ---
+  run(`L.total = 16; L.pps = 10; quitarMarcas(); fijarMarca("a", 3); fijarMarca("b", 9); L.bucle = true; aplicarMarcas()`);
+  const caja = () => ({ style: {}, hidden: true });
+  ctx.__els = { franja: caja(), a: caja(), b: caja() }; run(`L.marcaEls = __els; colocarMarcas()`);
+  const titulo0 = els["#lin-repetir"].title, esc0 = escrituras, rafs0 = rafs.length;
+  let cuentaRejilla = 0; ctx.__cuenta = () => cuentaRejilla++;
+  run(`(() => { const o = rejillaMarcas; rejillaMarcas = (...a) => { __cuenta(); return o(...a); }; })()`);
+  ctx.__a = asa("b"); run(`marcaPulsar({}, __a)`);
+  for (let i = 0; i < 40; i++) { ctx.__ev = { clientX: X(9 + i * 0.1), shiftKey: true }; run(`marcaMover(__ev)`); }
+  res.arr_durante = { escrituras: escrituras - esc0, rafs: rafs.length - rafs0, titulo: els["#lin-repetir"].title === titulo0,
+                      rejilla: cuentaRejilla, left_antes: ctx.__els.b.style.left || null };
+  fotograma();
+  res.arr_fotograma = [ctx.__els.b.style.left, ctx.__els.franja.style.width, ctx.__els.franja.hidden];
+  ctx.__ev = { clientX: X(12), shiftKey: true }; run(`marcaMover(__ev)`);
+  run(`marcaSoltar()`);
+  res.arr_soltar = { escrituras: escrituras - esc0, guardada: JSON.parse(almacen["estudio.marcas"]).b, b: ctx.__els.b.style.left,
+                     lleva_titulo: els["#lin-repetir"].title.includes("activo") };
+  rafs.length = 0;
 
   // --- Claude: el rango solo si hay marcas, y nada de API ---
   fetches.length = 0;
@@ -5070,8 +5107,29 @@ class TestMarcas(unittest.TestCase):
         self.assertEqual(r["cruce_sigue"][1], [8, 14])               # sigue siendo la misma asa tras cruzar
         self.assertEqual(r["leidas"], [[2, 5], True])
         self.assertEqual(r["otro_proyecto"], [None, None])
-        self.assertEqual(r["fuera"], [None, None])
+        self.assertEqual(r["fuera"], [2, 16])                          # b se limita al total del montaje
         self.assertEqual(r["rotas"], [[None, None], False])
+
+    def test_marcas_de_otro_proyecto(self):
+        r = self.r
+        self.assertEqual(r["otro"], [[None, None], False, {"proyecto": "Q", "a": None, "b": None, "bucle": False}, "Q"])
+        self.assertEqual(r["vuelve"], [[None, None], "P"])
+
+    def test_marcas_se_recortan_al_montaje(self):
+        r = self.r
+        self.assertEqual(r["recorta_b"], [[2, 6], 6, True])
+        self.assertEqual(r["recorta_a"], [[None, None], False, False])     # la entrada ya no cabe: sin rango para Claude
+        self.assertEqual(r["recorta_rango"], {"desde_s": 5, "hasta_s": 16})
+        self.assertEqual(r["recorta_a_en_total"], [None, None])
+
+    def test_arrastre_sin_trabajo_por_movimiento(self):
+        r = self.r
+        d = r["arr_durante"]
+        self.assertEqual((d["escrituras"], d["rafs"], d["titulo"], d["rejilla"]), (0, 1, True, 1))   # 40 movimientos: ni localStorage ni title, un fotograma, y la rejilla se calcula solo al pulsar
+        self.assertEqual(d["left_antes"], "90px")                        # el DOM no se toca hasta el fotograma
+        self.assertEqual(r["arr_fotograma"], ["129px", "99px", False])    # 9 + 3,9 s sin ajuste (Mayús) = 12,9 s
+        s = r["arr_soltar"]
+        self.assertEqual((s["escrituras"], s["guardada"], s["b"], s["lleva_titulo"]), (1, 12, "120px", True))      # al soltar: una escritura
 
     def test_contexto_claude_lleva_rango(self):
         r = self.r
