@@ -168,7 +168,10 @@ function tiempoAproximado(s) {
   return m < 60 ? `unos ${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
 }
 
-function marcasExportar() { return typeof hayMarcas === "function" && hayMarcas() ? { a: L.marcas.a, b: L.marcas.b } : null; }
+/** Las marcas, si delimitan un tramo exportable (el motor exige al menos 1 s). */
+function marcasExportar() {
+  return typeof hayMarcas === "function" && hayMarcas() && L.marcas.b - L.marcas.a >= 1 ? { a: L.marcas.a, b: L.marcas.b } : null;
+}
 
 /** Lo que se puede elegir ahora: la copia solo con 4K, los capítulos solo con «todo», el tramo solo con marcas. */
 function disponibleExportar() {

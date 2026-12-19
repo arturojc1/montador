@@ -2808,6 +2808,10 @@ const SALIDA = {};
   await clic("#exp-ok");
   res.invoca_tramo = llamadas("compilar").pop();
   oyentes["tarea-fin"]({ payload: { tipo: "final", ok: false, error: "x" } });
+  run(`L.marcas = { a: 10, b: 10.6 }`);
+  await abrir();
+  res.tramo_corto = els["#exp-alcance-tramo"].disabled;
+  await clic("#exp-cancelar");
   run(`L.marcas = { a: null, b: null }`);
 
   // estimación con tiempos medidos
@@ -2881,6 +2885,7 @@ class TestExportar(unittest.TestCase):
         self.assertEqual(self.r["invoca_tramo"]["opciones"],
                          {"perfil": "4k", "alcance": "tramo", "desde": 12.5, "hasta": 40, "extras": ["copia1080", "miniaturas"]})
         self.assertTrue(self.r["tramo_sin_marcas"])
+        self.assertTrue(self.r["tramo_corto"], "un tramo de menos de 1 s no se puede exportar")
 
     def test_copia_solo_con_4k(self):
         a = self.r["en_1080"]["extras"]["copia1080"]
