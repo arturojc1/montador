@@ -542,3 +542,41 @@ function instalarHerramientas() {
   pintarHerramientas();
 }
 instalarHerramientas();
+
+// --- arrastrar las marcas de entrada y salida sobre la regla ------------------------------------------------------------
+
+/** El instante al que se ajusta una marca: el compás más cercano del segmento que cubre `t`; sin ajuste con `sinIman` o si el segmento no tiene rejilla. Solo aritmética. */
+function ajustarMarca(t, sinIman) {
+  t = limitar(t, 0, L.total || 0);
+  if (sinIman) return t;
+  const x = itemEn(Math.min(t, (L.total || 0) - 1e-3));
+  const s = x && x.seg, compases = s && s.musica && s.musica.compases;
+  if (!compases || compases.length < 2) return t;
+  const base = s.inicio_s + (s.apertura_s || 0), fin = s.inicio_s + s.duracion_s;
+  let mejor = null;
+  for (const b of compases) {
+    const tb = base + b;
+    if (tb > fin + 1e-6) continue;
+    if (mejor === null || Math.abs(tb - t) < Math.abs(mejor - t)) mejor = tb;
+  }
+  return mejor === null ? t : mejor;
+}
+
+/** `pointerdown` sobre un asa de la regla: empieza a arrastrar esa marca. */
+function marcaPulsar(ev, asa) {
+  if (!asa || !asa.dataset || !asa.dataset.marca) return false;
+  L.arrastreMarca = { cual: asa.dataset.marca, origen: origenLienzo() };
+  return true;
+}
+
+/** `pointermove`: mueve la marca (ajustada al compás; Mayús la suelta). Si se cruzan, se ordenan y el asa sigue siendo la que se arrastra. */
+function marcaMover(ev) {
+  const g = L.arrastreMarca;
+  if (!g) return false;
+  const t = ajustarMarca((ev.clientX - g.origen) / L.pps, !!ev.shiftKey);
+  fijarMarca(g.cual, t);
+  g.cual = L.marcas.a === r3(t) ? "a" : "b";          // si se cruzaron, el valor arrastrado quedó en la otra marca
+  return true;
+}
+
+function marcaSoltar() { L.arrastreMarca = null; }

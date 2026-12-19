@@ -1869,6 +1869,9 @@ const L = { datos: null, items: [], total: 0, t: 0, jugando: false, t0: 0, reloj
             ajustado: true,       // «Ajustar» es el zoom por defecto: todo el montaje cabe en el ancho
             iconoJugando: undefined,         // el estado que muestra el botón ▶/⏸ (solo se toca el DOM al cambiar)
             pistas: { v1: { oculta: false }, a1: { silencio: false }, a2: { silencio: false } },   // solo la vista previa (nunca el render)
+            marcas: { a: null, b: null },    // entrada y salida sobre la regla (s; siempre a < b); solo la vista previa
+            bucle: false,                    // 🔁: al llegar a la marca de salida, vuelve a la de entrada (único mecanismo de bucle de la Línea)
+            tPrev: null,                     // el instante del fotograma anterior al reproducir (para detectar que se cruza la salida)
             medidor: { musica: NaN, voz: NaN } };            // lo último escrito en el medidor (solo se toca el DOM al cambiar)
 const DUCK = Math.pow(10, -14 / 20);   // la música baja 14 dB bajo las voces (como el render)
 const FUNDIDO_ENTRADA = 0.4, FUNDIDO_SALIDA = 3.0, DERIVA_MAX = 0.3;
@@ -1950,6 +1953,72 @@ function instalarPistas() {
     b.addEventListener("click", () => fijarPista(id, !L.pistas[id][campo]));
   }
   aplicarPistas();
+}
+
+// --- marcas de entrada y salida y bucle (solo la vista previa: nunca estudio/*.json ni el render) ----------------------
+
+const CLAVE_MARCAS = "estudio.marcas";
+
+/** ¿Hay las dos marcas? */
+function hayMarcas() { const m = L.marcas; return m.a !== null && m.b !== null && m.a < m.b; }
+
+function guardarMarcas() {
+  try { localStorage.setItem(CLAVE_MARCAS, JSON.stringify({ proyecto: st.proyecto ? st.proyecto.titulo : null, a: L.marcas.a, b: L.marcas.b, bucle: L.bucle })); }
+  catch (e) { /* sin almacenamiento */ }
+}
+
+/** Lo recordado, solo si es del mismo proyecto y cabe en el montaje; si no, sin marcas. */
+function leerMarcas() {
+  let g = null;
+  try { g = JSON.parse(localStorage.getItem(CLAVE_MARCAS)); } catch (e) { /* sin guardar o roto */ }
+  const num_ = v => typeof v === "number" && isFinite(v);
+  const titulo = st.proyecto ? st.proyecto.titulo : null;
+  const vale = !!g && typeof g === "object" && g.proyecto === titulo && num_(g.a) && num_(g.b) && g.a >= 0 && g.a < g.b && g.b <= (L.total || Infinity);
+  L.marcas = vale ? { a: g.a, b: g.b } : { a: null, b: null };
+  L.bucle = !!(vale && g.bucle === true);
+}
+
+/** Pone la marca `cual` («a» entrada, «b» salida) en `t`; si quedan cruzadas se ordenan, y si coinciden se quita la otra. */
+function fijarMarca(cual, t) {
+  const m = L.marcas;
+  m[cual] = r3(limitar(t, 0, L.total || 0));
+  const otra = cual === "a" ? "b" : "a";
+  if (m[otra] !== null) {
+    if (m.a > m.b) [m.a, m.b] = [m.b, m.a];
+    else if (m.a === m.b) m[otra] = null;
+  }
+  aplicarMarcas();
+}
+
+function quitarMarcas() { L.marcas = { a: null, b: null }; aplicarMarcas(); }
+
+function alternarBucle() { if (hayMarcas()) { L.bucle = !L.bucle; aplicarMarcas(); } }
+
+/** Pone al día franja, asas, botón 🔁 y lo recordado. Sin API. */
+function aplicarMarcas() {
+  if (!hayMarcas()) L.bucle = false;
+  const e = L.marcaEls, m = L.marcas;
+  if (e) {
+    for (const k of ["a", "b"]) { e[k].hidden = m[k] === null; if (m[k] !== null) e[k].style.left = `${x_(m[k])}px`; }
+    e.franja.hidden = !hayMarcas();
+    if (hayMarcas()) { e.franja.style.left = `${x_(m.a)}px`; e.franja.style.width = `${x_(m.b) - x_(m.a)}px`; }
+  }
+  const b = $("#lin-repetir");
+  b.disabled = !hayMarcas();
+  b.setAttribute("aria-pressed", String(L.bucle));
+  b.title = hayMarcas() ? `${tituloDe("alternar_bucle")}${L.bucle ? " (activo)" : ""}` : "Repetir entre marcas (marca primero una entrada y una salida)";
+  if (L.marcasLeidas) guardarMarcas();      // antes de leer lo recordado no se pisa
+}
+
+/** Crea la franja y las dos asas dentro de la regla (se llama al pintar la línea). */
+function pintarMarcas(regla) {
+  const franja = document.createElement("div"); franja.className = "tl-franja"; franja.hidden = true;
+  const mk = (k, cls, titulo) => { const d = document.createElement("div"); d.className = `tl-marca ${cls}`; d.dataset.marca = k; d.title = titulo; d.hidden = true; return d; };
+  const a = mk("a", "entrada", "Marca de entrada: arrastra para moverla (Mayús: sin ajuste al compás)"),
+        b = mk("b", "salida", "Marca de salida: arrastra para moverla (Mayús: sin ajuste al compás)");
+  regla.append(franja, a, b);
+  L.marcaEls = { franja, a, b };
+  aplicarMarcas();
 }
 
 /** Nivel lineal (0–1) a dB, acotado a la escala del medidor y redondeado a 0,5 dB. */
@@ -2054,7 +2123,8 @@ function instalarTransporteLinea() {
     b.title = tituloDe(orden);
     b.addEventListener("click", () => ejecutar(orden));
   }
-  $("#lin-repetir").title = "Repetir entre marcas (aún sin marcas)";
+  $("#lin-repetir").addEventListener("click", () => ejecutar("alternar_bucle"));
+  aplicarMarcas();
   iconoPlayLinea();
 }
 function instalarAyudaLinea() {
@@ -2190,6 +2260,7 @@ function pintarPista() {
   const lienzo = $("#tl-lienzo");
   lienzo.textContent = "";
   if (!L.total) return;
+  if (!L.marcasLeidas) { L.marcasLeidas = true; leerMarcas(); }
   if (!L.pps || L.ajustado) L.pps = ppsAjustado();
   const W = x_(L.total);
   lienzo.style.width = `${W}px`;
@@ -2207,6 +2278,7 @@ function pintarPista() {
     regla.append(tk);
   }
   lienzo.append(regla);
+  pintarMarcas(regla);
 
   const pista = cls => { const p = document.createElement("div"); p.className = `tl-pista ${cls}`; lienzo.append(p); return p; };
   const pSeg = pista("tl-p-seg"), pVid = pista("tl-p-video"), pVoz = pista("tl-p-voz"), pMus = pista("tl-p-musica");
@@ -2548,6 +2620,9 @@ function armarCambio(c) {
 
 function pintarLinea() {
   const t = tiempoLinea();
+  // el bucle (único): al cruzar la marca de salida, vuelve a la de entrada con el mismo salto que cualquier otro
+  if (L.jugando && L.bucle && hayMarcas() && L.tPrev !== null && L.tPrev < L.marcas.b && t >= L.marcas.b) { L.tPrev = null; buscarLinea(L.marcas.a); return; }
+  L.tPrev = L.jugando ? t : null;
   if (L.jugando && t >= L.total) { pausarLinea(); L.t = L.total; }
   const x = itemEn(Math.min(t, L.total - 1e-3));
   const [va, vb] = videosLinea(), img = $("#lin-foto");
@@ -2735,6 +2810,12 @@ registrar({ id: "deshacer", zona: "linea", texto: "Deshacer el último cambio", 
 for (const [h, texto, tecla] of [["seleccion", "Herramienta Selección", "V"], ["recorte", "Herramienta Recorte", "T"], ["cuchilla", "Herramienta Cuchilla", "C"]])
   registrar({ id: "herramienta_" + h, zona: "linea", texto, teclas: [tecla], hacer: () => { if (typeof fijarHerramienta === "function") fijarHerramienta(h); } });
 
+// las marcas de entrada y salida y el bucle (arriba)
+registrar({ id: "marcar_entrada", zona: "linea", texto: "Marcar entrada", teclas: ["I"], hacer: () => { if (L.total) fijarMarca("a", tiempoLinea()); } });
+registrar({ id: "marcar_salida", zona: "linea", texto: "Marcar salida", teclas: ["O"], hacer: () => { if (L.total) fijarMarca("b", tiempoLinea()); } });
+registrar({ id: "quitar_marcas", zona: "linea", texto: "Quitar marcas", teclas: ["Alt+X"], hacer: quitarMarcas });
+registrar({ id: "alternar_bucle", zona: "linea", texto: "Repetir entre marcas", teclas: [], disponible: hayMarcas, hacer: alternarBucle });
+
 document.addEventListener("keydown", ev => {
   if (st.pestana !== "linea") return;
   const sola = !(ev.ctrlKey || ev.metaKey || ev.altKey);
@@ -2874,8 +2955,10 @@ function contextoSeleccion() {
              entrada_s: tm.entrada_s, salida_s: tm.salida_s, ...base, voz: !!tm.voz, ancla: tm.ancla || null,
              tras: tm.tras || null, descripcion: tm.descripcion || "", tipo: "video" };
   });
-  return { proyecto: { titulo: st.proyecto ? st.proyecto.titulo : null }, cabezal_s: r3(tiempoLinea()),
-           deshecho: CL.deshecho, fragmentos };
+  const ctx = { proyecto: { titulo: st.proyecto ? st.proyecto.titulo : null }, cabezal_s: r3(tiempoLinea()),
+                deshecho: CL.deshecho, fragmentos };
+  if (hayMarcas()) ctx.rango = { desde_s: r3(L.marcas.a), hasta_s: r3(L.marcas.b) };
+  return ctx;
 }
 function r3(x) { return Math.round(x * 1000) / 1000; }
 
@@ -3789,6 +3872,8 @@ async function iniciar() {
   sc.addEventListener("pointerdown", ev => {
     if (ev.button !== 0 || !L.total) return;
     if (ev.target === sc) return;                      // la barra de desplazamiento
+    const asa = ev.target && typeof ev.target.closest === "function" ? ev.target.closest(".tl-marca") : null;
+    if (asa && typeof marcaPulsar === "function") { ev.preventDefault(); sc.setPointerCapture(ev.pointerId); marcaPulsar(ev, asa); return; }   // arrastrar una marca (edicion_linea.js)
     const clip = ev.target && typeof ev.target.closest === "function" ? ev.target.closest(".tl-clip") : null;
     const gesto = clip && typeof edicionPulsar === "function" ? edicionPulsar(ev, clip) : null;   // recortar o mover (edicion_linea.js)
     if (gesto && gesto.cuchilla) return;                 // la Cuchilla solo corta: ni elige ni mueve el cabezal
@@ -3808,11 +3893,12 @@ async function iniciar() {
     resaltar(null);
   });
   sc.addEventListener("pointermove", ev => {
+    if (typeof marcaMover === "function" && marcaMover(ev)) return;
     if (typeof edicionMover === "function" && edicionMover(ev)) return;
     if (L.arrastrando) scrubLinea(ev);
   });
-  sc.addEventListener("pointerup", ev => { if (typeof edicionSoltar === "function") edicionSoltar(ev); L.arrastrando = false; });
-  sc.addEventListener("pointercancel", () => { if (typeof edicionCancelar === "function") edicionCancelar(); L.arrastrando = false; });
+  sc.addEventListener("pointerup", ev => { if (typeof marcaSoltar === "function") marcaSoltar(); if (typeof edicionSoltar === "function") edicionSoltar(ev); L.arrastrando = false; });
+  sc.addEventListener("pointercancel", () => { if (typeof marcaSoltar === "function") marcaSoltar(); if (typeof edicionCancelar === "function") edicionCancelar(); L.arrastrando = false; });
   sc.addEventListener("scroll", () => { programarMinis(); if (typeof cerrarMenuFoto === "function") cerrarMenuFoto(); });
   sc.addEventListener("contextmenu", ev => {
     const clip = clipDe(ev);

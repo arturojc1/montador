@@ -411,7 +411,7 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .lin-pantalla video.delante { z-index: 2; }      /* el de detrás se pinta igual (opacity 0 podría no componerse en WebKitGTK) */
 .lin-pantalla img { transform-origin: center; }
 /* «ocultar V1» (solo la vista previa): una capa con el fondo del visor, sin tocar los <video> (nada de display/visibility) */
-.lin-pantalla.v1-oculta::after { content: ""; position: absolute; inset: 0; z-index: 3; background: var(--video); }
+.lin-pantalla.v1-oculta::after { content: ""; position: absolute; inset: 0; z-index: 3; background: var(--video); pointer-events: none; }
 /* el transporte: tiempo a la izquierda, ← Reproducir → en el centro, segmento y clip (recortados) y «?» a la derecha */
 .lin-controles { flex: none; height: 36px; display: grid; grid-template-columns: minmax(max-content, 1fr) auto minmax(28px, 1fr); gap: 8px; align-items: center; }
 .lin-botones { display: flex; gap: 6px; align-items: center; }
@@ -510,7 +510,7 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .tl-n.tl-n-video { height: var(--tl-video); }
 .tl-n:nth-child(4) { height: var(--tl-voz); }
 .tl-n.tl-n-musica { height: var(--tl-musica); border-bottom: 0; }
-.tl-scroll { flex: 1; overflow-x: auto; overflow-y: hidden; position: relative; cursor: text; user-select: none; touch-action: pan-x; }
+.tl-scroll { flex: 1; overflow-x: auto; overflow-y: hidden; position: relative; cursor: text; user-select: none; -webkit-user-select: none; touch-action: pan-x; }
 .tl-lienzo { position: relative; min-width: 100%; }
 .tl-regla { position: relative; height: var(--tl-regla); border-bottom: 1px solid var(--borde); background: var(--boton); }
 .tl-tick { position: absolute; bottom: 0; width: 1px; height: 5px; background: var(--suave); opacity: .6; }
@@ -654,3 +654,12 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
   background: var(--papel); color: var(--texto); border-radius: var(--radio); box-shadow: 0 4px 16px rgba(0, 0, 0, .35); }
 .tl-menu button { text-align: left; padding: 6px 10px; background: none; border: 0; border-radius: var(--radio); color: inherit; cursor: pointer; font: inherit; }
 .tl-menu button:hover { background: var(--boton); }
+
+/* marcas de entrada y salida sobre la regla: franja de 10 px con --hilo y dos asas (sin bordes de acento) */
+.tl-franja { position: absolute; top: 0; height: 10px; background: var(--hilo); pointer-events: none; }
+.tl-marca { position: absolute; top: 0; bottom: 0; width: 9px; margin-left: -4px; cursor: ew-resize; z-index: 2; }
+.tl-marca::before { content: ""; position: absolute; left: 4px; top: 0; bottom: 0; width: 1px; background: var(--hilo-f); }
+.tl-marca::after { content: ""; position: absolute; top: 0; width: 5px; height: 10px; background: var(--hilo-f); }
+.tl-marca.entrada::after { left: 4px; }
+.tl-marca.salida::after { left: 0; }
+.lin-ico[aria-pressed="true"] { background: var(--hilo); color: var(--texto); }
