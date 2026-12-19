@@ -406,7 +406,8 @@ def _unir_copia(rutas, tmp, total_f, progreso, audio, dir_trabajo):
 
 def _unir_filtro(rutas, frames, tmp, alto, total_f, progreso, techo, codif, dir_trabajo):
     """La unión de siempre, para cuando los fragmentos no tienen los mismos parámetros: los decodifica, los lleva a
-    W×H, 25 fps y 48 kHz y los recodifica. Las transiciones ya vienen horneadas: solo concatena."""
+    W×H, 25 fps y 48 kHz y los recodifica. Las transiciones ya vienen horneadas: solo concatena. Abre todos los
+    fragmentos en una orden: vale en 540 y 1080, pero en 4K `unir` no la usa (falla con un error claro)."""
     W, H = render.tamano(alto)
     cmd, partes, etiquetas = [], [], []
     for k, (ruta, fr) in enumerate(zip(rutas, frames)):
@@ -472,6 +473,11 @@ def unir(d, p, segs, salida, alto, progreso=None, techo=(), codif=None):
         try:
             if render.parametros_iguales(rutas):
                 _unir_copia(rutas, tmp, total_f, progreso, AUDIO_UNION, os.path.join(d, ".cache"))
+            elif alto == 2160:
+                # el respaldo abriría todos los fragmentos 4K en una sola orden (decodificación y memoria a lo
+                # grande): en 4K no se usa, se pide rehacer los fragmentos
+                raise RuntimeError("Los fragmentos no coinciden en su codificación; borra previas/segmentos y vuelve "
+                                   "a exportar")
             else:
                 print("Aviso: los fragmentos no tienen los mismos parámetros; se unen recodificando.", file=sys.stderr)
                 _unir_filtro(rutas, frames, tmp, alto, total_f, progreso, techo, codif, os.path.join(d, ".cache"))

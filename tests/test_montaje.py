@@ -1376,11 +1376,13 @@ class TestAlto2160(unittest.TestCase):
         self.assertEqual(render.INTERMEDIA_CRF[2160], "12")
         self.assertEqual(render.codificacion(2160), render.codificacion(1080))
 
-    def test_unir_pasa_el_techo_al_maestro(self):
-        cmd = self._unir(2160, montaje.PERFILES["4k"]["techo"])
-        self.assertEqual(cmd[cmd.index("-maxrate") + 1], "40M")
-        self.assertEqual(cmd[cmd.index("-level") + 1], "5.1")
-        self.assertIn("bt709", cmd)
+    def test_unir_en_4k_no_usa_el_respaldo_de_filtro(self):
+        llamadas = []
+        with mock.patch.object(render, "ffmpeg", lambda *a, **k: llamadas.append(a)):
+            with self.assertRaisesRegex(RuntimeError, "no coinciden.*borra previas/segmentos"):
+                self._unir(2160, montaje.PERFILES["4k"]["techo"])
+        self.assertEqual(llamadas, [])
+        self.assertEqual([f for f in os.listdir(self.tmp) if f.endswith(".en_curso.mp4")], [])
 
     def test_unir_1080_lleva_techo_20M(self):
         cmd = self._unir(1080, montaje.PERFILES["1080"]["techo"])

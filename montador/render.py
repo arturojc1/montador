@@ -129,7 +129,7 @@ def ffmpeg(args, que="ffmpeg", progreso=None):
     return subprocess.CompletedProcess(proc.args, 0)
 
 
-# Aviso de progreso del segmento que se está renderizando (lo pone montaje); solo lo usa `codificar`.
+# Aviso de progreso del segmento que se está renderizando (lo pone montaje); lo usan los renders de segmentos.
 # Es global del proceso y no es seguro con hilos: solo lo fija la CLI (`montar`/`final`), que renderiza en serie.
 PROGRESO_CODIFICAR = None
 
@@ -417,26 +417,6 @@ def _escribir_grafo(partes, dir=None):
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(";\n".join(partes) + "\n")
     return script
-
-
-def codificar(cmd, partes, salida, alto, frames, que, hueco_f=0):
-    """Escribe el grafo en un script, codifica [vout]+[aout] en un temporal junto a `salida` y lo coloca con
-    os.replace (los segmentos son caché: se pueden rehacer). `hueco_f`: la transición horneada (ver cola_transicion);
-    el archivo dura `frames + hueco_f`. Lleva el techo de tasa y las etiquetas de color de su alto."""
-    os.makedirs(os.path.dirname(os.path.abspath(salida)), exist_ok=True)
-    tmp = temporal_junto(salida)
-    total = frames + hueco_f
-    script = _escribir_grafo(cola_transicion(partes, frames, hueco_f))
-    try:
-        ffmpeg(cmd + ["-filter_complex_script", script, "-map", "[vout]", "-map", "[aout]",
-                      "-r", str(FPS), *salida_video(alto), *AUDIO,
-                      "-frames:v", str(total), "-t", f"{total / FPS:.3f}",
-                      "-map_chapters", "-1", "-movflags", "+faststart", tmp], que, progreso=PROGRESO_CODIFICAR)
-        os.replace(tmp, salida)
-    finally:
-        os.unlink(script)
-        if os.path.exists(tmp):
-            os.unlink(tmp)
 
 
 def rangos_voz(edl):
