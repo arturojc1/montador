@@ -411,7 +411,7 @@ class TestMontaje(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 montaje.final(self.d, confirmado=True, validar_mlt=False)
         # el pico alto para antes de mover el final y de hacer las demás salidas
-        def union_falsa(d, p, segs, salida, alto, progreso=None):
+        def union_falsa(d, p, segs, salida, alto, progreso=None, techo=()):
             tmp = render.temporal_junto(salida)
             shutil.copyfile(self.r1["salida"], tmp)
             return [], 1, tmp
@@ -427,7 +427,7 @@ class TestMontaje(unittest.TestCase):
     def test_final_que_falla_tras_mover_el_1080p_avisa_de_lo_que_falta(self):
         salida_dir = tempfile.mkdtemp(dir=self.tmp, prefix="Montajes-fallo ")
 
-        def union_falsa(d, p, segs, salida, alto, progreso=None):
+        def union_falsa(d, p, segs, salida, alto, progreso=None, techo=()):
             tmp = render.temporal_junto(salida)
             shutil.copyfile(self.r1["salida"], tmp)
             return [], 1, tmp
@@ -619,6 +619,215 @@ class TestMontaje(unittest.TestCase):
         self.assertGreater(gris_medio(tmp, 1.5), gris_medio(tmp, 0.0))      # se ve el texto
         self.assertFalse([n for n in os.listdir(os.path.join(self.d, ".cache")) if n.startswith("tarjetas.")])
         self.assertEqual(render.escapar_filtro("a'b:c,d"), "a\\\\\\'b\\\\:c\\,d")
+
+
+RECODIFICAR_REAL = montaje.recodificar
+
+
+def _pieza_seg(sid, titulo, en_f, frames, tomas=()):
+    return {"tipo": "segmento", "id": sid, "titulo": titulo, "ruta": f"{sid}.mp4", "frames": frames, "en_f": en_f,
+            "tramo": {"inicio_s": 0.0, "fin_s": frames / render.FPS, "ruta": "c.mp3"}}
+
+
+class TestFinalPerfil(unittest.TestCase):
+    """`final` con perfil y extras, con todo simulado (ni ffmpeg ni render reales)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="montador-perfil-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.d = os.path.join(self.tmp, "proy")
+        os.makedirs(self.d)
+        self.salida = os.path.join(self.tmp, "Montajes")
+        self.llamadas = []                     # (nombre, args)
+        self.espacio = []
+        xs = [{"seg": {"id": "a", "titulo": "A"}, "tramo": {"inicio_s": 0.0, "fin_s": 8.0, "ruta": "c.mp3"},
+               "edl": {"tipo": "clips", "frames": 200, "tomas": [
+                   {"t_segmento_s": 0.0, "ancla": None}, {"t_segmento_s": 3.0, "ancla": "estribillo"}]}},
+              {"seg": {"id": "b", "titulo": "B"}, "tramo": {"inicio_s": 0.0, "fin_s": 12.0, "ruta": "c.mp3"},
+               "edl": {"tipo": "clips", "frames": 300, "tomas": [{"t_segmento_s": 0.0, "ancla": None}]}}]
+        self.parches = [
+            mock.patch.object(proyecto, "cargar", lambda d: {"titulo": "T", "transicion": {"tipo": "corte"}}),
+            mock.patch.object(montaje, "preparar", lambda d, p=None: xs),
+            mock.patch.object(montaje, "_render_segmentos", lambda d, xs_, alto, prog, hoja=False: [
+                (x, {"ruta": "x.mp4", "frames": x["edl"]["frames"], "dur_s": x["edl"]["frames"] / 25,
+                     "pico_db": -3, "reutilizado": False, "hoja": None, "avisos": []}) for x in xs_]),
+            mock.patch.object(montaje, "unir", self.unir),
+            mock.patch.object(montaje, "comprobar_espacio", lambda dirs, dur, alto: self.espacio.append(
+                (list(dirs), dur, alto))),
+            mock.patch.object(render, "pico_real_db", lambda r: -3.0),
+            mock.patch.object(montaje, "recodificar", self.recodificar),
+            mock.patch.object(render, "ffmpeg", self.ffmpeg),
+            mock.patch.object(mlt, "escribir", lambda d, segs, ruta: open(ruta, "w").close()),
+            mock.patch.object(mlt, "hay_melt", lambda: False),
+        ]
+        for pa in self.parches:
+            pa.start()
+            self.addCleanup(pa.stop)
+
+    def unir(self, d, p, segs, salida, alto, progreso=None, techo=()):
+        self.llamadas.append(("unir", (alto, list(techo))))
+        tmp = render.temporal_junto(salida)
+        open(tmp, "w").close()
+        lista, _, total = montaje.piezas(p, segs)
+        return lista, total, tmp
+
+    def recodificar(self, origen, destino, ancho, alto, codif, audio_k, progreso=None, total_s=None):
+        self.llamadas.append(("recodificar", (destino, ancho, alto, list(codif), audio_k)))
+        open(destino, "w").close()
+
+    def ffmpeg(self, args, que="ffmpeg", progreso=None):
+        self.llamadas.append(("ffmpeg", list(args)))
+        open(args[-1], "w").close()
+
+    def final(self, **kw):
+        return montaje.final(self.d, confirmado=True, salida_dir=self.salida, **kw)
+
+    def nombres(self):
+        return sorted(os.listdir(os.path.join(self.salida, "T")))
+
+    def test_final_sin_opciones_igual_que_hoy(self):
+        r = self.final()
+        self.assertEqual(sorted(r["rutas"]), ["final", "mlt", "movil", "previa"])
+        self.assertEqual(r["perfil"], "1080")
+        self.assertEqual(r["extras"], ["previa", "movil", "mlt"])
+        self.assertEqual(self.llamadas[0], ("unir", (1080, montaje.PERFILES["1080"]["techo"])))
+        self.assertEqual(self.espacio[0][2], 1080)
+        self.assertEqual(self.espacio[0][0], [self.d, os.path.join(self.salida, "T")])
+        self.assertAlmostEqual(self.espacio[0][1], 20.0)
+        self.assertEqual(self.nombres(), ["T v1 (móvil).mp4", "T v1 (previsualización 540p).mp4", "T v1.mlt",
+                                          "T v1.mp4"])
+        self.assertNotIn("capitulos", r)
+
+    def test_final_4k_extras_por_defecto(self):
+        r = self.final(perfil="4k")
+        self.assertEqual(self.llamadas[0], ("unir", (2160, montaje.PERFILES["4k"]["techo"])))
+        self.assertEqual(self.espacio[0][2], 2160)
+        self.assertEqual(r["extras"], ["copia1080", "capitulos", "miniaturas"])
+        self.assertEqual(sorted(r["rutas"]), ["capitulos", "copia1080", "final", "miniaturas"])
+        self.assertEqual(len(r["miniaturas"]), 4)
+        self.assertTrue(all(os.path.isfile(m) for m in r["miniaturas"]))
+        self.assertTrue(r["capitulos"].startswith("0:00 A\n"))
+        self.assertIn("T v1 (1080p).mp4", self.nombres())
+        self.assertIn("T v1 – capítulos.txt", self.nombres())
+
+    def test_final_extras_explicitos_sustituyen(self):
+        r = self.final(perfil="4k", extras=["movil"])
+        self.assertEqual(r["extras"], ["movil"])
+        self.assertEqual(self.nombres(), ["T v1 (móvil).mp4", "T v1.mp4"])
+
+    def test_copia1080_ignorada_con_perfil_1080(self):
+        r = self.final(perfil="1080", extras=["copia1080", "movil"])
+        self.assertEqual(r["extras"], ["movil"])
+        self.assertNotIn("copia1080", r["rutas"])
+        self.assertEqual(self.nombres(), ["T v1 (móvil).mp4", "T v1.mp4"])
+
+    def test_copia_1080_copia_el_audio(self):
+        self.final(perfil="4k", extras=["copia1080"])
+        _, (destino, ancho, alto, codif, audio_k) = next(l for l in self.llamadas if l[0] == "recodificar")
+        self.assertEqual((ancho, alto, audio_k), (1920, 1080, None))
+        self.assertEqual(codif[-len(montaje.PERFILES["1080"]["techo"]):], montaje.PERFILES["1080"]["techo"])
+
+    def test_recodificar_audio_none_es_copy_y_escala(self):
+        cap = []
+        with mock.patch.object(render, "ffmpeg", lambda a, *k, **kw: (cap.append(list(a)), open(a[-1], "w").close())):
+            RECODIFICAR_REAL(os.path.join(self.tmp, "o.mp4"), os.path.join(self.tmp, "d.mp4"), 1920, 1080,
+                                ["-c:v", "libx264"], None)
+        a = cap[0]
+        self.assertEqual(a[a.index("-c:a") + 1], "copy")
+        self.assertNotIn("-b:a", a)
+        self.assertIn("scale=1920:1080:flags=lanczos,setsar=1", a[a.index("-vf") + 1])
+
+    def test_capitulos_formato_y_avisos(self):
+        lista = [_pieza_seg("a", "Día 1", 0, 25 * 60), _pieza_seg("b", "Día 2", 25 * 65, 25 * 6)]
+        texto, avisos = montaje.capitulos(lista, 25)
+        self.assertEqual(texto, "0:00 Día 1\n1:05 Día 2\n")
+        self.assertEqual(len(avisos), 2)          # menos de 3 capítulos y uno de 6 s
+        self.assertTrue(any("3" in a for a in avisos) and any("10 s" in a for a in avisos))
+        largo = [_pieza_seg("a", "A", 0, 25 * 20), _pieza_seg("b", "B", 25 * 3700, 25 * 20),
+                 _pieza_seg("c", "C", 25 * 3725, 25 * 20)]
+        texto, avisos = montaje.capitulos(largo, 25)
+        self.assertEqual(texto.splitlines(), ["0:00 A", "1:01:40 B", "1:02:05 C"])
+        self.assertEqual(avisos, [])
+
+    def test_capitulos_primero_en_cero_con_tarjeta(self):
+        lista = [{"tipo": "tarjeta", "texto": "T", "frames": 75, "en_f": 0}, _pieza_seg("a", "A", 87, 500)]
+        texto, _ = montaje.capitulos(lista, 25)
+        self.assertEqual(texto, "0:00 A\n")
+
+    def test_capitulos_avisos_al_principio_del_archivo(self):
+        self.final(perfil="4k", extras=["capitulos"])
+        with open(os.path.join(self.salida, "T", "T v1 – capítulos.txt"), encoding="utf-8") as f:
+            lineas = f.read().splitlines()
+        self.assertTrue(lineas[0].startswith("# Aviso: "))
+        self.assertEqual(lineas[-2:], ["0:00 A", "0:08 B"])
+
+    def test_miniaturas_anclas_y_relleno(self):
+        lista = [_pieza_seg("a", "A", 0, 200), _pieza_seg("b", "B", 212, 300)]
+        edls = {"a": {"tomas": [{"t_segmento_s": 0.0, "ancla": None}, {"t_segmento_s": 3.0, "ancla": "estribillo"}]},
+                "b": {"tomas": [{"t_segmento_s": 0.0, "ancla": None}]}}
+        ins = montaje.instantes_miniatura(lista, edls, 25)
+        self.assertEqual(len(ins), 4)
+        self.assertIn(5.5, ins)                       # centro de la toma con ancla (3 s a 8 s)
+        self.assertIn(8.48 + 6.0, [round(i, 2) for i in ins])    # la toma más larga: todo el segmento b
+        self.assertEqual(ins, sorted(ins))
+        self.assertTrue(all(b - a >= 2.0 for a, b in zip(ins, ins[1:])))
+        sin = montaje.instantes_miniatura([_pieza_seg("a", "A", 0, 500)], {}, 25)    # sin tomas: repartidos
+        self.assertEqual(len(sin), 4)
+        self.assertTrue(all(0 < i < 20 for i in sin))
+
+    def test_siguiente_version_cuenta_sufijos_y_1080p(self):
+        carpeta = os.path.join(self.tmp, "M")
+        os.makedirs(os.path.join(carpeta, "T"))
+        for n in ("T v2 (1080p).mp4", "T v3 – Día 1.mp4", "T v4 – capítulos.txt", "T v5 – miniatura 2.jpg"):
+            open(os.path.join(carpeta, "T", n), "w").close()
+        self.assertEqual(proyecto.siguiente_version(carpeta, "T"), 6)
+
+    def test_rutas_salida_extras_y_sufijo(self):
+        r = proyecto.rutas_salida("T", 2, self.salida, sufijo=" – Día 1", extras=["copia1080", "miniaturas"])
+        base = os.path.join(self.salida, "T", "T v2 – Día 1")
+        self.assertEqual(r["final"], base + ".mp4")
+        self.assertEqual(r["copia1080"], base + " (1080p).mp4")
+        self.assertEqual(r["miniaturas"], [f"{base} – miniatura {k}.jpg" for k in range(1, 5)])
+        self.assertEqual(sorted(r), ["copia1080", "final", "miniaturas"])
+        self.assertEqual(sorted(proyecto.rutas_salida("T", 1, self.salida)), ["final", "mlt", "movil", "previa"])
+
+    def test_cancelar_no_deja_a_medias(self):
+        def falla(origen, destino, *a, **k):
+            if "(1080p)" in destino:
+                raise RuntimeError("falló la copia")
+            return self.recodificar(origen, destino, *a, **k)
+
+        err = io.StringIO()
+        with mock.patch.object(montaje, "recodificar", falla), contextlib.redirect_stderr(err):
+            with self.assertRaises(RuntimeError) as cm:
+                self.final(perfil="4k")
+        rutas = proyecto.rutas_salida("T", 1, self.salida, extras=montaje.EXTRAS_4K)
+        self.assertTrue(os.path.isfile(rutas["final"]))                 # el máster sigue ahí
+        self.assertFalse(os.path.exists(rutas["copia1080"]))
+        self.assertFalse([n for n in self.nombres() if "en_curso" in n])
+        aviso = cm.exception.incompleta
+        escritas, faltan = aviso.split("Faltan:")
+        self.assertIn(rutas["final"], escritas)
+        self.assertIn(rutas["copia1080"], faltan)
+        self.assertIn(rutas["capitulos"], faltan)
+        self.assertIn(rutas["miniaturas"][0], faltan)
+        self.assertFalse(os.path.exists(os.path.join(self.d, ".cache", "tiempos.json")))
+
+    def test_tiempos_se_guardan(self):
+        self.final(perfil="4k")
+        with open(os.path.join(self.d, ".cache", "tiempos.json"), encoding="utf-8") as f:
+            datos = json.load(f)
+        self.assertEqual(list(datos), ["4k"])
+        self.assertGreaterEqual(datos["4k"], 0)
+        self.final()
+        with open(os.path.join(self.d, ".cache", "tiempos.json"), encoding="utf-8") as f:
+            self.assertEqual(sorted(json.load(f)), ["1080", "4k"])
+
+    def test_perfil_y_alcance_invalidos(self):
+        for kw in ({"perfil": "8k"}, {"alcance": "parcial"}, {"extras": ["tele"]}):
+            with self.assertRaises(ValueError):
+                self.final(**kw)
+        self.assertFalse(os.path.exists(self.salida))
 
 
 class TestAlto2160(unittest.TestCase):

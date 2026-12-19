@@ -19,6 +19,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 
 from . import catalogo, elecciones, fotos, mlt, proyecto, render
 from .render import FPS
@@ -47,6 +48,10 @@ PERFILES = {"4k": {"alto": 2160, "techo": ["-maxrate", "40M", "-bufsize", "80M",
                                            "-level", "5.1"]},
             "1080": {"alto": 1080, "techo": ["-maxrate", "20M", "-bufsize", "40M", "-profile:v", "high",
                                              "-level", "4.1"]}}
+EXTRAS = ("copia1080", "capitulos", "miniaturas", "movil", "previa", "mlt")
+ORDEN_EXTRAS = ("copia1080", "previa", "movil", "mlt", "capitulos", "miniaturas")    # el orden en que se hacen
+EXTRAS_HOY = ("previa", "movil", "mlt")
+EXTRAS_4K = ("copia1080", "capitulos", "miniaturas")
 MB_POR_S = {540: 2, 1080: 8, 2160: 30}      # disco estimado por segundo de vídeo y alto (con intermedias)
 
 
@@ -428,14 +433,17 @@ def montar(d, baja=True, progreso=None):
 
 
 def recodificar(origen, destino, ancho, alto, codif, audio_k, progreso=None, total_s=None):
-    """`origen` a ancho×alto en un temporal junto a `destino` y movimiento exclusivo (no pisa)."""
+    """`origen` a ancho×alto en un temporal junto a `destino` y movimiento exclusivo (no pisa).
+    `audio_k`: kbps del AAC; None copia el audio de `origen` (-c:a copy)."""
     proyecto.comprobar_libres([destino])
     tmp = render.temporal_junto(destino)
     if os.path.exists(tmp):
         os.unlink(tmp)
     try:
         render.ffmpeg(["-i", origen, "-vf", f"scale={ancho}:{alto}:flags=lanczos,setsar=1", *codif,
-                       "-pix_fmt", "yuv420p", "-r", str(FPS), "-c:a", "aac", "-b:a", f"{audio_k}k", "-ar", "48000",
+                       "-pix_fmt", "yuv420p", "-r", str(FPS),
+                       *(["-c:a", "copy"] if audio_k is None else ["-c:a", "aac", "-b:a", f"{audio_k}k",
+                                                                   "-ar", "48000"]),
                        "-map_chapters", "-1", "-movflags", "+faststart", tmp], f"recodificar {destino}",
                        progreso=_avance(progreso, total_s) if total_s else None)
         proyecto.mover_sin_pisar(tmp, destino)
@@ -457,66 +465,209 @@ def segmentos_mlt(lista, final):
     return res
 
 
-def aviso_final_incompleto(rutas, salida=None):
-    """Avisa (en stderr) de qué salidas de la versión están escritas y cuáles faltan. El 1080p no se borra."""
-    nombres = {"final": "vídeo final 1080p", "previa": "previsualización 540p", "movil": "versión móvil",
-               "mlt": "proyecto de Shotcut (.mlt)"}
-    hechas = [f"  - {nombres[k]}: {v}" for k, v in rutas.items() if os.path.exists(v)]
-    faltan = [f"  - {nombres[k]}: {v}" for k, v in rutas.items() if not os.path.exists(v)]
+def _hms(s):
+    s = int(s)
+    h, m = divmod(s // 60, 60)
+    return f"{h}:{m:02d}:{s % 60:02d}" if h else f"{m}:{s % 60:02d}"
+
+
+def capitulos(lista, fps=FPS):
+    """Capítulos de YouTube de la línea de tiempo: («M:SS Título» por pieza `segmento`, avisos).
+    El primero va en 0:00 aunque haya tarjeta inicial. Avisos si hay menos de 3 o alguno dura menos de 10 s."""
+    segs = [pz for pz in lista if pz["tipo"] == "segmento"]
+    lineas = [f"{_hms(0 if k == 0 else pz['en_f'] / fps)} {pz.get('titulo') or pz['id']}"
+              for k, pz in enumerate(segs)]
+    avisos = []
+    if len(segs) < 3:
+        avisos.append(f"YouTube pide al menos 3 capítulos y hay {len(segs)}: no los mostrará")
+    for pz in segs:
+        if pz["frames"] / fps < 10:
+            avisos.append(f"el capítulo «{pz.get('titulo') or pz['id']}» dura menos de 10 s "
+                          f"({pz['frames'] / fps:.1f} s): YouTube no los muestra".replace(".", ",", 1))
+    return "\n".join(lineas) + "\n", avisos
+
+
+def instantes_miniatura(lista, edls, fps=FPS):
+    """4 instantes (s) del máster para las miniaturas: el centro de las tomas con ancla (apertura, estribillo,
+    final; hasta 3) y el de la toma más larga; sin duplicados a menos de 2 s; si faltan, repartidos.
+    `edls`: {id del segmento: edl}."""
+    anclas = {"apertura": 0, "estribillo": 1, "final": 2}
+    con_ancla, mayor = [], None
+    total = max((pz["en_f"] + pz["frames"] for pz in lista), default=0) / fps
+    for pz in lista:
+        edl = (edls or {}).get(pz.get("id")) if pz["tipo"] == "segmento" else None
+        tomas = (edl or {}).get("tomas") or []
+        if not tomas:
+            continue
+        ini = render.inicios_frames(tomas, pz["tramo"])
+        for k, t in enumerate(tomas):
+            centro = (pz["en_f"] + (ini[k] + ini[k + 1]) / 2) / fps
+            if t.get("ancla") in anclas:
+                con_ancla.append((anclas[t["ancla"]], centro))
+            if mayor is None or ini[k + 1] - ini[k] > mayor[0]:
+                mayor = (ini[k + 1] - ini[k], centro)
+    candidatos = [c for _, c in sorted(con_ancla)[:3]] + ([mayor[1]] if mayor else [])
+    res = []
+    def anadir(t):
+        if len(res) < 4 and all(abs(t - r) >= 2.0 for r in res):
+            res.append(t)
+    for t in candidatos:
+        anadir(t)
+    n = 5
+    while len(res) < 4 and n <= 200:
+        for j in range(1, n):
+            anadir(total * j / n)
+        n += 1
+    while len(res) < 4:                                  # un vídeo de pocos segundos: se admiten cercanos
+        res.append(total * (len(res) + 1) / 5)
+    return [round(t, 3) for t in sorted(res)]
+
+
+def _planas(rutas):
+    """Todas las rutas de salida en una lista (las miniaturas van en una lista dentro del dict)."""
+    return [r for v in rutas.values() for r in (v if isinstance(v, list) else [v])]
+
+
+def aviso_final_incompleto(rutas, salida=None, perfil=None):
+    """Avisa (en stderr) de qué salidas de la versión están escritas y cuáles faltan. El máster no se borra."""
+    nombres = {"final": "vídeo final 4K" if perfil == "4k" else "vídeo final 1080p", "copia1080": "copia 1080p",
+               "previa": "previsualización 540p", "movil": "versión móvil", "mlt": "proyecto de Shotcut (.mlt)",
+               "capitulos": "capítulos", "miniaturas": "miniatura"}
+    hechas, faltan = [], []
+    for k, v in rutas.items():
+        for r in (v if isinstance(v, list) else [v]):
+            (hechas if os.path.exists(r) else faltan).append(f"  - {nombres[k]}: {r}")
     texto = ("AVISO: la versión final se ha quedado a medias (un paso ha fallado después de mover el vídeo "
-             "1080p a Montajes; no se ha borrado nada).\nEscritas:\n" + ("\n".join(hechas) or "  (ninguna)")
+             "final a Montajes; no se ha borrado nada).\nEscritas:\n" + ("\n".join(hechas) or "  (ninguna)")
              + "\nFaltan:\n" + ("\n".join(faltan) or "  (ninguna)"))
     print(texto, file=salida or sys.stderr, flush=True)
     return texto
 
 
-def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None):
-    """La versión final en Montajes/<título>/ («<título> vN» siguiente libre): 1080p, previsualización 540p,
-    móvil 720p y .mlt. Se niega sin `confirmado`. Para si el pico real del 1080p pasa de −1 dBTP.
-    `progreso`: callable (evento: dict) -> None (pasos «segmento», «unir», «previa», «movil» y «mlt»).
-    -> {version, rutas, pico_db, dur_s, segmentos, mlt_validado (True, o None si no hay melt)}."""
+def _guardar_tiempo(d, perfil, segundos_render, dur_s):
+    """.cache/tiempos.json: {perfil: segundos de render por segundo de vídeo} del último render."""
+    ruta = os.path.join(d, ".cache", "tiempos.json")
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            datos = json.load(f)
+        if not isinstance(datos, dict):
+            datos = {}
+    except (OSError, ValueError):
+        datos = {}
+    if dur_s > 0:
+        datos[perfil] = round(segundos_render / dur_s, 3)
+        _escribir_si_cambia(ruta, datos)
+
+
+def _escribir_atomico(ruta, texto=None, hacer=None):
+    """Escribe `ruta` sin pisar: temporal junto a ella (lo rellena `hacer(tmp)` o `texto`) y movimiento exclusivo."""
+    proyecto.comprobar_libres([ruta])
+    tmp = render.temporal_junto(ruta)
+    if os.path.exists(tmp):
+        os.unlink(tmp)
+    try:
+        if hacer:
+            hacer(tmp)
+        else:
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(texto)
+        proyecto.mover_sin_pisar(tmp, ruta)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None, perfil=None, alcance=None,
+          extras=None):
+    """La versión final en Montajes/<título>/ («<título> vN» siguiente libre). Se niega sin `confirmado`.
+    `perfil`: "1080" (None) o "4k": el alto del máster. `extras`: de EXTRAS; None = previa, móvil y .mlt (lo de
+    hoy) y, con perfil "4k", copia 1080p, capítulos y miniaturas. `copia1080` se ignora con el perfil 1080.
+    `alcance`: solo «todo» (None) de momento. Para si el pico real del máster pasa de −1 dBTP.
+    `progreso`: callable (evento: dict) -> None (pasos «segmento», «unir», «copia1080», «previa», «movil», «mlt»,
+    «capitulos» y «miniaturas»).
+    -> {version, rutas, pico_db, dur_s, segmentos, mlt_validado (True, o None si no hay melt), perfil, extras
+    y, si se pidieron, capitulos (texto) y miniaturas (rutas)}."""
     if confirmado is not True:
         raise SinConfirmar("la versión final solo se renderiza con confirmación explícita "
                            "(montador final --confirmado), después de revisar la versión en baja")
+    if alcance not in (None, "todo"):
+        raise ValueError(f"alcance no válido: {alcance!r} (de momento solo «todo»)")
+    nombre_perfil = perfil or "1080"
+    if nombre_perfil not in PERFILES:
+        raise ValueError(f"perfil no válido: {perfil!r} (vale {' o '.join(PERFILES)})")
+    if extras is None:
+        extras = EXTRAS_4K if perfil == "4k" else EXTRAS_HOY
+    desconocidos = [e for e in extras if e not in EXTRAS]
+    if desconocidos:
+        raise ValueError(f"extra no válido: {', '.join(map(str, desconocidos))} (valen {', '.join(EXTRAS)})")
+    extras = [e for e in ORDEN_EXTRAS if e in extras and not (e == "copia1080" and nombre_perfil == "1080")]
+    alto, techo = PERFILES[nombre_perfil]["alto"], PERFILES[nombre_perfil]["techo"]
     p = proyecto.cargar(d)
     titulo = p["titulo"]
     xs = preparar(d, p)
     version = proyecto.siguiente_version(salida_dir, titulo)
-    rutas = proyecto.rutas_salida(titulo, version, salida_dir)
-    proyecto.comprobar_libres(list(rutas.values()))
+    rutas = proyecto.rutas_salida(titulo, version, salida_dir, extras=extras)
+    proyecto.comprobar_libres(_planas(rutas))
+    # la duración se conoce sin renderizar: los frames de cada segmento están en su EDL
+    _, _, dur_f = piezas(p, [(x, {"ruta": None, "frames": x["edl"]["frames"]}) for x in xs])
+    comprobar_espacio([d, os.path.dirname(rutas["final"])], dur_f / FPS, alto)
     os.makedirs(os.path.join(d, ".cache"), exist_ok=True)
-    segs = _render_segmentos(d, xs, 1080, progreso)
+    t0 = time.monotonic()
+    segs = _render_segmentos(d, xs, alto, progreso)
     os.makedirs(os.path.dirname(rutas["final"]), exist_ok=True)
     if progreso:
         progreso({"paso": "unir"})
-    lista, total_f, tmp = unir(d, p, segs, rutas["final"], 1080, progreso)
+    lista, total_f, tmp = unir(d, p, segs, rutas["final"], alto, progreso, techo=techo)
     pico = round(render.pico_real_db(tmp), 2)
     if pico > PICO_MAX_DB:
         raise RuntimeError(f"pico real {pico:+.1f} dBTP en el vídeo final (máximo {PICO_MAX_DB:+.1f}): no sigo. "
                            f"Se queda en {tmp} para revisarlo (se borra en el próximo final)")
     proyecto.mover_sin_pisar(tmp, rutas["final"])
+    resultado = {}
+    validado = None
+    total_s = total_f / FPS
     try:
-        for paso, clave, medida in (("previa", "previa", PREVIA), ("movil", "movil", MOVIL)):
+        for extra in extras:
             if progreso:
-                progreso({"paso": paso})
-            recodificar(rutas["final"], rutas[clave], *medida, progreso=progreso, total_s=total_f / FPS)
-        if progreso:
-            progreso({"paso": "mlt"})
-        tmp_mlt = render.temporal_junto(rutas["mlt"])
-        if os.path.exists(tmp_mlt):
-            os.unlink(tmp_mlt)
-        validado = None
-        try:
-            mlt.escribir(d, segmentos_mlt(lista, rutas["final"]), tmp_mlt)
-            if validar_mlt and mlt.hay_melt():
-                mlt.validar(tmp_mlt)
-                validado = True
-            proyecto.mover_sin_pisar(tmp_mlt, rutas["mlt"])
-        finally:
-            if os.path.exists(tmp_mlt):
-                os.unlink(tmp_mlt)
+                progreso({"paso": extra})
+            if extra == "copia1080":
+                recodificar(rutas["final"], rutas["copia1080"], 1920, 1080,
+                            render.CODIFICACION[1080] + PERFILES["1080"]["techo"], None,
+                            progreso=progreso, total_s=total_s)
+            elif extra in ("previa", "movil"):
+                recodificar(rutas["final"], rutas[extra], *(PREVIA if extra == "previa" else MOVIL),
+                            progreso=progreso, total_s=total_s)
+            elif extra == "mlt":
+                tmp_mlt = render.temporal_junto(rutas["mlt"])
+                if os.path.exists(tmp_mlt):
+                    os.unlink(tmp_mlt)
+                try:
+                    mlt.escribir(d, segmentos_mlt(lista, rutas["final"]), tmp_mlt)
+                    if validar_mlt and mlt.hay_melt():
+                        mlt.validar(tmp_mlt)
+                        validado = True
+                    proyecto.mover_sin_pisar(tmp_mlt, rutas["mlt"])
+                finally:
+                    if os.path.exists(tmp_mlt):
+                        os.unlink(tmp_mlt)
+            elif extra == "capitulos":
+                texto, avisos = capitulos(lista, FPS)
+                _escribir_atomico(rutas["capitulos"], "".join(f"# Aviso: {a}\n" for a in avisos) + texto)
+                resultado["capitulos"] = texto
+            elif extra == "miniaturas":
+                instantes = instantes_miniatura(lista, {x["seg"]["id"]: x["edl"] for x in xs}, FPS)
+                for ruta, t in zip(rutas["miniaturas"], instantes):
+                    _escribir_atomico(ruta, hacer=lambda tmp, t=t: render.ffmpeg(
+                        ["-ss", f"{t:.3f}", "-i", rutas["final"], "-frames:v", "1",
+                         "-vf", "scale=1280:720:flags=lanczos,setsar=1", "-q:v", "3", tmp], f"miniatura {ruta}"))
+                resultado["miniaturas"] = list(rutas["miniaturas"])
     except BaseException as e:
-        e.incompleta = aviso_final_incompleto(rutas)      # lo lee `montador final --progreso`
+        e.incompleta = aviso_final_incompleto(rutas, perfil=nombre_perfil)   # lo lee `montador final --progreso`
         raise
-    return {"version": version, "rutas": rutas, "pico_db": pico, "dur_s": round(total_f / FPS, 3),
-            "segmentos": _resumen(segs), "mlt_validado": validado}
+    try:
+        _guardar_tiempo(d, nombre_perfil, time.monotonic() - t0, total_s)
+    except OSError:
+        pass                                # el tiempo es solo una estimación: no estropea una final hecha
+    return {"version": version, "rutas": rutas, "pico_db": pico, "dur_s": round(total_s, 3),
+            "segmentos": _resumen(segs), "mlt_validado": validado, "perfil": nombre_perfil, "extras": extras,
+            **resultado}
