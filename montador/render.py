@@ -85,6 +85,17 @@ def escapar_filtro(valor):
     return "".join(res)
 
 
+class SinMemoria(RuntimeError):
+    """ffmpeg murió por SIGKILL (returncode -9): lo normal cuando el ámbito de systemd (MemoryMax) o el kernel lo
+    matan por falta de memoria. `--progreso` lo marca con `"sin_memoria": true` para que la app lo reconozca."""
+
+
+def _fallo_ffmpeg(que, returncode, ultima):
+    if returncode == -9:
+        return SinMemoria(f"{que}: ffmpeg falló (lo mató el sistema, probablemente por falta de memoria)")
+    return RuntimeError(f"{que}: ffmpeg falló ({ultima})")
+
+
 def ffmpeg(args, que="ffmpeg", progreso=None):
     """Ejecuta ffmpeg; RuntimeError con la última línea del error si falla.
     `progreso`: callable (hecho_s: float) -> None; si se da, se añade «-progress pipe:1 -nostats» y se le avisa con
@@ -94,7 +105,7 @@ def ffmpeg(args, que="ffmpeg", progreso=None):
         r = subprocess.run([*cmd, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         if r.returncode != 0:
             ultima = (r.stderr.strip().splitlines() or ["sin mensaje"])[-1]
-            raise RuntimeError(f"{que}: ffmpeg falló ({ultima})")
+            raise _fallo_ffmpeg(que, r.returncode, ultima)
         return r
     with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as err:
         proc = subprocess.Popen([*cmd, "-progress", "pipe:1", "-nostats", *args], stdout=subprocess.PIPE,
@@ -114,7 +125,7 @@ def ffmpeg(args, que="ffmpeg", progreso=None):
         if proc.returncode != 0:
             err.seek(0)
             ultima = (err.read().strip().splitlines() or ["sin mensaje"])[-1]
-            raise RuntimeError(f"{que}: ffmpeg falló ({ultima})")
+            raise _fallo_ffmpeg(que, proc.returncode, ultima)
     return subprocess.CompletedProcess(proc.args, 0)
 
 

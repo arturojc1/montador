@@ -6,7 +6,7 @@ import signal
 import subprocess
 import sys
 
-from . import catalogo, edicion, estudio, montaje, musica, propuesta, proxies, proyecto, rpc, voces
+from . import catalogo, edicion, estudio, montaje, musica, propuesta, proxies, proyecto, render, rpc, voces
 
 
 def cmd_nuevo(args):
@@ -163,6 +163,8 @@ def _con_progreso(args, tarea):
         linea = {"error": msg}
         if getattr(e, "incompleta", None):
             linea["incompleta"] = e.incompleta
+        if isinstance(e, render.SinMemoria) or (isinstance(e, subprocess.CalledProcessError) and e.returncode == -9):
+            linea["sin_memoria"] = True
         _evento(linea)
         return 1
     finally:

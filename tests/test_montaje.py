@@ -329,6 +329,39 @@ class TestMontaje(unittest.TestCase):
         self.assertEqual(codigo, 1)
         self.assertEqual(json.loads(texto.splitlines()[-1]), {"error": "se rompió"})
 
+    def test_cli_progreso_ffmpeg_muerto_por_sigkill_marca_sin_memoria(self):
+        """El ámbito de systemd mata solo a ffmpeg (returncode -9, sin nada en stderr): el error lleva sin_memoria."""
+        falso = tempfile.mkdtemp(dir=self.tmp)
+        with open(os.path.join(falso, "ffmpeg"), "w") as f:
+            f.write("#!/bin/sh\nkill -9 $$\n")
+        os.chmod(os.path.join(falso, "ffmpeg"), 0o755)
+        for con_progreso in (None, lambda s: None):
+            with mock.patch.dict(os.environ, {"PATH": falso + os.pathsep + os.environ["PATH"]}):
+                with self.assertRaises(render.SinMemoria) as cm:
+                    render.ffmpeg(["-i", "x", "-f", "null", "-"], que="segmento dia1", progreso=con_progreso)
+            self.assertIn("segmento dia1: ffmpeg falló", str(cm.exception))
+        with mock.patch.object(montaje, "final", side_effect=cm.exception):
+            codigo, texto = capturar_cli(["final", "--confirmado", "--progreso", "--proyecto", self.d])
+        self.assertEqual(codigo, 1)
+        ultima = json.loads(texto.splitlines()[-1])
+        self.assertEqual(ultima, {"error": str(cm.exception), "sin_memoria": True})
+        # un ffmpeg que falla de otra forma no lleva la marca
+        with mock.patch.object(montaje, "final", side_effect=RuntimeError("segmento dia1: ffmpeg falló (x)")):
+            _, texto = capturar_cli(["final", "--confirmado", "--progreso", "--proyecto", self.d])
+        self.assertNotIn("sin_memoria", json.loads(texto.splitlines()[-1]))
+        # y un CalledProcessError -9 también
+        err = subprocess.CalledProcessError(-9, ["ffmpeg"])
+        with mock.patch.object(montaje, "final", side_effect=err):
+            _, texto = capturar_cli(["final", "--confirmado", "--progreso", "--proyecto", self.d])
+        self.assertTrue(json.loads(texto.splitlines()[-1])["sin_memoria"])
+
+    def test_cli_acepta_opciones_con_igual_y_extras_vacio(self):
+        args = cli.construir_parser().parse_args(
+            ["final", "--confirmado", "--perfil", "4k", "--segmento=-raro", "--extras", "", "--progreso"])
+        self.assertEqual((args.segmento, args.extras), ("-raro", ""))
+        args = cli.construir_parser().parse_args(["final", "--confirmado", "--desde=1.5", "--hasta=-0", "--extras="])
+        self.assertEqual((args.desde, args.extras), (1.5, ""))
+
     def test_cli_progreso_sin_proyecto_da_error_json(self):
         vacio = tempfile.mkdtemp(dir=self.tmp)
         codigo, texto = capturar_cli(["montar", "--baja", "--progreso", "--proyecto", vacio])

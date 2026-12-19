@@ -508,11 +508,11 @@ fn orden_final_con_opciones() {
     assert_eq!(o(&op("1080", "todo", &[])), con(&["--perfil", "1080", "--extras", ""]));
     assert_eq!(
         o(&OpcionesExportar { extras: vec!["mlt".into()], ..segmento("dia1") }),
-        con(&["--perfil", "1080", "--segmento", "dia1", "--extras", "mlt"])
+        con(&["--perfil", "1080", "--segmento=dia1", "--extras", "mlt"])
     );
     assert_eq!(
         o(&tramo(90.0, 175.5)),
-        con(&["--perfil", "1080", "--desde", "90", "--hasta", "175.5", "--extras", ""])
+        con(&["--perfil", "1080", "--desde=90", "--hasta=175.5", "--extras", ""])
     );
     // las opciones solo afectan a la final
     assert_eq!(
@@ -562,12 +562,13 @@ fn mensaje_sin_memoria() {
         tareas::SIN_MEMORIA,
         "La exportación se ha quedado sin memoria; prueba con 1080p o cierra otras aplicaciones"
     );
-    assert!(tareas::murio_sin_memoria(Some(137), None, ""));
-    assert!(tareas::murio_sin_memoria(None, Some(9), ""));
-    assert!(tareas::murio_sin_memoria(Some(1), None, "systemd: run-r1.scope: A process of this unit has been killed by the OOM killer. oom-kill"));
-    assert!(!tareas::murio_sin_memoria(Some(1), None, "ffmpeg falló"));
-    assert!(!tareas::murio_sin_memoria(Some(0), None, ""));
-    assert!(!tareas::murio_sin_memoria(None, Some(15), ""));
+    assert!(tareas::murio_sin_memoria(Some(137), None, false));
+    assert!(tareas::murio_sin_memoria(None, Some(9), false));
+    // la marca que pone el montador cuando muere su ffmpeg (formato real de `--progreso`)
+    assert!(tareas::murio_sin_memoria(Some(1), None, true));
+    assert!(!tareas::murio_sin_memoria(Some(1), None, false));
+    assert!(!tareas::murio_sin_memoria(Some(0), None, false));
+    assert!(!tareas::murio_sin_memoria(None, Some(15), false));
 }
 
 #[test]
@@ -645,4 +646,29 @@ fn con_el_tope_activo_cancelar_y_el_entorno_siguen_funcionando() {
     assert_eq!(b.fin(1, 10)["error"], "cancelado");
     assert!(t0.elapsed() < Duration::from_secs(5));
     assert!(!vivo(pid));
+}
+
+#[test]
+fn el_tramo_muestra_decimas_solo_si_hacen_falta() {
+    let t = |d, h| tareas::texto_confirmacion_final("P", false, Some(&tramo(d, h)));
+    assert!(t(90.1, 90.3).contains("el tramo 1:30,1–1:30,3,"));
+    assert!(t(90.0, 175.0).contains("el tramo 1:30–2:55,"));
+    assert!(t(0.0, 0.5).contains("el tramo 0:00–0:00,5,"));
+}
+
+#[test]
+fn menos_cero_se_escribe_cero() {
+    let m = std::path::Path::new("/m");
+    let o = tareas::orden_tarea_con(m, "final", Some(&tramo(-0.0, 5.0)), None).unwrap();
+    assert!(o.contains(&"--desde=0".to_string()), "{o:?}");
+    assert!(tareas::texto_confirmacion_final("P", false, Some(&tramo(-0.0, 5.0))).contains("0:00–0:05"));
+}
+
+#[test]
+fn un_error_del_montador_con_sin_memoria_da_el_mensaje() {
+    let b = banco("sin-mem", "sinmemoria");
+    b.lanzar("previa").unwrap();
+    let f = b.fin(1, 10);
+    assert_eq!(f["ok"], false);
+    assert_eq!(f["error"], tareas::SIN_MEMORIA);
 }

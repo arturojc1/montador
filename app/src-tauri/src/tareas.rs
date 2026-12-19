@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -24,6 +24,8 @@ use crate::claude::{Emisor, ENTORNO_QUITADO};
 use crate::puente::Puente;
 
 pub const YA_HAY: &str = "ya hay una tarea en curso";
+/// Lo que se espera a la sonda de `systemd-run` antes de darla por mala.
+const SONDA_LIMITE: Duration = Duration::from_secs(3);
 /// Tras SIGTERM, lo que se espera antes de SIGKILL.
 const ESPERA_TERM: Duration = Duration::from_secs(3);
 
@@ -104,21 +106,37 @@ pub fn tope_de_memoria() -> Option<u64> {
     static TOPE: OnceLock<Option<u64>> = OnceLock::new();
     *TOPE.get_or_init(|| {
         let tope = memoria_total(&std::fs::read_to_string("/proc/meminfo").ok()?)? / 100 * 60;
-        let ok = Command::new("systemd-run")
+        let Ok(mut hijo) = Command::new("systemd-run")
             .args(["--user", "--scope", "-q", "-p", &format!("MemoryMax={tope}"), "-p", "MemorySwapMax=0", "true"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
-        ok.then_some(tope)
+            .spawn()
+        else {
+            return None;
+        };
+        // con un tiempo límite: un bus colgado no debe dejar la app esperando
+        let limite = Instant::now() + SONDA_LIMITE;
+        loop {
+            match hijo.try_wait() {
+                Ok(Some(s)) => return s.success().then_some(tope),
+                Ok(None) if Instant::now() < limite => std::thread::sleep(Duration::from_millis(20)),
+                _ => {
+                    let _ = hijo.kill();
+                    let _ = hijo.wait();
+                    return None;
+                }
+            }
+        }
     })
 }
 
 /// La línea de órdenes de una tarea (`previa`, `final` o `ligeros`): prioridad baja y el CLI del montador. Con tope de
 /// memoria disponible (`tope_de_memoria`), la previa y la final van en un ámbito de systemd con `MemoryMax`.
 pub fn orden_tarea(montador: &Path, tipo: &str, opciones: Option<&OpcionesExportar>) -> Option<Vec<String>> {
-    orden_tarea_con(montador, tipo, opciones, tope_de_memoria())
+    // la sonda solo para las tareas que llevan tope
+    let tope = if matches!(tipo, "previa" | "final") { tope_de_memoria() } else { None };
+    orden_tarea_con(montador, tipo, opciones, tope)
 }
 
 /// `orden_tarea` con el tope de memoria (bytes) dado: `None` es la línea de hoy, sin `systemd-run`.
@@ -138,13 +156,12 @@ pub fn orden_tarea_con(
         // tras `final --confirmado` y antes de `--progreso`
         let mut nuevas: Vec<String> = vec!["--perfil".into(), o.perfil.clone()];
         match o.alcance.as_str() {
-            "segmento" => nuevas.extend(["--segmento".into(), o.segmento.clone().unwrap_or_default()]),
-            "tramo" => nuevas.extend([
-                "--desde".into(),
-                o.desde.unwrap_or_default().to_string(),
-                "--hasta".into(),
-                o.hasta.unwrap_or_default().to_string(),
-            ]),
+            // `--opción=valor`: un valor que empiece por «-» no puede pasar por otra opción
+            "segmento" => nuevas.push(format!("--segmento={}", o.segmento.as_deref().unwrap_or_default())),
+            "tramo" => {
+                nuevas.push(format!("--desde={}", sin_cero_negativo(o.desde.unwrap_or_default())));
+                nuevas.push(format!("--hasta={}", sin_cero_negativo(o.hasta.unwrap_or_default())));
+            }
             _ => {}
         }
         // siempre explícito, aunque esté vacío: `--extras ""` es «ninguno»; sin él el CLI pondría los de por defecto
@@ -169,13 +186,16 @@ pub fn orden_tarea_con(
 /// El mensaje cuando el render muere por el tope de memoria.
 pub const SIN_MEMORIA: &str = "La exportación se ha quedado sin memoria; prueba con 1080p o cierra otras aplicaciones";
 
-/// ¿Murió el render por falta de memoria? Estado 137 o SIGKILL (el `oom-kill` del ámbito), o «oom-kill»/«Killed» en el
-/// log o en el error que dio el montador.
-pub fn murio_sin_memoria(codigo: Option<i32>, senal: Option<i32>, texto: &str) -> bool {
-    codigo == Some(137)
-        || senal == Some(libc::SIGKILL)
-        || texto.to_lowercase().contains("oom-kill")
-        || texto.contains("Killed")
+/// `-0.0` pasa a `0.0` (si no, se escribiría «-0»).
+fn sin_cero_negativo(x: f64) -> f64 {
+    if x == 0.0 { 0.0 } else { x }
+}
+
+/// ¿Murió el render por falta de memoria? Solo con señales fiables: el propio proceso salió con 137 o por SIGKILL, o el
+/// montador marcó su error con `"sin_memoria": true` (su ffmpeg murió por SIGKILL, lo normal cuando el ámbito de
+/// systemd mata solo al hijo). Nada de buscar texto suelto en el log.
+pub fn murio_sin_memoria(codigo: Option<i32>, senal: Option<i32>, marca_sin_memoria: bool) -> bool {
+    codigo == Some(137) || senal == Some(libc::SIGKILL) || marca_sin_memoria
 }
 
 fn nombre_extra(e: &str) -> &str {
@@ -190,10 +210,12 @@ fn nombre_extra(e: &str) -> &str {
     }
 }
 
-/// `m:ss` de unos segundos.
+/// `m:ss` de unos segundos; con décimas («1:30,1») solo si la parte fraccionaria no es 0.
 fn minutos_segundos(s: f64) -> String {
-    let t = s.round().max(0.0) as u64;
-    format!("{}:{:02}", t / 60, t % 60)
+    let d = (s.max(0.0) * 10.0).round() as u64;
+    let (t, dec) = (d / 10, d % 10);
+    let base = format!("{}:{:02}", t / 60, t % 60);
+    if dec == 0 { base } else { format!("{base},{dec}") }
 }
 
 /// El texto del diálogo nativo que pide confirmar la versión final. `aviso_previa` (que dice la página) solo añade
@@ -267,7 +289,7 @@ pub fn ruta_permitida(montaje: &Path, montajes: &Path, ruta: &Path) -> Option<Pa
 fn es_final(v: &Value) -> bool {
     let Some(o) = v.as_object() else { return false };
     (o.len() == 1 && o.contains_key("resultado"))
-        || (o.contains_key("error") && o.keys().all(|k| k == "error" || k == "incompleta"))
+        || (o.contains_key("error") && o.keys().all(|k| k == "error" || k == "incompleta" || k == "sin_memoria"))
 }
 
 /// Una tarea en marcha.
@@ -460,7 +482,7 @@ impl Tareas {
                 && murio_sin_memoria(
                     codigo,
                     senal,
-                    &format!("{err} {}", fin.as_ref().and_then(|v| v["error"].as_str()).unwrap_or("")),
+                    fin.as_ref().is_some_and(|v| v.get("sin_memoria").and_then(Value::as_bool) == Some(true)),
                 )
             {
                 json!({"tipo": ej.tipo, "ok": false, "error": SIN_MEMORIA})
