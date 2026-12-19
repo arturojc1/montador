@@ -1959,7 +1959,35 @@ function ayudaLinea(abrir) {
   if (ver && !estaba) $("#lin-ayuda-cerrar").focus();          // el foco entra en el cuadro
   else if (!ver && estaba) $("#lin-ayuda-btn").focus();        // y vuelve al botón al cerrarlo
 }
+/** La lista del diálogo «?», generada desde el registro de órdenes, más los gestos con el ratón. */
+function pintarAyudaLinea() {
+  const ul = $("#lin-ayuda-lista");
+  ul.textContent = "";
+  const fila = (teclas, texto) => {
+    const li = document.createElement("li");
+    for (const t of teclas) { const k = document.createElement("kbd"); k.textContent = t; li.append(k, " "); }
+    li.append(texto);
+    ul.append(li);
+  };
+  for (const o of listaAyuda("linea")) fila(o.teclas, o.texto);
+  fila(["Clic"], "o arrastrar en la línea: mover el cabezal");
+  fila(["Ctrl + rueda"], "zoom de la línea");
+}
+/** Los botones del transporte: su `title` sale del registro y el clic ejecuta la orden. */
+const BOTONES_TRANSPORTE = { "lin-inicio": "inicio_segmento", "lin-anterior": "corte_anterior", "lin-play": "reproducir",
+  "lin-siguiente": "corte_siguiente", "lin-fin": "fin_segmento" };
+function instalarTransporteLinea() {
+  for (const [id, orden] of Object.entries(BOTONES_TRANSPORTE)) {
+    const b = $("#" + id);
+    b.title = tituloDe(orden);
+    b.addEventListener("click", () => ejecutar(orden));
+  }
+  $("#lin-repetir").title = "Repetir entre marcas (aún sin marcas)";
+  iconoPlayLinea();
+}
 function instalarAyudaLinea() {
+  pintarAyudaLinea();
+  instalarTransporteLinea();
   $("#lin-ayuda-btn").addEventListener("click", () => ayudaLinea());
   $("#lin-ayuda-cerrar").addEventListener("click", () => ayudaLinea(false));
 }
@@ -2535,7 +2563,7 @@ function pintarLinea() {
   pintarMarcoLinea(t, x);
   pintarActualLinea(x);
   moverCabezalLinea(t);
-  $("#lin-play").textContent = L.jugando ? "Pausa" : "Reproducir";
+  iconoPlayLinea();
   // en pausa, un cambio de toma pendiente (seek del entrante sin acabar) se resuelve en los fotogramas siguientes; si no,
   // el visor se quedaría con la toma anterior hasta el siguiente gesto. Acaba al resolverse o al vencer CAMBIO_MAX_MS.
   if (L.jugando || L.cambio) { cancelAnimationFrame(L.raf); L.raf = requestAnimationFrame(pintarLinea); }
@@ -2559,8 +2587,18 @@ function reproducirLinea() {
   if (!L.total) return;
   if (L.t >= L.total - 0.05) L.t = 0;
   L.jugando = true; L.t0 = L.t; L.reloj0 = performance.now(); L.gracia = L.reloj0 + GRACIA_MS;
+  iconoPlayLinea();
   cancelAnimationFrame(L.raf);
   L.raf = requestAnimationFrame(pintarLinea);
+}
+
+/** ▶ o ⏸ según el estado; solo toca el DOM cuando el estado cambia (no en cada fotograma). */
+function iconoPlayLinea() {
+  if (L.iconoJugando === L.jugando) return;
+  L.iconoJugando = L.jugando;
+  const b = $("#lin-play");
+  b.dataset.estado = L.jugando ? "pausa" : "play";
+  b.setAttribute("aria-label", L.jugando ? "Pausar" : "Reproducir");
 }
 
 function pausarLinea() {
@@ -2586,24 +2624,50 @@ function buscarLinea(t) {
 function escribiendoEn(el) {
   return el instanceof HTMLElement && (el.isContentEditable || el.matches("input:not([type=checkbox]), textarea, select"));
 }
-document.addEventListener("keydown", ev => {
-  if (st.pestana !== "linea" || ev.ctrlKey || ev.metaKey || ev.altKey) return;
-  if (ev.key === "Escape" && !$("#lin-ayuda").hidden) { ayudaLinea(false); ev.preventDefault(); ev.stopPropagation(); return; }   // también desde un campo
-  if (escribiendoEn(ev.target)) return;
-  if (ev.key === "Escape" && typeof MENU_FOTO !== "undefined" && MENU_FOTO.el) { cerrarMenuFoto(); return; }
-  if (ev.key === "Escape") { if (typeof edicionCancelar === "function" && edicionCancelar()) return; limpiarSeleccion(); return; }
-  if (ev.key === " ") L.jugando ? pausarLinea() : reproducirLinea();
-  else if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") buscarLinea(tiempoLinea() + (ev.key === "ArrowLeft" ? -5 : 5));
-  else return;
-  ev.preventDefault(); ev.stopPropagation();
-}, true);
+
+/** El segmento que suena (el del cabezal) y sus clips, en orden; null si no hay montaje. */
+function segmentoQueSuena() {
+  const x = itemEn(Math.min(tiempoLinea(), L.total - 1e-3));
+  return x ? { seg: x.seg, clips: L.items.filter(i => i.seg === x.seg) } : null;
+}
+const TOLERANCIA_CORTE = 0.05;   // s: el cabezal que acaba de llegar a un corte no cuenta como «antes» ni «después» de él
+/** Un corte es la frontera entre dos clips consecutivos del segmento que suena. ↑ sin corte antes: inicio del segmento. */
+function corteAnterior() {
+  const s = segmentoQueSuena(); if (!s) return;
+  const t = tiempoLinea(), antes = s.clips.slice(1).map(c => c.ini).filter(i => i < t - TOLERANCIA_CORTE);
+  buscarLinea(antes.length ? antes[antes.length - 1] : s.seg.inicio_s);
+}
+/** ↓ sin corte después: final del segmento (apenas antes, para no caer en el segmento siguiente). */
+function corteSiguiente() {
+  const s = segmentoQueSuena(); if (!s) return;
+  const t = tiempoLinea(), despues = s.clips.slice(1).map(c => c.ini).find(i => i > t + TOLERANCIA_CORTE);
+  buscarLinea(despues !== undefined ? despues : finDeSegmento(s.seg));
+}
+function finDeSegmento(seg) { return Math.max(seg.inicio_s, seg.inicio_s + seg.duracion_s - 1e-3); }
+function inicioSegmento() { const s = segmentoQueSuena(); if (s) buscarLinea(s.seg.inicio_s); }
+function finSegmento() { const s = segmentoQueSuena(); if (s) buscarLinea(finDeSegmento(s.seg)); }
+
+// Las órdenes de la Línea (el teclado, los `title` del transporte y el diálogo «?» salen de este registro).
+registrar({ id: "reproducir", zona: "linea", texto: "Reproducir o parar", teclas: ["Espacio"], hacer: () => (L.jugando ? pausarLinea() : reproducirLinea()) });
+registrar({ id: "atras5", zona: "linea", texto: "5 s atrás", teclas: ["←"], hacer: () => buscarLinea(tiempoLinea() - 5) });
+registrar({ id: "adelante5", zona: "linea", texto: "5 s adelante", teclas: ["→"], hacer: () => buscarLinea(tiempoLinea() + 5) });
+registrar({ id: "corte_anterior", zona: "linea", texto: "Corte anterior", teclas: ["↑"], hacer: corteAnterior });
+registrar({ id: "corte_siguiente", zona: "linea", texto: "Corte siguiente", teclas: ["↓"], hacer: corteSiguiente });
+registrar({ id: "inicio_segmento", zona: "linea", texto: "Inicio del segmento", teclas: ["Inicio"], hacer: inicioSegmento });
+registrar({ id: "fin_segmento", zona: "linea", texto: "Fin del segmento", teclas: ["Fin"], hacer: finSegmento });
+registrar({ id: "deshacer", zona: "linea", texto: "Deshacer el último cambio", teclas: ["Ctrl+Z"], hacer: () => deshacerUltimo() });
 
 document.addEventListener("keydown", ev => {
-  if (st.pestana !== "linea" || !(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.shiftKey) return;
-  if (String(ev.key).toLowerCase() !== "z" || escribiendoEn(ev.target)) return;
-  ev.preventDefault();
-  deshacerUltimo();
-});
+  if (st.pestana !== "linea") return;
+  const sola = !(ev.ctrlKey || ev.metaKey || ev.altKey);
+  if (sola && ev.key === "Escape" && !$("#lin-ayuda").hidden) { ayudaLinea(false); ev.preventDefault(); ev.stopPropagation(); return; }   // también desde un campo
+  if (sola && !escribiendoEn(ev.target) && ev.key === "Escape") {
+    if (typeof MENU_FOTO !== "undefined" && MENU_FOTO.el) { cerrarMenuFoto(); return; }
+    if (typeof edicionCancelar === "function" && edicionCancelar()) return;
+    limpiarSeleccion(); return;
+  }
+  if (despachar(ev, "linea")) { ev.preventDefault(); ev.stopPropagation(); }
+}, true);
 
 // --- selección de fragmentos en la línea ----------------------------------------------------------------------------
 
@@ -3639,9 +3703,6 @@ async function iniciar() {
   // Frases
   // Fotos
   // Línea de tiempo
-  $("#lin-play").addEventListener("click", () => (L.jugando ? pausarLinea() : reproducirLinea()));
-  $("#lin-atras").addEventListener("click", () => buscarLinea(tiempoLinea() - 5));
-  $("#lin-adelante").addEventListener("click", () => buscarLinea(tiempoLinea() + 5));
   $("#lin-deshacer").addEventListener("click", deshacerUltimo);
   instalarAyudaLinea();
   $("#lin-recargar").addEventListener("click", () => cargarLinea(st.seg.todos, st.seqNav));

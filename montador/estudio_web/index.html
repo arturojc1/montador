@@ -96,20 +96,17 @@ try {
       <audio id="lin-audio" preload="auto"></audio>
       <div id="lin-ayuda" class="lin-ayuda" role="dialog" aria-label="Atajos de teclado" hidden>
         <div class="lin-ayuda-cab"><b>Atajos</b><button id="lin-ayuda-cerrar" type="button" title="Cierra la lista (Esc)">Cerrar</button></div>
-        <ul>
-          <li><kbd>Espacio</kbd> reproducir o parar</li>
-          <li><kbd>←</kbd> <kbd>→</kbd> 5 s atrás o adelante</li>
-          <li><kbd>Clic</kbd> o arrastrar en la línea: mover el cabezal</li>
-          <li><kbd>Ctrl + rueda</kbd> zoom de la línea</li>
-          <li><kbd>Ctrl+Z</kbd> deshacer el último cambio</li>
-        </ul>
+        <ul id="lin-ayuda-lista"></ul>
       </div>
       <div class="lin-controles">
         <span id="lin-tiempo" class="lin-tiempo" aria-live="off"><span class="d">0:00</span><span class="f">,0</span><span class="t"></span></span>
         <span class="lin-botones">
-          <button id="lin-atras" type="button" title="Cinco segundos atrás (←)">←</button>
-          <button id="lin-play" type="button" class="primario" title="Reproducir o parar (Espacio)">Reproducir</button>
-          <button id="lin-adelante" type="button" title="Cinco segundos adelante (→)">→</button>
+          <button id="lin-inicio" type="button" class="lin-ico" aria-label="Inicio del segmento"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M2 3h2v10H2zM14 3v10L5.5 8z"/></svg></button>
+          <button id="lin-anterior" type="button" class="lin-ico" aria-label="Corte anterior"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 3v10L1.5 8zM14.5 3v10L8 8z"/></svg></button>
+          <button id="lin-play" type="button" class="primario lin-ico" data-estado="play" aria-label="Reproducir"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path class="i-play" d="M4 2.5v11L13 8z"/><path class="i-pausa" d="M3.5 2.5h3v11h-3zM9.5 2.5h3v11h-3z"/></svg></button>
+          <button id="lin-siguiente" type="button" class="lin-ico" aria-label="Corte siguiente"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 3v10l6.5-5zM1.5 3v10L8 8z"/></svg></button>
+          <button id="lin-fin" type="button" class="lin-ico" aria-label="Fin del segmento"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M12 3h2v10h-2zM2 3v10l8.5-5z"/></svg></button>
+          <button id="lin-repetir" type="button" class="lin-ico" aria-label="Repetir entre marcas" disabled><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V6a2 2 0 0 1 2-2h8M11 2l2 2-2 2M13 9v1a2 2 0 0 1-2 2H3M5 14l-2-2 2-2"/></svg></button>
         </span>
         <span class="lin-derecha">
           <span id="lin-actual" class="lin-actual"></span>
@@ -459,6 +456,7 @@ try {
 
 <div id="version-app" class="version-app" hidden></div>
 
+<script src="ordenes.js"></script>
 <script src="estudio.js"></script>
 <script src="compilar.js"></script>
 <script src="edicion_linea.js"></script>

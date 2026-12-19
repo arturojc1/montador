@@ -2,10 +2,27 @@
 
 Se salta si no hay node.
 """
-import os, shutil, subprocess, sys, unittest
+import os, re, shutil, subprocess, sys, unittest
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-JS = os.path.join(RAIZ, "montador", "estudio_web", "estudio.js")
+JS_ORDENES = os.path.join(RAIZ, "montador", "estudio_web", "ordenes.js")
+JS_ESTUDIO = os.path.join(RAIZ, "montador", "estudio_web", "estudio.js")
+
+
+def _estudio_con_ordenes():
+    """estudio.js registra sus órdenes en ordenes.js (que el HTML carga antes): para los arneses, los dos van en un solo fichero."""
+    import atexit, tempfile
+    carpeta = tempfile.mkdtemp(prefix="estudio_js_")
+    atexit.register(shutil.rmtree, carpeta, True)
+    ruta = os.path.join(carpeta, "estudio.js")
+    with open(ruta, "w", encoding="utf-8") as sal:
+        for f in (JS_ORDENES, JS_ESTUDIO):
+            with open(f, encoding="utf-8") as ent:
+                sal.write(ent.read() + "\n")
+    return ruta
+
+
+JS = _estudio_con_ordenes()
 JS_COMPILAR = os.path.join(RAIZ, "montador", "estudio_web", "compilar.js")
 NODE = shutil.which("node")
 
@@ -4172,7 +4189,8 @@ class TestDistribucionLinea(unittest.TestCase):
         hijos = [h for h in controles["hijos"]]
         self.assertEqual(len(hijos), 3)                                # tiempo · botones · segmento y ayuda
         ids = [i["attrs"].get("id") for h in hijos for i in _buscar(h, lambda n: "id" in n["attrs"])]
-        self.assertEqual(ids, ["lin-tiempo", "lin-atras", "lin-play", "lin-adelante", "lin-actual", "lin-ayuda-btn"])
+        self.assertEqual(ids, ["lin-tiempo", "lin-inicio", "lin-anterior", "lin-play", "lin-siguiente", "lin-fin", "lin-repetir",
+                               "lin-actual", "lin-ayuda-btn"])
         self.assertRegex(self.css, r"\.lin-controles\s*\{[^}]*height:\s*36px")
 
     def test_pantalla_sin_formula_de_alto(self):
@@ -4198,8 +4216,7 @@ class TestDistribucionLinea(unittest.TestCase):
         dlg = self._id("lin-ayuda")
         self.assertEqual(dlg["attrs"].get("role"), "dialog")
         self.assertIn("hidden", dlg["attrs"])
-        for atajo in ("Espacio", "←", "→", "Ctrl + rueda", "Ctrl+Z"):
-            self.assertIn(atajo, dlg["texto"])
+        self.assertIsNotNone(self._id("lin-ayuda-lista"))               # la lista se genera desde el registro (TestOrdenes)
         self.assertIs(r["ayuda_inicial"], True)
         self.assertEqual(r["ayuda_abierta"], [False, "true"])
         self.assertEqual(r["ayuda_escape"], [True, "false"])
@@ -4243,3 +4260,202 @@ class TestDistribucionLinea(unittest.TestCase):
             self.assertIsNotNone(self._id(i), i)
         self.assertIsNotNone(next(_buscar(self.linea, lambda n: "lin-d1" in _clases(n)), None))
         self.assertRegex(self.css, r"var\(--p-linea")
+
+
+# --- registro de órdenes y transporte de la Línea ----------------------------------------------------------------------
+
+ARNES_ORDENES = r"""
+const fs = require("fs"), vm = require("vm");
+function U() {
+  const guardado = {};
+  return new Proxy(function () {}, {
+    get(t, k) {
+      if (k in guardado) return guardado[k];
+      if (k === Symbol.toPrimitive) return () => 0;
+      if (k === Symbol.iterator) return function* () {};
+      if (k === "then") return undefined;
+      if (k === "length") return 0;
+      return (guardado[k] = U());
+    },
+    set(t, k, v) { guardado[k] = v; return true; },
+    apply() { return U(); },
+    construct() { return U(); },
+  });
+}
+class El {
+  constructor() { this.children = []; this.dataset = {}; this.oy = {}; this.hidden = false; this._t = ""; this.attrs = {}; this.title = "";
+    this.className = ""; this.style = { setProperty() {}, removeProperty() {} };
+    const cl = new Set(); this.classList = { add: c => cl.add(c), remove: c => cl.delete(c), contains: c => cl.has(c), toggle() {} }; }
+  set textContent(v) { this._t = String(v); this.children = []; }
+  get textContent() { return this._t + this.children.map(c => typeof c === "string" ? c : c.textContent).join(""); }
+  append(...c) { this.children.push(...c); }
+  addEventListener(t, f) { this.oy[t] = f; }
+  setAttribute(k, v) { this.attrs[k] = String(v); this["_a_" + k] = (this["_a_" + k] || 0) + 1; }
+  focus() {}
+  pause() { this.paused = true; }
+  play() { this.paused = false; return Promise.resolve(); }
+  removeAttribute() {}
+  get paused() { return this._p !== false; }
+  set paused(v) { this._p = v; }
+}
+const els = {}, teclas = [];
+const document = U();
+document.querySelector = sel => els[sel] || (els[sel] = new El());
+document.createElement = () => new El();
+document.addEventListener = (tipo, f) => { if (tipo === "keydown") teclas.push(f); };
+const window = U(); window.addEventListener = () => {}; window.__TAURI__ = undefined; window.innerHeight = 0;
+class HTMLElement { constructor(escribe) { this.escribe = escribe; this.isContentEditable = false; } matches() { return this.escribe; } }
+async function fetch() { return { status: 200, json: async () => ({}) }; }
+let ahora = 1000;
+const ctx = vm.createContext({
+  HTMLElement, document, window, localStorage: { getItem: () => null, setItem: () => {} }, location: { hash: "" }, fetch, URLSearchParams,
+  confirm: () => true, setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0,
+  cancelAnimationFrame: () => {}, console, performance: { now: () => ahora }, Date, Math, JSON, Promise, Map, Set, Array, Object, Number, String,
+  Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp, Error,
+});
+vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
+const run = code => vm.runInContext(code, ctx);
+const esperar = () => new Promise(r => setImmediate(r));
+const tecla = (key, extra = {}) => { const ev = { key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, target: null, hechos: 0,
+  preventDefault() { this.hechos++; }, stopPropagation() {}, ...extra }; for (const f of teclas) f(ev); return ev; };
+(async () => {
+  for (let k = 0; k < 40; k++) await esperar();
+  const res = {};
+  // el registro
+  res.ordenes = run(`ORDENES.map(o => [o.id, o.zona, o.teclas])`);
+  const dup = codigo => { try { run(codigo); return null; } catch (e) { return String(e.message); } };
+  res.dup_tecla = dup(`registrar({ id: "x1", zona: "linea", texto: "x", teclas: ["Espacio"], hacer() {} })`);
+  res.dup_id = dup(`registrar({ id: "reproducir", zona: "global", texto: "x", teclas: [], hacer() {} })`);
+  res.otra_zona = dup(`registrar({ id: "x2", zona: "global", texto: "x", teclas: ["Espacio"], hacer() {} })`);
+  run(`ORDENES.pop()`);
+  // títulos y aria-label
+  run(`instalarAyudaLinea()`);
+  res.titulos = ["inicio", "anterior", "play", "siguiente", "fin", "repetir"].map(i => els["#lin-" + i].title);
+  res.atajoDe = [run(`atajoDe("corte_siguiente")`), run(`atajoDe("nada")`)];
+  res.ayuda = els["#lin-ayuda-lista"].children.map(li => li.textContent);
+  // despacho y campos
+  run(`st.pestana = "linea"; L.total = 100; L.t = 10; L.jugando = false; L.items = []`);
+  res.campos = [];
+  for (const escribe of [false, true]) { run(`L.t = 10`); tecla("ArrowRight", { target: new HTMLElement(escribe) }); res.campos.push(run(`L.t`)); }
+  const ce = new HTMLElement(false); ce.isContentEditable = true; run(`L.t = 10`); tecla("ArrowRight", { target: ce }); res.campos.push(run(`L.t`));
+  run(`st.pestana = "fotos"; L.t = 10`); tecla("ArrowRight"); res.otra_pestana = run(`L.t`);
+  run(`st.pestana = "linea"; L.t = 10`); tecla("ArrowRight", { ctrlKey: true }); res.con_ctrl = run(`L.t`);
+  const ev = tecla("ArrowLeft"); res.flecha = [run(`L.t`), ev.hechos];
+  // montaje de prueba: dos segmentos, el primero con tres clips (0-4, 4-9, 9-12) y el segundo con dos (12-20, 20-30)
+  run(`(() => {
+    const s1 = { id: "a", inicio_s: 0, duracion_s: 12 }, s2 = { id: "b", inicio_s: 12, duracion_s: 18 };
+    L.items = [[s1, 0, 4], [s1, 4, 9], [s1, 9, 12], [s2, 12, 20], [s2, 20, 30]].map(([seg, ini, fin], k) => ({ seg, ini, fin, tipo: "foto", foto: {}, clave: "c" + k }));
+    L.total = 30; L.t = 5; L.jugando = false; st.pestana = "linea";
+  })()`);
+  const en = (t, k) => { run(`L.t = ${t}`); tecla(k); return run(`L.t`); };
+  res.cortes = {
+    sig_1: en(5, "ArrowDown"), sig_2: en(9, "ArrowDown"), sig_ultimo: en(10, "ArrowDown"),
+    ant_1: en(10, "ArrowUp"), ant_2: en(9, "ArrowUp"), ant_primero: en(2, "ArrowUp"), ant_primero_en_corte: en(4, "ArrowUp"),
+    sig_seg2: en(13, "ArrowDown"), ant_seg2: en(25, "ArrowUp"), ant_seg2_primero: en(15, "ArrowUp"),
+    inicio: en(10, "Home"), inicio_seg2: en(25, "Home"), fin: en(5, "End"), fin_seg2: en(13, "End"),
+  };
+  // los botones llaman a las mismas órdenes
+  run(`L.t = 5`); els["#lin-siguiente"].oy.click(); res.boton_siguiente = run(`L.t`);
+  els["#lin-inicio"].oy.click(); res.boton_inicio = run(`L.t`);
+  // ▶/⏸: cambia al reproducir y no se toca el DOM en cada fotograma
+  const play = els["#lin-play"];
+  run(`L.t = 0; L.iconoJugando = undefined; pintarLinea()`);
+  res.play_inicial = [play.dataset.estado, play.attrs["aria-label"]];
+  tecla(" "); res.play_jugando = [run(`L.jugando`), play.dataset.estado, play.attrs["aria-label"]];
+  const n0 = play._a_aria_label || play["_a_aria-label"];
+  for (let i = 0; i < 20; i++) { ahora += 16; run(`pintarLinea()`); }
+  res.play_sin_tocar = (play["_a_aria-label"] === n0);
+  tecla(" "); res.play_pausa = [run(`L.jugando`), play.dataset.estado, play.attrs["aria-label"]];
+  res.repetir = els["#lin-repetir"].title;
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+def _ordenes():
+    import json
+    r = subprocess.run([NODE, "-e", ARNES_ORDENES, "--", JS], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestOrdenes(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.r = _ordenes()
+
+    def test_registro_sin_teclas_duplicadas_por_zona(self):
+        r = self.r
+        self.assertEqual([o[0] for o in r["ordenes"]], ["reproducir", "atras5", "adelante5", "corte_anterior", "corte_siguiente",
+                                                         "inicio_segmento", "fin_segmento", "deshacer"])
+        self.assertEqual([o[2][0] for o in r["ordenes"]], ["Espacio", "←", "→", "↑", "↓", "Inicio", "Fin", "Ctrl+Z"])
+        self.assertIn("ya es de reproducir", r["dup_tecla"])
+        self.assertIn("repetida", r["dup_id"])
+        self.assertIsNone(r["otra_zona"])                              # misma tecla en otra zona sí se admite
+
+    def test_atajos_no_actuan_en_campos(self):
+        r = self.r
+        self.assertEqual(r["campos"], [15, 10, 10])                    # fuera de un campo, sí; en input/textarea/select y contenteditable, no
+        self.assertEqual(r["otra_pestana"], 10)                        # la zona «linea» solo con la pestaña Línea visible
+        self.assertEqual(r["con_ctrl"], 10)                            # Ctrl+→ no es →
+        self.assertEqual(r["flecha"], [5, 1])                          # y la orden hecha cancela el comportamiento del navegador
+
+    def test_title_sale_del_registro(self):
+        r = self.r
+        self.assertEqual(r["titulos"][:5], ["Inicio del segmento (Inicio)", "Corte anterior (↑)", "Reproducir o parar (Espacio)",
+                                            "Corte siguiente (↓)", "Fin del segmento (Fin)"])
+        self.assertEqual(r["atajoDe"], ["↓", ""])
+        self.assertIn("Repetir entre marcas", r["repetir"])
+
+    def test_ayuda_listada_desde_el_registro(self):
+        ayuda = self.r["ayuda"]
+        self.assertEqual(len(ayuda), 10)                               # 8 órdenes + los dos gestos con el ratón
+        for fila in ("Espacio Reproducir o parar", "← 5 s atrás", "→ 5 s adelante", "↑ Corte anterior", "↓ Corte siguiente",
+                     "Inicio Inicio del segmento", "Fin Fin del segmento", "Ctrl+Z Deshacer el último cambio"):
+            self.assertIn(fila, ayuda)
+        self.assertTrue(any("Ctrl + rueda" in f for f in ayuda))
+
+    def test_corte_siguiente_y_anterior(self):
+        c = self.r["cortes"]
+        self.assertEqual([c["sig_1"], c["sig_2"]], [9, 12 - 1e-3])     # en el último clip, ↓ va al final del segmento
+        self.assertEqual(c["sig_ultimo"], 12 - 1e-3)
+        self.assertEqual([c["ant_1"], c["ant_2"]], [9, 4])
+        self.assertEqual([c["ant_primero"], c["ant_primero_en_corte"]], [0, 0])   # en el primer clip, ↑ va al inicio del segmento
+        self.assertEqual([c["sig_seg2"], c["ant_seg2"], c["ant_seg2_primero"]], [20, 20, 12])   # el corte es del segmento que suena
+
+    def test_inicio_y_fin_de_segmento(self):
+        c = self.r["cortes"]
+        self.assertEqual([c["inicio"], c["inicio_seg2"]], [0, 12])
+        self.assertEqual([c["fin"], c["fin_seg2"]], [12 - 1e-3, 30 - 1e-3])
+        self.assertEqual([self.r["boton_siguiente"], self.r["boton_inicio"]], [9, 0])
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestTransporteLinea(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.r = _ordenes()
+        with open(os.path.join(WEB, "index.html"), encoding="utf-8") as f:
+            cls.html = f.read()
+        with open(os.path.join(WEB, "estudio.css"), encoding="utf-8") as f:
+            cls.css = f.read()
+
+    def test_play_cambia_a_pausa(self):
+        r = self.r
+        self.assertEqual(r["play_inicial"], ["play", "Reproducir"])
+        self.assertEqual(r["play_jugando"], [True, "pausa", "Pausar"])
+        self.assertIs(r["play_sin_tocar"], True)                       # veinte fotogramas sin tocar el DOM
+        self.assertEqual(r["play_pausa"], [False, "play", "Reproducir"])
+
+    def test_botones_con_svg_y_aria(self):
+        for i, etiqueta in (("lin-inicio", "Inicio del segmento"), ("lin-anterior", "Corte anterior"), ("lin-play", "Reproducir"),
+                            ("lin-siguiente", "Corte siguiente"), ("lin-fin", "Fin del segmento"), ("lin-repetir", "Repetir entre marcas")):
+            m = re.search(r'<button id="%s"[^>]*>(.*?)</button>' % i, self.html, re.S)
+            self.assertIsNotNone(m, i)
+            self.assertIn('aria-label="%s"' % etiqueta, m.group(0))
+            self.assertIn('fill="currentColor"' if i != "lin-repetir" else 'stroke="currentColor"', m.group(1))
+        self.assertRegex(self.html, r'<button id="lin-repetir"[^>]*\bdisabled\b')       # sin marcas: la Tarea 5 lo activa
+        self.assertLess(self.html.index('src="ordenes.js"'), self.html.index('src="estudio.js"'))
+        self.assertRegex(self.css, r"will-change:\s*transform")                          # el arreglo del parpadeo sigue ahí

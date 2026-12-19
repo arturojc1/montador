@@ -412,15 +412,18 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .lin-pantalla img { transform-origin: center; }
 /* el transporte: tiempo a la izquierda, ← Reproducir → en el centro, segmento y clip (recortados) y «?» a la derecha */
 .lin-controles { flex: none; height: 36px; display: grid; grid-template-columns: minmax(max-content, 1fr) auto minmax(28px, 1fr); gap: 8px; align-items: center; }
-.lin-controles .primario { padding: 3px 14px; }
 .lin-botones { display: flex; gap: 6px; align-items: center; }
 .lin-derecha { display: flex; gap: 8px; align-items: center; justify-content: flex-end; min-width: 0; }
 .lin-ayuda-btn { flex: none; min-width: 28px; }
+.lin-ico { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 26px; padding: 0 6px; }
+.lin-ico svg { display: block; }
+#lin-play .i-pausa, #lin-play[data-estado="pausa"] .i-play { display: none; }
+#lin-play[data-estado="pausa"] .i-pausa { display: inline; }
 /* visor estrecho: se quita el texto del segmento y el clip (sigue en el title) y se compacta el resto para que «?» quepa */
 @container (max-width: 480px) {
   .lin-actual { display: none; }
   .lin-controles { gap: 4px; }
-  .lin-controles .primario { padding: 3px 8px; }
+  .lin-ico { min-width: 26px; padding: 0 4px; }
   .lin-tiempo { font-size: 12px; }
 }
 .lin-ayuda { position: absolute; right: 12px; bottom: 52px; z-index: 5; max-width: calc(100% - 24px); padding: 8px 12px;
