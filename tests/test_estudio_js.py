@@ -4190,7 +4190,7 @@ class TestDistribucionLinea(unittest.TestCase):
         self.assertEqual(len(hijos), 3)                                # tiempo · botones · segmento y ayuda
         ids = [i["attrs"].get("id") for h in hijos for i in _buscar(h, lambda n: "id" in n["attrs"])]
         self.assertEqual(ids, ["lin-tiempo", "lin-inicio", "lin-anterior", "lin-play", "lin-siguiente", "lin-fin", "lin-repetir",
-                               "lin-actual", "lin-ayuda-btn"])
+                               "lin-aviso", "lin-actual", "lin-ayuda-btn"])
         self.assertRegex(self.css, r"\.lin-controles\s*\{[^}]*height:\s*36px")
 
     def test_pantalla_sin_formula_de_alto(self):
@@ -4680,3 +4680,233 @@ class TestHerramientas(unittest.TestCase):
         self.assertIn("var(--boton)", activa)
         self.assertNotIn("border", activa)
         self.assertRegex(self.css, r"will-change:\s*transform")
+
+
+# --- cabeceras de pista y medidor de mezcla (fase B, Tarea 4) --------------------------------------------------------
+
+_PRELUDIO_PISTAS = (ARNES_ORDENES.split("(async () => {")[0]
+    .replace("toggle() {}", "toggle(c, f) { if (f) cl.add(c); else cl.delete(c); }")
+    .replace("localStorage: { getItem: () => null, setItem: () => {} }",
+             "localStorage: { getItem: k => (k in almacen ? almacen[k] : null), setItem: (k, v) => { almacen[k] = v; } }")
+    .replace("async function fetch() { return { status: 200, json: async () => ({}) }; }",
+             "const llamadas = [];\nasync function fetch(...a) { llamadas.push(a); return { status: 200, json: async () => ({}) }; }")
+    .replace("const els = {}, teclas = [];", "const almacen = {};\nconst els = {}, teclas = [];"))
+
+ARNES_PISTAS = _PRELUDIO_PISTAS + r"""
+const botones = ["v1", "a1", "a2"].map(p => { const b = new El(); b.dataset.pista = p; return b; });
+document.querySelectorAll = sel => (sel === "#tl-nombres .tl-pista-btn" ? botones : []);
+const [bV1, bA1, bA2] = botones;
+const audio = document.querySelector("#lin-audio");
+const medM = document.querySelector("#med-musica"), medV = document.querySelector("#med-voz");
+const escrituras = { m: 0, v: 0 };
+for (const [el, k] of [[medM, "m"], [medV, "v"]]) {
+  let h = ""; Object.defineProperty(el.style, "height", { get: () => h, set: v => { h = v; escrituras[k]++; }, enumerable: true });
+}
+const pistasGuardadas = () => JSON.parse(almacen["estudio.pistas"]);
+const pulsado = () => botones.map(b => b.attrs["aria-pressed"]);
+const nivelEn = (t, extra = "") => { run(`L.t = ${t}; L.jugando = false; ${extra}; pintarLinea()`); return [medM.style.height, medV.style.height]; };
+(async () => {
+  for (let k = 0; k < 40; k++) await esperar();
+  const res = {};
+  const montaje = () => run(`(() => {
+    const seg = { id: "a", inicio_s: 0, duracion_s: 30, apertura_s: 0, musica: { audio: "m.mp3", duracion_s: 100, desde_s: 0, ganancia_db: -6 } };
+    const toma = { proxy: "p.mp4", archivo: "A.mp4", ancla: "cuerpo", voz: true, voz_inicio_s: 22, voz_fin_s: 28, entrada_s: 20, salida_s: 30,
+                   fundido_entrada_s: 0.05, fundido_salida_s: 0.05, volumen_db: -6, duck_db: -10, t_segmento_s: 0 };
+    L.items = [{ tipo: "video", seg, toma, ini: 0, fin: 10, clave: "a#0", k: 1, n: 1 }];
+    L.total = 30; L.t = 0; L.jugando = false; L.forzar = false; st.pestana = "linea"; L.medidor = { musica: NaN, voz: NaN };
+  })()`);
+  montaje();
+  const va = document.querySelector("#lin-va"), vb = document.querySelector("#lin-vb");
+  run(`videosLinea = () => [document.querySelector("#lin-va"), document.querySelector("#lin-vb")]`);
+  const pantalla = document.querySelector(".lin-pantalla"), aviso = document.querySelector("#lin-aviso");
+  const volumenes = () => ({ musica: run(`document.querySelector("#lin-audio").volume`), voz: [va.volume, vb.volume] });
+
+  // --- recordar: lo guardado se lee, y lo roto o raro cuenta como «no» ---
+  run(`instalarPistas()`);
+  const reinstalar = () => run(`L.pistas = leerPistas(); aplicarPistas()`);   // los clics se enlazan una sola vez
+  res.sin_guardar = [run(`L.pistas`), pulsado(), aviso.hidden];
+  almacen["estudio.pistas"] = JSON.stringify({ v1: { oculta: true }, a1: { silencio: false }, a2: { silencio: true } });
+  reinstalar();
+  res.recordadas = [run(`L.pistas`), pulsado(), pantalla.classList.contains("v1-oculta"), aviso.textContent];
+  almacen["estudio.pistas"] = "{roto";
+  res.rotas = run(`leerPistas()`);
+  almacen["estudio.pistas"] = JSON.stringify({ v1: { oculta: "si" }, a1: 1, a2: { silencio: true, otra: 3 } });
+  res.raras = run(`leerPistas()`);
+  delete almacen["estudio.pistas"]; reinstalar();
+  bA2.oy.click();
+  res.guardada = pistasGuardadas();
+  res.guardada_clave = "estudio.pistas" in almacen;
+
+  // --- silenciar la música: solo el elemento de audio de la vista previa; ninguna llamada a la API ---
+  llamadas.length = 0; delete almacen["estudio.pistas"]; reinstalar();
+  bA2.oy.click();                                   // A2 silenciada
+  res.musica_muted = [audio.muted, pulsado()];
+  nivelEn(5);
+  res.musica_muted_tras_pintar = audio.muted;
+  bA2.oy.click();
+  res.musica_activa = [audio.muted, pulsado()];
+  res.sin_api = llamadas.length;
+
+  // --- silenciar las voces: el <video> activo queda en muted aunque la voz esté activa ---
+  run(`L.t = 5; L.forzar = true; pintarLinea()`);
+  const activo = () => run(`L.delante`);
+  res.voz_activa = [activo().muted, activo().volume];
+  bA1.oy.click();
+  res.voz_silenciada = [activo().muted, audio.muted];
+  bA1.oy.click();
+  res.voz_vuelve = activo().muted;
+
+  // --- ocultar V1: una capa sobre el visor; los <video> no se tocan (nada de display ni visibility) ---
+  bV1.oy.click();
+  res.oculta = [pantalla.classList.contains("v1-oculta"), activo().muted, va.hidden, [va, vb].map(v => [v.style.display, v.style.visibility])];
+  res.oculta_aviso = aviso.textContent;
+  bV1.oy.click();
+  res.visible = [pantalla.classList.contains("v1-oculta"), aviso.textContent, aviso.hidden];
+
+  // --- el aviso, con sus combinaciones ---
+  const avisoCon = (v, a1, a2) => { run(`L.pistas = { v1: { oculta: ${v} }, a1: { silencio: ${a1} }, a2: { silencio: ${a2} } }; aplicarPistas()`); return [aviso.textContent, aviso.title, aviso.hidden]; };
+  res.avisos = [avisoCon(false, false, true), avisoCon(false, true, false), avisoCon(false, true, true), avisoCon(true, false, false),
+                avisoCon(true, false, true), avisoCon(true, true, true), avisoCon(false, false, false)];
+
+  // --- el medidor sigue el volumen de la toma, la ganancia de la música y el duck ---
+  run(`L.pistas = { v1: { oculta: false }, a1: { silencio: false }, a2: { silencio: false } }`);
+  montaje();
+  const db = l => Math.round(20 * Math.log10(l) * 2) / 2;
+  const pct = d => ((d + 40) / 40 * 100).toFixed(1) + "%";
+  const g6 = Math.pow(10, -6 / 20), duck = Math.pow(10, -10 / 20);
+  res.esperado_con_voz = [pct(db(g6 * duck)), pct(db(g6))];       // t = 5 s: la toma habla (desde 25), la música baja
+  res.esperado_sin_voz = [pct(db(g6)), pct(-40)];                 // t = 1 s: antes de la voz (desde 21)
+  res.con_voz = nivelEn(5, "L.forzar = true");
+  res.sin_voz = nivelEn(1, "L.forzar = true");
+  res.fundido_voz = (run(`L.t = 22.01`), run(`volumenToma(L.items[0].toma, 22.01)`) < g6);
+  res.duck_otro = (() => { run(`L.items[0].toma.duck_db = -20`); return nivelEn(5, "L.forzar = true"); })();
+  res.esperado_duck_otro = pct(db(g6 * Math.pow(10, -20 / 20)));
+  run(`L.items[0].toma.duck_db = -10`);
+  res.vol_otro = (() => { run(`L.items[0].toma.volumen_db = -12; L.items[0].toma._db = undefined`); return nivelEn(5, "L.forzar = true"); })();
+  res.esperado_vol_otro = pct(db(Math.pow(10, -12 / 20)));
+  run(`L.items[0].toma.volumen_db = -6; L.items[0].toma._db = undefined`);
+  res.fuente_funciones = run(`pintarLinea.toString().includes("volumenToma(x.toma, desde)") && pintarMusicaLinea.toString().includes("duckToma(x.toma)")`);
+  res.escala = [run(`dbMedidor(1)`), run(`dbMedidor(0)`), run(`dbMedidor(1e-9)`), run(`dbMedidor(2)`), run(`dbMedidor(0.5)`)];
+
+  // una pista silenciada en la vista previa baja su barra a cero
+  nivelEn(5, "L.forzar = true");
+  bA2.oy.click(); res.musica_silenciada = [medM.style.height, medV.style.height];
+  bA2.oy.click(); bA1.oy.click(); res.voz_silenciada_barra = [medM.style.height, medV.style.height];
+  bA1.oy.click(); res.vuelven = [medM.style.height, medV.style.height];
+
+  // --- solo escribe en el DOM cuando el valor redondeado cambia ---
+  nivelEn(5, "L.forzar = true");
+  const e0 = { ...escrituras };
+  for (let i = 0; i < 50; i++) { run(`L.t = ${5 + i * 0.001}; pintarLinea()`); }
+  res.escrituras_estables = [escrituras.m - e0.m, escrituras.v - e0.v];
+  run(`L.t = 1; L.forzar = true; pintarLinea()`);
+  res.escrituras_cambio = [escrituras.m - e0.m, escrituras.v - e0.v];
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+def _pistas():
+    import json
+    r = subprocess.run([NODE, "-e", ARNES_PISTAS, "--", JS], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestCabecerasYMedidor(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.r = _pistas()
+        with open(os.path.join(WEB, "index.html"), encoding="utf-8") as f:
+            cls.html = f.read()
+        with open(os.path.join(WEB, "estudio.css"), encoding="utf-8") as f:
+            cls.css = f.read()
+
+    def test_silenciar_musica_solo_vista_previa(self):
+        r = self.r
+        self.assertEqual(r["musica_muted"], [True, ["false", "false", "true"]])
+        self.assertIs(r["musica_muted_tras_pintar"], True)          # el fotograma no lo deshace
+        self.assertEqual(r["musica_activa"], [False, ["false", "false", "false"]])
+        self.assertEqual(r["sin_api"], 0)                           # nada va a la API: el render no cambia
+        self.assertEqual(r["voz_activa"], [False, r["voz_activa"][1]])
+        self.assertEqual(r["voz_silenciada"], [True, False])        # silenciar voces no silencia la música
+        self.assertIs(r["voz_vuelve"], False)
+
+    def test_ocultar_v1(self):
+        r = self.r
+        self.assertEqual(r["oculta"][:2], [True, False])             # la capa; el sonido de las voces sigue
+        self.assertEqual(r["oculta"][3], [[None, None], [None, None]])  # ni display ni visibility en los <video> (devuelven el parpadeo)
+        self.assertEqual(r["oculta_aviso"], "Vista previa: vídeo oculto")
+        self.assertEqual(r["visible"], [False, "", True])
+        regla = re.search(r"\.lin-pantalla\.v1-oculta::after \{([^}]*)\}", self.css).group(1)
+        self.assertIn("var(--video)", regla)
+        self.assertNotRegex(regla, r"display:\s*none|visibility")
+        self.assertNotIn("border", regla)
+        self.assertRegex(self.css, r"will-change:\s*transform")      # el arreglo del parpadeo sigue ahí
+
+    def test_pistas_recordadas(self):
+        r = self.r
+        libre = {"v1": {"oculta": False}, "a1": {"silencio": False}, "a2": {"silencio": False}}
+        self.assertEqual(r["sin_guardar"], [libre, ["false", "false", "false"], True])
+        activa = {"v1": {"oculta": True}, "a1": {"silencio": False}, "a2": {"silencio": True}}
+        self.assertEqual(r["recordadas"], [activa, ["true", "false", "true"], True, "Vista previa: vídeo oculto, música silenciada"])
+        self.assertEqual(r["rotas"], libre)
+        self.assertEqual(r["raras"], {"v1": {"oculta": False}, "a1": {"silencio": False}, "a2": {"silencio": True}})
+        self.assertEqual(r["guardada"], {"v1": {"oculta": False}, "a1": {"silencio": False}, "a2": {"silencio": True}})
+        self.assertTrue(r["guardada_clave"])                   # en localStorage; el proyecto no se toca
+
+    def test_aviso_en_transporte(self):
+        r = self.r
+        textos = [a[0] for a in r["avisos"]]
+        self.assertEqual(textos, ["Vista previa: música silenciada", "Vista previa: voces silenciadas",
+                                  "Vista previa: voces y música silenciadas", "Vista previa: vídeo oculto",
+                                  "Vista previa: vídeo oculto, música silenciada",
+                                  "Vista previa: vídeo oculto, voces y música silenciadas", ""])
+        self.assertEqual([a[1] for a in r["avisos"]], textos)             # el title lleva el texto completo
+        self.assertEqual([a[2] for a in r["avisos"]], [False] * 6 + [True])
+        self.assertRegex(self.html, r'<span class="lin-derecha">\s*<span id="lin-aviso"')
+        regla = re.search(r"\.lin-aviso \{([^}]*)\}", self.css).group(1)
+        self.assertIn("text-overflow: ellipsis", regla)
+        self.assertIn("white-space: nowrap", regla)
+        self.assertIn("min-width: 0", regla)
+        self.assertRegex(self.css, r"\.lin-controles \{[^}]*height: 36px")      # la fila de transporte no crece
+
+    def test_cabeceras_en_el_html(self):
+        for p, lab in (("v1", "Ocultar el vídeo"), ("a1", "Silenciar las voces"), ("a2", "Silenciar la música")):
+            m = re.search(r'<button[^>]*data-pista="%s"[^>]*>' % p, self.html)
+            self.assertIsNotNone(m, p)
+            self.assertIn('aria-label="%s"' % lab, m.group(0))
+            self.assertIn("render no cambia", m.group(0))
+        self.assertIn('id="tl-nombres"', self.html)
+        regla = re.search(r"\.tl-n \.tl-pista-btn\[aria-pressed=\"true\"\] \{([^}]*)\}", self.css).group(1)
+        self.assertNotIn("acento", regla)
+        self.assertNotIn("border", regla)
+
+    def test_medidor_sigue_duck_y_volumen(self):
+        r = self.r
+        self.assertEqual(r["con_voz"], r["esperado_con_voz"])         # música: ganancia y duck; voz: volumen de la toma
+        self.assertEqual(r["sin_voz"], r["esperado_sin_voz"])          # fuera de la voz: sin duck y sin barra de voz
+        self.assertEqual(r["duck_otro"][0], r["esperado_duck_otro"])
+        self.assertEqual(r["vol_otro"][1], r["esperado_vol_otro"])
+        self.assertTrue(r["fundido_voz"])
+        self.assertTrue(r["fuente_funciones"])                        # las mismas funciones que la vista previa
+        self.assertEqual(r["escala"], [0, -40, -40, 0, -6])            # de −40 a 0 dB, a 0,5 dB
+        self.assertEqual(r["musica_silenciada"], ["0.0%", r["esperado_con_voz"][1]])   # lo que se oye en la vista previa
+        self.assertEqual(r["voz_silenciada_barra"], [r["esperado_con_voz"][0], "0.0%"])
+        self.assertEqual(r["vuelven"], r["esperado_con_voz"])
+
+    def test_medidor_solo_escribe_al_cambiar(self):
+        r = self.r
+        self.assertEqual(r["escrituras_estables"], [0, 0])             # cincuenta fotogramas casi iguales: ni una escritura
+        self.assertEqual(r["escrituras_cambio"], [1, 1])                # al cambiar el nivel, una cada barra
+
+    def test_medidor_en_el_html(self):
+        self.assertRegex(self.html, r'id="tl-medidor"[^>]*title="Nivel de mezcla \(no mide el sonido\)"')
+        self.assertLess(self.html.index('id="tl-scroll"'), self.html.index('id="tl-medidor"'))   # a la derecha de las pistas
+        for i in ("med-musica", "med-voz"):
+            self.assertIn('id="%s"' % i, self.html)
+        self.assertRegex(self.css, r"\.tl-medidor \{[^}]*flex: 0 0 18px")
+        barra = re.search(r"\.tl-med-barra i \{([^}]*)\}", self.css).group(1)
+        self.assertIn("var(--suave)", barra)

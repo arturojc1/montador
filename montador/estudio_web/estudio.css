@@ -410,9 +410,12 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .lin-pantalla video { background: #000; z-index: 1; }   /* el negro mantiene opaco el letterbox: el de detrás no se asoma */
 .lin-pantalla video.delante { z-index: 2; }      /* el de detrás se pinta igual (opacity 0 podría no componerse en WebKitGTK) */
 .lin-pantalla img { transform-origin: center; }
+/* «ocultar V1» (solo la vista previa): una capa con el fondo del visor, sin tocar los <video> (nada de display/visibility) */
+.lin-pantalla.v1-oculta::after { content: ""; position: absolute; inset: 0; z-index: 3; background: var(--video); }
 /* el transporte: tiempo a la izquierda, ← Reproducir → en el centro, segmento y clip (recortados) y «?» a la derecha */
 .lin-controles { flex: none; height: 36px; display: grid; grid-template-columns: minmax(max-content, 1fr) auto minmax(28px, 1fr); gap: 8px; align-items: center; }
 .lin-botones { display: flex; gap: 6px; align-items: center; }
+.lin-aviso { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--suave); font-size: 12px; }
 .lin-derecha { display: flex; gap: 8px; align-items: center; justify-content: flex-end; min-width: 0; }
 .lin-ayuda-btn { flex: none; min-width: 28px; }
 .lin-ico { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 26px; padding: 0 6px; }
@@ -491,6 +494,17 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .tl-scroll[data-herramienta="cuchilla"] .tl-clip { cursor: crosshair; }
 .tl-cuchilla { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--hilo-f); display: none; }
 .tl-nombres { flex: 0 0 96px; border-right: 1px solid var(--borde); background: var(--boton); font-size: 11px; color: var(--suave); }
+.tl-n { justify-content: space-between; gap: 4px; }
+.tl-n-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-n .tl-pista-btn { flex: none; min-width: 0; width: 20px; height: 18px; padding: 0; border: 0; background: transparent; color: var(--suave); }
+.tl-n .tl-pista-btn[aria-pressed="true"] { background: var(--hilo); color: var(--texto); }
+.tl-pista-btn .i-tacha { display: none; }
+.tl-pista-btn[aria-pressed="true"] .i-tacha { display: inline; }
+.tl-medidor { flex: 0 0 18px; box-sizing: border-box; border-left: 1px solid var(--borde); background: var(--boton); display: flex; flex-direction: column; }
+.tl-med-regla { height: var(--tl-regla); border-bottom: 1px solid var(--borde); }
+.tl-med-barras { flex: 1; display: flex; justify-content: center; gap: 2px; padding: 4px 2px; min-height: 0; }
+.tl-med-barra { position: relative; flex: 0 0 6px; background: var(--hilo); overflow: hidden; }
+.tl-med-barra i { position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: var(--suave); }
 .tl-n-regla { height: var(--tl-regla); border-bottom: 1px solid var(--borde); }
 .tl-n { height: var(--tl-seg); display: flex; align-items: center; padding: 0 8px; border-bottom: 1px solid var(--borde); }
 .tl-n.tl-n-video { height: var(--tl-video); }

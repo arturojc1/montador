@@ -1867,7 +1867,9 @@ const L = { datos: null, items: [], total: 0, t: 0, jugando: false, t0: 0, reloj
             audioSeg: null, seqCarga: 0, seleccion: new Set(), ancla: null,
             delante: null, cambio: null, gracia: 0, forzar: false,
             ajustado: true,       // «Ajustar» es el zoom por defecto: todo el montaje cabe en el ancho
-            iconoJugando: undefined };       // el estado que muestra el botón ▶/⏸ (solo se toca el DOM al cambiar)
+            iconoJugando: undefined,         // el estado que muestra el botón ▶/⏸ (solo se toca el DOM al cambiar)
+            pistas: { v1: { oculta: false }, a1: { silencio: false }, a2: { silencio: false } },   // solo la vista previa (nunca el render)
+            medidor: { musica: NaN, voz: NaN } };            // lo último escrito en el medidor (solo se toca el DOM al cambiar)
 const DUCK = Math.pow(10, -14 / 20);   // la música baja 14 dB bajo las voces (como el render)
 const FUNDIDO_ENTRADA = 0.4, FUNDIDO_SALIDA = 3.0, DERIVA_MAX = 0.3;
 const DERIVA_VIDEO = 0.5, GRACIA_MS = 1000, CAMBIO_MAX_MS = 1500;   // vídeo: deriva tolerada, arranque sin seeks, tope de espera del cambio
@@ -1897,6 +1899,75 @@ function duckToma(tm) {
   const db = tm.duck_db == null ? -14 : tm.duck_db;
   if (tm._dk !== db) { tm._dk = db; tm._dg = Math.pow(10, db / 20); }
   return tm._dg;
+}
+
+// --- cabeceras de pista: ocultar el vídeo y silenciar voces o música (solo la vista previa, nunca el render) ---------
+
+const CLAVE_PISTAS = "estudio.pistas";
+const MEDIDOR_MIN_DB = -40;      // la escala del medidor va de −40 a 0 dB
+
+/** Las pistas recordadas; cualquier valor que no sea un booleano cuenta como «no». */
+function leerPistas() {
+  let g = null;
+  try { g = JSON.parse(localStorage.getItem(CLAVE_PISTAS)); } catch (e) { /* sin guardar o roto */ }
+  const b = (o, k) => !!(o && typeof o === "object" && o[k] === true);
+  return { v1: { oculta: b(g && g.v1, "oculta") }, a1: { silencio: b(g && g.a1, "silencio") }, a2: { silencio: b(g && g.a2, "silencio") } };
+}
+
+/** El aviso del transporte: «Vista previa: vídeo oculto, voces y música silenciadas» (vacío si no hay nada activo). */
+function textoAvisoPistas(p) {
+  const partes = [];
+  if (p.v1.oculta) partes.push("vídeo oculto");
+  const sil = [p.a1.silencio ? "voces" : null, p.a2.silencio ? "música" : null].filter(Boolean);
+  if (sil.length) partes.push(`${sil.join(" y ")} ${sil.length === 1 && sil[0] === "música" ? "silenciada" : "silenciadas"}`);
+  return partes.length ? `Vista previa: ${partes.join(", ")}` : "";
+}
+
+/** Pone al día botones, aviso, visor y audio de la música según `L.pistas`. Sin API. */
+function aplicarPistas() {
+  const p = L.pistas;
+  for (const b of $$("#tl-nombres .tl-pista-btn")) {
+    const id = b.dataset.pista;
+    b.setAttribute("aria-pressed", p[id][id === "v1" ? "oculta" : "silencio"] ? "true" : "false");
+  }
+  const aviso = $("#lin-aviso"), texto = textoAvisoPistas(p);
+  aviso.textContent = texto; aviso.title = texto; aviso.hidden = !texto;
+  $(".lin-pantalla").classList.toggle("v1-oculta", p.v1.oculta);
+  pintarLinea();
+}
+
+function fijarPista(id, valor) {
+  if (!L.pistas[id]) return;
+  L.pistas[id][id === "v1" ? "oculta" : "silencio"] = !!valor;
+  try { localStorage.setItem(CLAVE_PISTAS, JSON.stringify(L.pistas)); } catch (e) { /* sin almacenamiento */ }
+  aplicarPistas();
+}
+
+function instalarPistas() {
+  L.pistas = leerPistas();
+  for (const b of $$("#tl-nombres .tl-pista-btn")) {
+    const id = b.dataset.pista, campo = id === "v1" ? "oculta" : "silencio";
+    b.addEventListener("click", () => fijarPista(id, !L.pistas[id][campo]));
+  }
+  aplicarPistas();
+}
+
+/** Nivel lineal (0–1) a dB, acotado a la escala del medidor y redondeado a 0,5 dB. */
+function dbMedidor(lineal) {
+  if (!(lineal > 0)) return MEDIDOR_MIN_DB;
+  return Math.round(limitar(20 * Math.log10(lineal), MEDIDOR_MIN_DB, 0) * 2) / 2;
+}
+
+/** Las dos barras del medidor de mezcla, con los niveles lineales que la vista previa da a la música y a la voz.
+ * Solo aritmética, y solo se toca el DOM cuando el valor redondeado cambia. */
+function pintarMedidorLinea(musica, voz) {
+  const m = L.medidor;
+  for (const [k, lin, id] of [["musica", musica, "#med-musica"], ["voz", voz, "#med-voz"]]) {
+    const db = dbMedidor(lin);
+    if (m[k] === db) continue;
+    m[k] = db;
+    $(id).style.height = `${((db - MEDIDOR_MIN_DB) / -MEDIDOR_MIN_DB * 100).toFixed(1)}%`;
+  }
 }
 
 function tiempoLinea() { return L.jugando ? L.t0 + (performance.now() - L.reloj0) / 1000 : L.t; }
@@ -2482,7 +2553,7 @@ function pintarLinea() {
   const [va, vb] = videosLinea(), img = $("#lin-foto");
   const ahora = performance.now(), forzar = L.forzar;
   L.forzar = false;
-  let vozActiva = false;
+  let vozActiva = false, nivelVoz = 0;
   if (x && x.tipo === "video" && x.toma.proxy) {
     img.hidden = true;
     // Sin parpadeo, como en un editor: al cruzar una frontera el entrante (precargado, detrás) empieza a reproducir
@@ -2524,10 +2595,12 @@ function pintarLinea() {
     }
     vozActiva = x.toma.ancla === "apertura"
       || (x.toma.voz && x.toma.voz_inicio_s != null && desde >= x.toma.voz_inicio_s && desde <= x.toma.voz_fin_s);
-    v.muted = !vozActiva;
+    const silenciada = L.pistas.a1.silencio;
+    v.muted = !vozActiva || silenciada;
     if (vozActiva) {
       const vol = volumenToma(x.toma, desde);
       if (Math.abs(v.volume - vol) > 0.004) v.volume = vol;
+      nivelVoz = silenciada ? 0 : vol;
     }
     if (L.jugando && v.paused) v.play().catch(() => {});
     if (!L.jugando && !v.paused) v.pause();
@@ -2560,7 +2633,8 @@ function pintarLinea() {
       img.hidden = false;
     } else img.hidden = true;
   }
-  pintarMusicaLinea(t, x, vozActiva);
+  const nivelMusica = pintarMusicaLinea(t, x, vozActiva);
+  pintarMedidorLinea(nivelMusica, nivelVoz);
   pintarMarcoLinea(t, x);
   pintarActualLinea(x);
   moverCabezalLinea(t);
@@ -2570,18 +2644,23 @@ function pintarLinea() {
   if (L.jugando || L.cambio) { cancelAnimationFrame(L.raf); L.raf = requestAnimationFrame(pintarLinea); }
 }
 
+/** Pone la música del segmento y devuelve su nivel lineal en el cabezal (0 si no suena o está silenciada en la vista previa). */
 function pintarMusicaLinea(t, x, voz) {
   const a = $("#lin-audio"), s = x ? x.seg : null, m = s && s.musica;
   const tm = s ? t - s.inicio_s - s.apertura_s : -1;
-  if (!m || !m.audio || tm < 0 || tm > m.duracion_s) { if (!a.paused) a.pause(); return; }
+  const sil = L.pistas.a2.silencio;
+  if (a.muted !== sil) a.muted = sil;
+  if (!m || !m.audio || tm < 0 || tm > m.duracion_s) { if (!a.paused) a.pause(); return 0; }
   const src = url(m.audio);
   if (a.dataset.src !== src) { a.dataset.src = src; a.src = src; }
   const desde = m.desde_s + tm;
   if (a.readyState >= 1 && Math.abs(a.currentTime - desde) > DERIVA_MAX) a.currentTime = desde;
   const fundido = Math.min(1, tm / FUNDIDO_ENTRADA, (m.duracion_s - tm) / FUNDIDO_SALIDA);
-  a.volume = limitar(Math.min(1, Math.pow(10, (m.ganancia_db || 0) / 20)) * Math.max(fundido, 0) * (voz && x && x.toma ? duckToma(x.toma) : voz ? DUCK : 1), 0, 1);
+  const nivel = limitar(Math.min(1, Math.pow(10, (m.ganancia_db || 0) / 20)) * Math.max(fundido, 0) * (voz && x && x.toma ? duckToma(x.toma) : voz ? DUCK : 1), 0, 1);
+  a.volume = nivel;
   if (L.jugando && a.paused) a.play().catch(() => {});
   if (!L.jugando && !a.paused) a.pause();
+  return sil ? 0 : nivel;
 }
 
 function reproducirLinea() {
@@ -3704,6 +3783,7 @@ async function iniciar() {
   // Línea de tiempo
   $("#lin-deshacer").addEventListener("click", deshacerUltimo);
   instalarAyudaLinea();
+  instalarPistas();
   $("#lin-recargar").addEventListener("click", () => cargarLinea(st.seg.todos, st.seqNav));
   const sc = $("#tl-scroll");
   sc.addEventListener("pointerdown", ev => {
