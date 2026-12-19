@@ -107,7 +107,7 @@ pub fn tope_de_memoria() -> Option<u64> {
     *TOPE.get_or_init(|| {
         let tope = memoria_total(&std::fs::read_to_string("/proc/meminfo").ok()?)? / 100 * 60;
         let Ok(mut hijo) = Command::new("systemd-run")
-            .args(["--user", "--scope", "-q", "-p", &format!("MemoryMax={tope}"), "-p", "MemorySwapMax=0", "true"])
+            .args(["--user", "--scope", "-q", "-p", &format!("MemoryMax={tope}"), "-p", "MemorySwapMax=0", "-p", "OOMPolicy=continue", "true"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -175,7 +175,8 @@ pub fn orden_tarea_con(
             ["systemd-run", "--user", "--scope", "-q", "-p"].iter().map(|s| s.to_string()),
         );
         o.push(format!("MemoryMax={t}"));
-        o.extend(["-p", "MemorySwapMax=0"].iter().map(|s| s.to_string()));
+        // OOMPolicy=continue: si el kernel mata a ffmpeg, systemd no para el ámbito con TERM (carrera con el JSON de error)
+        o.extend(["-p", "MemorySwapMax=0", "-p", "OOMPolicy=continue"].iter().map(|s| s.to_string()));
     }
     o.extend(["nice", "-n", "10", "ionice", "-c", "3"].iter().map(|s| s.to_string()));
     o.push(montador.join("bin").join("montador").to_string_lossy().into_owned());

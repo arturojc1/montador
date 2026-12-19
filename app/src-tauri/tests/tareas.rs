@@ -537,7 +537,7 @@ fn orden_con_tope_de_memoria() {
     assert_eq!(
         o,
         [
-            "systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=9000000000", "-p", "MemorySwapMax=0", "nice", "-n",
+            "systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=9000000000", "-p", "MemorySwapMax=0", "-p", "OOMPolicy=continue", "nice", "-n",
             "10", "ionice", "-c", "3", "/m/bin/montador", "final", "--confirmado", "--progreso"
         ]
     );
