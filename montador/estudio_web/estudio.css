@@ -462,7 +462,9 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .ins-cuenta { font-weight: 700; }
 .lin-actual { color: var(--suave); font-family: var(--dato); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lin-pie { padding: 8px 16px; box-sizing: border-box; min-height: 0; overflow: auto;
-  max-height: calc(100vh - var(--alto-cabeza, 0px) - 206px); }   /* en la altura natural, deja sitio a la zona (200) y al divisor (6) */
+  max-height: calc(100vh - var(--alto-cabeza, 0px) - 206px);   /* en la altura natural, deja sitio a la zona (200) y al divisor (6) */
+  will-change: transform; }   /* capa propia: con la línea de tiempo (que se actualiza en cada fotograma) en la capa de la página,
+                                 WebKitGTK intercala fotogramas viejos del vídeo del visor (parpadeo). Medido; no quitar sin remedir */
 .lin-pie .tl { margin: 0; }
 /* la línea de tiempo, a lo editor: nombres de pista fijos a la izquierda y lienzo desplazable */
 .tl { width: 100%; background: var(--tarjeta); border: 1px solid var(--borde); border-radius: var(--radio); overflow: hidden;
