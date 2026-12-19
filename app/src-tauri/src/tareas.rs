@@ -76,8 +76,9 @@ pub fn validar_opciones(o: &OpcionesExportar) -> Result<(), String> {
                 return Err("un tramo no admite segmento".into());
             }
             match (o.desde, o.hasta) {
-                (Some(d), Some(h)) if d.is_finite() && h.is_finite() && d >= 0.0 && d < h => {}
-                _ => return Err("tramo no válido: hace falta 0 ≤ desde < hasta".into()),
+                // como el motor: un tramo dura al menos 1 s (con la misma holgura de redondeo)
+                (Some(d), Some(h)) if d.is_finite() && h.is_finite() && d >= 0.0 && h - d >= 1.0 - 1e-9 => {}
+                _ => return Err("tramo no válido: hace falta 0 ≤ desde y que dure al menos 1 s".into()),
             }
         }
         otro => return Err(format!("alcance no válido: {otro}")),
@@ -225,7 +226,7 @@ fn minutos_segundos(s: f64) -> String {
 pub fn texto_confirmacion_final(titulo: &str, aviso_previa: bool, opciones: Option<&OpcionesExportar>) -> String {
     let mut t = match opciones {
         None => format!(
-            "Vas a renderizar la versión final (1080p, móvil y Shotcut) en Montajes/{titulo}/. Tarda bastante. ¿Seguro?"
+            "Vas a renderizar la versión final (1080p, previsualización 540p, móvil y Shotcut) en Montajes/{titulo}/. Tarda bastante. ¿Seguro?"
         ),
         Some(o) => {
             let perfil = if o.perfil == "4k" { "4K" } else { "1080p" };

@@ -137,7 +137,7 @@ fn la_final_lleva_confirmado() {
 
 #[test]
 fn el_texto_de_la_final_y_su_aviso() {
-    let base = "Vas a renderizar la versión final (1080p, móvil y Shotcut) en Montajes/Picos/. Tarda bastante. ¿Seguro?";
+    let base = "Vas a renderizar la versión final (1080p, previsualización 540p, móvil y Shotcut) en Montajes/Picos/. Tarda bastante. ¿Seguro?";
     assert_eq!(tareas::texto_confirmacion_final("Picos", false, None), base);
     assert_eq!(
         tareas::texto_confirmacion_final("Picos", true, None),
@@ -456,7 +456,11 @@ fn valida_lista_cerrada() {
         assert!(tareas::validar_opciones(&tramo(d, h)).is_err(), "{d} {h}");
     }
     assert!(tareas::validar_opciones(&OpcionesExportar { hasta: None, ..tramo(1.0, 2.0) }).is_err());
-    assert!(tareas::validar_opciones(&tramo(0.0, 0.5)).is_ok());
+    // como el motor: al menos 1 s
+    assert!(tareas::validar_opciones(&tramo(0.0, 0.5)).is_err());
+    assert!(tareas::validar_opciones(&tramo(10.0, 10.99)).is_err());
+    assert!(tareas::validar_opciones(&tramo(10.0, 11.0)).is_ok());
+    assert!(tareas::validar_opciones(&tramo(0.0, 1.0)).is_ok());
     // repetidos
     assert!(tareas::validar_opciones(&op("4k", "todo", &["mlt", "mlt"])).is_err());
 }
