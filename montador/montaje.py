@@ -539,7 +539,8 @@ def huecos_segmentos(p, ids, p_completo=None):
 # Las carpetas y ficheros de trabajo llevan el PID de quien los creó en el nombre; sin PID legible (o de una versión
 # anterior) solo se tocan si tienen más de RESTOS_HORAS horas: ninguna ejecución normal dura tanto sin escribir en ellos.
 RESTOS_HORAS = 6
-_RX_RESTO = re.compile(r"^(?:\.tomas_(?:(\d+)_)?|tarjetas\.(?:(\d+)\.)?|grafo_(?:(\d+)_)?|concat_(?:(\d+)\.txt$)?)")
+# `grafo_` y `concat_` exigen el PID y la extensión: un id de segmento podría empezar así (`grafo_540.mp4` es caché).
+_RX_RESTO = re.compile(r"^(?:\.tomas_(?:(\d+)_)?|tarjetas\.(?:(\d+)\.)?|grafo_(\d+)_.*\.txt$|concat_(\d+)\.txt$)")
 
 
 def _pid_vivo(pid):

@@ -1365,6 +1365,8 @@ class TestBarrerRestos(unittest.TestCase):
                  self._crea(self.cache, f"tarjetas.{self.vivo}.zz", True),
                  self._crea(self.cache, f"concat_{self.vivo}.txt"),
                  self._crea(self.seg, "dia1_540.mp4"),                 # la caché de segmentos no se toca
+                 self._crea(self.seg, "grafo_540.mp4", antiguo=True),  # ni la de un segmento con id «grafo»
+                 self._crea(self.seg, "concat_1080.json", antiguo=True),
                  self._crea(self.cache, "tiempos.json")]
         borradas = montaje.barrer_restos(self.d)
         self.assertEqual(sorted(borradas), sorted(muertos))
