@@ -676,6 +676,14 @@ class TestAlto2160(unittest.TestCase):
                 montaje.comprobar_espacio(["/x"], 600, 2160)
         self.assertEqual(str(c.exception), "Hacen falta unos 27,0 GB libres en /x y hay 5,0 GB.")
 
+    def test_comprobar_espacio_ruta_inexistente(self):
+        nueva = os.path.join(self.tmp, "no", "existe")
+        montaje.comprobar_espacio([nueva], 1, 540)
+
+    def test_comprobar_espacio_alto_invalido(self):
+        with self.assertRaises(ValueError):
+            montaje.comprobar_espacio([self.tmp], 1, 999)
+
     def test_comprobar_espacio_admite(self):
         libre = mock.Mock(free=int(100e9))
         with mock.patch.object(montaje.shutil, "disk_usage", return_value=libre):

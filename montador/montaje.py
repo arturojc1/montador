@@ -52,9 +52,14 @@ MB_POR_S = {540: 2, 1080: 8, 2160: 30}      # disco estimado por segundo de víd
 
 def comprobar_espacio(rutas_dirs, dur_s, alto):
     """Lanza EspacioInsuficiente si en alguno de los directorios queda menos de 1,5× el espacio estimado."""
+    if alto not in MB_POR_S:
+        raise ValueError(f"alto no válido: {alto} (vale {' o '.join(map(str, MB_POR_S))})")
     necesario = dur_s * MB_POR_S[alto] * 1e6 * 1.5
     for dir_ in rutas_dirs:
-        libre = shutil.disk_usage(dir_).free
+        existente = os.path.abspath(dir_)
+        while not os.path.exists(existente) and os.path.dirname(existente) != existente:
+            existente = os.path.dirname(existente)       # el directorio aún no existe: mide su ancestro
+        libre = shutil.disk_usage(existente).free
         if libre < necesario:
             gb = lambda b: f"{b / 1e9:.1f}".replace(".", ",")
             raise EspacioInsuficiente(f"Hacen falta unos {gb(necesario)} GB libres en {dir_} y hay {gb(libre)} GB.")
