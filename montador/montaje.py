@@ -9,6 +9,11 @@ versión en baja (`montar`) y, solo con confirmación, la final en Montajes/ (`f
   misma carpeta y movimiento exclusivo). Antes de escribir las demás salidas comprueba que el pico real del
   1080p no pase de −1 dBTP.
 
+Memoria acotada: cada segmento se renderiza ya con su transición (fundido a negro y negro en silencio al final), el
+techo de tasa y las etiquetas de color de su alto, y la unión de los fragmentos es `concat -c:v copy`; dentro de un
+segmento, las tomas se componen en tandas de pocas entradas (render.TANDA_TOMAS). El pico no depende del número de
+segmentos ni de la duración.
+
 Un segmento `clips` cuya composición no cuadra con el tramo (falta o sobra material) o tiene errores no se
 renderiza: se para con un mensaje que lo nombra y se corrige en el estudio.
 """
@@ -22,7 +27,7 @@ import sys
 import tempfile
 import time
 
-from . import catalogo, elecciones, fotos, mlt, proyecto, render
+from . import catalogo, elecciones, fotos, mlt, musica, proyecto, render
 from .render import FPS
 
 PICO_MAX_DB = -1.0
@@ -45,12 +50,10 @@ class EspacioInsuficiente(ValueError):
 
 
 # Perfiles de exportación: alto y techo de tasa (maxrate/bufsize/profile/level) del máster.
-PERFILES = {"4k": {"alto": 2160, "techo": ["-maxrate", "40M", "-bufsize", "80M", "-profile:v", "high",
-                                           "-level", "5.1"]},
-            "1080": {"alto": 1080, "techo": ["-maxrate", "20M", "-bufsize", "40M", "-profile:v", "high",
-                                             "-level", "4.1"]}}
+PERFILES = {"4k": {"alto": 2160, "techo": render.TECHO[2160]},
+            "1080": {"alto": 1080, "techo": render.TECHO[1080]}}
 FADE_BORDE_S = 0.3                # fundido de sonido en los bordes de un tramo
-COLOR_BT709 = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
+COLOR_BT709 = render.COLOR_BT709
 EXTRAS = ("copia1080", "capitulos", "miniaturas", "movil", "previa", "mlt")
 ORDEN_EXTRAS = ("copia1080", "previa", "movil", "mlt", "capitulos", "miniaturas")    # el orden en que se hacen
 EXTRAS_HOY = ("previa", "movil", "mlt")
@@ -211,12 +214,18 @@ def _sin_comentarios(edl):
     return e
 
 
-def huella(x, alto):
-    """sha256 del EDL, el tramo (con sus pulsos), los parámetros del render y el tamaño/mtime de las fuentes."""
+def huella(x, alto, hueco_f=0):
+    """sha256 del EDL, el tramo (con sus pulsos), los parámetros del render y el tamaño/mtime de las fuentes.
+    `hueco_f`: los fotogramas de transición horneada al final (0 = el último segmento o un corte): un segmento con
+    otro fundido, o que deja de ser el último, es otro render."""
     datos = {"version": render.VERSION_RENDER, "alto": alto, "fps": FPS, "codificacion": render.codificacion(alto),
              "audio": render.AUDIO, "edl": _sin_comentarios(x["edl"]),
              "pulsos": x["tramo"].get("pulsos"), "fuentes": _fuentes(x),
              "zoom": fotos.ZOOM_POR_S if x["edl"]["tipo"] == "fotos" else None}
+    if hueco_f:
+        datos["transicion_f"] = hueco_f
+    # el techo de tasa, el perfil y el color van en el fragmento, no en la unión
+    datos["techo"] = [render.TECHO[alto], render.COLOR_BT709]
     return hashlib.sha256(json.dumps(datos, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -233,13 +242,18 @@ def _hoja(video, destino, dur):
             os.unlink(tmp)
 
 
-def render_segmento(d, x, alto, hoja=False):
+def render_segmento(d, x, alto, hoja=False, hueco_f=0, aparte=False):
     """Renderiza el segmento en previas/segmentos/<id>_<alto>.mp4 si cambió su huella; si no, lo reutiliza.
-    -> {ruta, dur_s, pico_db, reutilizado, hoja, avisos}."""
+    El fragmento sale ya con su transición (`hueco_f` fotogramas de fundido a negro y de negro en silencio al final;
+    0 en el último), el techo de tasa y las etiquetas de color de su alto: la unión solo lo copia. `aparte`: es una
+    variante de una exportación parcial (otro `hueco_f` que en el montaje entero): va en «<id>_<alto>_aparte.mp4»
+    para no pisar la caché del montaje.
+    -> {ruta, dur_s (sin la transición), pico_db, reutilizado, hoja, frames (sin la transición), hueco_f, avisos}."""
     sid = x["seg"]["id"]
-    salida = os.path.join(d, "previas", "segmentos", f"{sid}_{alto}.mp4")
-    cache = os.path.join(d, ".cache", "segmentos", f"{sid}_{alto}.json")
-    h = huella(x, alto)
+    nombre = f"{sid}_{alto}" + ("_aparte" if aparte else "")
+    salida = os.path.join(d, "previas", "segmentos", f"{nombre}.mp4")
+    cache = os.path.join(d, ".cache", "segmentos", f"{nombre}.json")
+    h = huella(x, alto, hueco_f)
     previo = None
     try:
         with open(cache, encoding="utf-8") as f:
@@ -254,10 +268,11 @@ def render_segmento(d, x, alto, hoja=False):
         dur, pico = previo["dur_s"], previo["pico_db"]
     else:
         if x["edl"]["tipo"] == "clips":
-            render.segmento_clips(d, x["seg"], x["edl"]["tomas"], x["tramo"], salida, alto)
+            render.segmento_clips(d, x["seg"], x["edl"]["tomas"], x["tramo"], salida, alto, hueco_f)
         else:
-            fotos.segmento_fotos(d, x["seg"], x["edl"], x["tramo"], salida, alto)
-        dur, pico = round(render.duracion(salida), 3), round(render.pico_real_db(salida), 2)
+            fotos.segmento_fotos(d, x["seg"], x["edl"], x["tramo"], salida, alto, hueco_f)
+        dur = round(render.duracion(salida) - hueco_f / FPS, 3)
+        pico = round(render.pico_real_db(salida), 2)
         st = os.stat(salida)
         _escribir_si_cambia(cache, {"huella": h, "salida": [st.st_size, st.st_mtime_ns], "dur_s": dur,
                                     "pico_db": pico})
@@ -267,7 +282,7 @@ def render_segmento(d, x, alto, hoja=False):
         if not reutilizado or not os.path.isfile(ruta_hoja):
             _hoja(salida, ruta_hoja, dur)
     return {"ruta": salida, "dur_s": dur, "pico_db": pico, "reutilizado": reutilizado, "hoja": ruta_hoja,
-            "frames": x["edl"]["frames"], "avisos": list(x["edl"].get("avisos") or [])}
+            "frames": x["edl"]["frames"], "hueco_f": hueco_f, "avisos": list(x["edl"].get("avisos") or [])}
 
 
 # --- unión -----------------------------------------------------------------------------------------------------------
@@ -284,10 +299,12 @@ def frames_linea(d, p=None):
     composición falla) conserva su duración y lleva el motivo."""
     p = proyecto.cargar(d) if p is None else p
     res = []
+    # los ficheros se leen una vez, no por segmento
+    canciones, me = musica.cargar(d), elecciones.cargar_musica_estudio(d)
     for seg in p.get("segmentos") or ():
         sid = seg.get("id")
         try:
-            tramo = elecciones.tramo_del_segmento(d, sid)
+            tramo = elecciones.tramo_del_segmento(d, sid, p=p, canciones=canciones, musica_estudio=me)
         except ValueError as e:
             res.append((sid, None, str(e)))
             continue
@@ -334,78 +351,123 @@ def piezas(p, segs):
     return lista, hueco, pos
 
 
-def unir(d, p, segs, salida, alto, progreso=None, techo=(), codif=None):
-    """Une los segmentos renderizados (y las tarjetas) en `salida` con la transición de proyecto.json:
-    «fundido» = el vídeo se funde a negro en sus últimos dur_s y siguen dur_s de negro en silencio; «corte» = uno
-    detrás de otro. Escribe en el temporal «….en_curso.mp4» junto a `salida` (no la toca).
-    `progreso`: callable (evento: dict) -> None; recibe {"hecho_s", "total_s"}.
-    `techo`: opciones de ffmpeg con el techo de tasa del máster (ver PERFILES). `codif`: sustituye a la
-    codificación del alto (para un intermedio).
-    -> (piezas, frames totales, ruta del temporal)."""
+def _tarjeta(texto, dur_f, hueco_f, destino, alto, tmpdir, k, que):
+    """La tarjeta de título como un fragmento más (mismos parámetros que los segmentos): texto blanco sobre negro con
+    fundidos de 0,5 s, y `hueco_f` fotogramas de transición horneada detrás (negro y silencio)."""
     W, H = render.tamano(alto)
-    lista, hueco, total_f = piezas(p, segs)
-    td = hueco / FPS
+    dur = dur_f / FPS
+    fuente = _fuente_tarjeta()
+    ruta_texto = os.path.join(tmpdir, f"t{k}.txt")
+    with open(ruta_texto, "w", encoding="utf-8") as f:
+        f.write(texto)
+    letra = f"fontfile={render.escapar_filtro(fuente)}:" if fuente else ""
+    td = hueco_f / FPS
+    partes = [f"color=c=black:s={W}x{H}:r={FPS}:d={dur + td:.3f},format=yuv420p,"
+              f"drawtext={letra}textfile={render.escapar_filtro(ruta_texto)}:fontcolor=white:"
+              f"fontsize={round(H * 0.08)}:x=(w-text_w)/2:y=(h-text_h)/2,"
+              f"fade=t=in:st=0:d={FUNDIDO_TARJETA_S},"
+              f"fade=t=out:st={dur - FUNDIDO_TARJETA_S:.3f}:d={FUNDIDO_TARJETA_S},"
+              f"trim=end_frame={dur_f + hueco_f},setsar=1,{render.ETIQUETAS_COLOR}[vout]",
+              f"anullsrc=r=48000:cl=stereo,atrim=duration={dur + td:.3f}[aout]"]
+    script = render._escribir_grafo(partes)
+    try:
+        render.ffmpeg(["-filter_complex_script", script, "-map", "[vout]", "-map", "[aout]", "-r", str(FPS),
+                       *render.salida_video(alto), *render.AUDIO, "-frames:v", str(dur_f + hueco_f),
+                       "-map_chapters", "-1", "-movflags", "+faststart", destino], que)
+    finally:
+        os.unlink(script)
+
+
+def _unir_copia(rutas, tmp, total_f, progreso, audio):
+    """Junta los fragmentos con el demuxer `concat` y `-c:v copy`: memoria casi constante, sin decodificar vídeo.
+    `audio`: «copy» o «aac» (recodificar solo el audio de la unión)."""
+    lista = tmp + ".lista.txt"
+    render.lista_concat(rutas, lista)
+    try:
+        render.ffmpeg(["-f", "concat", "-safe", "0", "-i", lista, "-map", "0:v", "-map", "0:a", "-c:v", "copy",
+                       *(["-c:a", "copy"] if audio == "copy" else render.AUDIO), "-map_chapters", "-1",
+                       "-movflags", "+faststart", tmp], "unión de los segmentos",
+                      progreso=_avance(progreso, total_f / FPS))
+    finally:
+        if os.path.exists(lista):
+            os.unlink(lista)
+
+
+def _unir_filtro(rutas, frames, tmp, alto, total_f, progreso, techo, codif):
+    """La unión de siempre, para cuando los fragmentos no tienen los mismos parámetros: los decodifica, los lleva a
+    W×H, 25 fps y 48 kHz y los recodifica. Las transiciones ya vienen horneadas: solo concatena."""
+    W, H = render.tamano(alto)
     cmd, partes, etiquetas = [], [], []
+    for k, (ruta, fr) in enumerate(zip(rutas, frames)):
+        cmd += ["-i", ruta]
+        partes.append(f"[{k}:v]fps={FPS},scale={W}:{H}:flags=lanczos,setsar=1,format=yuv420p,"
+                      f"trim=end_frame={fr},setpts=PTS-STARTPTS[pv{k}]")
+        partes.append(f"[{k}:a]aresample=48000,aformat=channel_layouts=stereo,apad,"
+                      f"atrim=duration={fr / FPS:.3f},asetpts=PTS-STARTPTS[pa{k}]")
+        etiquetas.append(f"[pv{k}][pa{k}]")
+    partes.append("".join(etiquetas) + f"concat=n={len(rutas)}:v=1:a=1[vc][ac]")
+    partes.append("[vc]format=yuv420p[vout]")
+    partes.append(f"[ac]atrim=duration={total_f / FPS:.3f}[aout]")
+    script = render._escribir_grafo(partes)
+    try:
+        extra = COLOR_BT709 if alto in (1080, 2160) else []
+        render.ffmpeg(cmd + ["-filter_complex_script", script, "-map", "[vout]", "-map", "[aout]",
+                             "-r", str(FPS), *(codif or render.codificacion(alto)), "-pix_fmt", "yuv420p", *techo,
+                             *extra, *render.AUDIO, "-frames:v", str(total_f), "-map_chapters", "-1",
+                             "-movflags", "+faststart", tmp], "unión de los segmentos",
+                      progreso=_avance(progreso, total_f / FPS))
+    finally:
+        os.unlink(script)
+
+
+# Audio de la unión por copia: «copy» (los paquetes AAC de cada fragmento tal cual) o «aac» (recodificar solo el audio
+# de la unión, con el vídeo copiado). Medido: con «copy» ffmpeg avisa de «Non-monotonic DTS» en cada unión (los paquetes
+# de cebado del AAC de cada fragmento se solapan: el siguiente empieza 21 ms antes y se corrige sumándole 1 tick); con
+# «aac» no hay avisos y la línea de tiempo del audio queda limpia. Clics no hay en ningún caso (las uniones caen en
+# el silencio horneado y en el fundido de entrada), así que la causa es la marca de tiempo, no el sonido.
+AUDIO_UNION = "aac"
+
+
+def unir(d, p, segs, salida, alto, progreso=None, techo=(), codif=None):
+    """Une los segmentos renderizados (y las tarjetas) en `salida` con la transición de proyecto.json. Cada
+    fragmento ya lleva su transición horneada (render_segmento con `hueco_f`; las tarjetas se renderizan aquí igual):
+    «fundido» = el vídeo se funde a negro en sus últimos dur_s y siguen dur_s de negro en silencio; «corte» = uno
+    detrás de otro. Si todos los fragmentos tienen los mismos parámetros (`render.parametros_iguales`) se juntan con
+    `concat -c copy`, sin recodificar vídeo; si no, con un aviso, se recodifica como antes (`techo` y `codif` solo
+    cuentan en ese caso). Escribe en el temporal «….en_curso.mp4» junto a `salida` (no la toca).
+    `progreso`: callable (evento: dict) -> None; recibe {"hecho_s", "total_s"}.
+    -> (piezas, frames totales, ruta del temporal)."""
+    lista, hueco, total_f = piezas(p, segs)
+    tmp = render.temporal_junto(salida)
+    if os.path.exists(tmp):
+        os.unlink(tmp)                      # restos de un intento anterior (nuestros)
     tmpdir = tempfile.mkdtemp(prefix="tarjetas.", dir=os.path.join(d, ".cache")) \
         if any(pz["tipo"] == "tarjeta" for pz in lista) else None
     try:
-        n_in = 0
+        rutas, frames, info = [], [], dict((x["seg"]["id"], i) for x, i in segs)
         for k, pz in enumerate(lista):
-            fr = pz["frames"]
-            dur = fr / FPS
-            ultimo = k == len(lista) - 1
-            fundido = f",fade=t=out:st={max(dur - td, 0):.3f}:d={td:.3f}" if hueco and not ultimo else ""
+            h = 0 if k == len(lista) - 1 else hueco
             if pz["tipo"] == "segmento":
-                cmd += ["-i", pz["ruta"]]
-                partes.append(f"[{n_in}:v]fps={FPS},scale={W}:{H}:flags=lanczos,setsar=1,format=yuv420p,"
-                              f"trim=end_frame={fr},setpts=PTS-STARTPTS{fundido}[pv{k}]")
-                partes.append(f"[{n_in}:a]aresample=48000,aformat=channel_layouts=stereo,apad,"
-                              f"atrim=duration={dur:.3f},asetpts=PTS-STARTPTS[pa{k}]")
-                n_in += 1
+                esperado = info[pz["id"]].get("hueco_f", 0)
+                if esperado != h:
+                    raise RuntimeError(f"el segmento «{pz['id']}» se renderizó con una transición de {esperado} "
+                                       f"fotogramas y aquí le tocan {h}")
+                rutas.append(pz["ruta"])
             else:
-                fuente = _fuente_tarjeta()
-                texto = os.path.join(tmpdir, f"t{k}.txt")
-                with open(texto, "w", encoding="utf-8") as f:
-                    f.write(pz["texto"])
-                letra = f"fontfile={render.escapar_filtro(fuente)}:" if fuente else ""
-                partes.append(f"color=c=black:s={W}x{H}:r={FPS}:d={dur:.3f},format=yuv420p,"
-                              f"drawtext={letra}textfile={render.escapar_filtro(texto)}:fontcolor=white:"
-                              f"fontsize={round(H * 0.08)}:x=(w-text_w)/2:y=(h-text_h)/2,"
-                              f"fade=t=in:st=0:d={FUNDIDO_TARJETA_S},"
-                              f"fade=t=out:st={dur - FUNDIDO_TARJETA_S:.3f}:d={FUNDIDO_TARJETA_S},"
-                              f"trim=end_frame={fr},setsar=1[pv{k}]")
-                partes.append(f"anullsrc=r=48000:cl=stereo,atrim=duration={dur:.3f}[pa{k}]")
-            etiquetas.append(f"[pv{k}][pa{k}]")
-            if hueco and not ultimo:
-                partes.append(f"color=c=black:s={W}x{H}:r={FPS}:d={td:.3f},format=yuv420p,"
-                              f"trim=end_frame={hueco},setsar=1[gv{k}]")
-                partes.append(f"anullsrc=r=48000:cl=stereo,atrim=duration={td:.3f}[ga{k}]")
-                etiquetas.append(f"[gv{k}][ga{k}]")
-        n = len(etiquetas)
-        partes.append("".join(etiquetas) + f"concat=n={n}:v=1:a=1[vc][ac]")
-        partes.append(f"[vc]format=yuv420p[vout]")
-        partes.append(f"[ac]atrim=duration={total_f / FPS:.3f}[aout]")
-        tmp = render.temporal_junto(salida)
-        if os.path.exists(tmp):
-            os.unlink(tmp)                      # restos de un intento anterior (nuestros)
-        fd, script = tempfile.mkstemp(prefix="union_", suffix=".txt")
+                ruta = os.path.join(tmpdir, f"t{k}.mp4")
+                _tarjeta(pz["texto"], pz["frames"], h, ruta, alto, tmpdir, k, f"tarjeta «{pz['texto']}»")
+                rutas.append(ruta)
+            frames.append(pz["frames"] + h)
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(";\n".join(partes) + "\n")
-            extra = (["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
-                     if alto in (1080, 2160) else [])
-            try:
-                render.ffmpeg(cmd + ["-filter_complex_script", script, "-map", "[vout]", "-map", "[aout]",
-                                     "-r", str(FPS), *(codif or render.codificacion(alto)), "-pix_fmt", "yuv420p", *techo,
-                                     *extra, *render.AUDIO, "-frames:v", str(total_f), "-map_chapters", "-1",
-                                     "-movflags", "+faststart", tmp], "unión de los segmentos",
-                              progreso=_avance(progreso, total_f / FPS))
-            except BaseException:               # fallo o cancelación: no dejar «….en_curso.mp4» a medias
-                if os.path.exists(tmp):
-                    os.unlink(tmp)
-                raise
-        finally:
-            os.unlink(script)
+            if render.parametros_iguales(rutas):
+                _unir_copia(rutas, tmp, total_f, progreso, AUDIO_UNION)
+            else:
+                print("Aviso: los fragmentos no tienen los mismos parámetros; se unen recodificando.", file=sys.stderr)
+                _unir_filtro(rutas, frames, tmp, alto, total_f, progreso, techo, codif)
+        except BaseException:               # fallo o cancelación: no dejar «….en_curso.mp4» a medias
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            raise
         return lista, total_f, tmp
     finally:
         if tmpdir:
@@ -430,16 +492,34 @@ def _avance(progreso, total_s):
     return lambda hecho_s: progreso({"hecho_s": round(min(hecho_s, total_s), 3), "total_s": round(total_s, 3)})
 
 
-def _render_segmentos(d, xs, alto, progreso, hoja=False):
-    """Renderiza cada segmento avisando del paso («segmento», i, n, id) y de su avance."""
+def _huecos(p, orden):
+    """{id: hueco_f} de los segmentos `orden` en la unión de `p`: el de la transición, salvo el último elemento de la
+    unión (el último segmento si no hay rótulo final), que no lleva."""
+    h = _hueco_f(p)
+    cierre = bool((p.get("rotulo_final") or "").strip())
+    return {sid: (h if k < len(orden) - 1 or cierre else 0) for k, sid in enumerate(orden)}
+
+
+def huecos_segmentos(p, ids, p_completo=None):
+    """[(hueco_f, aparte)] de los segmentos `ids` (en orden) en la unión de `p`. `aparte`: ese hueco no es el que
+    llevan en el montaje entero `p_completo` (una exportación parcial): su render va en otro archivo de la caché."""
+    aqui = _huecos(p, list(ids))
+    completo = aqui if p_completo is None else _huecos(p_completo, [sg.get("id") for sg in p_completo["segmentos"]])
+    return [(aqui[sid], aqui[sid] != completo.get(sid, aqui[sid])) for sid in ids]
+
+
+def _render_segmentos(d, xs, alto, progreso, hoja=False, huecos=None):
+    """Renderiza cada segmento avisando del paso («segmento», i, n, id) y de su avance. `huecos`: [(hueco_f,
+    aparte)] por segmento (ver huecos_segmentos); sin él, sin transición horneada."""
     segs = []
     for k, x in enumerate(xs, 1):
         sid = x["seg"]["id"]
         if progreso:
             progreso({"paso": "segmento", "i": k, "n": len(xs), "id": sid})
-        render.PROGRESO_CODIFICAR = _avance(progreso, x["edl"]["frames"] / FPS)
+        render.PROGRESO_CODIFICAR = _avance(progreso, (x["edl"]["frames"] + (huecos[k - 1][0] if huecos else 0)) / FPS)
         try:
-            segs.append((x, render_segmento(d, x, alto, hoja=hoja)))
+            hueco_f, aparte = huecos[k - 1] if huecos else (0, False)
+            segs.append((x, render_segmento(d, x, alto, hoja=hoja, hueco_f=hueco_f, aparte=aparte)))
         finally:
             render.PROGRESO_CODIFICAR = None
     return segs
@@ -461,7 +541,8 @@ def montar(d, baja=True, progreso=None):
     proyecto._validar_titulo(titulo)
     xs = preparar(d, p)
     os.makedirs(os.path.join(d, ".cache"), exist_ok=True)
-    segs = _render_segmentos(d, xs, 540, progreso, hoja=True)
+    segs = _render_segmentos(d, xs, 540, progreso, hoja=True,
+                             huecos=huecos_segmentos(p, [x["seg"]["id"] for x in xs]))
     previas = os.path.join(d, "previas")
     version = siguiente_baja(previas, titulo)
     salida = os.path.join(previas, f"{titulo} v{version} (baja).mp4")
@@ -727,12 +808,11 @@ def _recortar(origen, tmp, off_f, dur_f, alto, techo, progreso):
                   progreso=_avance(progreso, dur))
 
 
-def _un_segmento(origen, tmp, alto, techo, dur_f, progreso):
-    """El segmento ya renderizado, solo, con el techo de tasa y las etiquetas de color del máster."""
-    extra = COLOR_BT709 if alto in (1080, 2160) else []
-    render.ffmpeg(["-i", origen, *render.codificacion(alto), "-pix_fmt", "yuv420p", *techo, *extra, "-c:a", "copy",
-                   "-r", str(FPS), "-map_chapters", "-1", "-movflags", "+faststart", tmp], "segmento suelto",
-                  progreso=_avance(progreso, dur_f / FPS))
+def _un_segmento(origen, tmp, dur_f, progreso):
+    """El segmento ya renderizado, solo y sin transición: ya lleva el techo de tasa y las etiquetas de color de su
+    alto, así que se copia (remux con +faststart)."""
+    render.ffmpeg(["-i", origen, "-c", "copy", "-map_chapters", "-1", "-movflags", "+faststart", tmp],
+                  "segmento suelto", progreso=_avance(progreso, dur_f / FPS))
 
 
 def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None, perfil=None, alcance=None,
@@ -784,7 +864,8 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
                       unida_f / FPS + (plan["dur_f"] / FPS if plan["tipo"] == "tramo" else 0), alto)
     os.makedirs(os.path.join(d, ".cache"), exist_ok=True)
     t0 = time.monotonic()
-    segs = _render_segmentos(d, xs, alto, progreso)
+    segs = _render_segmentos(d, xs, alto, progreso,
+                             huecos=huecos_segmentos(p_unir, [x["seg"]["id"] for x in xs], p))
     os.makedirs(os.path.dirname(rutas["final"]), exist_ok=True)
     if plan["tipo"] == "segmento":
         lista = piezas(p_unir, [(xs[0], {"ruta": segs[0][1]["ruta"], "frames": xs[0]["edl"]["frames"]})])[0]
@@ -793,7 +874,7 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
         try:
             if os.path.exists(tmp):
                 os.unlink(tmp)
-            _un_segmento(segs[0][1]["ruta"], tmp, alto, techo, total_f, progreso)
+            _un_segmento(segs[0][1]["ruta"], tmp, total_f, progreso)
         except BaseException:
             if os.path.exists(tmp):
                 os.unlink(tmp)

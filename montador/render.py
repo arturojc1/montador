@@ -8,6 +8,7 @@ codificación, escapado de filtros, pico real y duración.
 Las rutas solo van como argumentos de `-i` (nunca dentro de un filtro), así que espacios, tildes y apóstrofos
 no necesitan escapado; lo que sí va en un filtro (drawtext) pasa por `escapar_filtro`.
 """
+import contextlib
 import json
 import os
 import subprocess
@@ -34,8 +35,24 @@ CODIFICACION = {540: ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"],
                 1080: ["-c:v", "libx264", "-preset", "medium", "-crf", "18"],
                 2160: ["-c:v", "libx264", "-preset", "medium", "-crf", "18"]}
 AUDIO = ["-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
+# Techo de tasa del vídeo (maxrate/bufsize/profile/level) según el alto, y etiquetas de color (bt709): se aplican
+# a cada fragmento (segmento, tarjeta), no a la unión, que solo copia. El perfil y el nivel se fijan siempre (también
+# en 540p): x264 los elige según el contenido y los fragmentos tienen que llevar el mismo SPS para juntarse sin recodificar.
+TECHO = {540: ["-profile:v", "high", "-level", "3.1"],
+         1080: ["-maxrate", "20M", "-bufsize", "40M", "-profile:v", "high", "-level", "4.1"],
+         2160: ["-maxrate", "40M", "-bufsize", "80M", "-profile:v", "high", "-level", "5.1"]}
+COLOR_BT709 = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
+# Hilos del decodificador del original (HEVC de 5K) y del codificador de la toma intermedia, solo en 4K: con todos los
+# núcleos, una toma de 2160p pasa de 2,6 GB de pico a 1,5 GB con estos tope por unos 18 % más de tiempo (ver el informe).
+HILOS_TOMA = {2160: {"entrada": 2, "salida": 3}}
+# Hilos de la tanda (varios decodificadores 4K y el codificador final): en 4K y con todos los núcleos, 8 entradas pasaban
+# de 4 GB; con estos topes la tanda de 4 entradas da unos 2,9 GB (ver el informe).
+HILOS_TANDA = {2160: {"entrada": 1, "salida": 4}}
+# Tomas que como mucho junta una orden de ffmpeg al componer un segmento (valor por medida: ver el informe; el pico
+# crece unos 0,23 GB por entrada en 4K sobre una base de 1,9 GB del codificador).
+TANDA_TOMAS = 4
 INTERMEDIA_CRF = {540: "16", 1080: "10", 2160: "12"}   # tomas sueltas antes de unirlas: casi sin pérdida
-VERSION_RENDER = 4         # súbela si cambia el render: invalida las huellas de los segmentos (4: −30 dB = silencio)
+VERSION_RENDER = 6         # súbela si cambia el render: invalida las huellas de los segmentos (6: transición, techo y color horneados, tandas)
 HORIZONTAL_MIN = 1.2       # w/h desde el que una toma no 16:9 se recorta para llenar el cuadro (4:3 = 1,33)
 
 
@@ -48,6 +65,11 @@ def tamano(alto):
 
 def codificacion(alto):
     return list(CODIFICACION[alto])
+
+
+def salida_video(alto):
+    """Opciones de vídeo de un fragmento a `alto`: codificación, píxel, techo de tasa y etiquetas de color."""
+    return [*codificacion(alto), "-pix_fmt", "yuv420p", *TECHO[alto], *COLOR_BT709]
 
 
 def escapar_filtro(valor):
@@ -185,6 +207,32 @@ def dimensiones(ruta):
     return (h, w) if abs(rot) % 180 == 90 else (w, h)
 
 
+_CAMPOS_FIRMA = ("codec_type,codec_name,profile,level,width,height,pix_fmt,r_frame_rate,time_base,sample_rate,"
+                 "channels,color_space,color_primaries,color_transfer")
+
+
+def firma_flujos(ruta):
+    """Los parámetros que tienen que coincidir para unir sin recodificar, por flujo, o None si ffprobe no puede."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", f"stream={_CAMPOS_FIRMA}", "-of", "json", ruta],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        return None
+    try:
+        flujos = json.loads(r.stdout)["streams"]
+    except (ValueError, KeyError):
+        return None
+    return sorted(json.dumps(f, sort_keys=True) for f in flujos)
+
+
+def parametros_iguales(rutas):
+    """True si todos los fragmentos tienen la misma codificación (códec, perfil, nivel, resolución, píxel, fps,
+    timebase, color y audio): solo así se pueden juntar con `concat -c copy`. False si falta alguno o ffprobe falla."""
+    firmas = [firma_flujos(r) for r in rutas]
+    if not firmas or any(f is None for f in firmas) or len(firmas[0]) != 2:
+        return False
+    return all(f == firmas[0] for f in firmas)
+
+
 def frames_total(tramo):
     return round((tramo["fin_s"] - tramo["inicio_s"]) * FPS)
 
@@ -241,19 +289,19 @@ def _cadena_video(i, w, h, frames, W, H, luz=False, realce=None):
     f = f"tpad=stop_mode=clone:stop_duration=2,fps={FPS},trim=end_frame={frames},setpts=PTS-STARTPTS"
     fin = f"r{i}" if realce else f"v{i}"
     if abs(w / h - 16 / 9) < 0.02:
-        f += f",scale={W}:{H}:flags=lanczos,setsar=1"
+        f += f",scale={W}:{H}:flags=lanczos:out_range=tv,setsar=1"
         if luz:
             f += "," + LUZ
         cad = f"[{i}:v]{f},format=yuv420p[{fin}]"
     elif w / h >= HORIZONTAL_MIN:
         # horizontal en otra proporción (4:3 de la GoPro, 3:2): llena el cuadro recortando arriba y abajo
-        f += f",scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos,crop={W}:{H},setsar=1"
+        f += f",scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos:out_range=tv,crop={W}:{H},setsar=1"
         if luz:
             f += "," + LUZ
         cad = f"[{i}:v]{f},format=yuv420p[{fin}]"
     else:
         # vertical o casi cuadrado: entero, con bandas negras a los lados (sin fondo difuminado)
-        f += f",scale={W}:{H}:force_original_aspect_ratio=decrease:flags=lanczos,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
+        f += f",scale={W}:{H}:force_original_aspect_ratio=decrease:flags=lanczos:out_range=tv,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
         if luz:
             f += "," + LUZ
         cad = f"[{i}:v]{f},format=yuv420p[{fin}]"
@@ -323,18 +371,53 @@ def entrada_musica(tramo, total, que):
     return ["-ss", f"{tramo['inicio_s']:.3f}", "-t", f"{total + 0.5:.3f}", "-i", ruta]
 
 
-def codificar(cmd, partes, salida, alto, frames, que):
+def _cola_video(partes, frames, hueco_f):
+    """El vídeo del remate de la transición horneada: se funde a negro en los últimos `hueco_f` fotogramas de sus
+    `frames` y siguen `hueco_f` de negro. Cambia la etiqueta final [vout] por la de entrada del remate."""
+    if not hueco_f:
+        return list(partes)
+    td = hueco_f / FPS
+    res = [x.replace("[vout]", "[vbase]") for x in partes]
+    res.append(f"[vbase]fade=t=out:st={max(frames / FPS - td, 0):.3f}:d={td:.3f},"
+               f"tpad=stop_mode=add:stop_duration={td:.3f}:color=black,format=yuv420p[vout]")
+    return res
+
+
+def _cola_audio(partes, frames, hueco_f):
+    """El audio del remate: `hueco_f` fotogramas de silencio tras el segmento. Cambia [aout] por [abase]."""
+    if not hueco_f:
+        return list(partes)
+    td = hueco_f / FPS
+    res = [x.replace("[aout]", "[abase]") for x in partes]
+    res.append(f"[abase]apad=pad_dur={td:.3f},atrim=duration={(frames + hueco_f) / FPS:.3f}[aout]")
+    return res
+
+
+def cola_transicion(partes, frames, hueco_f):
+    """Hornea la transición al final del segmento (la unión ya no mezcla nada): el vídeo se funde a negro en los
+    últimos `hueco_f` fotogramas y siguen `hueco_f` de negro; el audio sigue con otros tantos de silencio."""
+    return _cola_audio(_cola_video(partes, frames, hueco_f), frames, hueco_f)
+
+
+def _escribir_grafo(partes):
+    fd, script = tempfile.mkstemp(prefix="grafo_", suffix=".txt")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(";\n".join(partes) + "\n")
+    return script
+
+
+def codificar(cmd, partes, salida, alto, frames, que, hueco_f=0):
     """Escribe el grafo en un script, codifica [vout]+[aout] en un temporal junto a `salida` y lo coloca con
-    os.replace (los segmentos son caché: se pueden rehacer)."""
+    os.replace (los segmentos son caché: se pueden rehacer). `hueco_f`: la transición horneada (ver cola_transicion);
+    el archivo dura `frames + hueco_f`. Lleva el techo de tasa y las etiquetas de color de su alto."""
     os.makedirs(os.path.dirname(os.path.abspath(salida)), exist_ok=True)
     tmp = temporal_junto(salida)
-    fd, script = tempfile.mkstemp(prefix="grafo_", suffix=".txt")
+    total = frames + hueco_f
+    script = _escribir_grafo(cola_transicion(partes, frames, hueco_f))
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(";\n".join(partes) + "\n")
         ffmpeg(cmd + ["-filter_complex_script", script, "-map", "[vout]", "-map", "[aout]",
-                      "-r", str(FPS), *codificacion(alto), "-pix_fmt", "yuv420p", *AUDIO,
-                      "-frames:v", str(frames), "-t", f"{frames / FPS:.3f}",
+                      "-r", str(FPS), *salida_video(alto), *AUDIO,
+                      "-frames:v", str(total), "-t", f"{total / FPS:.3f}",
                       "-map_chapters", "-1", "-movflags", "+faststart", tmp], que, progreso=PROGRESO_CODIFICAR)
         os.replace(tmp, salida)
     finally:
@@ -354,12 +437,12 @@ def rangos_voz(edl):
     return res
 
 
-def segmento_clips(p, seg, edl, tramo, salida, alto=540):
+def segmento_clips(p, seg, edl, tramo, salida, alto=540, hueco_f=0):
     """Renderiza el segmento `clips` en `salida` (mp4 W×alto, 25 fps, yuv420p, AAC 48 kHz).
 
     p: directorio del proyecto; seg: el segmento de proyecto.json; edl: las tomas de `componer` con `ruta`
     (y opcionales `corregir_luz` y `realce_cara`); tramo: el de `tramo_del_segmento`. Dura exactamente el tramo
-    (en fotogramas)."""
+    (en fotogramas) más `hueco_f` de transición horneada (fundido a negro y negro en silencio, ver cola_transicion)."""
     que = f"segmento «{seg.get('id')}»"
     if not edl:
         raise ValueError(f"{que}: no tiene tomas")
@@ -377,15 +460,9 @@ def segmento_clips(p, seg, edl, tramo, salida, alto=540):
             raise ValueError(f"{que}: la toma {i + 1} ({c.get('archivo')}) no ocupa ningún fotograma")
         if not os.path.isfile(c["ruta"]):
             raise ValueError(f"{que}: no encuentro el vídeo {c['ruta']}")
-    os.makedirs(os.path.dirname(os.path.abspath(salida)), exist_ok=True)
-    tomas_dir = tempfile.mkdtemp(prefix=".tomas_", dir=os.path.dirname(os.path.abspath(salida)))
-    try:
+    with directorio_de_trabajo(salida) as tomas_dir:
         _segmento_clips(seg, edl, tramo, salida, alto, que, W, H, total, n_total, inicios, tomas_dir,
-                        total_mus, ap_s)
-    finally:
-        for f in os.listdir(tomas_dir):
-            os.unlink(os.path.join(tomas_dir, f))
-        os.rmdir(tomas_dir)
+                        total_mus, ap_s, hueco_f)
 
 
 def _toma_intermedia(i, c, frames, W, H, alto, destino, que):
@@ -395,28 +472,129 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que):
     ruta = c["ruta"]
     w, h = dimensiones(ruta)
     cad = _cadena_video(0, w, h, frames, W, H, c.get("corregir_luz"), c.get("realce_cara"))
-    ffmpeg(["-ss", f"{c['entrada_s']:.3f}", "-t", f"{frames / FPS + 0.5:.3f}", "-i", ruta,
+    hilos = HILOS_TOMA.get(alto, {})
+    ffmpeg([*(["-threads", str(hilos["entrada"])] if hilos else []),
+            "-ss", f"{c['entrada_s']:.3f}", "-t", f"{frames / FPS + 0.5:.3f}", "-i", ruta,
             "-filter_complex", cad, "-map", "[v0]", "-an", "-r", str(FPS),
             "-c:v", "libx264", "-preset", "veryfast", "-crf", INTERMEDIA_CRF[alto], "-pix_fmt", "yuv420p",
+            *(["-threads", str(hilos["salida"])] if hilos else []),
             "-frames:v", str(frames), destino], f"{que}, toma {i + 1} ({c.get('archivo')})")
 
 
+def tandas(frames_tomas, hueco_f=0, maximo=None):
+    """Reparte las tomas (sus fotogramas) en tandas de como mucho `maximo` (TANDA_TOMAS) tomas: [[i, ...], ...].
+    La última tanda tiene que ser más larga que la transición horneada (el fundido a negro va en ella): si no,
+    toma antes tomas de la anterior (hasta `maximo`)."""
+    maximo = maximo or TANDA_TOMAS
+    n = len(frames_tomas)
+    res = [list(range(a, min(a + maximo, n))) for a in range(0, n, maximo)]
+    while len(res) > 1 and hueco_f and sum(frames_tomas[i] for i in res[-1]) <= hueco_f and len(res[-1]) < maximo:
+        res[-1].insert(0, res[-2].pop())
+        if not res[-2]:
+            del res[-2]
+    return res
+
+
+ETIQUETAS_COLOR = "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv"
+
+
+def con_etiquetas_color(partes):
+    """Etiqueta el cuadro de [vout] (bt709, rango limitado) al final del grafo: los fragmentos tienen que llevar los
+    mismos parámetros para juntarse sin recodificar y las etiquetas que heredan de la fuente (GoPro, JPEG) varían."""
+    res = list(partes)
+    assert res[-1].endswith("[vout]")
+    res[-1] = res[-1][:-len("[vout]")] + f",{ETIQUETAS_COLOR}[vout]"
+    return res
+
+
+def _tanda_video(tanda, frames_tomas, preparar, tomas_dir, k, W, H, alto, que, hueco_f, fin, hecho_f):
+    """Una tanda de tomas -> un fragmento de vídeo (sin audio) con la codificación final, con a lo sumo TANDA_TOMAS
+    entradas en la orden. `preparar(i, j)` -> (argumentos de entrada, parte del grafo [v{j}], ficheros a borrar):
+    para una toma de clips es su intermedia (un decodificador del original por vez); para una foto, la foto.
+    `fin`: es la última tanda y lleva la transición horneada."""
+    cmd, partes, etiquetas, borrar = [], [], [], []
+    frames_tanda = 0
+    hilos = HILOS_TANDA.get(alto)
+    hilos_salida = ["-threads", str(hilos["salida"])] if hilos else []
+    for j, i in enumerate(tanda):
+        frames_tanda += frames_tomas[i]
+        args, parte, tmp = preparar(i, j)
+        borrar += tmp
+        cmd += (["-threads", str(hilos["entrada"])] if hilos else []) + args
+        partes.append(parte)
+        etiquetas.append(f"[v{j}]")
+    partes.append("".join(etiquetas) + f"concat=n={len(tanda)}:v=1:a=0,format=yuv420p[vout]")
+    if fin:
+        partes = _cola_video(partes, frames_tanda, hueco_f)
+    partes = con_etiquetas_color(partes)
+    salida = os.path.join(tomas_dir, f"tanda{k:03d}.mp4")
+    script = _escribir_grafo(partes)
+    try:
+        prog = PROGRESO_CODIFICAR
+        ffmpeg(cmd + ["-filter_complex_script", script, "-map", "[vout]", "-an", "-r", str(FPS),
+                      *salida_video(alto), *hilos_salida, "-frames:v", str(frames_tanda + (hueco_f if fin else 0)),
+                      "-map_chapters", "-1", salida], que,
+               progreso=(lambda h: prog(hecho_f / FPS + h)) if prog else None)
+    finally:
+        os.unlink(script)
+        for r in borrar:
+            if os.path.exists(r):
+                os.unlink(r)
+    return salida, frames_tanda
+
+
+def video_por_tandas(frames_tomas, preparar, tomas_dir, W, H, alto, que, hueco_f=0):
+    """El vídeo del segmento por tandas de pocas tomas (TANDA_TOMAS): cada tanda se codifica aparte en un fragmento y
+    el fragmento de la última lleva la transición horneada. -> lista de rutas de los fragmentos, en orden."""
+    reparto = tandas(frames_tomas, hueco_f)
+    fragmentos, hecho_f = [], 0
+    for k, tanda in enumerate(reparto):
+        ruta, fr = _tanda_video(tanda, frames_tomas, preparar, tomas_dir, k, W, H, alto, que, hueco_f,
+                                k == len(reparto) - 1, hecho_f)
+        fragmentos.append(ruta)
+        hecho_f += fr
+    return fragmentos
+
+
+@contextlib.contextmanager
+def directorio_de_trabajo(salida):
+    """Una carpeta temporal junto a `salida` para las tomas intermedias y las tandas; se borra al salir."""
+    os.makedirs(os.path.dirname(os.path.abspath(salida)), exist_ok=True)
+    tomas_dir = tempfile.mkdtemp(prefix=".tomas_", dir=os.path.dirname(os.path.abspath(salida)))
+    try:
+        yield tomas_dir
+    finally:
+        for f in os.listdir(tomas_dir):
+            os.unlink(os.path.join(tomas_dir, f))
+        os.rmdir(tomas_dir)
+
+
+def lista_concat(rutas, destino):
+    """Escribe la lista del demuxer `concat` (una línea `file` por ruta, con las comillas escapadas)."""
+    with open(destino, "w", encoding="utf-8") as f:
+        for r in rutas:
+            f.write("file '" + os.path.abspath(r).replace("'", "'\\''") + "'\n")
+
+
 def _segmento_clips(seg, edl, tramo, salida, alto, que, W, H, total, n_total, inicios, tomas_dir, total_mus,
-                    ap_s=0.0):
-    cmd, partes, etiquetas = [], [], []
-    for i, c in enumerate(edl):
-        frames = inicios[i + 1] - inicios[i]
-        inter = os.path.join(tomas_dir, f"{i:03d}.mp4")
-        _toma_intermedia(i, c, frames, W, H, alto, inter, que)
-        cmd += ["-i", inter]
-        partes.append(_cadena_video(i, W, H, frames, W, H))
-        etiquetas.append(f"[v{i}]")
-    n = len(edl)
-    partes.append("".join(etiquetas) + f"concat=n={n}:v=1:a=0,format=yuv420p[vout]")
+                    ap_s=0.0, hueco_f=0):
+    # 1. el vídeo, por tandas de pocas tomas, cada una un fragmento con la codificación final
+    frames_tomas = [inicios[i + 1] - inicios[i] for i in range(len(edl))]
+
+    def toma(i, j):
+        ruta = os.path.join(tomas_dir, f"{i:03d}.mp4")
+        _toma_intermedia(i, edl[i], frames_tomas[i], W, H, alto, ruta, que)
+        return ["-i", ruta], _cadena_video(j, W, H, frames_tomas[i], W, H), [ruta]
+    fragmentos = video_por_tandas(frames_tomas, toma, tomas_dir, W, H, alto, que, hueco_f)
+    lista = os.path.join(tomas_dir, "tandas.txt")
+    lista_concat(fragmentos, lista)
+    # 2. un paso solo de audio sobre el segmento entero (música, apertura, voces y ducking), con el vídeo copiado
+    cmd = ["-f", "concat", "-safe", "0", "-i", lista]
+    partes = []
     cmd += entrada_musica(tramo, total_mus, que)
     rangos = rangos_voz(edl)
     # el ducking va en tiempo de la canción (que empieza tras la apertura, si la hay)
-    partes.append(cadena_musica(n, total_mus, [(a - ap_s, b - ap_s, c.get("duck_db", DUCK_DB)) for a, b, c in rangos],
+    partes.append(cadena_musica(1, total_mus, [(a - ap_s, b - ap_s, c.get("duck_db", DUCK_DB)) for a, b, c in rangos],
                                 ganancia_musica(tramo, total_mus)))
     mezcla = ["[mus]"]
     extra = 0
@@ -430,12 +608,12 @@ def _segmento_clips(seg, edl, tramo, salida, alto, que, W, H, total, n_total, in
             extra = 1
             cmd += ["-ss", f"{ap['entrada_s']:.3f}", "-t", f"{ap_s:.3f}", "-i", ap["ruta"]]
             g = ganancia_db(sonoridad_lufs(ap["ruta"], ap["entrada_s"], ap_s), OBJETIVO_VOZ_LUFS, GANANCIA_VOZ_DB)
-            partes.append(f"[{n + 1}:a]aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f}dB,"
+            partes.append(f"[2:a]aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f}dB,"
                           f"{_sonido_toma(ap, ap_s, 0.1, (0.4, 0.4))}"
                           f"apad,atrim=duration={total:.3f}[apert]")
             mezcla.append("[apert]")
     for k, (a, b, c) in enumerate(rangos):
-        idx = n + 1 + extra + k
+        idx = 2 + extra + k
         cmd += ["-ss", f"{c['voz_inicio_s']:.3f}", "-t", f"{b - a:.3f}", "-i", c["ruta"]]
         ms = int(round(a * 1000))
         g = ganancia_db(sonoridad_lufs(c["ruta"], c["voz_inicio_s"], b - a), OBJETIVO_VOZ_LUFS, GANANCIA_VOZ_DB)
@@ -444,4 +622,21 @@ def _segmento_clips(seg, edl, tramo, salida, alto, que, W, H, total, n_total, in
                       f"adelay={ms}|{ms}[voz{k}]")
         mezcla.append(f"[voz{k}]")
     partes.append("".join(mezcla) + f"amix=inputs={len(mezcla)}:normalize=0:duration=first," + limitador(total))
-    codificar(cmd, partes, salida, alto, n_total, que)
+    audio_sobre_video(cmd, partes, salida, n_total, que, hueco_f)
+
+
+def audio_sobre_video(cmd, partes, salida, frames, que, hueco_f=0):
+    """Pone el audio de `partes` ([aout]) sobre el vídeo ya codificado (la entrada 0 de `cmd`), copiándolo: solo
+    se codifica el audio. Escribe en un temporal junto a `salida` y lo coloca con os.replace."""
+    os.makedirs(os.path.dirname(os.path.abspath(salida)), exist_ok=True)
+    tmp = temporal_junto(salida)
+    total = frames + hueco_f
+    script = _escribir_grafo(_cola_audio(partes, frames, hueco_f))
+    try:
+        ffmpeg(cmd + ["-filter_complex_script", script, "-map", "0:v", "-map", "[aout]", "-c:v", "copy", *AUDIO,
+                      "-t", f"{total / FPS:.3f}", "-map_chapters", "-1", "-movflags", "+faststart", tmp], que)
+        os.replace(tmp, salida)
+    finally:
+        os.unlink(script)
+        if os.path.exists(tmp):
+            os.unlink(tmp)
