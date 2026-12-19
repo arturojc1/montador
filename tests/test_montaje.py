@@ -924,6 +924,7 @@ class TestFinalPerfil(unittest.TestCase):
         self.SEGS = SEGS
         self.lineas = [("a", 200, None), ("b", 300, None)]
         self.roto = False
+        self.reutilizados = set()               # ids de segmentos que el render simulado da por sacados de la caché
         self.unir_p = []
         self.xs = xs = [{"seg": {"id": "a", "titulo": "A"}, "tramo": {"inicio_s": 0.0, "fin_s": 8.0, "ruta": "c.mp3"},
                "edl": {"tipo": "clips", "frames": 200, "tomas": [
@@ -938,7 +939,8 @@ class TestFinalPerfil(unittest.TestCase):
             mock.patch.object(montaje, "_render_segmentos", lambda d, xs_, alto, prog, hoja=False, huecos=None: self.renders.append(
                 ("render", [x["seg"]["id"] for x in xs_])) or [
                 (x, {"ruta": "x.mp4", "frames": x["edl"]["frames"], "dur_s": x["edl"]["frames"] / 25,
-                     "pico_db": -3, "reutilizado": False, "hoja": None, "avisos": []}) for x in xs_]),
+                     "pico_db": -3, "reutilizado": x["seg"]["id"] in self.reutilizados, "hoja": None,
+                     "avisos": []}) for x in xs_]),
             mock.patch.object(montaje, "unir", self.unir),
             mock.patch.object(montaje, "comprobar_espacio", lambda dirs, dur, alto: self.espacio.append(
                 (list(dirs), dur, alto))),
@@ -1155,6 +1157,24 @@ class TestFinalPerfil(unittest.TestCase):
         self.final()
         with open(os.path.join(self.d, ".cache", "tiempos.json"), encoding="utf-8") as f:
             self.assertEqual(sorted(json.load(f)), ["1080", "4k"])
+
+    def test_tiempos_no_se_actualizan_con_segmentos_reutilizados(self):
+        self.final(perfil="4k")
+        ruta = os.path.join(self.d, ".cache", "tiempos.json")
+        with open(ruta, encoding="utf-8") as f:
+            antes = json.load(f)
+        self.reutilizados = {"b"}
+        reloj = iter([100.0, 500.0, 999.0, 999.0])          # un render «lento» que no debe quedar como referencia
+        with mock.patch.object(montaje.time, "monotonic", lambda: next(reloj)):
+            self.final(perfil="4k")
+        with open(ruta, encoding="utf-8") as f:
+            self.assertEqual(json.load(f), antes)
+        self.reutilizados = set()                           # todos renderizados: sí se actualiza
+        reloj = iter([100.0, 110.0, 999.0, 999.0])
+        with mock.patch.object(montaje.time, "monotonic", lambda: next(reloj)):
+            self.final(perfil="4k")
+        with open(ruta, encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {"4k": 0.5})
 
     def test_perfil_y_alcance_invalidos(self):
         for kw in ({"perfil": "8k"}, {"alcance": "parcial"}, {"extras": ["tele"]}):

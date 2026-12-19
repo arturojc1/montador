@@ -692,7 +692,10 @@ def aviso_final_incompleto(rutas, salida=None, perfil=None):
 
 
 def _guardar_tiempo(d, perfil, segundos_render, dur_s):
-    """.cache/tiempos.json: {perfil: segundos de render por segundo de vídeo} del último render."""
+    """.cache/tiempos.json: {perfil: segundos de render por segundo de vídeo} de la última final completa que
+    renderizó todos sus segmentos. Mide el máster (segmentos y unión); los extras (copia 1080p, previa, móvil, mlt,
+    miniaturas) no cuentan: el diálogo Exportar da una sola estimación («según el último») sin importar los extras
+    marcados, y la copia 1080p es una fracción pequeña del 4K."""
     ruta = os.path.join(d, ".cache", "tiempos.json")
     try:
         with open(ruta, encoding="utf-8") as f:
@@ -963,7 +966,9 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
         e.incompleta = aviso_final_incompleto(rutas, perfil=nombre_perfil)   # lo lee `montador final --progreso`
         raise
     try:
-        if not parcial:
+        # solo una final completa y sin segmentos sacados de la caché: con alguno reutilizado el tiempo sería de
+        # menos trabajo y falsearía la estimación del diálogo
+        if not parcial and not any(i["reutilizado"] for _, i in segs):
             _guardar_tiempo(d, nombre_perfil, seg_render, total_s)
     except OSError:
         pass                                # el tiempo es solo una estimación: no estropea una final hecha
