@@ -482,6 +482,14 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .tl-calidad-estado.error { color: var(--error); }
 .tl-zoom { min-width: 5em; text-align: center; font-variant-numeric: tabular-nums; color: var(--suave); font-size: 12px; }
 .tl-cuerpo { display: flex; }
+/* la columna de herramientas: la activa lleva el relleno del botón, sin borde de acento */
+.tl-herr { flex: 0 0 32px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0;
+  border-right: 1px solid var(--borde); background: var(--papel); }
+.tl-herr button { min-width: 0; width: 24px; height: 24px; padding: 0; border: 0; background: transparent; }
+.tl-herr button[aria-pressed="true"] { background: var(--boton); }
+.tl-scroll[data-herramienta="recorte"] .tl-clip { cursor: ew-resize; }
+.tl-scroll[data-herramienta="cuchilla"] .tl-clip { cursor: crosshair; }
+.tl-cuchilla { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--hilo-f); display: none; }
 .tl-nombres { flex: 0 0 96px; border-right: 1px solid var(--borde); background: var(--boton); font-size: 11px; color: var(--suave); }
 .tl-n-regla { height: var(--tl-regla); border-bottom: 1px solid var(--borde); }
 .tl-n { height: var(--tl-seg); display: flex; align-items: center; padding: 0 8px; border-bottom: 1px solid var(--borde); }

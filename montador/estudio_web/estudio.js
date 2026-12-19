@@ -2652,6 +2652,9 @@ registrar({ id: "corte_siguiente", zona: "linea", texto: "Corte siguiente", tecl
 registrar({ id: "inicio_segmento", zona: "linea", texto: "Inicio del segmento", teclas: ["Inicio"], hacer: inicioSegmento });
 registrar({ id: "fin_segmento", zona: "linea", texto: "Fin del segmento", teclas: ["Fin"], hacer: finSegmento });
 registrar({ id: "deshacer", zona: "linea", texto: "Deshacer el último cambio", teclas: ["Ctrl+Z"], hacer: () => deshacerUltimo() });
+// las herramientas de la columna de la Línea (edicion_linea.js)
+for (const [h, texto, tecla] of [["seleccion", "Herramienta Selección", "V"], ["recorte", "Herramienta Recorte", "T"], ["cuchilla", "Herramienta Cuchilla", "C"]])
+  registrar({ id: "herramienta_" + h, zona: "linea", texto, teclas: [tecla], hacer: () => { if (typeof fijarHerramienta === "function") fijarHerramienta(h); } });
 
 document.addEventListener("keydown", ev => {
   if (st.pestana !== "linea") return;
@@ -3708,6 +3711,7 @@ async function iniciar() {
     if (ev.target === sc) return;                      // la barra de desplazamiento
     const clip = ev.target && typeof ev.target.closest === "function" ? ev.target.closest(".tl-clip") : null;
     const gesto = clip && typeof edicionPulsar === "function" ? edicionPulsar(ev, clip) : null;   // recortar o mover (edicion_linea.js)
+    if (gesto && gesto.cuchilla) return;                 // la Cuchilla solo corta: ni elige ni mueve el cabezal
     if (clip && clip.dataset.clave && !(gesto && gesto.diferirSel))
       seleccionar(clip.dataset.clave, gesto && gesto.borde ? {} : { aditivo: ev.ctrlKey || ev.metaKey, rango: ev.shiftKey });
     sc.setPointerCapture(ev.pointerId);

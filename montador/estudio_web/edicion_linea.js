@@ -13,6 +13,7 @@ const EDL = {
   pinturas: 0,        // veces que se ha pintado el fantasma (lo comprueban los tests)
   capa: null,         // {raiz, bloque, etq, hueco}
   ocupado: false,     // hay una edición enviada y aún sin recargar
+  cuch: null,         // la Cuchilla: {x, y, shift, raf, pista, raiz, linea, origen, top, bottom, sc, alScroll}
   UMBRAL_PX: 6,       // por debajo de esto, un clic
 };
 
@@ -174,7 +175,16 @@ function edicionPulsar(ev, clip) {
     EDL.gesto = { ...base, tipo: "borde", lado: asa.dataset.lado };
     return { borde: true };
   }
+  if (L.herramienta === "cuchilla" && x.tipo === "video") {            // un clic corta: no elige ni mueve el cabezal
+    dividirEn(x, ev);
+    return { cuchilla: true };
+  }
   if (ev.ctrlKey || ev.metaKey || ev.shiftKey) return null;           // Ctrl y Mayús son para elegir
+  if (L.herramienta === "recorte" && x.tipo === "video") {            // todo el clip es borde: la mitad izquierda recorta la entrada
+    const t = (ev.clientX - origenLienzo()) / L.pps;                  // (una sola medida, al pulsar)
+    EDL.gesto = { ...base, tipo: "borde", lado: t < (x.ini + x.fin) / 2 ? "izq" : "der" };
+    return { borde: true };
+  }
   const elegidos = L.seleccion.has(x.clave) ? itemsSeleccionados() : [];
   const mueven = elegidos.length > 1
     ? elegidos.filter(i => i.seg === x.seg && i.tipo === x.tipo && !(i.toma && i.toma.ancla === "apertura"))
@@ -186,7 +196,10 @@ function edicionPulsar(ev, clip) {
 /** `pointermove` del contenedor. -> true si el arrastre se queda el evento (el scrub no debe verlo). */
 function edicionMover(ev) {
   const g = EDL.gesto;
-  if (!g) return false;
+  if (!g) {
+    if (L.herramienta === "cuchilla" && !EDL.ocupado) cuchillaMover(ev);      // solo guarda la posición
+    return false;
+  }
   if (!g.activo) {
     if (Math.hypot(ev.clientX - g.x0, (ev.clientY || 0) - g.y0) < EDL.UMBRAL_PX) return g.tipo === "borde";
     g.activo = true;
@@ -390,6 +403,11 @@ async function aplicarEdicion(cuerpo, refsAElegir) {
     const { status, d } = await pedirSeguro("POST", "/api/editar", cuerpo);
     if (status !== 200) { estadoLinea(errores(d, status).join(" · "), true); return false; }
     const nuevas = new Set(refsAElegir.map(r => { const c = (d.cambios || []).find(x => x.ref_antes === r); return c ? c.ref : r; }));
+    if (cuerpo.accion === "dividir") {           // se queda elegida la segunda mitad: la única entrada nueva
+      const nueva = (d.cambios || []).find(x => x.ref_antes == null);
+      nuevas.clear(); if (nueva) nuevas.add(nueva.ref);
+    }
+    quitarCuchilla();
     limpiarSeleccion();                          // las claves son posicionales: tras recargar ya no valen
     await cargarLinea(null, st.seqNav);
     elegirPorRefs(nuevas);
@@ -406,3 +424,120 @@ function elegirPorRefs(refs) {
   for (const x of L.items) if (refs.has(refDe(x))) { L.seleccion.add(x.clave); L.ancla = L.ancla || x.clave; }
   pintarSeleccion();
 }
+
+
+// --- la columna de herramientas: Selección (V), Recorte (T) y Cuchilla (C) -------------------------------------------
+
+const HERRAMIENTAS = ["seleccion", "recorte", "cuchilla"];
+const CLAVE_HERRAMIENTA = "estudio.herramienta";
+const AYUDA_HERRAMIENTA = {
+  seleccion: "Elige, mueve arrastrando y recorta por los bordes.",
+  recorte: "Todo el clip es borde: arrastrar desde su mitad izquierda recorta la entrada y desde la derecha la salida.",
+  cuchilla: "Un clic divide el clip en la línea vertical, ajustada al compás (Mayús: sin ajuste). "
+    + "Las dos mitades se cuadran por separado: no se garantiza continuidad exacta de imagen.",
+};
+
+/** La herramienta guardada (o «seleccion» si no hay o no vale). */
+function leerHerramienta() {
+  try { const h = localStorage.getItem(CLAVE_HERRAMIENTA); if (HERRAMIENTAS.includes(h)) return h; } catch (e) { /* sin almacenamiento */ }
+  return "seleccion";
+}
+
+/** Elige la herramienta activa, la recuerda y repinta la columna. */
+function fijarHerramienta(h) {
+  if (!HERRAMIENTAS.includes(h)) return;
+  if (h !== L.herramienta) quitarCuchilla();
+  L.herramienta = h;
+  try { localStorage.setItem(CLAVE_HERRAMIENTA, h); } catch (e) { /* sin almacenamiento */ }
+  pintarHerramientas();
+}
+
+function pintarHerramientas() {
+  for (const b of $$("#tl-herr button")) b.setAttribute("aria-pressed", String(b.dataset.herramienta === L.herramienta));
+  $("#tl-scroll").dataset.herramienta = L.herramienta;
+}
+
+/** El instante (de la línea y del original) en el que cortaría la Cuchilla sobre el clip `x` si el puntero está en el
+ * instante `t` de la línea: el compás de su segmento más cercano que quede dentro del clip (sin ajuste con `sinIman`).
+ * -> {t_linea, en_s}. Solo aritmética. */
+function cuchillaEn(x, t, sinIman) {
+  t = limitar(t, x.ini, x.fin);
+  const compases = x.seg && x.seg.musica && x.seg.musica.compases;
+  if (!sinIman && compases && compases.length > 1) {
+    const base = x.seg.inicio_s + (x.seg.apertura_s || 0);
+    let mejor = null;
+    for (const b of compases) {
+      const tb = base + b;
+      if (tb <= x.ini + 1e-6 || tb >= x.fin - 1e-6) continue;          // el corte ha de quedar dentro del clip
+      if (mejor === null || Math.abs(tb - t) < Math.abs(mejor - t)) mejor = tb;
+    }
+    if (mejor !== null) t = mejor;
+  }
+  const tm = x.toma, origen = tm.trozo_entrada_s != null ? tm.trozo_entrada_s : tm.entrada_s;
+  return { t_linea: t, en_s: redondear(origen + (t - x.ini)) };
+}
+
+/** Un clic de Cuchilla sobre el clip `x`: manda `dividir` (el rechazo del motor sale por la barra de estado). */
+function dividirEn(x, ev) {
+  const r = cuchillaEn(x, (ev.clientX - origenLienzo()) / L.pps, !!ev.shiftKey);
+  aplicarEdicion({ accion: "dividir", refs: [refDe(x)], en_s: r.en_s }, []);
+}
+
+/** `pointermove` con la Cuchilla: solo se guarda el puntero y se pide un fotograma (nada de API ni de layout). */
+function cuchillaMover(ev) {
+  const c = EDL.cuch || (EDL.cuch = { x: 0, y: 0, shift: false, raf: 0, pista: null, raiz: null, linea: null, sc: null });
+  c.x = ev.clientX; c.y = ev.clientY || 0; c.shift = !!ev.shiftKey;
+  if (!c.raf) c.raf = requestAnimationFrame(() => { c.raf = 0; if (EDL.cuch === c) pintarCuchilla(c); });
+}
+
+/** La capa de la línea de corte, en la pista V1 (como el fantasma), con la geometría medida una sola vez. */
+function prepararCuchilla(c, pista) {
+  if (c.raiz) c.raiz.remove();
+  if (c.sc && c.alScroll) c.sc.removeEventListener("scroll", c.alScroll);
+  const raiz = document.createElement("div"), linea = document.createElement("div");
+  raiz.className = "tl-fantasma"; linea.className = "tl-cuchilla";
+  raiz.append(linea);
+  pista.append(raiz);
+  const r = pista.getBoundingClientRect();
+  c.pista = pista; c.raiz = raiz; c.linea = linea; c.top = r.top; c.bottom = r.bottom;
+  c.origen = origenLienzo();
+  c.sc = $("#tl-scroll");
+  c.alScroll = () => { c.origen = origenLienzo(); };
+  c.sc.addEventListener("scroll", c.alScroll);
+}
+
+function pintarCuchilla(c) {
+  const pista = $(".tl-p-video");
+  if (!pista) return;
+  if (c.pista !== pista) prepararCuchilla(c, pista);        // la línea se repinta al recargar: hay pista nueva
+  EDL.pinturas++;
+  const t = (c.x - c.origen) / L.pps;
+  let x = null;
+  if (c.y >= c.top && c.y <= c.bottom)
+    for (const i of L.items) if (i.tipo === "video" && !(i.toma && i.toma.ancla === "apertura") && t >= i.ini && t < i.fin) { x = i; break; }
+  if (!x) { c.linea.style.display = "none"; return; }
+  c.linea.style.left = `${x_(cuchillaEn(x, t, c.shift).t_linea)}px`;
+  c.linea.style.display = "block";
+}
+
+function quitarCuchilla() {
+  const c = EDL.cuch;
+  if (!c) return;
+  EDL.cuch = null;
+  if (c.raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(c.raf);
+  if (c.raiz) c.raiz.remove();
+  if (c.sc && c.alScroll) c.sc.removeEventListener("scroll", c.alScroll);
+}
+
+/** Lo que se instala al cargar: la herramienta recordada, los botones de la columna y salir de la línea de corte. */
+function instalarHerramientas() {
+  L.herramienta = leerHerramienta();
+  for (const b of $$("#tl-herr button")) {
+    const id = "herramienta_" + b.dataset.herramienta;
+    b.title = `${tituloDe(id)}. ${AYUDA_HERRAMIENTA[b.dataset.herramienta]}`;
+    b.addEventListener("click", () => ejecutar(id));
+  }
+  $("#tl-scroll").addEventListener("pointerleave", quitarCuchilla);
+  pintarHerramientas();
+}
+instalarHerramientas();
