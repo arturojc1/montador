@@ -639,6 +639,7 @@ class TestFinalPerfil(unittest.TestCase):
         os.makedirs(self.d)
         self.salida = os.path.join(self.tmp, "Montajes")
         self.llamadas = []                     # (nombre, args)
+        self.renders = []
         self.espacio = []
         xs = [{"seg": {"id": "a", "titulo": "A"}, "tramo": {"inicio_s": 0.0, "fin_s": 8.0, "ruta": "c.mp3"},
                "edl": {"tipo": "clips", "frames": 200, "tomas": [
@@ -648,7 +649,8 @@ class TestFinalPerfil(unittest.TestCase):
         self.parches = [
             mock.patch.object(proyecto, "cargar", lambda d: {"titulo": "T", "transicion": {"tipo": "corte"}}),
             mock.patch.object(montaje, "preparar", lambda d, p=None: xs),
-            mock.patch.object(montaje, "_render_segmentos", lambda d, xs_, alto, prog, hoja=False: [
+            mock.patch.object(montaje, "_render_segmentos", lambda d, xs_, alto, prog, hoja=False: self.renders.append(
+                ("render", [x["seg"]["id"] for x in xs_])) or [
                 (x, {"ruta": "x.mp4", "frames": x["edl"]["frames"], "dur_s": x["edl"]["frames"] / 25,
                      "pico_db": -3, "reutilizado": False, "hoja": None, "avisos": []}) for x in xs_]),
             mock.patch.object(montaje, "unir", self.unir),
@@ -867,6 +869,96 @@ class TestFinalPerfil(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.final(**kw)
         self.assertFalse(os.path.exists(self.salida))
+
+
+    def _con_transicion(self, tipo, dur_s=0.5):
+        pa = mock.patch.object(proyecto, "cargar", lambda d: {
+            "titulo": "T", "titulo_inicial": "Hola", "rotulo_final": "Fin", "transicion": {"tipo": tipo, "dur_s": dur_s}})
+        pa.start()
+        self.addCleanup(pa.stop)
+
+    def _ffmpeg_recorte(self):
+        return next(a for n, a in self.llamadas if n == "ffmpeg" and "-ss" in a)
+
+    def test_tramo_dura_lo_pedido(self):
+        r = self.final(alcance={"tipo": "tramo", "desde": 5, "hasta": 15})
+        a = self._ffmpeg_recorte()
+        self.assertEqual(a[a.index("-ss") + 1], "5.000")
+        self.assertEqual(a[a.index("-t") + 1], "10.000")
+        self.assertLess(a.index("-i"), a.index("-ss"))          # -ss como opción de salida: exacto al fotograma
+        self.assertIn("afade=t=in:st=0:d=0.3,afade=t=out:st=9.700:d=0.3", a[a.index("-af") + 1])
+        self.assertIn("bt709", a)
+        self.assertEqual(r["alcance"], "tramo")
+        self.assertAlmostEqual(r["dur_s"], 10.0)
+        self.assertIn("T v1 – tramo 0m05-0m15.mp4", self.nombres())
+
+    def test_tramo_que_cruza_dos_segmentos_y_un_hueco_renderiza_solo_esos(self):
+        self._con_transicion("fundido")
+        r = self.final(alcance={"tipo": "tramo", "desde": 6, "hasta": 16})
+        self.assertIn(("render", ["a", "b"]), self.renders)
+        a = self._ffmpeg_recorte()
+        self.assertEqual(a[a.index("-ss") + 1], "6.000")                 # a empieza en 0: 150 f dentro de a
+        self.assertEqual(a[a.index("-t") + 1], "10.480")                 # la Línea (10 s) más el hueco de 12 f
+        self.assertAlmostEqual(r["dur_s"], 10.48)
+        r2 = self.final(alcance={"tipo": "tramo", "desde": 10, "hasta": 15})
+        self.assertEqual(self.renders[-1], ("render", ["b"]))
+        self.assertAlmostEqual(r2["dur_s"], 5.0)
+        # sin tarjetas: el tramo que empieza en b no lleva la inicial ni el hueco
+        self.assertEqual(self._ffmpeg_recorte()[self._ffmpeg_recorte().index("-ss") + 1], "6.000")
+
+    def test_tramo_fuera_de_rango_rechaza(self):
+        for desde, hasta in ((-1, 5), (5, 21), (30, 40), (8, 8), (9, 3)):
+            with self.assertRaises(ValueError):
+                self.final(alcance={"tipo": "tramo", "desde": desde, "hasta": hasta})
+        self.assertFalse(os.path.exists(self.salida))
+
+    def test_tramo_menor_de_1s_rechaza(self):
+        with self.assertRaisesRegex(ValueError, "1 s"):
+            self.final(alcance={"tipo": "tramo", "desde": 5, "hasta": 5.5})
+        self.assertFalse(os.path.exists(self.salida))
+
+    def test_segmento_sin_unir_y_con_sufijo(self):
+        r = self.final(alcance={"tipo": "segmento", "id": "b"})
+        self.assertNotIn("unir", [n for n, _ in self.llamadas])
+        self.assertIn(("render", ["b"]), self.renders)
+        a = next(a for n, a in self.llamadas if n == "ffmpeg")
+        self.assertIn("-maxrate", a)
+        self.assertIn("bt709", a)
+        self.assertEqual(r["dur_s"], 12.0)
+        self.assertIn("T v1 – B.mp4", self.nombres())
+
+    def test_segmento_inexistente_rechaza(self):
+        with self.assertRaisesRegex(ValueError, "«zz»"):
+            self.final(alcance={"tipo": "segmento", "id": "zz"})
+        self.assertFalse(os.path.exists(self.salida))
+
+    def test_parcial_ignora_capitulos_con_aviso(self):
+        r = self.final(alcance={"tipo": "segmento", "id": "a"}, extras=["capitulos", "previa"])
+        self.assertEqual(len(r["avisos"]), 1)
+        self.assertIn("capítulos", r["avisos"][0])
+        self.assertNotIn("capitulos", r["rutas"])
+        self.assertEqual(r["extras"], ["previa"])
+        self.assertEqual(self.nombres(), ["T v1 – A (previsualización 540p).mp4", "T v1 – A.mp4"])
+
+    def test_tramo_con_miniaturas_y_mlt_apuntan_al_parcial(self):
+        r = self.final(alcance={"tipo": "tramo", "desde": 2, "hasta": 14}, extras=["miniaturas", "mlt"])
+        self.assertEqual(len(r["miniaturas"]), 4)
+        self.assertTrue(all(" – tramo 0m02-0m14" in m for m in r["miniaturas"]))
+        self.assertTrue(r["rutas"]["mlt"].endswith("T v1 – tramo 0m02-0m14.mlt"))
+
+    def test_sufijo_tramo_formato(self):
+        xs = [{"seg": {"id": "a"}, "tramo": {}, "edl": {"frames": 200 * 25}}]
+        pl = montaje.plan_alcance({"titulo": "T"}, xs, {"tipo": "tramo", "desde": 90, "hasta": 175})
+        self.assertEqual(pl["sufijo"], " – tramo 1m30-2m55")
+        self.assertEqual(pl["dur_f"], 85 * 25)
+
+    def test_miniaturas_de_ventana_solo_cuentan_el_tramo(self):
+        lista = [_pieza_seg("a", "A", 0, 200), _pieza_seg("b", "B", 200, 300)]
+        edls = {"a": {"tomas": [{"t_segmento_s": 0.0, "ancla": "apertura"}]},
+                "b": {"tomas": [{"t_segmento_s": 0.0, "ancla": "final"}]}}
+        t = montaje.instantes_miniatura(lista, edls, 25, ventana=(250, 400))
+        self.assertEqual(len(t), 4)
+        self.assertTrue(all(0 <= x <= 6.0 for x in t))
 
 
 class TestAlto2160(unittest.TestCase):
