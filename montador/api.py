@@ -481,17 +481,19 @@ class Api:
         {titulo, segmentos: [{id, tipo, titulo, inicio_s (en la línea), duracion_s, apertura_s, musica: {audio,
         desde_s, duracion_s, ganancia_db}, tomas | fotos, errores}]}. Un segmento que no se puede montar va con sus
         errores y sin tomas (no para la línea)."""
-        from . import render
+        from . import montaje, render
         p = self._proyecto()
+        # las duraciones salen de la misma función que las exportaciones: los mismos fotogramas
+        frames = [fr for _, fr, _e in montaje.frames_linea(self.d, p)]
         entradas = catalogo.cargar(self.d)
         idx = elecciones.indice(entradas)
         canciones = musica.cargar(self.d)
         vs = elecciones.voces_del_proyecto(self.d)
         celdas = self._celdas()
-        res, t = [], 0.0
-        for seg in p.get("segmentos", ()):
+        res, t_f = [], 0
+        for seg, fr in zip(p.get("segmentos", ()), frames):
             sid = seg.get("id")
-            x = {"id": sid, "tipo": seg.get("tipo"), "titulo": seg.get("titulo", ""), "inicio_s": round(t, 3),
+            x = {"id": sid, "tipo": seg.get("tipo"), "titulo": seg.get("titulo", ""), "inicio_s": round(t_f / render.FPS, 3),
                  "duracion_s": 0.0, "apertura_s": 0.0, "musica": None, "tomas": [], "fotos": [], "errores": []}
             tramo, error = self._tramo(sid, p, canciones)
             if tramo is None:
@@ -542,10 +544,10 @@ class Api:
                                            "celda": ({k: cel[k] for k in ("col", "fila", "cols", "filas")} if cel else None)})
             except ValueError as err:
                 x["errores"].append(str(err))
-            x["duracion_s"] = round(total + x["apertura_s"], 3)
-            t += x["duracion_s"]
+            x["duracion_s"] = round((fr or 0) / render.FPS, 3)
+            t_f += fr or 0
             res.append(x)
-        return {"titulo": p.get("titulo", ""), "duracion_s": round(t, 3), "segmentos": res}
+        return {"titulo": p.get("titulo", ""), "duracion_s": round(t_f / render.FPS, 3), "segmentos": res}
 
     VISTA_LADO = 1600
 

@@ -579,6 +579,27 @@ class TestMontaje(unittest.TestCase):
         self.assertNotIn("(1-", musica)
         self.assertNotIn("eval=frame", musica)
 
+    def test_linea_y_motor_comparten_fotogramas(self):
+        from montador.api import Api
+        linea = Api(self.d).api_linea()
+        fl = montaje.frames_linea(self.d)
+        xs = montaje.preparar(self.d)
+        self.assertEqual([f for _, f, _e in fl], [x["edl"]["frames"] for x in xs])
+        pos = 0
+        for s_, (_, fr, _e) in zip(linea["segmentos"], fl):
+            self.assertEqual(round(s_["inicio_s"] * render.FPS), pos)
+            self.assertEqual(round(s_["duracion_s"] * render.FPS), fr)
+            pos += fr
+        self.assertEqual(round(linea["duracion_s"] * render.FPS), pos)
+
+    def test_frames_linea_suma_fotogramas_no_segundos(self):
+        tramos = {"a": 8.013, "b": 9.017, "c": 7.021}
+        p = {"segmentos": [{"id": k, "tipo": "fotos"} for k in tramos]}
+        with mock.patch.object(elecciones, "tramo_del_segmento",
+                               lambda d, sid, **kw: {"inicio_s": 0.0, "fin_s": tramos[sid]}):
+            fl = montaje.frames_linea("x", p)
+        self.assertEqual([f for _, f, _e in fl], [round(t * 25) for t in tramos.values()])
+
     def test_api_linea_lleva_campos_por_defecto(self):
         from montador.api import Api
         linea = Api(self.d).api_linea()
@@ -641,14 +662,21 @@ class TestFinalPerfil(unittest.TestCase):
         self.llamadas = []                     # (nombre, args)
         self.renders = []
         self.espacio = []
-        xs = [{"seg": {"id": "a", "titulo": "A"}, "tramo": {"inicio_s": 0.0, "fin_s": 8.0, "ruta": "c.mp3"},
+        SEGS = [{"id": "a", "titulo": "A"}, {"id": "b", "titulo": "B"}, {"id": "roto", "titulo": "R"}]
+        self.SEGS = SEGS
+        self.lineas = [("a", 200, None), ("b", 300, None)]
+        self.roto = False
+        self.unir_p = []
+        self.xs = xs = [{"seg": {"id": "a", "titulo": "A"}, "tramo": {"inicio_s": 0.0, "fin_s": 8.0, "ruta": "c.mp3"},
                "edl": {"tipo": "clips", "frames": 200, "tomas": [
                    {"t_segmento_s": 0.0, "ancla": None}, {"t_segmento_s": 3.0, "ancla": "estribillo"}]}},
               {"seg": {"id": "b", "titulo": "B"}, "tramo": {"inicio_s": 0.0, "fin_s": 12.0, "ruta": "c.mp3"},
                "edl": {"tipo": "clips", "frames": 300, "tomas": [{"t_segmento_s": 0.0, "ancla": None}]}}]
         self.parches = [
-            mock.patch.object(proyecto, "cargar", lambda d: {"titulo": "T", "transicion": {"tipo": "corte"}}),
-            mock.patch.object(montaje, "preparar", lambda d, p=None: xs),
+            mock.patch.object(proyecto, "cargar", lambda d: {
+                "titulo": "T", "transicion": {"tipo": "corte"}, "segmentos": SEGS}),
+            mock.patch.object(montaje, "preparar", self.preparar),
+            mock.patch.object(montaje, "frames_linea", lambda d, p=None: list(self.lineas)),
             mock.patch.object(montaje, "_render_segmentos", lambda d, xs_, alto, prog, hoja=False: self.renders.append(
                 ("render", [x["seg"]["id"] for x in xs_])) or [
                 (x, {"ruta": "x.mp4", "frames": x["edl"]["frames"], "dur_s": x["edl"]["frames"] / 25,
@@ -666,7 +694,13 @@ class TestFinalPerfil(unittest.TestCase):
             pa.start()
             self.addCleanup(pa.stop)
 
-    def unir(self, d, p, segs, salida, alto, progreso=None, techo=()):
+    def preparar(self, d, p=None, solo=None):
+        if solo is not None and "roto" in solo:
+            raise ValueError("El segmento «roto» no se puede montar: falta material")
+        return [x for x in self.xs if solo is None or x["seg"]["id"] in solo]
+
+    def unir(self, d, p, segs, salida, alto, progreso=None, techo=(), codif=None):
+        self.unir_p.append((p, codif))
         self.llamadas.append(("unir", (alto, list(techo))))
         tmp = render.temporal_junto(salida)
         open(tmp, "w").close()
@@ -873,7 +907,8 @@ class TestFinalPerfil(unittest.TestCase):
 
     def _con_transicion(self, tipo, dur_s=0.5):
         pa = mock.patch.object(proyecto, "cargar", lambda d: {
-            "titulo": "T", "titulo_inicial": "Hola", "rotulo_final": "Fin", "transicion": {"tipo": tipo, "dur_s": dur_s}})
+            "titulo": "T", "titulo_inicial": "Hola", "rotulo_final": "Fin", "segmentos": self.SEGS,
+            "transicion": {"tipo": tipo, "dur_s": dur_s}})
         pa.start()
         self.addCleanup(pa.stop)
 
@@ -903,13 +938,41 @@ class TestFinalPerfil(unittest.TestCase):
         r2 = self.final(alcance={"tipo": "tramo", "desde": 10, "hasta": 15})
         self.assertEqual(self.renders[-1], ("render", ["b"]))
         self.assertAlmostEqual(r2["dur_s"], 5.0)
-        # sin tarjetas: el tramo que empieza en b no lleva la inicial ni el hueco
-        self.assertEqual(self._ffmpeg_recorte()[self._ffmpeg_recorte().index("-ss") + 1], "6.000")
+        # sin tarjetas: la unión del tramo no lleva ni la inicial ni el rótulo final
+        p_unir, codif = self.unir_p[0]
+        self.assertEqual((p_unir["titulo_inicial"], p_unir["rotulo_final"]), ("", ""))
+        self.assertIn("veryfast", codif)           # el intermedio va rápido y casi sin pérdida
+        self.assertEqual(codif[codif.index("-crf") + 1], render.INTERMEDIA_CRF[1080])
+        # el espacio cuenta también el intermedio (todos los segmentos tocados enteros)
+        self.assertAlmostEqual(self.espacio[0][1], (500 + 12) / 25 + 10.48)
 
     def test_tramo_fuera_de_rango_rechaza(self):
         for desde, hasta in ((-1, 5), (5, 21), (30, 40), (8, 8), (9, 3)):
             with self.assertRaises(ValueError):
                 self.final(alcance={"tipo": "tramo", "desde": desde, "hasta": hasta})
+        self.assertFalse(os.path.exists(self.salida))
+
+    def test_tramo_infinito_o_nan_rechaza(self):
+        for hasta in (float("inf"), float("nan")):
+            with self.assertRaises(ValueError):
+                self.final(alcance={"tipo": "tramo", "desde": 1, "hasta": hasta})
+
+    def test_segmento_sano_se_exporta_con_otro_roto(self):
+        self.lineas.append(("roto", None, "sin tramo de música"))
+        r = self.final(alcance={"tipo": "segmento", "id": "a"})
+        self.assertEqual(r["alcance"], "segmento")
+        self.assertNotIn("unir", [n for n, _ in self.llamadas])
+        r = self.final(alcance={"tipo": "tramo", "desde": 2, "hasta": 10})          # el roto vale 0 en la Línea
+        self.assertAlmostEqual(r["dur_s"], 8.0)
+
+    def test_parcial_que_toca_el_roto_se_rechaza_con_su_motivo(self):
+        self.lineas.insert(1, ("roto", 100, "falta material: 2 s"))
+        for alc in ({"tipo": "segmento", "id": "roto"}, {"tipo": "tramo", "desde": 6, "hasta": 10}):
+            with self.assertRaisesRegex(ValueError, "«roto» no se puede montar: falta"):
+                self.final(alcance=alc)
+        self.lineas[1] = ("roto", None, "sin tramo de música")
+        with self.assertRaisesRegex(ValueError, "«roto» no se puede montar: sin tramo"):
+            self.final(alcance={"tipo": "segmento", "id": "roto"})
         self.assertFalse(os.path.exists(self.salida))
 
     def test_tramo_menor_de_1s_rechaza(self):
@@ -918,7 +981,9 @@ class TestFinalPerfil(unittest.TestCase):
         self.assertFalse(os.path.exists(self.salida))
 
     def test_segmento_sin_unir_y_con_sufijo(self):
-        r = self.final(alcance={"tipo": "segmento", "id": "b"})
+        prog = []
+        r = self.final(alcance={"tipo": "segmento", "id": "b"}, progreso=prog.append)
+        self.assertNotIn({"paso": "unir"}, prog)
         self.assertNotIn("unir", [n for n, _ in self.llamadas])
         self.assertIn(("render", ["b"]), self.renders)
         a = next(a for n, a in self.llamadas if n == "ffmpeg")
@@ -947,8 +1012,8 @@ class TestFinalPerfil(unittest.TestCase):
         self.assertTrue(r["rutas"]["mlt"].endswith("T v1 – tramo 0m02-0m14.mlt"))
 
     def test_sufijo_tramo_formato(self):
-        xs = [{"seg": {"id": "a"}, "tramo": {}, "edl": {"frames": 200 * 25}}]
-        pl = montaje.plan_alcance({"titulo": "T"}, xs, {"tipo": "tramo", "desde": 90, "hasta": 175})
+        pl = montaje.plan_alcance({"titulo": "T", "segmentos": [{"id": "a"}]}, [("a", 200 * 25, None)],
+                                  {"tipo": "tramo", "desde": 90, "hasta": 175})
         self.assertEqual(pl["sufijo"], " – tramo 1m30-2m55")
         self.assertEqual(pl["dur_f"], 85 * 25)
 

@@ -14,6 +14,7 @@ renderiza: se para con un mensaje que lo nombra y se corrige en el estudio.
 """
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -145,9 +146,10 @@ def _edl_fotos(d, seg, entradas):
     return tramo, pl
 
 
-def preparar(d, p=None):
-    """[{seg, tramo, edl}] de todos los segmentos, en orden, con edl/<id>.json escrito. Comprueba todos antes de
-    renderizar nada: ValueError con un renglón por segmento que no se puede montar."""
+def preparar(d, p=None, solo=None):
+    """[{seg, tramo, edl}] de todos los segmentos (o solo los de la lista `solo`), en orden, con edl/<id>.json
+    escrito. Comprueba todos antes de renderizar nada: ValueError con un renglón por segmento que no se puede
+    montar (con `solo`: «El segmento «X» no se puede montar: motivo»)."""
     p = proyecto.cargar(d) if p is None else p
     entradas = catalogo.cargar(d)
     res, errores = [], []
@@ -156,6 +158,8 @@ def preparar(d, p=None):
         raise ValueError("proyecto.json no tiene segmentos")
     for seg in segmentos:
         sid = seg.get("id")
+        if solo is not None and sid not in solo:
+            continue
         nombre = f"«{sid}»" + (f" ({seg['titulo']})" if seg.get("titulo") else "")
         try:
             elecciones.validar_id(sid)
@@ -176,6 +180,9 @@ def preparar(d, p=None):
                  "tramo": _resumen_tramo(tramo),
                  "frames": render.frames_total(tramo) + round((edl.get("apertura_s") or 0) * FPS), **edl}
         res.append({"seg": seg, "tramo": tramo, "edl": datos})
+    if errores and solo is not None:
+        raise ValueError("\n".join(f"El segmento {e[len('segmento '):].replace(': ', ' no se puede montar: ', 1)}"
+                                   for e in errores))
     if errores:
         raise ValueError("no se puede montar (corrígelo en el estudio):\n  - " + "\n  - ".join(errores))
     for x in res:
@@ -269,6 +276,42 @@ def _fuente_tarjeta():
     return next((f for f in FUENTES_TARJETA if os.path.isfile(f)), None)
 
 
+def frames_linea(d, p=None):
+    """Los fotogramas de cada segmento en la Línea, como saldrán renderizados, sin renderizar: [(id, frames, error)].
+    Es la única fuente de duraciones (la usan /api/linea y las exportaciones parciales): tramo de música más la
+    apertura, redondeados a fotograma igual que el `edl["frames"]` de `preparar`. Un segmento sin tramo de música
+    vale `None` (cuenta 0 en la Línea) y lleva su motivo; uno al que le falta o le sobra material (o cuya
+    composición falla) conserva su duración y lleva el motivo."""
+    p = proyecto.cargar(d) if p is None else p
+    res = []
+    for seg in p.get("segmentos") or ():
+        sid = seg.get("id")
+        try:
+            tramo = elecciones.tramo_del_segmento(d, sid)
+        except ValueError as e:
+            res.append((sid, None, str(e)))
+            continue
+        error, apertura = None, 0.0
+        if seg.get("tipo") == "clips":
+            try:
+                r = elecciones.componer_segmento(d, sid)
+                apertura = r.get("apertura_s", 0.0)
+                if r["falta_s"] or r["sobra_s"]:
+                    error = ("falta" if r["falta_s"] else "sobra") + f" material: {round(r['falta_s'] or r['sobra_s'], 1)} s"
+            except ValueError as e:
+                error = str(e)
+        res.append((sid, render.frames_total(tramo) + round((apertura or 0) * FPS), error))
+    return res
+
+
+def _hueco_f(p):
+    tr = p.get("transicion") or {}
+    tipo = tr.get("tipo", "fundido")
+    if tipo not in ("fundido", "corte"):
+        raise ValueError(f"transición desconocida en proyecto.json: {tipo!r} (vale «fundido» o «corte»)")
+    return round(float(tr.get("dur_s", 0.5)) * FPS) if tipo == "fundido" else 0
+
+
 def piezas(p, segs):
     """La línea de tiempo: [{tipo: "segmento"|"tarjeta", ..., en_f, frames}] y el hueco de la transición."""
     tr = p.get("transicion") or {}
@@ -291,12 +334,13 @@ def piezas(p, segs):
     return lista, hueco, pos
 
 
-def unir(d, p, segs, salida, alto, progreso=None, techo=()):
+def unir(d, p, segs, salida, alto, progreso=None, techo=(), codif=None):
     """Une los segmentos renderizados (y las tarjetas) en `salida` con la transición de proyecto.json:
     «fundido» = el vídeo se funde a negro en sus últimos dur_s y siguen dur_s de negro en silencio; «corte» = uno
     detrás de otro. Escribe en el temporal «….en_curso.mp4» junto a `salida` (no la toca).
     `progreso`: callable (evento: dict) -> None; recibe {"hecho_s", "total_s"}.
-    `techo`: opciones de ffmpeg con el techo de tasa del máster (ver PERFILES).
+    `techo`: opciones de ffmpeg con el techo de tasa del máster (ver PERFILES). `codif`: sustituye a la
+    codificación del alto (para un intermedio).
     -> (piezas, frames totales, ruta del temporal)."""
     W, H = render.tamano(alto)
     lista, hueco, total_f = piezas(p, segs)
@@ -352,8 +396,8 @@ def unir(d, p, segs, salida, alto, progreso=None, techo=()):
                      if alto in (1080, 2160) else [])
             try:
                 render.ffmpeg(cmd + ["-filter_complex_script", script, "-map", "[vout]", "-map", "[aout]",
-                                     "-r", str(FPS), *render.codificacion(alto), "-pix_fmt", "yuv420p", *techo, *extra,
-                                     *render.AUDIO, "-frames:v", str(total_f), "-map_chapters", "-1",
+                                     "-r", str(FPS), *(codif or render.codificacion(alto)), "-pix_fmt", "yuv420p", *techo,
+                                     *extra, *render.AUDIO, "-frames:v", str(total_f), "-map_chapters", "-1",
                                      "-movflags", "+faststart", tmp], "unión de los segmentos",
                               progreso=_avance(progreso, total_f / FPS))
             except BaseException:               # fallo o cancelación: no dejar «….en_curso.mp4» a medias
@@ -588,22 +632,16 @@ def _escribir_atomico(ruta, texto=None, hacer=None):
             os.unlink(tmp)
 
 
-def total_linea_f(xs):
-    """Frames de la Línea del estudio (/api/linea): los segmentos montables uno detrás de otro, cada uno con su
-    tramo y su apertura (el `frames` de su EDL), sin tarjetas ni huecos de transición."""
-    return sum(x["edl"]["frames"] for x in xs)
-
-
 def _marca(s):
     s = int(round(s))
     return f"{s // 60}m{s % 60:02d}"
 
 
-def plan_alcance(p, xs, alcance):
-    """Qué se exporta: {tipo, xs (los segmentos que se renderizan), p (proyecto con el que se unen), off_f (el
-    inicio del recorte dentro de la unión de `xs`), dur_f (lo que dura el archivo), sufijo, ventana}.
-    `alcance`: None/«todo», {"tipo": "todo"}, {"tipo": "segmento", "id"} o {"tipo": "tramo", "desde", "hasta"}
-    (segundos de la Línea). ValueError en español si no vale."""
+def plan_alcance(p, lineas, alcance):
+    """Qué se exporta: {tipo, ids (los segmentos que se renderizan), p (proyecto con el que se unen), off_f (el
+    inicio del recorte dentro de la unión de esos segmentos), dur_f (lo que dura el archivo), sufijo, ventana}.
+    `lineas`: frames_linea(). `alcance`: None/«todo», {"tipo": "todo"}, {"tipo": "segmento", "id"} o
+    {"tipo": "tramo", "desde", "hasta"} (segundos de la Línea). ValueError en español si no vale."""
     if alcance in (None, "todo"):
         alcance = {"tipo": "todo"}
     if not isinstance(alcance, dict) or alcance.get("tipo") not in ("todo", "segmento", "tramo"):
@@ -611,36 +649,47 @@ def plan_alcance(p, xs, alcance):
     sin_tarjetas = dict(p, titulo_inicial="", rotulo_final="")
     tipo = alcance["tipo"]
     if tipo == "todo":
-        return {"tipo": tipo, "xs": xs, "p": p, "off_f": 0, "sufijo": "", "ventana": None,
-                "dur_f": piezas(p, [(x, {"ruta": None, "frames": x["edl"]["frames"]}) for x in xs])[2]}
+        return {"tipo": tipo, "ids": None, "p": p, "off_f": 0, "dur_f": None, "sufijo": "", "ventana": None}
     if tipo == "segmento":
-        x = next((x for x in xs if x["seg"]["id"] == alcance.get("id")), None)
-        if x is None:
-            raise ValueError(f"no existe el segmento «{alcance.get('id')}»")
-        nombre = (x["seg"].get("titulo") or "").strip().replace("/", "-") or x["seg"]["id"]
-        return {"tipo": tipo, "xs": [x], "p": sin_tarjetas, "off_f": 0, "sufijo": f" – {nombre}", "ventana": None,
-                "dur_f": x["edl"]["frames"]}
+        sid = alcance.get("id")
+        lin = next((l for l in lineas if l[0] == sid), None)
+        if lin is None:
+            raise ValueError(f"no existe el segmento «{sid}»")
+        if lin[1] is None:
+            raise ValueError(f"El segmento «{sid}» no se puede montar: {lin[2]}")
+        seg = next(sg for sg in p["segmentos"] if sg.get("id") == sid)
+        nombre = (seg.get("titulo") or "").strip().replace("/", "-") or sid
+        return {"tipo": tipo, "ids": [sid], "p": sin_tarjetas, "off_f": 0, "dur_f": lin[1],
+                "sufijo": f" – {nombre}", "ventana": None}
     try:
         desde, hasta = float(alcance["desde"]), float(alcance["hasta"])
     except (KeyError, TypeError, ValueError):
         raise ValueError("el tramo necesita «desde» y «hasta» en segundos") from None
-    total = total_linea_f(xs)
-    if not 0 <= desde < hasta or round(hasta * FPS) > total:
+    total = sum(l[1] or 0 for l in lineas)
+    if not (math.isfinite(desde) and math.isfinite(hasta)) or not 0 <= desde < hasta \
+            or round(hasta * FPS) > total:
         raise ValueError(f"el tramo {desde:g}–{hasta:g} s no cabe en la Línea (dura {total / FPS:.1f} s)")
     if hasta - desde < 1 - 1e-9:
         raise ValueError("el tramo debe durar al menos 1 s")
     df, hf = round(desde * FPS), min(round(hasta * FPS), total)
+    hueco = _hueco_f(p)
     tocados, pos = [], 0
-    for x in xs:
-        if pos < hf and pos + x["edl"]["frames"] > df:
-            tocados.append((x, pos))
-        pos += x["edl"]["frames"]
-    sel = [x for x, _ in tocados]
-    lista, _, _ = piezas(sin_tarjetas, [(x, {"ruta": None, "frames": x["edl"]["frames"]}) for x in sel])
-    off = df - tocados[0][1]
-    fin = lista[-1]["en_f"] + (hf - tocados[-1][1])
-    return {"tipo": tipo, "xs": sel, "p": sin_tarjetas, "off_f": off, "dur_f": fin - off, "ventana": (off, fin),
-            "sufijo": f" – tramo {_marca(desde)}-{_marca(hasta)}"}
+    for sid, fr, err in lineas:
+        fr = fr or 0
+        if pos < hf and pos + fr > df:
+            if err and not fr:
+                raise ValueError(f"El segmento «{sid}» no se puede montar: {err}")
+            tocados.append((sid, fr, pos))
+        pos += fr
+    # la unión de los tocados, con el hueco de transición entre uno y otro (sin tarjetas)
+    en_f, k = [], 0
+    for _, fr, _p in tocados:
+        en_f.append(k)
+        k += fr + hueco
+    off = df - tocados[0][2]
+    fin = en_f[-1] + (hf - tocados[-1][2])
+    return {"tipo": tipo, "ids": [t[0] for t in tocados], "p": sin_tarjetas, "off_f": off, "dur_f": fin - off,
+            "ventana": (off, fin), "sufijo": f" – tramo {_marca(desde)}-{_marca(hasta)}"}
 
 
 def _recortar_lista(lista, off_f, dur_f):
@@ -651,6 +700,7 @@ def _recortar_lista(lista, off_f, dur_f):
         a, b = max(pz["en_f"], off_f), min(pz["en_f"] + pz["frames"], off_f + dur_f)
         if b <= a or pz["tipo"] != "segmento":
             continue
+        # la música avanza lo recortado, apertura incluida: es coherente con el .mlt completo
         t = dict(pz["tramo"], inicio_s=pz["tramo"]["inicio_s"] + (a - pz["en_f"]) / FPS)
         res.append(dict(pz, en_f=a - off_f, frames=b - a, tramo=t))
     return res
@@ -716,10 +766,9 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
     alto, techo = PERFILES[nombre_perfil]["alto"], PERFILES[nombre_perfil]["techo"]
     p = proyecto.cargar(d)
     titulo = p["titulo"]
-    todas = preparar(d, p)
-    plan = plan_alcance(p, todas, alcance)
+    plan = plan_alcance(p, frames_linea(d, p) if alcance["tipo"] != "todo" else (), alcance)
     parcial = plan["tipo"] != "todo"
-    xs, p_unir = plan["xs"], plan["p"]
+    xs, p_unir = preparar(d, p, plan["ids"]), plan["p"]
     resultado = {}
     if parcial and "capitulos" in extras:
         extras = [e for e in extras if e != "capitulos"]
@@ -730,20 +779,20 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
     proyecto.comprobar_libres(_planas(rutas))
     # la duración se conoce sin renderizar: los frames de cada segmento están en su EDL
     _, _, unida_f = piezas(p_unir, [(x, {"ruta": None, "frames": x["edl"]["frames"]}) for x in xs])
-    comprobar_espacio([d, os.path.dirname(rutas["final"])], unida_f / FPS, alto)
+    # el tramo escribe además una unión intermedia de todos los segmentos tocados
+    comprobar_espacio([d, os.path.dirname(rutas["final"])],
+                      unida_f / FPS + (plan["dur_f"] / FPS if plan["tipo"] == "tramo" else 0), alto)
     os.makedirs(os.path.join(d, ".cache"), exist_ok=True)
     t0 = time.monotonic()
     segs = _render_segmentos(d, xs, alto, progreso)
     os.makedirs(os.path.dirname(rutas["final"]), exist_ok=True)
     if plan["tipo"] == "segmento":
-        if progreso:
-            progreso({"paso": "unir"})
         lista = piezas(p_unir, [(xs[0], {"ruta": segs[0][1]["ruta"], "frames": xs[0]["edl"]["frames"]})])[0]
         total_f = plan["dur_f"]
         tmp = render.temporal_junto(rutas["final"])
-        if os.path.exists(tmp):
-            os.unlink(tmp)
         try:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
             _un_segmento(segs[0][1]["ruta"], tmp, alto, techo, total_f, progreso)
         except BaseException:
             if os.path.exists(tmp):
@@ -753,12 +802,13 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
         if progreso:
             progreso({"paso": "unir"})
         interm = os.path.join(d, ".cache", "tramo.mp4")
-        lista, _, tmp_interm = unir(d, p_unir, segs, interm, alto, progreso, techo=techo)
+        lista, _, tmp_interm = unir(d, p_unir, segs, interm, alto, progreso, techo=(),
+                                    codif=["-c:v", "libx264", "-preset", "veryfast", "-crf", render.INTERMEDIA_CRF[alto]])
         total_f = plan["dur_f"]
         tmp = render.temporal_junto(rutas["final"])
-        if os.path.exists(tmp):
-            os.unlink(tmp)
         try:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
             if progreso:
                 progreso({"paso": "recortar"})
             _recortar(tmp_interm, tmp, plan["off_f"], total_f, alto, techo, progreso)
