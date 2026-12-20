@@ -98,10 +98,24 @@ anterior al encargo.
 ## Compilar, edición directa y calidad de previsualización
 
 - **Compilar ▾** (solo en la app): lanza `bin/montador` en segundo plano con `nice` (`src/tareas.rs`; una tarea a la
-  vez) y manda a la página `tarea-progreso` y `tarea-fin` (`{tipo, ok, resultado | error, incompleta?}`). La
+  vez, el resto en cola) y manda a la página `tarea-progreso` y `tarea-fin` (`{tipo, ok, resultado | error, incompleta?}`). La
   previa se escribe en un temporal y se mueve al acabar, así que cancelarla no deja nada. En la final, el 1080p y
   cada salida se mueven al terminar cada una; cancelar entre medias puede dejar una versión incompleta, que se
   avisa y no se borra. «Exportar…» abre un diálogo (perfil, alcance y extras; recuerda perfil y extras) y Rust valida las opciones y las muestra en la confirmación nativa. La carpeta de las versiones finales es `Montajes/` o `$MONTADOR_MONTAJES`.
+- **Cola de compilación.** Con una tarea en curso, una previa o una final no dan error: se encolan (como mucho 8,
+  `MAX_COLA`; la novena da «cola llena») y arrancan solas, de una en una y en orden, al acabar la anterior. La
+  final se confirma al encolarla (el diálogo nativo avisa de cuántas tareas hay por delante), no al arrancar. Una
+  previa ya esperando vale para otra que llegue: no se duplica. Los ligeros no se encolan: con una tarea en curso
+  dan «ya hay una tarea en curso», y mientras corren tampoco se encola la previa ni la final (ni se pregunta). La
+  página recibe `tarea-cola` (`{cola: [{id, tipo, texto}]}`) cada vez que la cola cambia; `cola_de_tareas` la
+  devuelve al cargar y `quitar_de_cola(id)` quita una (`false` si ya había arrancado). Cambiar de proyecto o de
+  montador, o cerrar la app, vacía la cola antes de cancelar la tarea en curso, para que no arranque nada en el
+  proyecto que se deja.
+- **Registro de la compilación.** El motor añade a los eventos de `--progreso` `mensaje` (una línea de texto: los
+  avisos y el «Terminado en …» final) y `memoria` (`{usada, tope}`, la memoria `anon` del grupo y su tope, cada 2 s
+  como mucho). La barra de Compilar es ahora un botón que despliega un panel con la cabecera (transcurrido, tiempo
+  que queda y memoria), las líneas con su hora y la cola con un botón para quitar cada tarea; se recuerda si estaba
+  abierto. Al acabar la tarea se queda disponible «Ver registro» con el de la última.
 - **Tope de memoria:** la previa y la final se lanzan con `systemd-run --user --scope -p MemoryMax=<60 % de la RAM>
   -p MemorySwapMax=0 -p OOMPolicy=continue nice -n 10 …` (`tope_de_memoria`, en `src/tareas.rs`), para que un render
   que se dispare no deje el equipo colgado. Antes se prueba una vez que `systemd-run --user --scope` funciona (si

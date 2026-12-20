@@ -80,7 +80,7 @@ segmento el motor pasa minutos callado y no se sabe qué hace, cuánto falta ni 
 - **Motor.** Un evento nuevo `{"mensaje": texto}` en la salida `--progreso`. `render.MENSAJE` (como
   `PROGRESO_CODIFICAR`) lo fija la CLI; `render.mensaje(texto)` no hace nada sin él. Los `print("Aviso…")` actuales
   siguen y además van como mensaje. La memoria la lee el propio motor de su grupo (`/proc/self/cgroup` →
-  `memory.current` y `memory.max`), y va en los eventos de avance como `"memoria": {"usada", "tope"}` cada 2 s como
+  `memory.stat` y `memory.max`; la memoria usada es la fila `anon` de `memory.stat`, no `memory.current`, que cuenta también la caché de ficheros y daría una cifra inflada), y va en los eventos de avance como `"memoria": {"usada", "tope"}` cada 2 s como
   mucho. Rust no cambia para esto.
 - **Rust.** `Tareas` gana una cola (`VecDeque`) de `{id, tipo, opciones, texto}`; `compilar` encola si hay tarea
   (tras el diálogo en la final); órdenes nuevas `quitar_de_cola(id)` y `cola_de_tareas()`; evento `tarea-cola` con la
