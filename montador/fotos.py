@@ -134,7 +134,8 @@ def segmento_fotos(p, seg, eleccion, tramo, salida, alto=540, hueco_f=0):
     # el vídeo por tandas de pocas fotos (cada JPEG se decodifica entero: decenas a la vez agotan la memoria) y un
     # paso solo de audio con el vídeo copiado
     with render.directorio_de_trabajo(salida) as tomas_dir:
-        fragmentos = render.video_por_tandas(frames_fotos, foto, tomas_dir, W, H, alto, que, hueco_f)
+        fragmentos = render.video_por_tandas(frames_fotos, foto, tomas_dir, W, H, alto, que, hueco_f,
+                                                  nombre="Fotos")
         lista = os.path.join(tomas_dir, "tandas.txt")
         render.lista_concat(fragmentos, lista)
         cmd = ["-f", "concat", "-safe", "0", "-i", lista, *render.entrada_musica(tramo, total, que)]

@@ -133,6 +133,42 @@ def ffmpeg(args, que="ffmpeg", progreso=None):
 # Es global del proceso y no es seguro con hilos: solo lo fija la CLI (`montar`/`final`), que renderiza en serie.
 PROGRESO_CODIFICAR = None
 
+# Receptor de los mensajes de estado (texto en español para el registro de la interfaz). Como PROGRESO_CODIFICAR, es
+# global del proceso y solo lo fija la CLI con --progreso; sin él, `mensaje` no hace nada.
+MENSAJE = None
+
+# Dónde mira `memoria_grupo` (parcheables en las pruebas).
+CGROUP_PROPIO = "/proc/self/cgroup"
+RAIZ_CGROUP = "/sys/fs/cgroup"
+
+
+def mensaje(texto):
+    """Cuenta al registro qué está haciendo el motor (si la CLI lo pidió con --progreso)."""
+    if MENSAJE:
+        MENSAJE(texto)
+
+
+def mmss(segundos):
+    """Una duración como m:ss («12:32»)."""
+    s = int(round(segundos))
+    return f"{s // 60}:{s % 60:02d}"
+
+
+def memoria_grupo():
+    """La memoria del grupo de control (cgroup v2) de este proceso: {"usada": bytes (anon de memory.stat), "tope":
+    bytes de memory.max o None si no tiene tope}. None si no se puede leer (otro sistema, sin permisos…)."""
+    try:
+        with open(CGROUP_PROPIO, encoding="utf-8") as f:
+            ruta = next(l[3:].strip() for l in f if l.startswith("0::"))
+        base = os.path.join(RAIZ_CGROUP, ruta.lstrip("/"))
+        with open(os.path.join(base, "memory.stat"), encoding="utf-8") as f:
+            usada = next(int(l.split()[1]) for l in f if l.startswith("anon "))
+        with open(os.path.join(base, "memory.max"), encoding="utf-8") as f:
+            tope = f.read().strip()
+        return {"usada": usada, "tope": None if tope == "max" else int(tope)}
+    except (OSError, StopIteration, ValueError, IndexError):
+        return None
+
 
 def duracion(ruta):
     out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", ruta],
@@ -486,8 +522,10 @@ def tandas(frames_tomas, hueco_f=0, maximo=None):
         if not res[-2]:
             del res[-2]
     if hueco_f and sum(frames_tomas[i] for i in res[-1]) <= hueco_f:
-        print(f"Aviso: la última tanda ({sum(frames_tomas[i] for i in res[-1])} fotogramas) no cubre el fundido de "
-              f"{hueco_f}: el fundido a negro de la transición será más corto.", file=sys.stderr)
+        aviso = (f"Aviso: la última tanda ({sum(frames_tomas[i] for i in res[-1])} fotogramas) no cubre el fundido de "
+                 f"{hueco_f}: el fundido a negro de la transición será más corto.")
+        print(aviso, file=sys.stderr)
+        mensaje(aviso)
     return res
 
 
@@ -539,12 +577,14 @@ def _tanda_video(tanda, frames_tomas, preparar, tomas_dir, k, W, H, alto, que, h
     return salida, frames_tanda
 
 
-def video_por_tandas(frames_tomas, preparar, tomas_dir, W, H, alto, que, hueco_f=0):
+def video_por_tandas(frames_tomas, preparar, tomas_dir, W, H, alto, que, hueco_f=0, nombre="Tomas"):
     """El vídeo del segmento por tandas de pocas tomas (TANDA_TOMAS): cada tanda se codifica aparte en un fragmento y
-    el fragmento de la última lleva la transición horneada. -> lista de rutas de los fragmentos, en orden."""
+    el fragmento de la última lleva la transición horneada. `nombre`: cómo se llaman las piezas en el registro
+    («Tomas», «Fotos»). -> lista de rutas de los fragmentos, en orden."""
     reparto = tandas(frames_tomas, hueco_f)
     fragmentos, hecho_f = [], 0
     for k, tanda in enumerate(reparto):
+        mensaje(f"{nombre} {tanda[0] + 1}–{tanda[-1] + 1} de {len(frames_tomas)} (tanda {k + 1} de {len(reparto)})")
         ruta, fr = _tanda_video(tanda, frames_tomas, preparar, tomas_dir, k, W, H, alto, que, hueco_f,
                                 k == len(reparto) - 1, hecho_f)
         fragmentos.append(ruta)
@@ -624,6 +664,7 @@ def _segmento_clips(seg, edl, tramo, salida, alto, que, W, H, total, n_total, in
 def audio_sobre_video(cmd, partes, salida, frames, que, hueco_f=0):
     """Pone el audio de `partes` ([aout]) sobre el vídeo ya codificado (la entrada 0 de `cmd`), copiándolo: solo
     se codifica el audio. Escribe en un temporal junto a `salida` y lo coloca con os.replace."""
+    mensaje("Música y voces del segmento")
     os.makedirs(os.path.dirname(os.path.abspath(salida)), exist_ok=True)
     tmp = temporal_junto(salida)
     total = frames + hueco_f
