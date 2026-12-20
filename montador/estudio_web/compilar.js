@@ -13,7 +13,7 @@ const PASOS_COMPILAR = {
   movil: "versión móvil", mlt: "proyecto de Shotcut", capitulos: "capítulos", miniaturas: "miniaturas",
 };
 const COMP = { instalado: false, enCurso: null, paso: null, hecho: 0, carpeta: null, consultando: false, vaciando: false,
-  registro: null, registroFinal: null, cola: [], reloj: null };
+  registro: null, registroFinal: null, cola: [], reloj: null, quitando: null };
 const CLAVE_REGISTRO = "estudio.registro";
 const MAX_LINEAS_REGISTRO = 500;
 /** Tramo (% de toda la tarea) de cada paso; `segmento` se reparte a partes iguales entre sus i de n. La barra no retrocede. */
@@ -102,12 +102,18 @@ function ajustarReloj() {
 
 const ESPERA_QUITAR_MS = 4000;      // la pregunta «¿Quitar?» de una fila de la cola vuelve sola a la × pasado este tiempo
 
+/** Cierra la pregunta «¿Quitar?» abierta (si hay) y para su temporizador. El estado vive en `COMP.quitando` ({id, t}) porque
+ *  la cola se repinta entera con cada línea del registro, progreso o `tarea-cola`: la pregunta debe sobrevivir a eso. */
+function cerrarPreguntaQuitar() {
+  if (COMP.quitando && COMP.quitando.t !== null) clearTimeout(COMP.quitando.t);
+  COMP.quitando = null;
+}
+
 function filaCola(item) {
   const fila = document.createElement("div");
   fila.className = "registro-fila-cola";
-  let temporizador = null;
   const normal = () => {
-    if (temporizador !== null) { clearTimeout(temporizador); temporizador = null; }
+    if (COMP.quitando && COMP.quitando.id === item.id) cerrarPreguntaQuitar();
     const texto = document.createElement("span");
     texto.textContent = item.texto;
     const quitar = document.createElement("button");
@@ -118,7 +124,7 @@ function filaCola(item) {
     quitar.addEventListener("click", preguntar);
     fila.replaceChildren(texto, quitar);
   };
-  const preguntar = () => {
+  const pintarPregunta = () => {
     const texto = document.createElement("span");
     texto.textContent = "¿Quitar?";
     texto.className = "rotulo";
@@ -129,7 +135,7 @@ function filaCola(item) {
     si.className = "registro-quitar-si";
     si.textContent = "Sí";
     si.setAttribute("aria-label", `Sí, quitar de la cola: ${item.texto}`);
-    si.addEventListener("click", () => { if (temporizador !== null) { clearTimeout(temporizador); temporizador = null; } quitarDeCola(item.id); });
+    si.addEventListener("click", () => { cerrarPreguntaQuitar(); quitarDeCola(item.id); });
     const no = document.createElement("button");
     no.type = "button";
     no.className = "registro-quitar-no";
@@ -140,14 +146,21 @@ function filaCola(item) {
     punto.setAttribute("aria-hidden", "true");
     pregunta.append(si, punto, no);
     fila.replaceChildren(texto, pregunta);
-    temporizador = setTimeout(normal, ESPERA_QUITAR_MS);
   };
-  normal();
+  const preguntar = () => {
+    cerrarPreguntaQuitar();                       // solo una pregunta abierta a la vez
+    const q = { id: item.id, t: null };
+    q.t = setTimeout(() => { if (COMP.quitando === q) { COMP.quitando = null; pintarCola(); } }, ESPERA_QUITAR_MS);
+    COMP.quitando = q;
+    pintarPregunta();
+  };
+  if (COMP.quitando && COMP.quitando.id === item.id) pintarPregunta(); else normal();
   return fila;
 }
 
 function pintarCola() {
   const cola = $("#registro-cola"), hay = COMP.cola.length > 0;
+  if (COMP.quitando && !COMP.cola.some(x => x.id === COMP.quitando.id)) cerrarPreguntaQuitar();   // la fila ya no está
   cola.hidden = !hay;
   if (!hay) { cola.replaceChildren(); return; }
   const tit = document.createElement("div");
