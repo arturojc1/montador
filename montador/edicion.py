@@ -895,7 +895,9 @@ def nuevo(d, sid, archivo, entrada_s, salida_s=None, duracion_s=None, compases=N
         trozos = elecciones.cargar(d, sid)
     except (ValueError, OSError) as x:
         raise ErrorEdicion(str(x)) from None
-    trozos = [] if trozos is None else trozos
+    if trozos is None:
+        # crearlo haría que `montador proponer` dejase de proponer en este segmento («ya tiene estudio»)
+        raise ErrorEdicion(f"el segmento {sid} aún no tiene propuesta: lanza `montador proponer` antes de añadir material")
     if salida_s is not None:
         salida = _num(salida_s, "salida_s")
     elif duracion_s is not None:

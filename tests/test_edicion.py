@@ -645,16 +645,13 @@ class TestMaterial(te.Base):
         self.assertTrue(any("sobra material" in a for a in r["avisos"]), r["avisos"])   # el aviso del motor, que no se pierde
         self.assertEqual(len(self.trozos()), 6)
 
-    def test_nuevo_sin_estudio_lo_crea_y_deshacer_lo_quita(self):
+    def test_nuevo_sin_estudio_pide_proponer_antes(self):
+        # crear estudio/<sid>.json haría que `montador proponer` no tocase ese segmento («ya tiene estudio»)
         os.unlink(self.fichero("s1"))
-        r = edicion.nuevo(self.d, "s1", "B.MP4", 5.0, duracion_s=4.0)
-        self.assertEqual([c["ref"] for c in r["cambios"]], ["s1/B.MP4@5.0"])
-        self.assertEqual(len(self.trozos()), 1)
-        despues = self.bytes()
-        edicion.deshacer(self.d)
+        with self.assertRaises(ErrorEdicion) as cm:
+            edicion.nuevo(self.d, "s1", "B.MP4", 5.0, duracion_s=4.0)
+        self.assertIn("proponer", str(cm.exception))
         self.assertFalse(os.path.exists(self.fichero("s1")))
-        edicion.rehacer(self.d)
-        self.assertEqual(self.bytes(), despues)
 
     def test_nuevo_tras_y_al_inicio(self):
         edicion.nuevo(self.d, "s1", "B.MP4", 5.0, duracion_s=4.0, tras="s1/A.MP4@10.0")
