@@ -2157,6 +2157,13 @@ class TestBordesDeClipYTextoCentrado(unittest.TestCase):
         self.assertNotIn("--acento", nuevo)
         self.assertNotIn("--cabezal", nuevo)
 
+    def test_rotulos_sueltos_en_su_propio_elemento(self):
+        html = open(os.path.join(RAIZ, "montador", "estudio_web", "index.html"), encoding="utf-8").read()
+        for t in ("Tema", "Calidad", "Seguir el cabezal", "Segmento", "Canción", "Con voz", "Ocultar descartados"):
+            self.assertIn(f'<span class="rotulo">{t}</span>', html)       # un texto anónimo en un flex no se recorta con text-box
+        self.assertIn('rot.className = "rotulo"', self.js)                 # el «bucle» del reproductor, generado en JS
+        self.assertRegex(self.css, r"\.rotulo, [^{]*\{ text-box: trim-both cap alphabetic; \}")
+
     def test_text_box_en_controles_de_una_linea(self):
         m = re.search(r"([^{}]*)\{ text-box: trim-both cap alphabetic; \}", self.css)
         self.assertIsNotNone(m)

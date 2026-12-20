@@ -759,7 +759,8 @@ button.claude-fila:hover { background: var(--boton); }
    lado con interlínea 1,4) para que la altura de los controles no cambie. Solo líneas sueltas, no párrafos. */
 :root { --trim: .328em; }
 button, .balance, .tl-fantasma-etq, .reproductor .bucle, .foto .etiqueta-cierre, #zoom-indicador, .tl-etq-nombre, .tl-etq-sub, .tl-clip.sel::after,
-.tl-n-txt, .tl-zoom, .lin-segs .n, .tl-menu button { text-box: trim-both cap alphabetic; }
+.tl-n-txt, .tl-zoom, .lin-segs .n, .tl-menu button,
+.rotulo, .ins-etq, .ins-valor, .ins-unidad, .exp-op > span, label > .etq { text-box: trim-both cap alphabetic; }
 button { padding-block: calc(3px + var(--trim)); }
 /* WebKit no aplica text-box al texto interior de un select: se baja con el relleno (el texto queda .145 em alto en Nimbus Sans) */
 select, input[type=number] { padding-block: calc(3px + .145em) calc(3px - .145em); }
@@ -773,5 +774,13 @@ select, input[type=number] { padding-block: calc(3px + .145em) calc(3px - .145em
 .tl-menu button { padding-block: calc(6px + var(--trim)); }
 .tl-herr button, .tl-n .tl-pista-btn, .lin-segs button { padding-block: 0; }
 /* los que recortan con overflow (puntos suspensivos) perderían los rabillos de g, p, y: el recorte se amplía con relleno y se anula con margen */
-.tl-etq-nombre, .tl-etq-sub, .tl-n-txt, .lin-segs .n { padding-block: .3em; margin-block: -.3em; }
+.tl-etq-nombre, .tl-etq-sub, .tl-n-txt, .lin-segs .n, .ins-etq, .ins-valor { padding-block: .3em; margin-block: -.3em; }
 .tl-etq { padding-block: var(--trim); }   /* la etiqueta de segmentos, música y voces mantiene su caja; la de los clips es la franja */
+/* los rótulos sueltos junto a un control (`Tema`, `Calidad`, `Seguir el cabezal`…) van en su propio <span class="rotulo">: un texto
+   anónimo dentro de un contenedor flex no se puede recortar con text-box y queda alto respecto al control. */
+.rotulo, .ins-unidad, .exp-op > span, label > .etq { padding-block: var(--trim); }
+/* los símbolos (− + × ✕) ya están centrados en la caja de la fuente: recortarlos los bajaría */
+#tl-menos, #tl-mas, #compilar-fin-cerrar, #zoom-cerrar { text-box: normal; padding-block: 3px; }
+/* campos de texto de una línea: el texto interior tampoco se recorta con text-box; se baja con relleno asimétrico, como en select */
+input[type=text] { padding-block: calc(3px + .145em) calc(3px - .145em); }
+.ins-fila input[type=text] { padding-block: calc(2px + .145em) calc(2px - .145em); }

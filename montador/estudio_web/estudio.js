@@ -523,7 +523,8 @@ function activarVideo({ cont, proxy, desde, rango, bucle = true, alTiempo, alPar
     const c = document.createElement("input");
     c.type = "checkbox"; c.checked = a.bucle;
     c.addEventListener("change", () => { a.bucle = c.checked; });
-    lab.append(c, " bucle");
+    const rot = document.createElement("span"); rot.className = "rotulo"; rot.textContent = "bucle";
+    lab.append(c, " ", rot);
     cont.append(lab);
   }
   v.addEventListener("loadedmetadata", () => {
