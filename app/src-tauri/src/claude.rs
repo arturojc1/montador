@@ -205,6 +205,13 @@ pub fn lote_con_cambios(lote_json: &Path) -> bool {
     v["ficheros"].as_object().is_some_and(|f| f.values().any(|x| x["antes"] != x["despues"]))
 }
 
+/// ¿Alguna de las acciones es un `deshacer` o `rehacer` que acabó bien?
+pub fn hizo_pila(acciones: &[Value]) -> bool {
+    acciones.iter().any(|a| {
+        matches!(a["datos"]["tipo"].as_str(), Some("deshacer" | "rehacer")) && a["datos"]["ok"] == json!(true)
+    })
+}
+
 /// Un uuid v4 (para `--session-id`).
 pub fn uuid_nuevo() -> String {
     let mut b = [0u8; 16];
@@ -593,8 +600,11 @@ impl Claude {
                 Salida::Fin { ok, mensaje } => (ok, mensaje),
                 Salida::SinSesion => (false, Some("la conversación de claude no existe".into())),
             };
-            let ediciones = lote_con_cambios(&montaje.join(".cache/deshacer").join(&ej.lote).join("lote.json"));
-            let lote = ediciones.then(|| ej.lote.clone());
+            let con_lote = lote_con_cambios(&montaje.join(".cache/deshacer").join(&ej.lote).join("lote.json"));
+            // `montador deshacer` / `rehacer` ejecutados por Claude cambian ficheros de otros lotes: la página recarga
+            let pila = hizo_pila(&r.acciones);
+            let ediciones = con_lote || pila;
+            let lote = con_lote.then(|| ej.lote.clone());
             let texto = r.respuesta.clone().filter(|t| !t.is_empty()).unwrap_or(r.texto.clone());
             yo.anotar(
                 &montaje,
@@ -796,13 +806,24 @@ impl Claude {
     /// "pisados"}` si se deshizo, o `{"errores", "necesita_forzar"}` si no (con `necesita_forzar`, la página
     /// pregunta y repite con `forzar`). Deja la nota «se deshizo el lote …» para el siguiente encargo.
     pub fn deshacer(&self, forzar: bool, lote: Option<String>) -> Result<Value, String> {
+        self.pila("deshacer", forzar, lote)
+    }
+
+    /// Vuelve a poner lo último que se deshizo con `montador rehacer --json`; simétrico a `deshacer`: deja la nota «se
+    /// rehízo el lote …» para el siguiente encargo y quita la marca de deshecho del historial.
+    pub fn rehacer(&self, forzar: bool) -> Result<Value, String> {
+        self.pila("rehacer", forzar, None)
+    }
+
+    fn pila(&self, orden: &str, forzar: bool, lote: Option<String>) -> Result<Value, String> {
         if self.en_curso.lock().unwrap().is_some() {
             return Err(EN_CURSO.to_string());
         }
+        let rehaciendo = orden == "rehacer";
         let montaje = self.puente.proyecto().ok_or("no hay ningún proyecto abierto")?;
         let montador = self.puente.montador();
         let mut c = Command::new(montador.join("bin").join("montador"));
-        c.args(["deshacer", "--json", "--proyecto"]).arg(&montaje).env_remove("MONTADOR_LOTE")
+        c.args([orden, "--json", "--proyecto"]).arg(&montaje).env_remove("MONTADOR_LOTE")
             // el botón es quien puede forzar y quien sale del proyecto abierto: sin el encierro de Claude, aunque la app
             // se haya lanzado desde una terminal que lo tuviera
             .env_remove("MONTADOR_PROYECTO_FIJO")
@@ -821,12 +842,17 @@ impl Claude {
         match (salida.status.code(), json) {
             (Some(0), Some(v)) => {
                 let lote = v["lote"].as_str().unwrap_or("?").to_string();
+                let verbo = if rehaciendo { "rehízo" } else { "deshizo" };
                 let nota = match self.encargo_del_lote(&montaje, &lote) {
-                    Some(e) => format!("se deshizo el lote {lote} ({e})"),
-                    None => format!("se deshizo el lote {lote}"),
+                    Some(e) => format!("se {verbo} el lote {lote} ({e})"),
+                    None => format!("se {verbo} el lote {lote}"),
                 };
                 self.notas.lock().unwrap().entry(montaje.clone()).or_default().push(nota.clone());
-                self.marcar_deshecho(&montaje, &lote, forzar);
+                if rehaciendo {
+                    self.marcar_rehecho(&montaje, &lote);
+                } else {
+                    self.marcar_deshecho(&montaje, &lote, forzar);
+                }
                 self.anotar(&montaje, json!({"rol": "app", "texto": nota, "acciones": [], "fecha": fecha(), "lote": lote}));
                 Ok(v)
             }
@@ -838,7 +864,7 @@ impl Claude {
             }
             (codigo, _) => {
                 let err = String::from_utf8_lossy(&salida.stderr).trim().to_string();
-                Err(if err.is_empty() { format!("montador deshacer falló (código {codigo:?})") } else { err })
+                Err(if err.is_empty() { format!("montador {orden} falló (código {codigo:?})") } else { err })
             }
         }
     }
@@ -895,6 +921,15 @@ impl Claude {
                 e["deshecho"] = json!(true);
             }
         }
+        Self::escribir_historial(montaje, &h);
+    }
+
+    /// Quita la marca `deshecho` de la respuesta de Claude que hizo `lote` (se rehízo).
+    fn marcar_rehecho(&self, montaje: &Path, lote: &str) {
+        let _g = self.historial.lock().unwrap();
+        let mut h = Self::leer_historial(montaje);
+        let Some(i) = h.iter().rposition(|e| e["rol"] == "claude" && e["lote"] == lote) else { return };
+        h[i]["deshecho"] = json!(false);
         Self::escribir_historial(montaje, &h);
     }
 

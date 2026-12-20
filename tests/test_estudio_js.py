@@ -1233,6 +1233,15 @@ const textos = () => fichas().map(f => f.children[0].textContent);
   tecla("z", { ctrlKey: true }); await pausa();
   res.ctrl_z_forzar = invocaciones.filter(i => i.nombre === "claude_deshacer").map(i => i.a.forzar);
   respuestas = {};
+  // rehacer en la app va por Rust (como deshacer): quita CL.deshecho y repinta el historial
+  invocaciones.length = 0;
+  run(`CL.deshecho = { lote: "L1", ficheros: [] }; L.pila = { hay_deshacer: true, hay_rehacer: true }`);
+  respuestas = { claude_rehacer: { lote: "L1", ficheros: [] }, claude_historial: [] };
+  await run(`rehacerUltimo()`); await pausa();
+  res.app_rehacer = invocaciones.filter(i => ["claude_rehacer", "claude_historial"].includes(i.nombre))
+    .map(i => i.nombre + ":" + JSON.stringify(i.a || null));
+  res.app_rehacer_deshecho = run(`CL.deshecho`);
+  respuestas = {};
   res.ctrl_z_sel = sel();
   invocaciones.length = 0;
   tecla("z", { ctrlKey: true, target: new HTMLElement(true) }); await pausa();
@@ -1390,6 +1399,8 @@ class TestContextoVisible(unittest.TestCase):
         self.assertEqual(r["ctrl_z"], ['claude_deshacer:{"forzar":false,"lote":null}', "api:linea"])      # por Rust: deja la nota a Claude
         self.assertEqual(r["ctrl_z_forzar"], [False, True])
         self.assertEqual(r["ctrl_z_sel"], [])
+        self.assertEqual(r["app_rehacer"], ['claude_rehacer:{"forzar":false}', "claude_historial:null"])   # por Rust, no por /api/rehacer
+        self.assertIsNone(r["app_rehacer_deshecho"])
         self.assertEqual(r["ctrl_z_campo"], 0)
         self.assertEqual(r["ctrl_z_otra_pestana"], 0)
 
@@ -4466,8 +4477,9 @@ const res = {};
   const p0 = run(`sondearCambios()`);
   res.sondeo_peticiones = peticiones.filter(r => r.includes("/api/estado")).length;
   if (modo === "app") { await p0; console.log(JSON.stringify(res)); return; }
-  await responder("/api/estado", { ficheros: { "estudio/s1.json": "r1" }, conjuntos: { musica: "m1" } });
+  await responder("/api/estado", { ficheros: { "estudio/s1.json": "r1" }, conjuntos: { musica: "m1" }, pila: { hay_deshacer: true, hay_rehacer: true } });
   await p0;
+  res.sondeo_pila = run(`[L.pila.hay_deshacer, L.pila.hay_rehacer]`);
   res.sondeo_igual = run(`$("#aviso-fuera").hidden`);
   const p1 = run(`sondearCambios()`);
   await responder("/api/estado", { ficheros: { "estudio/s1.json": "r9" }, conjuntos: { musica: "m1" } });
@@ -4698,6 +4710,7 @@ class TestControlDeRevision(unittest.TestCase):
         self.assertEqual(w["sondeo_oculto"], 0)
         self.assertEqual(w["sondeo_con_barra"], 0)
         self.assertEqual(w["sondeo_en_vuelo"], 0)
+        self.assertEqual(w["sondeo_pila"], [True, True])               # el sondeo pasa la pila a ↶ ↷
         self.assertIs(w["sondeo_igual"], True)                         # barra oculta: nada cambió
         self.assertIs(w["sondeo_distinto"], False)                     # rev distinta: barra visible
         self.assertIs(w["sondeo_propio"], True)                        # un guardado propio mientras volaba no avisa

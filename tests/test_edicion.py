@@ -81,6 +81,17 @@ class TestEdicion(te.Base):
             edicion.rehacer(self.d)
         self.assertEqual(c.exception.errores, ["no hay nada que rehacer"])
 
+    def test_rehacer_con_el_lote_ilegible_da_error_claro(self):
+        edicion.fijar_volumen(self.d, ["s1/A.MP4@10.0"], -12)
+        edicion.deshacer(self.d)
+        lista = edicion._deshechos(self.d)
+        # el lote se listó, pero su lote.json ya no se lee
+        with mock.patch.object(edicion, "_deshechos", lambda d: lista), \
+                mock.patch.object(edicion, "_leer_lote", lambda carpeta: None):
+            with self.assertRaises(ErrorEdicion) as c:
+                edicion.rehacer(self.d)
+        self.assertIn("no se puede leer", c.exception.errores[0])
+
     def test_edicion_nueva_vacia_la_pila_de_rehacer(self):
         edicion.fijar_volumen(self.d, ["s1/A.MP4@10.0"], -12)
         edicion.deshacer(self.d)

@@ -408,6 +408,8 @@ def rehacer(d, forzar=False):
     lote = todos[-1][1]
     carpeta = _dir_lote(d, lote)
     datos = _leer_lote(carpeta)
+    if datos is None:       # el lote desapareció o se estropeó entre listarlo y leerlo
+        raise ErrorEdicion([f"no se puede rehacer el lote {lote}: su instantánea no se puede leer"])
     pisados = [rel for rel, h in datos["ficheros"].items() if _hash(os.path.join(d, rel)) != h["antes"]]
     if pisados and not forzar:
         raise ErrorEdicion([f"{rel}: ha cambiado desde el deshacer; rehacer lo pisaría (usa forzar)"

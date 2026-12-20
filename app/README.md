@@ -65,12 +65,15 @@ ajustes). `bin/montador` elige el Python (`MONTADOR_PYTHON`, si no `.venv/bin/py
 
 El panel de Claude deja pedir cambios en lenguaje normal: se seleccionan tomas en la línea, se escribe el encargo
 («acórtalas a 2 s», «quítales el sonido», «pon esta después de la tienda») y Claude lo **aplica directamente**,
-sin pedir confirmación; la línea se recarga con el resultado. Si no gusta, el botón **Deshacer** vuelve al estado
-anterior al encargo.
+sin pedir confirmación; la línea se recarga con el resultado. Si no gusta, el botón **Deshacer** del encargo (o ↶) vuelve al estado
+anterior al encargo, y ↷ (Ctrl+Mayús+Z, Ctrl+Y) lo vuelve a poner; Claude se entera de ambos en el siguiente encargo.
+
+La onda de la música que dibuja la Línea sale de `audio/<f>.picos` (mínimo y máximo por trozo de audio), que se genera
+al analizar la música o al abrir la Línea; si falta, la Línea dibuja la energía.
 
 - **Aislamiento.** La app lanza el `claude` instalado (Sonnet) con `--tools Bash` y permisos cerrados
-  (`--permission-mode dontAsk`): solo se autorizan `montador linea`, `montador trozo`, `montador segmento` y
-  `montador deshacer`; cualquier otra orden se deniega. Verificado con el `claude` real (2.1.309): `cat /etc/hostname`,
+  (`--permission-mode dontAsk`): solo se autorizan `montador linea`, `montador trozo`, `montador segmento`,
+  `montador foto`, `montador deshacer` y `montador rehacer`; cualquier otra orden se deniega. Verificado con el `claude` real (2.1.309): `cat /etc/hostname`,
   `ls ~` y `ls /etc` fueron denegados por el sistema de permisos («Permission to use Bash has been denied…») y no
   hay herramienta Read, Glob ni Grep (la sesión solo tiene `Bash`). Sin MCP, sin plugins y sin skills; no puede
   renderizar, borrar ni leer nada fuera de eso. El entorno del hijo lleva `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` y

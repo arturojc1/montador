@@ -656,6 +656,54 @@ fn deshacer_un_lote_concreto_lo_marca_deshecho() {
     assert_eq!((deshecho(&l1), deshecho(&l2), deshecho(&l3)), (json!(true), json!(true), json!(true)));
 }
 
+#[test]
+fn rehacer_quita_la_marca_y_deja_la_nota() {
+    let b = banco("rehacer", "--modo acciones", 25);
+    b.enviar("acorta esto").unwrap();
+    let lote = b.fin(1)["lote"].as_str().unwrap().to_string();
+    let deshecho = || -> Value {
+        let h = b.claude.historial();
+        h.as_array().unwrap().iter().find(|e| e["rol"] == json!("claude") && e["lote"] == json!(lote)).unwrap()["deshecho"].clone()
+    };
+    // sin nada deshecho: errores del CLI
+    let r = b.claude.rehacer(false).unwrap();
+    assert_eq!(r["errores"][0], json!("no hay nada que rehacer"));
+    b.claude.deshacer(false, None).unwrap();
+    assert_eq!(deshecho(), json!(true));
+    // pisado: pide forzar
+    fs::write(b.d.join("A/montaje/pisado"), "").unwrap();
+    std::env::set_var("MONTADOR_SIN_FORZAR", "1");
+    let r = b.claude.rehacer(false).unwrap();
+    assert_eq!(r["necesita_forzar"], json!(true), "{r}");
+    assert_eq!(deshecho(), json!(true));
+    let r = b.claude.rehacer(true).unwrap();
+    std::env::remove_var("MONTADOR_SIN_FORZAR");
+    assert_eq!(r["lote"], json!(lote));
+    assert_eq!(deshecho(), json!(false));
+    // la nota del deshacer y la del rehacer van delante del siguiente encargo
+    b.enviar("y ahora?").unwrap();
+    b.fin(2);
+    let stdin = b.llamadas()[1]["stdin"].as_str().unwrap().to_string();
+    assert!(stdin.contains(&format!("se deshizo el lote {lote} (acorta esto)")), "{stdin}");
+    assert!(stdin.contains(&format!("se rehízo el lote {lote} (acorta esto)")), "{stdin}");
+    let h = b.claude.historial();
+    assert!(h.as_array().unwrap().iter().any(|e| e["rol"] == json!("app") && e["texto"].as_str().unwrap().contains("se rehízo")));
+}
+
+#[test]
+fn deshacer_de_claude_cuenta_como_edicion() {
+    let b = banco("pila", "--modo pila", 25);
+    b.enviar("deshaz lo último").unwrap();
+    let fin = b.fin(1);
+    assert_eq!(fin["ediciones"], json!(true), "{fin}");
+    // el lote propio no existe: no hay nada que deshacer de este encargo
+    assert_eq!(fin["lote"], Value::Null);
+    let acc = [json!({"datos": {"tipo": "rehacer", "ok": true}})];
+    assert!(claude::hizo_pila(&acc));
+    assert!(!claude::hizo_pila(&[json!({"datos": {"tipo": "deshacer", "ok": false}})]));
+    assert!(!claude::hizo_pila(&[json!({"datos": {"tipo": "trozo duracion", "ok": true}})]));
+}
+
 /// Prueba a mano con el `claude` de verdad (gasta de la suscripción: solo cuando se pide).
 /// `MONTADOR_PRUEBA_PROYECTO=<montaje/ de una COPIA> MONTADOR_PRUEBA_ENCARGO=… MONTADOR_TRAZA_CLAUDE=1
 ///  [MONTADOR_PRUEBA_CONTEXTO=<fichero json con el contexto>] [MONTADOR_PRUEBA_PASOS=n]

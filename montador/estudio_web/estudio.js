@@ -389,6 +389,7 @@ async function sondearCambios() {
     if (status !== 200 || st.pestana !== p || v.rev !== rev0 || guardandoAhora(p)) return;   // lo propio o ya viejo
     const actual = revDeEstado(p, d);
     if (actual && actual !== v.rev) $("#aviso-fuera").hidden = false;
+    if (d && d.pila) refrescarPila(d.pila);          // ↶ ↷ al día tras ediciones por CLI
   } finally {
     sondeando = false;
   }
@@ -3394,7 +3395,8 @@ async function vaciarPendiente() {
  * estudio web (sin Claude), por `/api/deshacer`. */
 async function deshacerUltimo(lote = null) { return invertirUltimo("deshacer", lote); }
 
-/** Rehace lo último deshecho (↷, Ctrl+Mayús+Z, Ctrl+Y). Va siempre por `/api/rehacer` (en la app, por el puente). */
+/** Rehace lo último deshecho (↷, Ctrl+Mayús+Z, Ctrl+Y). En la app va por Rust (`claude_rehacer`: nota para Claude y marca
+ * del historial, simétrico a deshacer); en el estudio web, por `/api/rehacer`. */
 async function rehacerUltimo() { return invertirUltimo("rehacer", null); }
 
 /** Qué hay en la pila (de `GET /api/estado`) y a partir de ahí, qué botones ↶ ↷ se pueden pulsar. */
@@ -3418,7 +3420,7 @@ async function invertirUltimo(sentido, lote) {
   if (CL.enCurso) return;
   const rehacer = sentido === "rehacer";
   const invocar = async forzar => {
-    if (EN_APP && !rehacer) return window.__TAURI__.core.invoke("claude_deshacer", { forzar, lote });
+    if (EN_APP) return window.__TAURI__.core.invoke(rehacer ? "claude_rehacer" : "claude_deshacer", rehacer ? { forzar } : { forzar, lote });
     const { status, d } = await pedirSeguro("POST", "/api/" + sentido, forzar ? { forzar: true } : {});
     return status === 200 ? d : { ...(d || {}), errores: errores(d, status) };
   };
@@ -3438,11 +3440,12 @@ async function invertirUltimo(sentido, lote) {
       r = await invocar(true);
     }
     if (r && r.errores && !r.lote) { aviso(r.errores.join("\n"), true); refrescarPila(); return; }
-    if (EN_APP && !rehacer) {
-      CL.deshecho = r && r.lote ? { lote: r.lote, ficheros: r.ficheros || [] } : null;
-      // el historial ya trae la nota «se deshizo…» y el encargo marcado como deshecho
+    if (EN_APP) {
+      // rehacer vuelve a dar por aplicado lo deshecho; deshacer lo guarda para el aviso del panel
+      CL.deshecho = !rehacer && r && r.lote ? { lote: r.lote, ficheros: r.ficheros || [] } : null;
+      // el historial ya trae la nota «se deshizo/rehízo…» y el encargo marcado (o desmarcado) como deshecho
       try { pintarHistorialClaude(await window.__TAURI__.core.invoke("claude_historial")); }
-      catch (e) { aviso(`Se deshizo el lote ${r && r.lote ? r.lote : ""}`.trim(), false); }
+      catch (e) { aviso(`Se ${rehacer ? "rehízo" : "deshizo"} el lote ${r && r.lote ? r.lote : ""}`.trim(), false); }
     }
     limpiarSeleccion();                                // las claves son posicionales
     await cargarLinea(st.seg.todos, st.seqNav);

@@ -53,7 +53,7 @@ proyecto (o con `--proyecto`):
 Un 4K gasta bastante memoria: la app lanza la final con un tope (ver [app/README.md](app/README.md)); por la CLI, lánzala
 tú igual, con `systemd-run --user --scope -p MemoryMax=<~60 % de la RAM> -p MemorySwapMax=0 -p OOMPolicy=continue nice -n 10 bin/montador final --confirmado …`.
 
-`bin/montador --help` lista todas, también las de edición (`linea`, `trozo`, `segmento` y `deshacer`), que son las
+`bin/montador --help` lista todas, también las de edición (`linea`, `trozo`, `segmento`, `foto`, `deshacer` y `rehacer`), que son las
 que usa el Claude de la app.
 
 ## App de escritorio
@@ -63,7 +63,7 @@ que usa el Claude de la app.
 - una línea de tiempo con zonas redimensionables, para ver el montaje y reproducirlo sin renderizar, y **editable
   directamente**: recortas una toma arrastrando su borde (con imán al compás), reordenas arrastrando, y el
   inspector del lateral izquierdo ajusta voz, volumen, estado y comentarios; todo se guarda solo y se deshace
-  (Ctrl+Z o «Deshacer»);
+  y se rehace (botones ↶ ↷, con Ctrl+Z, Ctrl+Mayús+Z y Ctrl+Y);
 - **Compilar ▾** en la cabecera: la previa (540p) o **Exportar…**, un diálogo con el perfil (4K o 1080p), qué exportar (todo, un segmento o lo que hay entre las marcas) y los extras (copia 1080p, capítulos de YouTube, miniaturas, móvil, previa y Shotcut), en segundo plano y con
   prioridad baja, con barra de progreso y **Cancelar** (una previa cancelada no deja nada; una final a medias avisa
   de lo que haya quedado, sin borrar). Con una tarea en marcha las nuevas se ponen en cola (hasta 8) y arrancan

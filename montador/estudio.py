@@ -27,8 +27,8 @@ API (todo JSON, UTF-8; los errores son {"errores": [mensaje, ...]}):
                                       música de cada segmento, fotos)
   POST /api/editar                    {accion: ajustar|mover|voz|estado|ancla|comentario|volumen|duck|fundidos, refs, ...} ->
                                       200 {lote, cambios: [{ref_antes, ref, campos}], avisos} | 400 {errores}
-  POST /api/deshacer                  {lote?, forzar?} -> 200 {lote, ficheros, pisados} | 400 {errores} |
-                                      409 {errores, necesita_forzar: true}; con hay_deshacer y hay_rehacer
+  POST /api/deshacer                  {lote?, forzar?} -> 200 {lote, ficheros, pisados, hay_deshacer, hay_rehacer} |
+                                      400 {errores} | 409 {errores, necesita_forzar: true}
   POST /api/rehacer                   {forzar?} -> 200 {lote, ficheros, pisados, hay_deshacer, hay_rehacer} | 400 {errores} |
                                       409 {errores, necesita_forzar: true}
   GET  /api/estado                    {ficheros: {rel: rev}, conjuntos, pila: {hay_deshacer, hay_rehacer}}: lo que cambia el sondeo de la página (no escribe)
