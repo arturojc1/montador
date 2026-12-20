@@ -831,11 +831,23 @@ class Api:
         return edicion.foto_final(self.d, sid, archivo)
 
     def deshacer(self, a):
-        """{lote?, forzar?} -> 200 {lote, ficheros, pisados} | 400 {errores} | 409 {errores, necesita_forzar}."""
+        """{lote?, forzar?} -> 200 {lote, ficheros, pisados, hay_deshacer, hay_rehacer} | 400 {errores} | 409 {errores, necesita_forzar}."""
         from . import edicion
         try:
             with self._escritura():
                 return 200, edicion.deshacer(self.d, lote=a.get("lote"), forzar=bool(a.get("forzar")))
+        except edicion.ErrorEdicion as x:
+            if any("usa forzar" in e for e in x.errores):
+                return 409, {"errores": x.errores, "necesita_forzar": True}
+            return 400, {"errores": x.errores}
+
+    def rehacer(self, a):
+        """{forzar?} -> 200 {lote, ficheros, pisados, hay_deshacer, hay_rehacer} | 400 {errores} |
+        409 {errores, necesita_forzar}."""
+        from . import edicion
+        try:
+            with self._escritura():
+                return 200, edicion.rehacer(self.d, forzar=bool(a.get("forzar")))
         except edicion.ErrorEdicion as x:
             if any("usa forzar" in e for e in x.errores):
                 return 409, {"errores": x.errores, "necesita_forzar": True}
@@ -878,6 +890,7 @@ class Api:
     def api_estado(self):
         """{ficheros: {rel: rev}, conjuntos: {nombre: rev}}: la revisión de cada fichero que lee la página (el sondeo del
         estudio web la compara con la que leyó). `conjuntos.musica` es la de la pestaña Música (dos ficheros)."""
+        from . import edicion       # edicion importa Api: aquí para evitar el import circular
         ficheros = ["proyecto.json", "frases.json", "musica.json", os.path.join(elecciones.DIR_ESTUDIO, elecciones.MUSICA_ESTUDIO)]
         try:
             segmentos = self._proyecto().get("segmentos", ())
@@ -898,7 +911,8 @@ class Api:
         revs = {rel: revision.rev_de(self.d, [rel], huellas) for rel in dict.fromkeys(ficheros)}
         return {"ficheros": revs,
                 "conjuntos": {"musica": revision.rev_de(self.d, REV_MUSICA, huellas),
-                              "proyecto": revision.rev_de(self.d, REV_PROYECTO, huellas)}}
+                              "proyecto": revision.rev_de(self.d, REV_PROYECTO, huellas)},
+                "pila": {"hay_deshacer": edicion.hay_deshacer(self.d), "hay_rehacer": edicion.hay_rehacer(self.d)}}
 
     # --- despacho único (HTTP y rpc) ---
     def comprobar_segmento(self, op, sid):
@@ -970,6 +984,8 @@ class Api:
             return self.editar(a)
         if op == "deshacer":
             return self.deshacer(a)
+        if op == "rehacer":
+            return self.rehacer(a)
         if op == "previa_al_dia":
             return 200, self.previa_al_dia()
         if op == "tiempos_render":

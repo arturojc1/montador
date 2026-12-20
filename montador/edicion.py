@@ -12,7 +12,8 @@ reescribe en el mismo guardado los `tras` de los demás que apuntaban a él.
 
 Lotes: las escrituras con el mismo id de lote (`$MONTADOR_LOTE`, o uno nuevo por llamada) comparten una copia de los
 ficheros tal como estaban antes de la primera, en .cache/deshacer/<lote>/ (con lote.json: hash de antes y de después
-de cada fichero). `deshacer` los devuelve a ese estado; si alguien los tocó después, avisa (y con `forzar` los pisa).
+de cada fichero). `deshacer` los devuelve a ese estado (y deja el lote marcado como «deshecho», con el estado que pisó en
+rehacer/, para `rehacer`; cualquier edición nueva vacía esa pila); si alguien los tocó después, avisa (y con `forzar` los pisa).
 Se guardan los MAX_LOTES últimos.
 """
 import contextlib
@@ -148,15 +149,53 @@ def _lotes(d):
     if os.path.isdir(base):
         for n in os.listdir(base):
             datos = _leer_lote(os.path.join(base, n))
-            if datos is not None:
+            if datos is not None and "deshecho_ns" not in datos:
                 res.append((datos.get("creado_ns", 0), n))
     return sorted(res)
+
+
+def _deshechos(d):
+    """[(deshecho_ns, nombre)] de los lotes deshechos (la pila de rehacer), del más viejo al más nuevo."""
+    base = os.path.join(d, DIR_DESHACER)
+    res = []
+    if os.path.isdir(base):
+        for n in os.listdir(base):
+            datos = _leer_lote(os.path.join(base, n))
+            if datos is not None and "deshecho_ns" in datos:
+                res.append((datos["deshecho_ns"], n))
+    return sorted(res)
+
+
+def hay_deshacer(d):
+    return bool(_lotes(d))
+
+
+def hay_rehacer(d):
+    return bool(_deshechos(d))
+
+
+def _pila(d):
+    return {"hay_deshacer": hay_deshacer(d), "hay_rehacer": hay_rehacer(d)}
+
+
+def _leer_lote_vivo(carpeta):
+    """Como `_leer_lote`, pero un lote deshecho cuenta como inexistente (una edición nueva lo sustituye)."""
+    datos = _leer_lote(carpeta)
+    return None if datos is None or "deshecho_ns" in datos else datos
+
+
+def _vaciar_rehacer(d):
+    for _, n in _deshechos(d):
+        shutil.rmtree(os.path.join(d, DIR_DESHACER, n), ignore_errors=True)
 
 
 def _instantanea(d, lote, ficheros):
     """Antes de escribir `ficheros` (rutas relativas a `d`): copia los que el lote aún no tiene. Idempotente."""
     carpeta = _dir_lote(d, lote)
     datos = _leer_lote(carpeta)
+    if datos is not None and "deshecho_ns" in datos:
+        shutil.rmtree(carpeta, ignore_errors=True)      # mismo id que un lote deshecho: empieza de cero
+        datos = None
     if datos is None:
         datos = {"creado_ns": time.time_ns(), "ficheros": {}}
     for rel in ficheros:
@@ -197,6 +236,7 @@ def _anotar_despues(d, lote, ficheros):
     for rel in ficheros:
         datos["ficheros"][rel]["despues"] = _hash(os.path.join(d, rel))
     elecciones._escribir_json(os.path.join(carpeta, LOTE_JSON), datos)
+    _vaciar_rehacer(d)      # una edición de verdad: lo deshecho ya no se puede rehacer
 
 
 def _revertir_lote(carpeta, previo, ficheros):
@@ -221,7 +261,7 @@ def con_lote(d, ficheros, fn, lote=None):
     quien llama ya lo ha dado a conocer."""
     lote = lote or lote_actual()
     carpeta = _dir_lote(d, lote)
-    previo = _leer_lote(carpeta)
+    previo = _leer_lote_vivo(carpeta)
     contenido = {}
     for rel in ficheros:
         try:
@@ -251,41 +291,78 @@ def con_lote(d, ficheros, fn, lote=None):
     return r
 
 
+def _poner(d, carpeta, sub, rel, h):
+    """Deja `rel` como estaba (hash `h`; None = no existía) copiando de carpeta/sub/rel, de forma atómica."""
+    destino = os.path.join(d, rel)
+    if h is None:
+        if os.path.exists(destino):
+            os.unlink(destino)
+        return
+    os.makedirs(os.path.dirname(destino), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".deshacer.", suffix=".tmp", dir=os.path.dirname(destino))
+    os.close(fd)
+    try:
+        shutil.copyfile(os.path.join(carpeta, sub, rel), tmp)
+        os.replace(tmp, destino)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
 @con_cerrojo
 def deshacer(d, lote=None, forzar=False):
     """Devuelve los ficheros del lote (el último si no se dice) a como estaban antes. -> {"lote", "ficheros",
-    "pisados"}; `pisados` son los que alguien había cambiado después de la edición (ErrorEdicion si no hay forzar)."""
+    "pisados", "hay_deshacer", "hay_rehacer"}; `pisados` son los que alguien había cambiado después de la edición
+    (ErrorEdicion si no hay forzar). El lote queda en la pila de rehacer."""
     if lote is None:
         todos = _lotes(d)
         if not todos:
             raise ErrorEdicion("no hay nada que deshacer")
         lote = todos[-1][1]
     carpeta = _dir_lote(d, lote)
-    datos = _leer_lote(carpeta)
+    datos = _leer_lote_vivo(carpeta)
     if datos is None:
         raise ErrorEdicion(f"no existe el lote {lote}")
     pisados = [rel for rel, h in datos["ficheros"].items() if _hash(os.path.join(d, rel)) != h["despues"]]
     if pisados and not forzar:
         raise ErrorEdicion([f"{rel}: ha cambiado desde la edición; deshacer lo pisaría (usa forzar)"
                             for rel in pisados])
+    # el estado actual, para rehacer
     for rel, h in datos["ficheros"].items():
-        destino = os.path.join(d, rel)
-        if h["antes"] is None:
-            if os.path.exists(destino):
-                os.unlink(destino)
-            continue
-        os.makedirs(os.path.dirname(destino), exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=".deshacer.", suffix=".tmp", dir=os.path.dirname(destino))
-        os.close(fd)
-        try:
-            shutil.copyfile(os.path.join(carpeta, "ficheros", rel), tmp)
-            os.replace(tmp, destino)
-        except BaseException:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
-            raise
-    shutil.rmtree(carpeta, ignore_errors=True)
-    return {"lote": lote, "ficheros": sorted(datos["ficheros"]), "pisados": sorted(pisados)}
+        h["rehacer"] = _hash(os.path.join(d, rel))
+        if h["rehacer"] is not None:
+            destino = os.path.join(carpeta, "rehacer", rel)
+            os.makedirs(os.path.dirname(destino), exist_ok=True)
+            shutil.copy2(os.path.join(d, rel), destino)
+    for rel, h in datos["ficheros"].items():
+        _poner(d, carpeta, "ficheros", rel, h["antes"])
+    datos["deshecho_ns"] = time.time_ns()
+    elecciones._escribir_json(os.path.join(carpeta, LOTE_JSON), datos)
+    return {"lote": lote, "ficheros": sorted(datos["ficheros"]), "pisados": sorted(pisados), **_pila(d)}
+
+
+@con_cerrojo
+def rehacer(d, forzar=False):
+    """Vuelve a poner lo último que se deshizo. Misma forma de resultado que `deshacer`. Si alguien tocó los ficheros
+    desde el deshacer, ErrorEdicion salvo con `forzar`."""
+    todos = _deshechos(d)
+    if not todos:
+        raise ErrorEdicion("no hay nada que rehacer")
+    lote = todos[-1][1]
+    carpeta = _dir_lote(d, lote)
+    datos = _leer_lote(carpeta)
+    pisados = [rel for rel, h in datos["ficheros"].items() if _hash(os.path.join(d, rel)) != h["antes"]]
+    if pisados and not forzar:
+        raise ErrorEdicion([f"{rel}: ha cambiado desde el deshacer; rehacer lo pisaría (usa forzar)"
+                            for rel in pisados])
+    for rel, h in datos["ficheros"].items():
+        _poner(d, carpeta, "rehacer", rel, h["rehacer"])
+        h["despues"] = h.pop("rehacer")
+    datos.pop("deshecho_ns")
+    shutil.rmtree(os.path.join(carpeta, "rehacer"), ignore_errors=True)
+    elecciones._escribir_json(os.path.join(carpeta, LOTE_JSON), datos)
+    return {"lote": lote, "ficheros": sorted(datos["ficheros"]), "pisados": sorted(pisados), **_pila(d)}
 
 
 # --- edición -------------------------------------------------------------------------------------------------------
@@ -402,7 +479,7 @@ def _editar(d, refs, mutar, anadir=None):
         avisos += [x for x in v_despues.get("avisos", ()) if x not in previos]
     ficheros = [_rel(sid) for sid in cambios]
     carpeta = _dir_lote(d, lote)
-    lote_previo = _leer_lote(carpeta)
+    lote_previo = _leer_lote_vivo(carpeta)
     contenido = {}
     for rel in ficheros:
         with open(os.path.join(d, rel), "rb") as f:

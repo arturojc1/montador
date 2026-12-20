@@ -33,6 +33,7 @@ Cada petición va precedida de un bloque `<seleccion>{json}</seleccion>` con lo 
 - `montador foto final REF --json`: la foto del cierre (una sola; debe estar elegida).
 - `montador foto compases SID N --json`: compases por foto de todo el segmento (N ≥ 1).
 - `montador deshacer [--lote ID] --json`: restaura el último lote (o el indicado).
+- `montador rehacer --json`: vuelve a poner lo último que se deshizo (no vale si hubo una edición después).
 
 ## Peticiones típicas
 - «Acórtalo / alárgalo / que dure N s»: `ajustar --duracion N` (con `--anclar fin` o `centro` si dice que recortes por el principio o por ambos lados); para «2 s menos» calcula la duración a partir de `duracion_linea_s`. Si pide un rango exacto: `--entrada` y `--salida`.
@@ -41,6 +42,7 @@ Cada petición va precedida de un bloque `<seleccion>{json}</seleccion>` con lo 
 - «Llévalo al principio»: `mover REF --inicio`. «Al final»: `mover REF --tras` el último trozo del segmento (míralo con `linea`). «Devuélvelo a su hora»: `--en-su-hora`.
 - «Divide / parte / corta en dos»: `trozo dividir REF --en S`. Divide solo si Arturo lo pide. «Por la mitad» es el punto medio entre `entrada_s` y `salida_s` del fragmento (redondeado a décimas); «donde está el cabezal» se calcula con `cabezal_s`, `inicio_linea_s` y `entrada_s`. Después cuenta cómo quedaron las dos mitades (refs y rangos) y, con `montador segmento comprobar SID --json`, su duración real: las dos mitades se cuadran por separado y el corte no garantiza continuidad exacta de imagen.
 - «Quítalo / descártalo»: `estado REF descartado` (quita el ancla; se puede recuperar con `elegido`).
+- «Rehaz eso»: `montador rehacer --json`. Si dice que alguien cambió los ficheros, igual que con deshacer: el botón «Rehacer» de la app.
 - «Deshaz eso»: `montador deshacer --json`. Si dice que alguien cambió los ficheros, cuéntaselo y dile que use el botón «Deshacer» de la app, que es quien puede forzarlo: `--forzar` no funciona desde aquí.
 
 ## Siempre

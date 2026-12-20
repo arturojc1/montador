@@ -50,6 +50,59 @@ class TestEdicion(te.Base):
         edicion.deshacer(self.d)
         self.assertNotIn("volumen_db", self.trozos()[0])
 
+    def test_rehacer_devuelve_el_estado_de_despues(self):
+        edicion.fijar_volumen(self.d, ["s1/A.MP4@10.0"], -12)
+        despues = self.bytes()
+        self.assertFalse(edicion.hay_rehacer(self.d))
+        r = edicion.deshacer(self.d)
+        self.assertTrue(r["hay_rehacer"])
+        self.assertFalse(r["hay_deshacer"])
+        self.assertNotIn("volumen_db", self.trozos()[0])
+        r = edicion.rehacer(self.d)
+        self.assertEqual(self.bytes(), despues)
+        self.assertEqual(r["ficheros"], ["estudio/s1.json"])
+        self.assertEqual((r["hay_deshacer"], r["hay_rehacer"]), (True, False))
+        # y se puede volver a deshacer
+        edicion.deshacer(self.d)
+        self.assertNotIn("volumen_db", self.trozos()[0])
+
+    def test_dos_deshacer_dos_rehacer_en_orden_inverso(self):
+        edicion.fijar_volumen(self.d, ["s1/A.MP4@10.0"], -12)
+        uno = self.bytes()
+        edicion.fijar_duck(self.d, ["s1/A.MP4@10.0"], -20)
+        dos = self.bytes()
+        edicion.deshacer(self.d)
+        edicion.deshacer(self.d)
+        edicion.rehacer(self.d)
+        self.assertEqual(self.bytes(), uno)
+        edicion.rehacer(self.d)
+        self.assertEqual(self.bytes(), dos)
+        with self.assertRaises(ErrorEdicion) as c:
+            edicion.rehacer(self.d)
+        self.assertEqual(c.exception.errores, ["no hay nada que rehacer"])
+
+    def test_edicion_nueva_vacia_la_pila_de_rehacer(self):
+        edicion.fijar_volumen(self.d, ["s1/A.MP4@10.0"], -12)
+        edicion.deshacer(self.d)
+        self.assertTrue(edicion.hay_rehacer(self.d))
+        edicion.fijar_duck(self.d, ["s1/A.MP4@10.0"], -20)
+        self.assertFalse(edicion.hay_rehacer(self.d))
+        with self.assertRaises(ErrorEdicion) as c:
+            edicion.rehacer(self.d)
+        self.assertEqual(c.exception.errores, ["no hay nada que rehacer"])
+
+    def test_rehacer_con_ficheros_cambiados_pide_forzar(self):
+        edicion.fijar_volumen(self.d, ["s1/A.MP4@10.0"], -12)
+        despues = self.bytes()
+        edicion.deshacer(self.d)
+        self.poner([te.trozo("A.MP4", 10.0, 17.0)])
+        with self.assertRaises(ErrorEdicion) as c:
+            edicion.rehacer(self.d)
+        self.assertIn("usa forzar", c.exception.errores[0])
+        r = edicion.rehacer(self.d, forzar=True)
+        self.assertEqual(r["pisados"], ["estudio/s1.json"])
+        self.assertEqual(self.bytes(), despues)
+
     def test_volumen_por_defecto_quita_el_campo(self):
         edicion.fijar_volumen(self.d, ["s1/A.MP4@10.0"], -6)
         edicion.fijar_volumen(self.d, ["s1/A.MP4@10.0"], 0)

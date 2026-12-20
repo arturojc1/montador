@@ -27,8 +27,10 @@ API (todo JSON, UTF-8; los errores son {"errores": [mensaje, ...]}):
   POST /api/editar                    {accion: ajustar|mover|voz|estado|ancla|comentario|volumen|duck|fundidos, refs, ...} ->
                                       200 {lote, cambios: [{ref_antes, ref, campos}], avisos} | 400 {errores}
   POST /api/deshacer                  {lote?, forzar?} -> 200 {lote, ficheros, pisados} | 400 {errores} |
+                                      409 {errores, necesita_forzar: true}; con hay_deshacer y hay_rehacer
+  POST /api/rehacer                   {forzar?} -> 200 {lote, ficheros, pisados, hay_deshacer, hay_rehacer} | 400 {errores} |
                                       409 {errores, necesita_forzar: true}
-  GET  /api/estado                    {ficheros: {rel: rev}, conjuntos}: lo que cambia el sondeo de la página (no escribe)
+  GET  /api/estado                    {ficheros: {rel: rev}, conjuntos, pila: {hay_deshacer, hay_rehacer}}: lo que cambia el sondeo de la página (no escribe)
   GET  /api/previa                    {al_dia, previa}: la previa más reciente es más nueva que estudio/ y proyecto.json
   GET  /api/musica                    {canciones (energía reducida a ~400 puntos), segmentos (estudio/musica.json)}
   POST /api/musica/ajustar            {cancion, estribillo_s} -> 200 {cancion} | 400 {errores}
@@ -202,7 +204,7 @@ class Manejador(BaseHTTPRequestHandler):
             return "fotos", q[1]
         if len(q) == 2 and q[0] == "frases":
             return "frase", q[1]
-        if q in (["editar"], ["deshacer"]):
+        if q in (["editar"], ["deshacer"], ["rehacer"]):
             return q[0], None
         if q == ["musica", "ajustar"]:
             return "ajustar", None
@@ -239,7 +241,7 @@ class Manejador(BaseHTTPRequestHandler):
                 d = None
             if not isinstance(d, dict):
                 return self._error(400, "el cuerpo debe ser un objeto JSON")
-            if accion in ("editar", "deshacer"):
+            if accion in ("editar", "deshacer", "rehacer"):
                 args = d
             elif accion in ("guardar", "vista"):
                 args = {"sid": sid, "trozos": d["trozos"]} if "trozos" in d else {"sid": sid}

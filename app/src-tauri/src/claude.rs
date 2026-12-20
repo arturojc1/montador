@@ -71,7 +71,7 @@ fn argumentos_de(montador: &Path, sesion: &Sesion, interactivo: bool) -> Vec<Str
         [
             "--permission-mode", "dontAsk", "--tools", "Bash",
             "--allowedTools", "Bash(montador linea:*)", "Bash(montador trozo:*)", "Bash(montador segmento:*)",
-            "Bash(montador deshacer:*)", "Bash(montador foto:*)",
+            "Bash(montador deshacer:*)", "Bash(montador rehacer:*)", "Bash(montador foto:*)",
             "--strict-mcp-config", "--setting-sources", "project", "--disable-slash-commands",
             "--system-prompt-snapshot", "off",
         ]
@@ -279,7 +279,7 @@ pub fn datos_de(orden: &str, contenido: &str, es_error: bool) -> Value {
     if !errores.is_empty() {
         d["errores"] = json!(errores);
     }
-    if tipo == "deshacer" {
+    if tipo == "deshacer" || tipo == "rehacer" {
         d["lote"] = v["lote"].clone();
     }
     d
