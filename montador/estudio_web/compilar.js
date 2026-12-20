@@ -2,7 +2,9 @@
 // de fin con «Abrir carpeta». «Exportar…» abre el diálogo de perfil, alcance y extras (`#exportar`). Solo existe en la app (EN_APP): en la web no hace nada. Va después de estudio.js y usa
 // sus globales (EN_APP, pedir, st, $).
 // Eventos de Rust: `tarea-progreso` {tipo, evento: {paso, i, n, id} | {hecho_s, total_s}} y
-// `tarea-fin` {tipo, ok, resultado | error, incompleta?}. Comandos: compilar, cancelar_tarea, tarea_en_curso, abrir_carpeta.
+// `tarea-fin` {tipo, ok, resultado | error, incompleta?}, `tarea-cola` {cola: [{id, tipo, texto}]}. Los de avance traen a veces
+// `memoria` {usada, tope} y todos pueden traer `mensaje` (texto para el registro). Comandos: compilar (si hay una tarea en curso
+// Rust la encola), cancelar_tarea, tarea_en_curso, abrir_carpeta, quitar_de_cola, cola_de_tareas.
 "use strict";
 
 const TIPOS_COMPILAR = ["previa", "final"];
@@ -10,7 +12,10 @@ const PASOS_COMPILAR = {
   unir: "uniendo", recortar: "recortando el tramo", copia1080: "copia 1080p", previa: "previsualización 540p",
   movil: "versión móvil", mlt: "proyecto de Shotcut", capitulos: "capítulos", miniaturas: "miniaturas",
 };
-const COMP = { instalado: false, enCurso: null, paso: null, hecho: 0, carpeta: null, consultando: false, vaciando: false };
+const COMP = { instalado: false, enCurso: null, paso: null, hecho: 0, carpeta: null, consultando: false, vaciando: false,
+  registro: null, registroFinal: null, cola: [], reloj: null };
+const CLAVE_REGISTRO = "estudio.registro";
+const MAX_LINEAS_REGISTRO = 500;
 /** Tramo (% de toda la tarea) de cada paso; `segmento` se reparte a partes iguales entre sus i de n. La barra no retrocede. */
 const TRAMOS_COMPILAR = {
   previa: { segmento: [0, 90], unir: [90, 100] },
@@ -37,25 +42,153 @@ function textoProgreso(paso, hecho, tipo) {
   return { texto: `Compilando: ${etq}${conPct ? ` · ${p} %` : ""}`, pct: p };
 }
 
+// --- el registro de la tarea en curso ---------------------------------------------------------------------------------
+function registroAbierto() {
+  try { return localStorage.getItem(CLAVE_REGISTRO) === "1"; } catch (e) { return false; }
+}
+
+function guardarRegistroAbierto(abierto) {
+  try { localStorage.setItem(CLAVE_REGISTRO, abierto ? "1" : "0"); } catch (e) { /* sin almacenamiento */ }
+}
+
+function dosCifras(n) { return String(n).padStart(2, "0"); }
+
+/** Un registro nuevo para la tarea que empieza: sin líneas, reloj a cero. */
+function nuevoRegistro() {
+  COMP.registro = { lineas: [], inicio: Date.now(), fin: null, pct: 0, memoria: null };
+  pintarRegistro();
+}
+
+function lineaDeRegistro(l) { return `${l.hora}  ${l.texto}`; }
+
+/** Añade una línea con la hora de ahora (máx. 500) y repinta el panel si está abierto. */
+function anadirLinea(texto) {
+  const r = COMP.registro;
+  if (!r || !texto) return;
+  const d = new Date();
+  r.lineas.push({ hora: `${dosCifras(d.getHours())}:${dosCifras(d.getMinutes())}`, texto: String(texto) });
+  if (r.lineas.length > MAX_LINEAS_REGISTRO) r.lineas.splice(0, r.lineas.length - MAX_LINEAS_REGISTRO);
+  pintarRegistro();
+}
+
+function gigas(bytes) { return (bytes / 1024 ** 3).toFixed(1).replace(".", ","); }
+
+/** «Transcurrido 4:12 · Quedan ~8 min · Memoria 3,4 de 9,5 GB»; el restante solo con ≥ 3 % y ≥ 20 s (y la tarea en curso). */
+function textoCabeceraRegistro(ahora) {
+  const r = COMP.registro;
+  if (!r) return "";
+  const fin = r.fin !== null;
+  const s = Math.max(((fin ? r.fin : ahora) - r.inicio) / 1000, 0), t = Math.floor(s);
+  const partes = [`Transcurrido ${Math.floor(t / 60)}:${dosCifras(t % 60)}`];
+  if (!fin && r.pct >= 3 && s >= 20) {
+    const resto = s * (100 - r.pct) / r.pct;
+    partes.push(resto < 60 ? "Quedan menos de 1 min" : `Quedan ~${Math.round(resto / 60)} min`);
+  }
+  const m = r.memoria;
+  if (m && m.usada >= 0) partes.push(m.tope > 0 ? `Memoria ${gigas(m.usada)} de ${gigas(m.tope)} GB` : `Memoria ${gigas(m.usada)} GB`);
+  return partes.join(" · ");
+}
+
+function pintarCabeceraRegistro() {
+  if (COMP.registro) $("#registro-cabecera").textContent = textoCabeceraRegistro(Date.now());
+}
+
+/** El reloj solo corre con el panel abierto y una tarea en curso. */
+function ajustarReloj() {
+  const debe = registroAbierto() && !!COMP.enCurso;
+  if (debe && COMP.reloj === null) COMP.reloj = setInterval(pintarCabeceraRegistro, 1000);
+  else if (!debe && COMP.reloj !== null) { clearInterval(COMP.reloj); COMP.reloj = null; }
+}
+
+function filaCola(item) {
+  const fila = document.createElement("div");
+  fila.className = "registro-fila-cola";
+  const texto = document.createElement("span");
+  texto.textContent = item.texto;
+  const quitar = document.createElement("button");
+  quitar.type = "button";
+  quitar.className = "registro-quitar";
+  quitar.textContent = "×";
+  quitar.setAttribute("aria-label", `Quitar de la cola: ${item.texto}`);
+  quitar.addEventListener("click", () => quitarDeCola(item.id));
+  fila.append(texto, quitar);
+  return fila;
+}
+
+function pintarCola() {
+  const cola = $("#registro-cola"), hay = COMP.cola.length > 0;
+  cola.hidden = !hay;
+  if (!hay) { cola.replaceChildren(); return; }
+  const tit = document.createElement("div");
+  tit.className = "registro-cola-titulo";
+  tit.textContent = "En cola";
+  const nota = document.createElement("div");
+  nota.className = "registro-cola-nota";
+  nota.textContent = "Cada una se compila tal como esté el montaje cuando le toque.";
+  cola.replaceChildren(tit, ...COMP.cola.map(filaCola), nota);
+}
+
+/** Pinta el panel (solo si está abierto: cerrado no cuesta nada) y mantiene el desplazamiento al final si ya estaba ahí. */
+function pintarRegistro() {
+  const abierto = registroAbierto(), visible = abierto && !!COMP.enCurso;
+  $("#compilar-registro").hidden = !visible;
+  $("#compilar-texto").setAttribute("aria-expanded", String(abierto));
+  if (!visible || !COMP.registro) return;
+  pintarCabeceraRegistro();
+  const caja = $("#registro-lineas");
+  const alFinal = caja.scrollTop + caja.clientHeight >= caja.scrollHeight - 4;
+  caja.replaceChildren(...COMP.registro.lineas.map(l => {
+    const d = document.createElement("div");
+    d.className = "registro-linea";
+    d.textContent = lineaDeRegistro(l);
+    return d;
+  }));
+  if (alFinal) caja.scrollTop = caja.scrollHeight;
+  pintarCola();
+}
+
+function alternarRegistro() {
+  guardarRegistroAbierto(!registroAbierto());
+  pintarCompilar();
+}
+
+async function quitarDeCola(id) {
+  try { await invocarCompilar("quitar_de_cola", { id }); } catch (e) { /* ya no estaba */ }
+}
+
+function cambioCola(carga) {
+  COMP.cola = carga && Array.isArray(carga.cola) ? carga.cola : [];
+  pintarRegistro();
+}
+
 function pintarCompilar() {
   const en = !!COMP.enCurso;
-  $("#compilar-boton").disabled = en;
+  $("#compilar-boton").disabled = false;          // con una tarea en curso la nueva se encola
   $("#compilar-menu").hidden = true;
   $("#compilar-barra").hidden = !en;
   $("#compilar-cancelar").hidden = !en;
   if (en) {
     const t = textoProgreso(COMP.paso, COMP.hecho, COMP.enCurso);
-    $("#compilar-texto").textContent = t.texto;
+    if (COMP.registro) COMP.registro.pct = t.pct;
+    $("#compilar-texto").textContent = `${registroAbierto() ? "▾" : "▸"} ${t.texto}`;
     $("#compilar-relleno").style.width = t.pct + "%";
   }
+  pintarRegistro();
+  ajustarReloj();
 }
 
 function progresoCompilar(carga) {
   if (!carga || !TIPOS_COMPILAR.includes(carga.tipo)) return;
   const e = carga.evento || {};
-  if (!COMP.enCurso) COMP.enCurso = carga.tipo;
-  if (e.paso) { COMP.paso = e; COMP.hecho = 0; }
-  else if (e.total_s > 0) COMP.hecho = e.hecho_s / e.total_s;
+  if (!COMP.enCurso) { COMP.enCurso = carga.tipo; COMP.paso = null; COMP.hecho = 0; nuevoRegistro(); }   // arranque de la siguiente de la cola
+  if (!COMP.registro) nuevoRegistro();
+  if (e.memoria && typeof e.memoria.usada === "number") COMP.registro.memoria = e.memoria;
+  if (e.mensaje) anadirLinea(e.mensaje);
+  if (e.paso) {
+    COMP.paso = e; COMP.hecho = 0;
+    const nombre = e.paso !== "segmento" && PASOS_COMPILAR[e.paso];
+    if (nombre) anadirLinea(nombre.charAt(0).toUpperCase() + nombre.slice(1));
+  } else if (e.total_s > 0) COMP.hecho = e.hecho_s / e.total_s;
   pintarCompilar();
 }
 
@@ -69,10 +202,23 @@ function mostrarFinCompilar(texto, { error = false, detalle = null, carpeta = nu
   d.textContent = detalle || "";
   d.hidden = !detalle;
   $("#compilar-carpeta").hidden = !carpeta;
+  const hay = !!COMP.registroFinal;
+  $("#compilar-ver-registro").hidden = !hay;
+  $("#compilar-registro-ver").hidden = true;
+  $("#compilar-registro-ver").textContent = hay ? COMP.registroFinal : "";
+}
+
+function verRegistroFinal() {
+  const pre = $("#compilar-registro-ver");
+  pre.hidden = !pre.hidden;
 }
 
 function finCompilar(carga) {
   if (!carga || !TIPOS_COMPILAR.includes(carga.tipo)) return;
+  if (!COMP.registro) nuevoRegistro();
+  anadirLinea(textoFinRegistro(carga));
+  COMP.registro.fin = Date.now();
+  COMP.registroFinal = COMP.registro.lineas.map(lineaDeRegistro).join("\n");
   COMP.enCurso = null; COMP.paso = null; COMP.hecho = 0;
   $("#compilar-cancelar").disabled = false;
   pintarCompilar();
@@ -93,6 +239,18 @@ function finCompilar(carga) {
   }
 }
 
+/** La última línea del registro: «Terminado en 12 min 30 s · nombre», el error o «Cancelada». */
+function textoFinRegistro(carga) {
+  if (carga.ok) {
+    const r = carga.resultado || {};
+    const s = Math.round(Math.max(((COMP.registro && COMP.registro.inicio) ? Date.now() - COMP.registro.inicio : 0) / 1000, 0));
+    const dur = s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`;
+    const ruta = carga.tipo === "final" ? archivosEscritos(r)[0] : r.salida;
+    return `Terminado en ${dur}${ruta ? ` · ${nombreDe(ruta)}` : ""}`;
+  }
+  return carga.error === "cancelado" ? "Cancelada" : `Error: ${carga.error}`;
+}
+
 /** La carpeta de la primera ruta absoluta del aviso de «versión a medias», si lo hay. */
 function carpetaDeAviso(aviso) {
   const m = /: (\/[^\n]+)/.exec(String(aviso || ""));
@@ -103,21 +261,26 @@ function carpetaDeAviso(aviso) {
 const FINAL_NO_CONFIRMADA = "la versión final no se ha confirmado";
 
 async function lanzarCompilar(tipo, args) {
-  if (COMP.enCurso || COMP.vaciando) return;
+  if (COMP.vaciando) return;
   COMP.vaciando = true;
   let motivo;
   try { motivo = await vaciarPendiente(); } finally { COMP.vaciando = false; }   // lo pendiente va a disco antes de compilar
   if (motivo) { mostrarFinCompilar(`No se pudo compilar: ${motivo}`, { error: true }); return; }
-  if (COMP.enCurso) return;
-  COMP.enCurso = tipo; COMP.paso = null; COMP.hecho = 0;
-  $("#compilar-fin").hidden = true;
-  $("#compilar-cancelar").disabled = false;
-  pintarCompilar();
+  // con una tarea en curso Rust la encola (la cola muestra el resultado vía `tarea-cola`); sin ella esta pasa a ser la actual
+  const eraLibre = !COMP.enCurso;
+  if (eraLibre) {
+    COMP.enCurso = tipo; COMP.paso = null; COMP.hecho = 0;
+    COMP.registroFinal = null;
+    $("#compilar-fin").hidden = true;
+    $("#compilar-cancelar").disabled = false;
+    nuevoRegistro();
+    pintarCompilar();
+  }
   try {
     await invocarCompilar("compilar", { tipo, ...(args || {}) });
   } catch (e) {
-    // si Rust no la ha lanzado (otra tarea en curso, por ejemplo) no hay `tarea-fin`: se vuelve al reposo aquí
-    if (COMP.enCurso === tipo && !COMP.paso) { COMP.enCurso = null; pintarCompilar(); }
+    // si Rust no la ha lanzado no hay `tarea-fin`: se vuelve al reposo aquí
+    if (eraLibre && COMP.enCurso === tipo && !COMP.paso) { COMP.enCurso = null; COMP.registro = null; pintarCompilar(); }
     if (String(e) !== FINAL_NO_CONFIRMADA) mostrarFinCompilar(`No se pudo compilar: ${e}`, { error: true });
   }
 }
@@ -230,6 +393,7 @@ function pintarExportar() {
   $("#exp-extra-copia1080").disabled = !d.copia1080;
   $("#exp-extra-capitulos").disabled = !d.capitulos;
   $("#exp-estimacion").textContent = textoEstimacion();
+  $("#exp-ok").textContent = COMP.enCurso ? "Añadir a la cola" : "Exportar";
 }
 
 /** Los segmentos que se pueden exportar solos: sin errores (falta material, sin tramo…) y con duración. */
@@ -247,7 +411,7 @@ function llenarSegmentosExportar() {
 
 /** Abre el diálogo ya con lo recordado; los datos de la Línea y los tiempos llegan después y repintan (no se espera a nada). */
 async function abrirExportar() {
-  if (COMP.enCurso || COMP.consultando || COMP.vaciando) return;
+  if (COMP.consultando || COMP.vaciando) return;
   $("#compilar-menu").hidden = true;
   const seq = ++EXP.seq;
   recordadoExportar();
@@ -281,7 +445,7 @@ async function confirmarExportar() {
 /** La final: el diálogo de confirmación lo muestra Rust dentro de `compilar` (esta página no puede saltárselo); aquí solo
  *  se averigua si hay una previa al día para que el diálogo lo avise. */
 async function exportarAhora(opciones) {
-  if (COMP.enCurso || COMP.consultando || COMP.vaciando) return;
+  if (COMP.consultando || COMP.vaciando) return;
   COMP.consultando = true;
   let avisoPrevia = true;
   try {
@@ -328,13 +492,14 @@ async function instalarCompilar() {
   COMP.instalado = true;
   $("#compilar").hidden = false;
   $("#compilar-boton").addEventListener("click", () => {
-    if (COMP.enCurso) return;
     const m = $("#compilar-menu"); m.hidden = !m.hidden;
   });
   $("#compilar-previa").addEventListener("click", compilarPrevia);
   $("#compilar-exportar").addEventListener("click", abrirExportar);
   instalarExportar();
   $("#compilar-cancelar").addEventListener("click", cancelarCompilar);
+  $("#compilar-texto").addEventListener("click", alternarRegistro);
+  $("#compilar-ver-registro").addEventListener("click", verRegistroFinal);
   $("#compilar-carpeta").addEventListener("click", abrirCarpetaCompilar);
   $("#compilar-fin-cerrar").addEventListener("click", () => { $("#compilar-fin").hidden = true; });
   document.addEventListener("click", e => {
@@ -345,12 +510,17 @@ async function instalarCompilar() {
   if (ev && typeof ev.listen === "function") {
     ev.listen("tarea-progreso", e => progresoCompilar(e.payload));
     ev.listen("tarea-fin", e => finCompilar(e.payload));
+    ev.listen("tarea-cola", e => cambioCola(e.payload));
   }
   pintarCompilar();
   try {
     const t = await invocarCompilar("tarea_en_curso");
-    if (TIPOS_COMPILAR.includes(t) && !COMP.enCurso) { COMP.enCurso = t; pintarCompilar(); }
+    if (TIPOS_COMPILAR.includes(t) && !COMP.enCurso) { COMP.enCurso = t; nuevoRegistro(); pintarCompilar(); }
   } catch (e) { /* sin tarea */ }
+  try {
+    const c = await invocarCompilar("cola_de_tareas");
+    if (Array.isArray(c)) cambioCola({ cola: c });
+  } catch (e) { /* sin cola */ }
 }
 
 instalarCompilar();

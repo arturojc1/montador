@@ -31,7 +31,12 @@ try {
     <div id="compilar" class="compilar" hidden>
       <div id="compilar-barra" class="compilar-barra" role="progressbar" hidden>
         <div class="compilar-pista"><div id="compilar-relleno" class="compilar-relleno"></div></div>
-        <span id="compilar-texto" class="compilar-texto"></span>
+        <button id="compilar-texto" class="compilar-texto" type="button" aria-expanded="false" aria-controls="compilar-registro"></button>
+      </div>
+      <div id="compilar-registro" class="compilar-registro" hidden>
+        <div id="registro-cabecera" class="registro-cabecera"></div>
+        <div id="registro-lineas" class="registro-lineas"></div>
+        <div id="registro-cola" class="registro-cola" hidden></div>
       </div>
       <button id="compilar-cancelar" type="button" hidden>Cancelar</button>
       <div class="compilar-selector">
@@ -53,8 +58,10 @@ try {
   <div id="compilar-fin" class="compilar-fin" role="status" hidden>
     <span id="compilar-fin-texto"></span>
     <button id="compilar-carpeta" type="button" hidden>Abrir carpeta</button>
+    <button id="compilar-ver-registro" type="button" hidden>Ver registro</button>
     <button id="compilar-fin-cerrar" type="button" aria-label="Cerrar">×</button>
     <pre id="compilar-fin-detalle" class="compilar-fin-detalle" hidden></pre>
+    <pre id="compilar-registro-ver" class="compilar-fin-detalle" hidden></pre>
   </div>
   <ul id="errores-globales" class="mensajes errores"></ul>
   <div id="aviso-fuera" class="aviso-fuera" role="status" hidden>

@@ -2420,15 +2420,17 @@ function U() {
     construct() { return U(); },
   });
 }
-const invocaciones = [], oyentes = {}, clics = {}, mensajes = [];
+const invocaciones = [], oyentes = {}, clics = {}, mensajes = [], intervalos = [], almacen = {}, creados = [];
 let respuestas = {}, alDia = true, respuestaConfirm = () => true, finalRechazada = false, previaFalla = false;
 async function fetch() { return { status: 200, json: async () => ({ segmentos: [] }) }; }
 const els = {};
 const document = U();
 document.querySelector = sel => els[sel] || (els[sel] = U());
+document.createElement = tag => { const e = U(); e.tag = tag; e.addEventListener = (t, f) => { if (t === "click") e.alClic = f; }; creados.push(e); return e; };
+const pintadas = [];
 const escDoc = {};
 document.addEventListener = (tipo, f) => { (escDoc[tipo] = escDoc[tipo] || []).push(f); };
-for (const id of ["#compilar-boton", "#compilar-previa", "#compilar-exportar", "#exp-ok", "#compilar-cancelar", "#compilar-carpeta", "#compilar-fin-cerrar"]) {
+for (const id of ["#compilar-boton", "#compilar-previa", "#compilar-exportar", "#exp-ok", "#compilar-cancelar", "#compilar-carpeta", "#compilar-fin-cerrar", "#compilar-texto", "#compilar-ver-registro"]) {
   els[id] = U(); els[id].addEventListener = (tipo, f) => { if (tipo === "click") clics[id] = f; };
 }
 const window = U();
@@ -2452,9 +2454,9 @@ window.__TAURI__ = enApp ? {
 } : undefined;
 class HTMLElement { constructor(escribe) { this.escribe = escribe; } matches() { return this.escribe; } }
 const ctx = vm.createContext({
-  HTMLElement, document, window, localStorage: { getItem: () => null, setItem: () => {} }, location: { hash: "" }, fetch, URLSearchParams,
+  HTMLElement, document, window, localStorage: { getItem: k => (k in almacen ? almacen[k] : null), setItem: (k, v) => { almacen[k] = String(v); } }, location: { hash: "" }, fetch, URLSearchParams,
   confirm: m => { mensajes.push(m); return respuestaConfirm(m); },
-  setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, performance, Date, Math, JSON, Promise, Map, Set, Array, Object,
+  setTimeout: () => 0, clearTimeout: () => {}, setInterval: (f, ms) => { intervalos.push(ms); return intervalos.length; }, clearInterval: () => { intervalos.push("clear"); }, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, performance, Date, Math, JSON, Promise, Map, Set, Array, Object,
   Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp,
 });
 const fuentes = process.argv[process.argv.length - 1].split("|");
@@ -2464,6 +2466,7 @@ const run = code => vm.runInContext(code, ctx);
 const esperar = () => new Promise(r => setImmediate(r));
 const pausa = async () => { for (let k = 0; k < 20; k++) await esperar(); };
 const llamadas = nombre => invocaciones.filter(i => i.nombre === nombre).map(i => i.a);
+els["#registro-lineas"] = U(); els["#registro-lineas"].replaceChildren = (...n) => { pintadas.push(n.map(x => x.textContent)); };
 (async () => {
   await pausa();
   const res = {};
@@ -2479,7 +2482,7 @@ const llamadas = nombre => invocaciones.filter(i => i.nombre === nombre).map(i =
   res.previa_confirm = mensajes.length;
   res.desactivado_en_curso = els["#compilar-boton"].disabled;
   res.cancelar_visible = els["#compilar-cancelar"].hidden === false;
-  // un segundo clic con la tarea en curso no vuelve a invocar
+  // un segundo clic con la tarea en curso invoca igual (Rust la encola)
   await clics["#compilar-previa"](); await pausa();
   res.previa_doble = llamadas("compilar").length;
 
@@ -2514,7 +2517,7 @@ const llamadas = nombre => invocaciones.filter(i => i.nombre === nombre).map(i =
   // no, vuelve al reposo sin mostrar un error
   mensajes.length = 0; finalRechazada = true; alDia = false;
   await exportar();
-  res.final_no = { invocaciones: llamadas("compilar").slice(1), en_curso: els["#compilar-boton"].disabled, fin_visible: els["#compilar-fin"].hidden === false };
+  res.final_no = { invocaciones: llamadas("compilar").slice(2), en_curso: els["#compilar-boton"].disabled, fin_visible: els["#compilar-fin"].hidden === false };
   finalRechazada = false; alDia = true;
   await exportar();
   res.final_al_dia = llamadas("compilar").pop();
@@ -2607,7 +2610,7 @@ class TestCompilar(unittest.TestCase):
         self.assertEqual(self.web["oyentes"], [])
         self.assertEqual(self.web["invoca_tarea_en_curso"], 0)
         self.assertEqual(self.app["hidden_inicial"], False)
-        self.assertEqual(sorted(self.app["oyentes"]), ["tarea-fin", "tarea-progreso"])
+        self.assertEqual(sorted(self.app["oyentes"]), ["tarea-cola", "tarea-fin", "tarea-progreso"])
         self.assertEqual(self.app["invoca_tarea_en_curso"], 1)
 
     def test_previa_invoca_compilar(self):
@@ -2626,11 +2629,11 @@ class TestCompilar(unittest.TestCase):
 
     def test_progreso_pinta_barra(self):
         a = self.app
-        self.assertEqual(a["progreso_paso"], "Compilando: segmento 2 de 4 · 23 %")   # previa: segmentos 0-90 %
-        self.assertEqual(a["progreso"], "Compilando: segmento 2 de 4 · 34 %")
+        self.assertEqual(a["progreso_paso"], "▸ Compilando: segmento 2 de 4 · 23 %")   # previa: segmentos 0-90 %
+        self.assertEqual(a["progreso"], "▸ Compilando: segmento 2 de 4 · 34 %")
         self.assertEqual(a["relleno"], "34%")
         self.assertTrue(a["barra_visible"])
-        self.assertEqual(a["progreso_unir"], "Compilando: uniendo · 93 %")     # unir 90-100 %
+        self.assertEqual(a["progreso_unir"], "▸ Compilando: uniendo · 93 %")     # unir 90-100 %
 
     def test_fin_ok_muestra_abrir_carpeta(self):
         a = self.app
@@ -2667,13 +2670,167 @@ class TestCompilar(unittest.TestCase):
         self.assertEqual(a[0], 0)
         self.assertEqual((a[3], a[5], a[-1]), (60, 72, 99))
 
-    def test_boton_desactivado_en_curso(self):
+    def test_boton_activo_en_curso_y_segunda_previa_se_encola(self):
         a = self.app
-        self.assertTrue(a["desactivado_en_curso"])
+        self.assertFalse(a["desactivado_en_curso"])
         self.assertTrue(a["cancelar_visible"])
-        self.assertEqual(a["previa_doble"], 1)
+        self.assertEqual(a["previa_doble"], 2)
         self.assertEqual(a["rechazo_texto"], "No se pudo compilar: ya hay una tarea en curso")
         self.assertTrue(a["rechazo_activo"])
+
+
+CUERPO_REGISTRO = r"""
+els["#registro-cola"] = U(); els["#registro-cola"].replaceChildren = (...n) => { colas.push(n.length); };
+const colas = [];
+const prog = (tipo, evento) => oyentes["tarea-progreso"]({ payload: { tipo, evento } });
+(async () => {
+  await pausa();
+  const res = {};
+  run(`st.proyecto = { titulo: "Picos" }`);
+  await clics["#compilar-previa"](); await pausa();
+  // panel cerrado: la línea se guarda pero no se pinta
+  prog("previa", { mensaje: "Preparando el segmento 1" });
+  res.cerrado_pintadas = pintadas.length;
+  res.cerrado_lineas = JSON.parse(JSON.stringify(run(`COMP.registro.lineas`)));
+  // abrir: se recuerda y se pinta
+  await clics["#compilar-texto"](); await pausa();
+  res.recordado = almacen["estudio.registro"];
+  res.abierto_hidden = els["#compilar-registro"].hidden;
+  res.abierto_pintadas = pintadas.slice(-1)[0];
+  res.texto_abierto = els["#compilar-texto"].textContent;
+  res.reloj = intervalos.slice();
+  // cabecera
+  const cab = () => run(`textoCabeceraRegistro(Date.now())`);
+  run(`COMP.registro.inicio = Date.now() - 252000; COMP.registro.pct = 50; COMP.registro.memoria = { usada: 3.4 * 1024 ** 3, tope: 9.5 * 1024 ** 3 }`);
+  res.cab_completa = cab();
+  run(`COMP.registro.pct = 2`); res.cab_poco_pct = cab();
+  run(`COMP.registro.pct = 50; COMP.registro.inicio = Date.now() - 10000`); res.cab_poco_tiempo = cab();
+  run(`COMP.registro.pct = 90; COMP.registro.inicio = Date.now() - 30000; COMP.registro.memoria = { usada: 3.4 * 1024 ** 3, tope: null }`); res.cab_menos_1 = cab();
+  prog("previa", { hecho_s: 1, total_s: 4, memoria: { usada: 2 * 1024 ** 3, tope: 8 * 1024 ** 3 } });
+  res.cab_evento = els["#registro-cabecera"].textContent;
+  // pasos como línea
+  prog("previa", { paso: "unir" }); prog("previa", { paso: "segmento", i: 1, n: 2, id: "a" });
+  res.lineas_pasos = run(`COMP.registro.lineas.map(l => l.texto)`);
+  res.hora = run(`COMP.registro.lineas[0].hora`);
+  // tope de 500
+  for (let k = 0; k < 600; k++) prog("previa", { mensaje: "m" + k });
+  res.tope = run(`COMP.registro.lineas.length`);
+  res.primera = run(`COMP.registro.lineas[0].texto`);
+  res.ultima = run(`COMP.registro.lineas[COMP.registro.lineas.length - 1].texto`);
+  // cola
+  oyentes["tarea-cola"]({ payload: { cola: [{ id: "7", tipo: "previa", texto: "Previa" }, { id: "8", tipo: "final", texto: "Final 4K" }] } });
+  res.cola_filas = creados.filter(e => e.className === "registro-fila-cola").length;
+  res.cola_hijos = colas.slice(-1)[0];
+  const quitar = creados.filter(e => e.className === "registro-quitar").slice(-2);
+  await quitar[1].alClic(); await pausa();
+  res.quitar = llamadas("quitar_de_cola");
+  res.cola_nota = creados.filter(e => e.className === "registro-cola-nota").slice(-1)[0].textContent;
+  // con tarea en curso: botón activo, diálogo «Añadir a la cola» e invoca compilar
+  res.boton_activo = els["#compilar-boton"].disabled === false;
+  const antes = llamadas("compilar").length;
+  await clics["#compilar-exportar"](); await pausa();
+  res.dialogo_ok = els["#exp-ok"].textContent;
+  await clics["#exp-ok"](); await pausa();
+  res.encola_invoca = llamadas("compilar").length - antes;
+  // fin y «Ver registro»
+  oyentes["tarea-fin"]({ payload: { tipo: "previa", ok: true, resultado: { salida: "/v/P/montaje/previas/Picos v3 (baja).mp4" } } });
+  res.ver_visible = els["#compilar-ver-registro"].hidden === false;
+  res.ver_oculto_antes = els["#compilar-registro-ver"].hidden;
+  await clics["#compilar-ver-registro"]();
+  res.ver_mostrado = els["#compilar-registro-ver"].hidden === false;
+  res.ver_texto = els["#compilar-registro-ver"].textContent;
+  await clics["#compilar-ver-registro"]();
+  res.ver_vuelve = els["#compilar-registro-ver"].hidden;
+  res.panel_tras_fin = els["#compilar-registro"].hidden;
+  res.reloj_tras_fin = intervalos.slice(-1)[0];
+  // la siguiente de la cola arranca sola: registro nuevo y barra a cero
+  prog("final", { mensaje: "Arranca la final" });
+  res.sig_lineas = run(`COMP.registro.lineas.map(l => l.texto)`);
+  res.sig_relleno = els["#compilar-relleno"].style.width;
+  res.sig_tipo = run(`COMP.enCurso`);
+  oyentes["tarea-fin"]({ payload: { tipo: "final", ok: false, error: "cancelado" } });
+  res.cancelada = run(`COMP.registroFinal`);
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+ARNES_REGISTRO = ARNES_COMPILAR.split("(async () => {")[0] + CUERPO_REGISTRO
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestRegistroYCola(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import json
+        r = subprocess.run([NODE, "-e", ARNES_REGISTRO, "--", "app", "x", JS + "|" + JS_COMPILAR], capture_output=True, text=True,
+                           timeout=60, stdin=subprocess.DEVNULL)
+        if r.returncode != 0:
+            raise AssertionError(r.stderr)
+        cls.a = json.loads(r.stdout.strip().splitlines()[-1])
+
+    def test_mensaje_es_una_linea_con_hora_y_cerrado_no_pinta(self):
+        a = self.a
+        self.assertEqual([l["texto"] for l in a["cerrado_lineas"]], ["Preparando el segmento 1"])
+        self.assertRegex(a["cerrado_lineas"][0]["hora"], r"^\d\d:\d\d$")
+        self.assertEqual(a["cerrado_pintadas"], 0)
+
+    def test_abrir_se_recuerda_y_pinta(self):
+        a = self.a
+        self.assertEqual(a["recordado"], "1")
+        self.assertFalse(a["abierto_hidden"])
+        self.assertEqual(len(a["abierto_pintadas"]), 1)
+        self.assertRegex(a["abierto_pintadas"][0], r"^\d\d:\d\d  Preparando el segmento 1$")
+        self.assertTrue(a["texto_abierto"].startswith("▾ "))
+        self.assertIn(1000, a["reloj"])
+
+    def test_cabecera(self):
+        a = self.a
+        self.assertEqual(a["cab_completa"], "Transcurrido 4:12 · Quedan ~4 min · Memoria 3,4 de 9,5 GB")
+        self.assertEqual(a["cab_poco_pct"], "Transcurrido 4:12 · Memoria 3,4 de 9,5 GB")
+        self.assertEqual(a["cab_poco_tiempo"], "Transcurrido 0:10 · Memoria 3,4 de 9,5 GB")
+        self.assertEqual(a["cab_menos_1"], "Transcurrido 0:30 · Quedan menos de 1 min · Memoria 3,4 GB")
+        self.assertIn("Memoria 2,0 de 8,0 GB", a["cab_evento"])
+
+    def test_pasos_como_lineas(self):
+        self.assertEqual(self.a["lineas_pasos"][-1], "Uniendo")
+        self.assertRegex(self.a["hora"], r"^\d\d:\d\d$")
+
+    def test_tope_de_500_lineas(self):
+        a = self.a
+        self.assertEqual(a["tope"], 500)
+        self.assertEqual(a["primera"], "m100")
+        self.assertEqual(a["ultima"], "m599")
+
+    def test_cola_pinta_filas_y_quitar_llama(self):
+        a = self.a
+        self.assertEqual(a["cola_filas"], 2)
+        self.assertEqual(a["cola_hijos"], 4)          # título, dos filas y la nota
+        self.assertEqual(a["quitar"], [{"id": "8"}])
+        self.assertEqual(a["cola_nota"], "Cada una se compila tal como esté el montaje cuando le toque.")
+
+    def test_en_curso_el_boton_sigue_activo_y_el_dialogo_encola(self):
+        a = self.a
+        self.assertTrue(a["boton_activo"])
+        self.assertEqual(a["dialogo_ok"], "Añadir a la cola")
+        self.assertEqual(a["encola_invoca"], 1)
+
+    def test_ver_registro_tras_el_fin(self):
+        a = self.a
+        self.assertTrue(a["ver_visible"])
+        self.assertTrue(a["ver_oculto_antes"])
+        self.assertTrue(a["ver_mostrado"])
+        self.assertIn("m599", a["ver_texto"])
+        self.assertIn("Terminado en", a["ver_texto"])
+        self.assertTrue(a["ver_vuelve"])
+        self.assertTrue(a["panel_tras_fin"])
+        self.assertEqual(a["reloj_tras_fin"], "clear")
+
+    def test_la_siguiente_de_la_cola_empieza_registro_nuevo(self):
+        a = self.a
+        self.assertEqual(a["sig_lineas"], ["Arranca la final"])
+        self.assertEqual(a["sig_relleno"], "0%")
+        self.assertEqual(a["sig_tipo"], "final")
+        self.assertIn("Cancelada", a["cancelada"])
 
 
 ARNES_EXPORTAR = r"""
