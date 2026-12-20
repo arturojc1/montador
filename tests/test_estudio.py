@@ -692,6 +692,20 @@ class TestFrases(Base):
         self.assertEqual(self.api("GET", "/api/frases")[0], 400)
 
 
+class TestMaterial(Base):
+    def test_ruta_material_llama_a_la_op_con_el_segmento(self):
+        llamadas = []
+        self.srv.api.llamar = lambda op, args: (llamadas.append((op, args)) or (200, [{"archivo": "A.MP4"}]))
+        self.assertEqual(self.api("GET", "/api/material?sid=s1"), (200, [{"archivo": "A.MP4"}]))
+        self.assertEqual(llamadas, [("material", {"sid": "s1"})])
+
+    def test_ruta_material_sin_segmento_pasa_sid_vacio(self):
+        llamadas = []
+        self.srv.api.llamar = lambda op, args: (llamadas.append((op, args)) or (400, {"errores": ["falta sid"]}))
+        self.assertEqual(self.api("GET", "/api/material")[0], 400)
+        self.assertEqual(llamadas, [("material", {"sid": None})])
+
+
 class TestFotos(Base):
     def test_fotos_sin_guardar(self):
         s, d = self.api("GET", "/api/fotos/fotos")

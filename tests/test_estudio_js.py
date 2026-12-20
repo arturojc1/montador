@@ -5129,7 +5129,7 @@ class TestDistribucionLinea(unittest.TestCase):
         ids = [[n["attrs"]["id"] for n in _buscar(g, lambda n: "id" in n["attrs"] and n["tag"] in ("button", "select", "input", "span"))]
                for g in grupos]
         self.assertEqual(ids[0], ["tl-menos", "tl-zoom", "tl-mas", "tl-ajustar"])
-        self.assertEqual(ids[1], ["lin-deshacer", "lin-rehacer", "lin-recargar"])
+        self.assertEqual(ids[1], ["lin-deshacer", "lin-rehacer", "tl-cajon", "lin-recargar"])
         self.assertEqual(ids[2][0], "tl-seguir")
         self.assertIn("tl-calidad", ids[2])
         barra = self._id("lin-barra")
@@ -6048,3 +6048,247 @@ class TestMarcas(unittest.TestCase):
         self.assertNotIn("acento", self.css[self.css.index(".tl-marca {"):])
         self.assertRegex(self.css, r"\.tl-scroll \{[^}]*-webkit-user-select: none")      # arrastrar una asa no selecciona las etiquetas de la regla
 
+
+
+# =================================================================================================================
+# El cajón de material (cajon.js)
+# =================================================================================================================
+JS_CAJON = os.path.join(RAIZ, "montador", "estudio_web", "cajon.js")
+
+_PREFIJO_CAJON = ARNES_EDICION[:ARNES_EDICION.index("// 2 segmentos de 120 bpm")]
+_PREFIJO_CAJON = _PREFIJO_CAJON.replace(
+    "localStorage: { getItem: () => null, setItem: () => {} }",
+    "localStorage: { getItem: k => (k in almacen ? almacen[k] : null), setItem: (k, v) => { almacen[k] = String(v); } }", 1)
+_PREFIJO_CAJON = _PREFIJO_CAJON.replace(
+    "const ctx = vm.createContext(",
+    r"""const almacen = {};
+const pedidosMaterial = [];
+let datosMaterial = {}, datosLinea2 = null;
+for (const id of ["#cajon", "#cajon-lista", "#cajon-lienzo", "#cajon-titulo", "#cajon-estado", "#tl-cajon", "#lin-vm", "#lin-aviso"]) els[id] = new El();
+els["#cajon"].hidden = true;
+els["#lin-vm"].readyState = 1; els["#lin-vm"].hidden = true; els["#lin-vm"].paused = true;
+els["#lin-vm"].play = () => { els["#lin-vm"].paused = false; return Promise.resolve(); };
+els["#lin-vm"].pause = () => { els["#lin-vm"].paused = true; };
+els["#cajon-lista"].clientWidth = 600; els["#cajon-lista"].scrollLeft = 0;
+const ctx = vm.createContext(""", 1)
+_PREFIJO_CAJON = _PREFIJO_CAJON.replace(
+    'if (ruta.includes("/api/editar"))',
+    r"""if (ruta.includes("/api/material")) {
+    const sid = decodeURIComponent(ruta.split("sid=")[1]); pedidosMaterial.push(sid);
+    const r = datosMaterial[sid]; return r === undefined ? { status: 500, json: async () => ({ errores: ["roto"] }) } : { status: 200, json: async () => ({ sid, material: r }) };
+  }
+  if (ruta.includes("/api/editar"))""", 1)
+
+ARNES_CAJON = _PREFIJO_CAJON + r"""
+const toma = (archivo, t, compases) => ({ archivo, entrada_s: 20, salida_s: 20 + compases * 2, trozo_entrada_s: 20, t_segmento_s: t,
+  compases, duracion_clip_s: 60, trozo_salida_s: 30, voz: false, ancla: null, proxy: "proxies/" + archivo });
+const lineaCajon = () => ({ titulo: "P", duracion_s: 20, segmentos: [
+  { id: "d1", tipo: "clips", titulo: "Día 1", inicio_s: 0, duracion_s: 8, apertura_s: 0, musica: null, tomas: [toma("A.mp4", 0, 2), toma("B.mp4", 4, 2)], fotos: [], errores: [] },
+  { id: "d2", tipo: "clips", titulo: "Día 2", inicio_s: 8, duracion_s: 8, apertura_s: 0, musica: null, tomas: [toma("D.mp4", 0, 4)], fotos: [], errores: [] },
+  { id: "f", tipo: "fotos", titulo: "Fotos", inicio_s: 16, duracion_s: 4, apertura_s: 0, musica: null, tomas: [], fotos: [{ t_segmento_s: 0, id: "f1", archivo: "f1.jpg" }], errores: [] }] });
+const vid = (archivo, hora, dur, rangos) => ({ archivo, proxy: "proxies/" + archivo, duracion_s: dur, fecha: "2026-11-10", hora, descripcion: "", dia: 1, rangos });
+const R = (ent, sal, estado) => ({ ref: ent + "-" + sal, entrada_s: ent, salida_s: sal, estado });
+const fichasEn = () => els["#cajon-lienzo"].children.filter(c => !c.quitado);
+const peds = () => pedidosMaterial.length;
+const res = {};
+(async () => {
+  datosLinea = lineaCajon();
+  datosMaterial = {
+    d1: [vid("A.mp4", "09:00:00", 100, [R(10, 30, "elegido"), R(50, 60, "descartado")]), { ...vid("B.mp4", "09:05:00", 40, []), hoja: "hojas/B.jpg" },
+         vid("C.mp4", "09:10:00", 80, [R(0, 8, "propuesto")]), vid("E.mp4", "09:20:00", 20, [R(0, 20, "descartado")])],
+    d2: [vid("D.mp4", "10:00:00", 50, [])],
+  };
+  await run(`cargarLinea(null, st.seqNav)`); await pausa();
+
+  // cerrado: ni una petición, aunque el cabezal recorra la Línea
+  run(`buscarLinea(2)`); run(`buscarLinea(10)`); run(`buscarLinea(2)`);
+  res.cerrado_pide = peds();
+  res.cerrado_oculto = els["#cajon"].hidden;
+
+  // abrir: pide el segmento del cabezal (d1) una vez y pinta sus fichas
+  run(`alternarCajon(true)`); await pausa();
+  res.abierto_pedidos = pedidosMaterial.slice();
+  res.abierto_visible = els["#cajon"].hidden === false;
+  res.guardado = almacen["montador.cajon"];
+  const fs1 = fichasEn();
+  res.n_fichas = fs1.length;
+  res.archivos = fs1.map(f => f.dataset.archivo);
+  res.titulo = els["#cajon-titulo"].textContent;
+  res.estado_txt = els["#cajon-estado"].textContent;
+  const info = f => ({
+    montaje: f.classList.contains("en-montaje"), marca: f.children[0].children.some(c => c.className === "ficha-marca"),
+    hora: f.children[1].children[0].textContent, dur: f.children[1].children[1].textContent,
+    mini: f.children[0].children[0] && f.children[0].children[0].src, hoja: f.children[0].style.backgroundImage, pos: f.children[0].style.backgroundPosition,
+    rangos: f.children[2].children.map(r => [r.className, r.style.left, r.style.width]),
+  });
+  res.fichas = fs1.map(info);
+
+  // cruzar a d2 pide d2; volver a d1 no repite
+  run(`buscarLinea(10)`); await pausa();
+  res.tras_d2 = pedidosMaterial.slice();
+  res.archivos_d2 = fichasEn().map(f => f.dataset.archivo);
+  run(`buscarLinea(2)`); await pausa();
+  res.tras_volver = pedidosMaterial.slice();
+  res.archivos_vuelta = fichasEn().map(f => f.dataset.archivo);
+  // segmento de fotos: no pide
+  run(`buscarLinea(17)`); await pausa();
+  res.fotos_pedidos = pedidosMaterial.length;
+  res.fotos_texto = els["#cajon-estado"].textContent;
+  run(`buscarLinea(2)`); await pausa();
+
+  // recargar la Línea invalida la caché y vuelve a pedir solo el segmento actual
+  await run(`cargarLinea(null, st.seqNav)`); await pausa();
+  res.tras_recarga = pedidosMaterial.slice();
+
+  // previsualizar: clic en la ficha de C (propuesto 0-8) y en la de A (primer hueco libre: 0)
+  const vm = els["#lin-vm"];
+  fichasEn()[2].oy.click(); await pausa();
+  res.previa = { src: vm.src, oculto: vm.hidden, t: vm.currentTime, activa: fichasEn()[2].classList.contains("activa"), aviso: els["#lin-aviso"].textContent };
+  run(`buscarLinea(3)`); await pausa();
+  res.previa_cerrada = { oculto: vm.hidden, pausado: vm.paused, activa: fichasEn()[2].classList.contains("activa") };
+  fichasEn()[0].oy.click(); await pausa();
+  res.previa_a = vm.currentTime;
+  run(`reproducirLinea()`);
+  res.previa_cierra_al_reproducir = vm.hidden;
+  run(`pausarLinea()`);
+
+  // inicio de la previsualización
+  res.inicios = run(`[inicioDePrevia({ duracion_s: 100, rangos: [] }),
+    inicioDePrevia({ duracion_s: 100, rangos: [{ entrada_s: 0, salida_s: 30, estado: "elegido" }, { entrada_s: 30, salida_s: 40, estado: "descartado" }] }),
+    inicioDePrevia({ duracion_s: 100, rangos: [{ entrada_s: 10, salida_s: 30, estado: "elegido" }] }),
+    inicioDePrevia({ duracion_s: 20, rangos: [{ entrada_s: 0, salida_s: 20, estado: "elegido" }] }),
+    inicioDePrevia({ duracion_s: 100, rangos: [{ entrada_s: 0, salida_s: 30, estado: "elegido" }, { entrada_s: 60, salida_s: 70, estado: "propuesto" }] })]`);
+
+  // cerrar guarda el estado y quita la previsualización
+  run(`alternarCajon(false)`);
+  res.cerrado_guardado = almacen["montador.cajon"];
+  res.cerrado_hidden = els["#cajon"].hidden;
+
+  // virtualizado: 300 vídeos -> pocas fichas en el DOM, y al desplazarse cambian
+  datosMaterial.d1 = Array.from({ length: 300 }, (_, i) => vid("V" + i + ".mp4", "09:00:00", 30, []));
+  run(`CJ.cache.clear()`);
+  run(`alternarCajon(true)`); await pausa();
+  res.virt_n = fichasEn().length;
+  res.virt_ancho = els["#cajon-lienzo"].style.width;
+  res.virt_primera = fichasEn()[0].dataset.archivo;
+  els["#cajon-lista"].scrollLeft = 138 * 150;
+  els["#cajon-lista"].oy.scroll();
+  res.virt_n2 = fichasEn().length;
+  res.virt_primera2 = fichasEn()[0].dataset.archivo;
+  res.virt_quitadas = els["#cajon-lienzo"].children.filter(c => c.quitado).length > 0;
+  els["#cajon-lista"].scrollLeft = 0; els["#cajon-lista"].oy.scroll();
+
+  // un error del motor se dice, sin romper
+  datosMaterial = {}; run(`CJ.cache.clear()`); run(`alternarCajon(false)`); run(`alternarCajon(true)`); await pausa();
+  res.error_texto = els["#cajon-estado"].textContent;
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+def _cajon():
+    import json
+    r = subprocess.run([NODE, "-e", ARNES_CAJON, "--", JS + "|" + JS_CAJON], capture_output=True, text=True, timeout=60,
+                       stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestCajonMaterial(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.r = _cajon()
+
+    def test_ruta_a_la_op(self):
+        r = subprocess.run([NODE, "-e", r"""
+const fs = require("fs"), vm = require("vm");
+const src = fs.readFileSync(process.argv[process.argv.length - 1], "utf8");
+const m = src.match(/function rutaAOp[\s\S]*?\n}\n/)[0];
+const ctx = vm.createContext({ URLSearchParams, decodeURIComponent });
+vm.runInContext(m, ctx);
+console.log(JSON.stringify([vm.runInContext('rutaAOp("GET", "/api/material?sid=dia%201")', ctx), vm.runInContext('rutaAOp("GET", "/api/material")', ctx)]));
+""", "--", JS], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        import json
+        self.assertEqual(json.loads(r.stdout), [{"op": "material", "args": {"sid": "dia 1"}}, None])
+
+    def test_html_tiene_cajon_boton_monitor_y_script(self):
+        with open(os.path.join(RAIZ, "montador", "estudio_web", "index.html"), encoding="utf-8") as f:
+            h = f.read()
+        for trozo in ('id="cajon"', 'id="cajon-lista"', 'id="tl-cajon"', 'id="lin-vm"', 'src="cajon.js"'):
+            self.assertIn(trozo, h)
+
+    def test_cerrado_no_pide_nada(self):
+        self.assertEqual(self.r["cerrado_pide"], 0)
+        self.assertTrue(self.r["cerrado_oculto"])
+
+    def test_abrir_pide_el_segmento_del_cabezal_y_guarda_el_estado(self):
+        self.assertEqual(self.r["abierto_pedidos"], ["d1"])
+        self.assertTrue(self.r["abierto_visible"])
+        self.assertEqual(self.r["guardado"], "1")
+        self.assertEqual(self.r["cerrado_guardado"], "0")
+        self.assertTrue(self.r["cerrado_hidden"])
+        self.assertIn("Día 1", self.r["titulo"])
+        self.assertEqual(self.r["estado_txt"], "4 vídeos")
+
+    def test_pinta_una_ficha_por_video_en_orden(self):
+        self.assertEqual(self.r["archivos"], ["A.mp4", "B.mp4", "C.mp4", "E.mp4"])
+        a, b, c, e = self.r["fichas"]
+        self.assertEqual((a["hora"], a["dur"]), ("09:00:00", "1:40"))
+        self.assertEqual(b["dur"], "40 s")
+        self.assertTrue(a["mini"].endswith("proxies/A.mp4#t=0.1"))       # sin hoja: el proxy
+        self.assertEqual(b["hoja"], 'url("/hojas/B.jpg")')               # con hoja: su primer fotograma (sin usar: el 0)
+        self.assertEqual(b["pos"], "0px -19px")
+
+    def test_atenuada_si_esta_en_el_montaje_y_sin_usar_si_no_tiene_nada(self):
+        a, b, c, e = self.r["fichas"]
+        self.assertEqual([x["montaje"] for x in self.r["fichas"]], [True, False, False, False])
+        self.assertEqual([x["marca"] for x in self.r["fichas"]], [False, True, False, False])
+
+    def test_barra_de_rangos_por_estado(self):
+        a, b, c, e = self.r["fichas"]
+        self.assertEqual(a["rangos"], [["rango elegido", "10.00%", "20.00%"], ["rango descartado", "50.00%", "10.00%"]])
+        self.assertEqual(b["rangos"], [])
+        self.assertEqual(c["rangos"], [["rango propuesto", "0.00%", "10.00%"]])
+
+    def test_cambia_al_cruzar_de_segmento_sin_repetir_peticiones(self):
+        self.assertEqual(self.r["tras_d2"], ["d1", "d2"])
+        self.assertEqual(self.r["archivos_d2"], ["D.mp4"])
+        self.assertEqual(self.r["tras_volver"], ["d1", "d2"])
+        self.assertEqual(self.r["archivos_vuelta"], ["A.mp4", "B.mp4", "C.mp4", "E.mp4"])
+
+    def test_segmento_de_fotos_no_pide(self):
+        self.assertEqual(self.r["fotos_pedidos"], 2)
+        self.assertIn("fotos", self.r["fotos_texto"])
+
+    def test_recargar_la_linea_vuelve_a_pedir_solo_el_actual(self):
+        self.assertEqual(self.r["tras_recarga"], ["d1", "d2", "d1"])
+
+    def test_clic_previsualiza_en_el_monitor(self):
+        p = self.r["previa"]
+        self.assertTrue(p["src"].endswith("/proxies/C.mp4"))
+        self.assertFalse(p["oculto"])
+        self.assertEqual(p["t"], 0)           # su propuesto empieza en 0
+        self.assertTrue(p["activa"])
+        self.assertIn("C.mp4", p["aviso"])
+        self.assertEqual(self.r["previa_a"], 0)
+
+    def test_mover_el_cabezal_o_reproducir_cierra_la_previa(self):
+        self.assertEqual(self.r["previa_cerrada"], {"oculto": True, "pausado": True, "activa": False})
+        self.assertTrue(self.r["previa_cierra_al_reproducir"])
+
+    def test_inicio_de_previa(self):
+        self.assertEqual(self.r["inicios"], [0, 40, 0, 0, 60])
+
+    def test_virtualizado_con_muchas_fichas(self):
+        self.assertLess(self.r["virt_n"], 40)
+        self.assertEqual(self.r["virt_ancho"], f"{300 * 138}px")
+        self.assertEqual(self.r["virt_primera"], "V0.mp4")
+        self.assertLess(self.r["virt_n2"], 40)
+        self.assertEqual(self.r["virt_primera2"], "V147.mp4")
+        self.assertTrue(self.r["virt_quitadas"])
+
+    def test_error_del_motor_se_muestra(self):
+        self.assertIn("No se pudo cargar", self.r["error_texto"])

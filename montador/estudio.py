@@ -20,6 +20,7 @@ API (todo JSON, UTF-8; los errores son {"errores": [mensaje, ...]}):
   POST /api/segmento/<id>             {trozos} -> 200 {avisos} | 400 {errores}
   GET  /api/catalogo/<id>             el material del segmento (vídeos o fotos)
   GET  /api/picos?audio=audio/<f>.mp3 {picos: "audio/<f>.picos"} (los genera si faltan; luego GET /audio/<f>.picos)
+  GET  /api/material?sid=<id>        el material del segmento (cajón de la Línea): vídeos con sus rangos usados
   GET  /api/frases?segmento=<id>      las frases del segmento con su estado y si están elegidas
   GET  /api/fotos/<id>                {fotos, final, compases_por_foto, candidatas, tramo...}
   POST /api/fotos/<id>                {fotos, final, compases_por_foto} -> 200 {avisos} | 400 {errores}
@@ -190,6 +191,9 @@ class Manejador(BaseHTTPRequestHandler):
         if p == ["picos"]:
             q = parse_qs(urlsplit(self.path).query)
             return self._json(*llamar("picos", {"audio": (q.get("audio") or [None])[0]}))
+        if p == ["material"]:
+            q = parse_qs(urlsplit(self.path).query)
+            return self._json(*llamar("material", {"sid": (q.get("sid") or [None])[0]}))
         if len(p) == 2 and p[0] in ("segmento", "catalogo", "fotos"):
             return self._json(*llamar(p[0], {"sid": p[1]}))
         self._error(404, "no encontrado")

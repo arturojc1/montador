@@ -103,6 +103,7 @@ try {
       <div class="lin-pantalla">
         <video id="lin-va" playsinline preload="auto" muted hidden></video>
         <video id="lin-vb" playsinline preload="auto" muted hidden></video>
+        <video id="lin-vm" class="previa-material" playsinline preload="auto" hidden></video>
         <img id="lin-foto" alt="" hidden>
       </div>
       <audio id="lin-audio" preload="auto"></audio>
@@ -167,6 +168,7 @@ try {
         <div class="grupo">
           <button id="lin-deshacer" class="ico-btn" type="button" title="Deshacer (Ctrl+Z)" aria-label="Deshacer (Ctrl+Z)"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 3 2.5 6l3 3"/><path d="M3 6h6.5a3.5 3.5 0 0 1 0 7H6"/></svg></button>
           <button id="lin-rehacer" class="ico-btn" type="button" title="Rehacer (Ctrl+Mayús+Z)" aria-label="Rehacer (Ctrl+Mayús+Z)" disabled><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m10.5 3 3 3-3 3"/><path d="M13 6H6.5a3.5 3.5 0 0 0 0 7H10"/></svg></button>
+          <button id="tl-cajon" type="button" aria-pressed="false" title="Muestra los vídeos grabados del segmento que suena">Material</button>
           <button id="lin-recargar" type="button" title="Vuelve a leer lo guardado en las demás pestañas">Recargar</button>
         </div>
         <div class="grupo">
@@ -179,6 +181,10 @@ try {
           </label>
           <span id="tl-calidad-estado" class="tl-calidad-estado" role="status" hidden></span>
         </div>
+      </div>
+      <div id="cajon" class="cajon" hidden>
+        <div class="cajon-cab"><span id="cajon-titulo" class="rotulo">Material del segmento</span><span id="cajon-estado" class="cajon-estado" role="status"></span></div>
+        <div id="cajon-lista" class="cajon-lista"><div id="cajon-lienzo" class="cajon-lienzo"></div></div>
       </div>
       <div class="tl-cuerpo">
         <div id="tl-herr" class="tl-herr" role="toolbar" aria-label="Herramientas de la línea" aria-orientation="vertical">
@@ -521,5 +527,6 @@ try {
 <script src="compilar.js"></script>
 <script src="edicion_linea.js"></script>
 <script src="inspector.js"></script>
+<script src="cajon.js"></script>
 </body>
 </html>
