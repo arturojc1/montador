@@ -327,13 +327,16 @@ fn leer_linea_texto_accion_fin() {
     assert_eq!(l.coste, Some(0.0123));
     assert_eq!(l.pasos, 0);
 
-    // acciones: la orden y las primeras 300 letras del resultado
+    // acciones: primero «empieza» con la orden; luego la orden, su resultado (entero si cabe) y sus datos
     let mut l = Lector::default();
     let ev: Vec<Evento> = grabar("acciones").iter().flat_map(|x| l.leer_linea(x)).collect();
-    let Evento::Accion { orden, resultado } = &ev[0] else { panic!("{ev:?}") };
+    assert_eq!(ev[0], Evento::Empieza { orden: "montador trozo duracion dia1/GX011147.MP4@11.9 2 --json".into() });
+    let Evento::Accion { orden, resultado, datos } = &ev[1] else { panic!("{ev:?}") };
     assert_eq!(orden, "montador trozo duracion dia1/GX011147.MP4@11.9 2 --json");
-    assert_eq!(resultado.chars().count(), 300);
+    assert!(resultado.chars().count() > 400 && resultado.chars().count() <= 2000);
     assert!(resultado.starts_with("{\"ref\": \"dia1/GX011147.MP4@11.9\""));
+    assert_eq!(datos["tipo"], json!("trozo duracion"));
+    assert_eq!(datos["ok"], json!(true));
     assert_eq!(l.pasos, 1);
     assert!(matches!(ev.last(), Some(Evento::Fin { ok: true, .. })));
 
@@ -345,7 +348,15 @@ fn leer_linea_texto_accion_fin() {
     ev.extend(l.leer_linea(uso));
     ev.extend(l.leer_linea(&delta("Ya la veo")));
     ev.extend(l.leer_linea(&delta(".")));
-    assert_eq!(ev, vec![Evento::Texto("Miro la línea.".into()), Evento::Texto("\n\nYa la veo".into()), Evento::Texto(".".into())]);
+    assert_eq!(
+        ev,
+        vec![
+            Evento::Texto("Miro la línea.".into()),
+            Evento::Empieza { orden: "montador linea --json".into() },
+            Evento::Texto("\n\nYa la veo".into()),
+            Evento::Texto(".".into())
+        ]
+    );
 
     // un mensaje sin text_delta (sin --include-partial-messages) sí da el texto
     let mut l = Lector::default();
@@ -569,6 +580,49 @@ fn deshacer_avisa_si_pisa_y_deja_la_nota_para_el_siguiente_encargo() {
     // historial: la nota de deshacer queda anotada
     let h = b.claude.historial();
     assert!(h.as_array().unwrap().iter().any(|e| e["rol"] == json!("app") && e["texto"].as_str().unwrap().contains(&lote)));
+}
+
+#[test]
+fn datos_de_ordenes() {
+    let d = claude::datos_de(
+        "montador trozo ajustar a/B.MP4@1.0 --salida 3 --json",
+        r#"{"lote":"x","cambios":[{"ref_antes":"a/B.MP4@1.0","ref":"a/B.MP4@1.0","campos":{"salida_s":{"antes":5,"despues":3}}}],"avisos":["ojo"]}"#,
+        false,
+    );
+    assert_eq!(d["tipo"], json!("trozo ajustar"));
+    assert_eq!(d["ok"], json!(true));
+    assert_eq!(d["cambios"][0]["campos"]["salida_s"]["despues"], json!(3));
+    assert_eq!(d["avisos"], json!(["ojo"]));
+
+    let d = claude::datos_de("montador trozo ajustar a/B.MP4@1.0 --duracion 9 --json", r#"{"errores":["no cabe"]}"#, false);
+    assert_eq!(d["ok"], json!(false));
+    assert_eq!(d["errores"], json!(["no cabe"]));
+
+    let d = claude::datos_de(
+        "montador segmento comprobar dia1 --json",
+        r#"{"falta_s":0,"sobra_s":1.2,"avisos":[],"errores":[],"tomas":[{"duracion_s":2},{"duracion_s":3}]}"#,
+        false,
+    );
+    assert_eq!(d["tipo"], json!("segmento comprobar"));
+    assert_eq!(d["ok"], json!(true));
+    assert_eq!(d["comprobar"], json!({"sid": "dia1", "falta_s": 0, "sobra_s": 1.2, "errores": [], "duracion_s": 5.0}));
+
+    let grande = format!(r#"{{"segmentos":[{}]}}"#, vec!["{\"a\":1}"; 500].join(","));
+    assert_eq!(claude::datos_de("montador linea --json", &grande, false), json!({"tipo": "linea", "ok": true}));
+    assert_eq!(
+        claude::datos_de("montador trozo ver a/B.MP4@1.0 --json", "{}", false),
+        json!({"tipo": "trozo ver", "ok": true})
+    );
+
+    let d = claude::datos_de("montador trozo voz x on --json", "Permission denied: no está permitido", true);
+    assert_eq!(d["ok"], json!(false));
+    assert!(d["errores"][0].as_str().unwrap().starts_with("Permission"));
+
+    let d = claude::datos_de("montador trozo voz a/B.MP4@1.0 off --json", r#"{"lote":"x","cambios":[],"avisos":[]}"#, true);
+    assert_eq!(d["ok"], json!(false));
+
+    let d = claude::datos_de("montador deshacer --json", r#"{"lote":"x","ficheros":[],"pisados":[]}"#, false);
+    assert_eq!(d["tipo"], json!("deshacer"));
 }
 
 /// Prueba a mano con el `claude` de verdad (gasta de la suscripción: solo cuando se pide).
