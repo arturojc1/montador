@@ -181,7 +181,15 @@ def _escribir_pila(d):
     return pila
 
 
-def _pila(d):
+@con_cerrojo
+def _recalcular_pila(d):
+    """Respaldo de `_pila` (falta pila.json o está roto): bajo el cerrojo del proyecto, para no pisar con un valor viejo
+    el que acaba de escribir una operación; si ya hay uno válido, ése manda."""
+    p = _leer_pila(d)
+    return p if p is not None else _escribir_pila(d)
+
+
+def _leer_pila(d):
     try:
         with open(os.path.join(d, DIR_DESHACER, PILA_JSON), encoding="utf-8") as f:
             p = json.load(f)
@@ -189,7 +197,11 @@ def _pila(d):
             return {"hay_deshacer": p["hay_deshacer"], "hay_rehacer": p["hay_rehacer"]}
     except (OSError, ValueError):
         pass
-    return _escribir_pila(d)
+    return None
+
+
+def _pila(d):
+    return _leer_pila(d) or _recalcular_pila(d)
 
 
 def hay_deshacer(d):
@@ -218,7 +230,7 @@ def _aparcar(carpeta):
 
 
 def _desaparcar(carpeta, aparte):
-    if aparte is not None:
+    if aparte is not None and os.path.isdir(aparte):      # si no está, no se enmascara la excepción original
         shutil.rmtree(carpeta, ignore_errors=True)
         os.replace(aparte, carpeta)
 
@@ -302,7 +314,6 @@ def con_lote(d, ficheros, fn, lote=None):
     quien llama ya lo ha dado a conocer."""
     lote = lote or lote_actual()
     carpeta = _dir_lote(d, lote)
-    aparte = _aparcar(carpeta)
     previo = _leer_lote_vivo(carpeta)
     contenido = {}
     for rel in ficheros:
@@ -312,8 +323,9 @@ def con_lote(d, ficheros, fn, lote=None):
         except FileNotFoundError:
             contenido[rel] = None
     hashes = {rel: _hash(os.path.join(d, rel)) for rel in ficheros}
-    _instantanea(d, lote, ficheros)
+    aparte = _aparcar(carpeta)
     try:
+        _instantanea(d, lote, ficheros)
         r = fn()
         if all(_hash(os.path.join(d, rel)) == hashes[rel] for rel in ficheros):
             _revertir_lote(carpeta, previo, ficheros)
@@ -523,15 +535,15 @@ def _editar(d, refs, mutar, anadir=None):
         avisos += [x for x in v_despues.get("avisos", ()) if x not in previos]
     ficheros = [_rel(sid) for sid in cambios]
     carpeta = _dir_lote(d, lote)
-    aparte = _aparcar(carpeta)
     lote_previo = _leer_lote_vivo(carpeta)
     contenido = {}
     for rel in ficheros:
         with open(os.path.join(d, rel), "rb") as f:
             contenido[rel] = f.read()
-    _instantanea(d, lote, ficheros)
+    aparte = _aparcar(carpeta)
     escritos = []
     try:
+        _instantanea(d, lote, ficheros)
         for sid in cambios:
             estado, cuerpo = api.llamar("guardar", {"sid": sid, "trozos": datos[sid]})
             if estado != 200:

@@ -159,6 +159,45 @@ class TestEdicion(te.Base):
         self.assertFalse(edicion.hay_rehacer(self.d))
         self.assertEqual([n for n in os.listdir(os.path.join(self.d, edicion.DIR_DESHACER)) if n != edicion.PILA_JSON], ["z"])
 
+    def test_recalculo_de_pila_no_pisa_una_valida(self):
+        edicion.fijar_volumen(self.d, ["s1/A.MP4@10.0"], -12)
+        ruta = os.path.join(self.d, edicion.DIR_DESHACER, edicion.PILA_JSON)
+        os.unlink(ruta)
+        # otra operación escribe la pila correcta justo cuando el sondeo iba a recalcular
+        original = edicion._leer_pila
+        llamadas = []
+
+        def leer(d):
+            llamadas.append(1)
+            if len(llamadas) == 1:
+                resultado = original(d)      # None: no existe
+                edicion._escribir_pila(d)    # la operación la deja escrita
+                os.utime(ruta)
+                return resultado
+            return original(d)
+        with mock.patch.object(edicion, "_leer_pila", leer), \
+                mock.patch.object(edicion, "_escribir_pila", wraps=edicion._escribir_pila) as esc:
+            self.assertTrue(edicion.hay_deshacer(self.d))
+        # el recálculo bajo cerrojo vio la pila válida y no volvió a escribir (solo la escritura simulada de arriba)
+        self.assertEqual(esc.call_count, 1)
+
+    def test_desaparcar_no_enmascara_la_excepcion(self):
+        carpeta = os.path.join(self.d, "x")
+        edicion._desaparcar(carpeta, carpeta + "~deshecho")      # no existe: no hace nada
+
+    def test_fallo_al_instantanear_devuelve_el_deshecho_a_su_sitio(self):
+        refs = self.dos_segmentos()
+        os.environ["MONTADOR_LOTE"] = "z"
+        edicion.fijar_volumen(self.d, refs[:1], -12)
+        edicion.deshacer(self.d)
+        with mock.patch.object(edicion, "_instantanea", side_effect=OSError("disco")), \
+                self.assertRaises(OSError):
+            edicion.fijar_duck(self.d, refs[:1], -20)
+        base = os.path.join(self.d, edicion.DIR_DESHACER)
+        self.assertEqual(sorted(n for n in os.listdir(base) if n != edicion.PILA_JSON), ["z"])
+        self.assertTrue(edicion.hay_rehacer(self.d))
+        edicion.rehacer(self.d)
+
     def test_volumen_por_defecto_quita_el_campo(self):
         edicion.fijar_volumen(self.d, ["s1/A.MP4@10.0"], -6)
         edicion.fijar_volumen(self.d, ["s1/A.MP4@10.0"], 0)
