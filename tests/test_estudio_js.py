@@ -2750,6 +2750,10 @@ const prog = (tipo, evento) => oyentes["tarea-progreso"]({ payload: { tipo, even
   res.sig_tipo = run(`COMP.enCurso`);
   oyentes["tarea-fin"]({ payload: { tipo: "final", ok: false, error: "cancelado" } });
   res.cancelada = run(`COMP.registroFinal`);
+  // si el motor ya escribió «Terminado en …», no se añade otra igual al acabar bien
+  prog("previa", { mensaje: "Terminado en 1 min 2 s · «Picos v3 (baja).mp4», 2 MB" });
+  oyentes["tarea-fin"]({ payload: { tipo: "previa", ok: true, resultado: { salida: "/v/P/montaje/previas/Picos v3 (baja).mp4" } } });
+  res.terminados_con_motor = run(`COMP.registroFinal`).split("\\n").filter(l => l.includes("Terminado en")).length;
   console.log(JSON.stringify(res));
 })().catch(e => { console.error(e && e.stack || e); process.exit(1); });
 """
@@ -2824,6 +2828,9 @@ class TestRegistroYCola(unittest.TestCase):
         self.assertTrue(a["ver_vuelve"])
         self.assertTrue(a["panel_tras_fin"])
         self.assertEqual(a["reloj_tras_fin"], "clear")
+
+    def test_el_terminado_del_motor_no_se_repite(self):
+        self.assertEqual(self.a["terminados_con_motor"], 1)
 
     def test_la_siguiente_de_la_cola_empieza_registro_nuevo(self):
         a = self.a

@@ -217,7 +217,9 @@ function verRegistroFinal() {
 function finCompilar(carga) {
   if (!carga || !TIPOS_COMPILAR.includes(carga.tipo)) return;
   if (!COMP.enCurso || !COMP.registro) nuevoRegistro();   // un fin sin avance previo (falla al arrancar) es de una tarea nueva
-  anadirLinea(textoFinRegistro(carga));
+  // el motor ya cierra una tarea bien hecha con su «Terminado en …»: no se repite (error y cancelación sí se añaden)
+  const motorYaLoDijo = carga.ok && COMP.registro.lineas.some(l => l.texto.startsWith("Terminado en"));
+  if (!motorYaLoDijo) anadirLinea(textoFinRegistro(carga));
   COMP.registro.fin = Date.now();
   COMP.registroFinal = COMP.registro.lineas.map(lineaDeRegistro).join("\n");
   COMP.enCurso = null; COMP.paso = null; COMP.hecho = 0;
