@@ -793,7 +793,7 @@ impl Claude {
     /// Deshace el último lote con `montador deshacer --json`. Devuelve lo que dice el CLI: `{"lote", "ficheros",
     /// "pisados"}` si se deshizo, o `{"errores", "necesita_forzar"}` si no (con `necesita_forzar`, la página
     /// pregunta y repite con `forzar`). Deja la nota «se deshizo el lote …» para el siguiente encargo.
-    pub fn deshacer(&self, forzar: bool) -> Result<Value, String> {
+    pub fn deshacer(&self, forzar: bool, lote: Option<String>) -> Result<Value, String> {
         if self.en_curso.lock().unwrap().is_some() {
             return Err(EN_CURSO.to_string());
         }
@@ -808,6 +808,9 @@ impl Claude {
         if forzar {
             c.arg("--forzar");
         }
+        if let Some(l) = &lote {
+            c.args(["--lote", l]);
+        }
         let salida = {
             let _propia = Propia::new(&self.puente.escrituras);
             c.output().map_err(|e| format!("no se pudo lanzar {}: {e}", montador.join("bin/montador").display()))?
@@ -821,6 +824,7 @@ impl Claude {
                     None => format!("se deshizo el lote {lote}"),
                 };
                 self.notas.lock().unwrap().entry(montaje.clone()).or_default().push(nota.clone());
+                self.marcar_deshecho(&montaje, &lote, forzar);
                 self.anotar(&montaje, json!({"rol": "app", "texto": nota, "acciones": [], "fecha": fecha(), "lote": lote}));
                 Ok(v)
             }
@@ -860,17 +864,36 @@ impl Claude {
         let _g = self.historial.lock().unwrap();
         let mut h = Self::leer_historial(montaje);
         h.push(entrada);
+        Self::escribir_historial(montaje, &h);
+    }
+
+    /// Escribe el historial entero (atómico). Quien llama tiene el cerrojo `historial`.
+    fn escribir_historial(montaje: &Path, h: &[Value]) {
         let ruta = Self::ruta_historial(montaje);
         let r = (|| -> std::io::Result<()> {
             let carpeta = ruta.parent().unwrap();
             fs::create_dir_all(carpeta)?;
             let tmp = carpeta.join(format!(".historial.json.{}.tmp", std::process::id()));
-            fs::write(&tmp, serde_json::to_vec_pretty(&h).map_err(std::io::Error::other)?)?;
+            fs::write(&tmp, serde_json::to_vec_pretty(h).map_err(std::io::Error::other)?)?;
             fs::rename(&tmp, &ruta)
         })();
         if let Err(e) = r {
             eprintln!("[claude] no se pudo guardar el historial en {}: {e}", ruta.display());
         }
+    }
+
+    /// Marca `deshecho` la respuesta de Claude que hizo `lote` y, si se forzó (se pisaron cambios de después), también
+    /// las posteriores con lote: sus cambios se fueron con él.
+    fn marcar_deshecho(&self, montaje: &Path, lote: &str, forzar: bool) {
+        let _g = self.historial.lock().unwrap();
+        let mut h = Self::leer_historial(montaje);
+        let Some(i) = h.iter().rposition(|e| e["rol"] == "claude" && e["lote"] == lote) else { return };
+        for (j, e) in h.iter_mut().enumerate().skip(i) {
+            if j == i || (forzar && e["rol"] == "claude" && e["lote"].is_string()) {
+                e["deshecho"] = json!(true);
+            }
+        }
+        Self::escribir_historial(montaje, &h);
     }
 
     /// El texto del encargo que hizo `lote` (la entrada de Arturo de antes de la respuesta con ese lote).

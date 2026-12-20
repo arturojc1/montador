@@ -554,11 +554,11 @@ fn deshacer_avisa_si_pisa_y_deja_la_nota_para_el_siguiente_encargo() {
     // aunque la app se hubiera lanzado desde una terminal encerrada, el botón no hereda el encierro de Claude
     std::env::set_var("MONTADOR_SIN_FORZAR", "1");
     std::env::set_var("MONTADOR_PROYECTO_FIJO", "/otro/montaje");
-    let r = b.claude.deshacer(false).unwrap();
+    let r = b.claude.deshacer(false, None).unwrap();
     assert!(r["errores"][0].as_str().unwrap().contains("usa forzar"), "{r}");
     assert_eq!(r["necesita_forzar"], json!(true));
     assert!(b.d.join("A/montaje/.cache/deshacer").join(&lote).is_dir());
-    let r = b.claude.deshacer(true).unwrap();
+    let r = b.claude.deshacer(true, None).unwrap();
     std::env::remove_var("MONTADOR_SIN_FORZAR");
     std::env::remove_var("MONTADOR_PROYECTO_FIJO");
     assert_eq!(r["lote"], json!(lote));
@@ -574,7 +574,7 @@ fn deshacer_avisa_si_pisa_y_deja_la_nota_para_el_siguiente_encargo() {
     assert!(ll[2]["stdin"].as_str().unwrap().starts_with("<seleccion>"));
     // nada que deshacer (los encargos de después también editaron: se quitan sus lotes): errores, sin forzar
     fs::remove_dir_all(b.d.join("A/montaje/.cache/deshacer")).unwrap();
-    let r = b.claude.deshacer(false).unwrap();
+    let r = b.claude.deshacer(false, None).unwrap();
     assert_eq!(r["errores"][0], json!("no hay nada que deshacer"));
     assert_eq!(r["necesita_forzar"], json!(false));
     // historial: la nota de deshacer queda anotada
@@ -625,6 +625,36 @@ fn datos_de_ordenes() {
     assert_eq!(d["tipo"], json!("deshacer"));
 }
 
+#[test]
+fn deshacer_un_lote_concreto_lo_marca_deshecho() {
+    let b = banco("deshacer-lote", "--modo acciones", 25);
+    b.enviar("uno").unwrap();
+    let l1 = b.fin(1)["lote"].as_str().unwrap().to_string();
+    b.enviar("dos").unwrap();
+    let l2 = b.fin(2)["lote"].as_str().unwrap().to_string();
+    b.enviar("tres").unwrap();
+    let l3 = b.fin(3)["lote"].as_str().unwrap().to_string();
+    let deshecho = |lote: &str| -> Value {
+        let h = b.claude.historial();
+        h.as_array().unwrap().iter().find(|e| e["rol"] == json!("claude") && e["lote"] == json!(lote)).unwrap()["deshecho"].clone()
+    };
+    assert_eq!(deshecho(&l1), json!(false));
+    // sin forzar: solo ese encargo
+    let r = b.claude.deshacer(false, Some(l2.clone())).unwrap();
+    assert_eq!(r["lote"], json!(l2));
+    assert!(!b.d.join("A/montaje/.cache/deshacer").join(&l2).exists());
+    assert!(b.d.join("A/montaje/.cache/deshacer").join(&l3).is_dir());
+    assert_eq!((deshecho(&l1), deshecho(&l2), deshecho(&l3)), (json!(false), json!(true), json!(false)));
+    // forzado: ese y todos los de después
+    fs::write(b.d.join("A/montaje/pisado"), "").unwrap();
+    let r = b.claude.deshacer(false, Some(l1.clone())).unwrap();
+    assert_eq!(r["necesita_forzar"], json!(true));
+    assert_eq!(deshecho(&l1), json!(false));
+    let r = b.claude.deshacer(true, Some(l1.clone())).unwrap();
+    assert_eq!(r["lote"], json!(l1));
+    assert_eq!((deshecho(&l1), deshecho(&l2), deshecho(&l3)), (json!(true), json!(true), json!(true)));
+}
+
 /// Prueba a mano con el `claude` de verdad (gasta de la suscripción: solo cuando se pide).
 /// `MONTADOR_PRUEBA_PROYECTO=<montaje/ de una COPIA> MONTADOR_PRUEBA_ENCARGO=… MONTADOR_TRAZA_CLAUDE=1
 ///  [MONTADOR_PRUEBA_CONTEXTO=<fichero json con el contexto>] [MONTADOR_PRUEBA_PASOS=n]
@@ -642,7 +672,7 @@ fn claude_de_verdad() {
     puente.cambiar(Cambio::Proyecto(proyecto.clone()));
     let c = Claude::new(puente, ajustes, proyecto.join("../ajustes-prueba.json"));
     if std::env::var_os("MONTADOR_PRUEBA_DESHACER").is_some() {
-        println!("deshacer {}", c.deshacer(false).unwrap());
+        println!("deshacer {}", c.deshacer(false, None).unwrap());
         return;
     }
     let encargo = std::env::var("MONTADOR_PRUEBA_ENCARGO").unwrap();

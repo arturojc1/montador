@@ -16,8 +16,8 @@ Modos:
   bucle         llamadas a Bash sin fin (cada 0,05 s).
   lento         un trozo de texto y 30 s de espera antes de acabar.
 
-Enlazado como `bin/montador`, hace de `montador deshacer --json --proyecto D [--forzar]`: deshace el lote más nuevo
-de `D/.cache/deshacer/` (lo borra) o, si existe `D/pisado` y no hay --forzar, sale con 2 y {"errores": [...]}.
+Enlazado como `bin/montador`, hace de `montador deshacer --json --proyecto D [--forzar] [--lote L]`: deshace el lote
+L o el más nuevo de `D/.cache/deshacer/` (lo borra) o, si existe `D/pisado` y no hay --forzar, sale con 2 y {"errores": [...]}.
 """
 import argparse
 import json
@@ -35,6 +35,7 @@ if os.path.basename(sys.argv[0]) == "montador":
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--forzar", action="store_true")
     ap.add_argument("--proyecto", required=True)
+    ap.add_argument("--lote")
     m = ap.parse_args()
     # el botón Deshacer no lleva el encierro de Claude: si llegara, el CLI de verdad rechazaría --forzar o el proyecto
     if os.environ.get("MONTADOR_SIN_FORZAR") or os.environ.get("MONTADOR_PROYECTO_FIJO"):
@@ -50,8 +51,12 @@ if os.path.basename(sys.argv[0]) == "montador":
         print(json.dumps({"errores": ["estudio/dia1.json: ha cambiado desde la edición; deshacer lo pisaría "
                                       "(usa forzar)"]}, ensure_ascii=False))
         sys.exit(2)
-    shutil.rmtree(os.path.join(base, lotes[-1]))
-    print(json.dumps({"lote": lotes[-1], "ficheros": ["estudio/dia1.json"],
+    lote = m.lote or lotes[-1]
+    if lote not in lotes:
+        print(json.dumps({"errores": [f"no existe el lote {lote}"]}))
+        sys.exit(2)
+    shutil.rmtree(os.path.join(base, lote))
+    print(json.dumps({"lote": lote, "ficheros": ["estudio/dia1.json"],
                       "pisados": ["estudio/dia1.json"] if m.forzar else []}))
     sys.exit(0)
 # Lanzado directamente (python3 claude_falso.py …, para grabar líneas), anota en el directorio actual.
