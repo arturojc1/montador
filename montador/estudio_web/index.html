@@ -29,8 +29,8 @@ try {
       <select id="segmento"></select>
     </label>
     <div id="compilar" class="compilar" hidden>
-      <div id="compilar-barra" class="compilar-barra" role="progressbar" hidden>
-        <div class="compilar-pista"><div id="compilar-relleno" class="compilar-relleno"></div></div>
+      <div id="compilar-barra" class="compilar-barra" hidden>
+        <div id="compilar-pista" class="compilar-pista" role="progressbar" aria-label="Progreso de la compilación" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="compilar-relleno" class="compilar-relleno"></div></div>
         <button id="compilar-texto" class="compilar-texto" type="button" aria-expanded="false" aria-controls="compilar-registro"></button>
       </div>
       <div id="compilar-registro" class="compilar-registro" hidden>

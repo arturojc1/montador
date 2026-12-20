@@ -2833,6 +2833,82 @@ class TestRegistroYCola(unittest.TestCase):
         self.assertIn("Cancelada", a["cancelada"])
 
 
+CUERPO_REGISTRO2 = r"""
+els["#registro-cola"] = U(); els["#registro-cola"].replaceChildren = () => {};
+const prog = (tipo, evento) => oyentes["tarea-progreso"]({ payload: { tipo, evento } });
+(async () => {
+  await pausa();
+  const res = {};
+  run(`st.proyecto = { titulo: "Picos" }`);
+  await clics["#compilar-previa"](); await pausa();
+  prog("previa", { paso: "segmento", i: 1, n: 2, id: "a" }); prog("previa", { mensaje: "uno" });
+  // la cola pedida al cargar se pinta al abrir el panel
+  await clics["#compilar-texto"](); await pausa();
+  res.filas_al_cargar = creados.filter(e => e.className === "registro-fila-cola").length;
+  res.cola_estado = run(`COMP.cola.map(c => c.id)`);
+  res.reloj_abierto = intervalos.slice();
+  // un compilar que falla con tarea en curso no toca su estado
+  const antes = run(`JSON.stringify([COMP.enCurso, COMP.paso, COMP.registro.lineas.length, COMP.registro.inicio])`);
+  respuestas = { compilar: () => { throw "la cola está llena (8 tareas)"; } };
+  await clics["#compilar-previa"](); await pausa();
+  res.estado_igual = antes === run(`JSON.stringify([COMP.enCurso, COMP.paso, COMP.registro.lineas.length, COMP.registro.inicio])`);
+  res.error_encolando = els["#compilar-fin-texto"].textContent;
+  res.sigue_en_curso = run(`COMP.enCurso`);
+  // cerrar el panel limpia el reloj
+  await clics["#compilar-texto"](); await pausa();
+  res.reloj_cerrado = intervalos.slice();
+  // fin de A, y fin de B sin avance previo: registros separados
+  oyentes["tarea-fin"]({ payload: { tipo: "previa", ok: true, resultado: { salida: "/v/a.mp4" } } });
+  const a = els["#compilar-registro-ver"].textContent;
+  oyentes["tarea-fin"]({ payload: { tipo: "final", ok: false, error: "no arranca" } });
+  res.registro_a = a;
+  res.registro_b = els["#compilar-registro-ver"].textContent;
+  res.registro_a_final = run(`COMP.registroFinal`) === res.registro_b;
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+ARNES_REGISTRO2 = (ARNES_COMPILAR.split("(async () => {")[0]
+                   .replace("let respuestas = {}", 'let respuestas = { cola_de_tareas: [{ id: "3", tipo: "previa", texto: "Previa" }, { id: "4", tipo: "final", texto: "Final" }] }')
+                   + CUERPO_REGISTRO2)
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestRegistroYColaRonda1(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import json
+        r = subprocess.run([NODE, "-e", ARNES_REGISTRO2, "--", "app", "x", JS + "|" + JS_COMPILAR], capture_output=True, text=True,
+                           timeout=60, stdin=subprocess.DEVNULL)
+        if r.returncode != 0:
+            raise AssertionError(r.stderr)
+        cls.a = json.loads(r.stdout.strip().splitlines()[-1])
+
+    def test_cola_de_tareas_al_cargar_pinta_filas(self):
+        self.assertEqual(self.a["cola_estado"], ["3", "4"])
+        self.assertEqual(self.a["filas_al_cargar"], 2)
+
+    def test_reloj_se_crea_abierto_y_se_limpia_al_cerrar(self):
+        self.assertEqual(self.a["reloj_abierto"], [1000])
+        self.assertEqual(self.a["reloj_cerrado"], [1000, "clear"])
+
+    def test_compilar_fallido_con_tarea_en_curso_no_toca_su_estado(self):
+        a = self.a
+        self.assertTrue(a["estado_igual"])
+        self.assertEqual(a["sigue_en_curso"], "previa")
+        self.assertEqual(a["error_encolando"], "No se pudo compilar: la cola está llena (8 tareas)")
+
+    def test_fin_sin_avance_previo_no_mezcla_registros(self):
+        a = self.a
+        self.assertIn("uno", a["registro_a"])
+        self.assertIn("Terminado", a["registro_a"])
+        self.assertNotIn("no arranca", a["registro_a"])
+        self.assertIn("no arranca", a["registro_b"])
+        self.assertNotIn("uno", a["registro_b"])
+        self.assertEqual(len(a["registro_b"].splitlines()), 1)
+        self.assertTrue(a["registro_a_final"])
+
+
 ARNES_EXPORTAR = r"""
 const fs = require("fs"), vm = require("vm");
 function U() {

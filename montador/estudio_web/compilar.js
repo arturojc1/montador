@@ -172,6 +172,7 @@ function pintarCompilar() {
     if (COMP.registro) COMP.registro.pct = t.pct;
     $("#compilar-texto").textContent = `${registroAbierto() ? "▾" : "▸"} ${t.texto}`;
     $("#compilar-relleno").style.width = t.pct + "%";
+    $("#compilar-pista").setAttribute("aria-valuenow", String(t.pct));
   }
   pintarRegistro();
   ajustarReloj();
@@ -215,7 +216,7 @@ function verRegistroFinal() {
 
 function finCompilar(carga) {
   if (!carga || !TIPOS_COMPILAR.includes(carga.tipo)) return;
-  if (!COMP.registro) nuevoRegistro();
+  if (!COMP.enCurso || !COMP.registro) nuevoRegistro();   // un fin sin avance previo (falla al arrancar) es de una tarea nueva
   anadirLinea(textoFinRegistro(carga));
   COMP.registro.fin = Date.now();
   COMP.registroFinal = COMP.registro.lineas.map(lineaDeRegistro).join("\n");
