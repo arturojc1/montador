@@ -100,18 +100,49 @@ function ajustarReloj() {
   else if (!debe && COMP.reloj !== null) { clearInterval(COMP.reloj); COMP.reloj = null; }
 }
 
+const ESPERA_QUITAR_MS = 4000;      // la pregunta «¿Quitar?» de una fila de la cola vuelve sola a la × pasado este tiempo
+
 function filaCola(item) {
   const fila = document.createElement("div");
   fila.className = "registro-fila-cola";
-  const texto = document.createElement("span");
-  texto.textContent = item.texto;
-  const quitar = document.createElement("button");
-  quitar.type = "button";
-  quitar.className = "registro-quitar";
-  quitar.textContent = "×";
-  quitar.setAttribute("aria-label", `Quitar de la cola: ${item.texto}`);
-  quitar.addEventListener("click", () => quitarDeCola(item.id));
-  fila.append(texto, quitar);
+  let temporizador = null;
+  const normal = () => {
+    if (temporizador !== null) { clearTimeout(temporizador); temporizador = null; }
+    const texto = document.createElement("span");
+    texto.textContent = item.texto;
+    const quitar = document.createElement("button");
+    quitar.type = "button";
+    quitar.className = "registro-quitar";
+    quitar.textContent = "×";
+    quitar.setAttribute("aria-label", `Quitar de la cola: ${item.texto}`);
+    quitar.addEventListener("click", preguntar);
+    fila.replaceChildren(texto, quitar);
+  };
+  const preguntar = () => {
+    const texto = document.createElement("span");
+    texto.textContent = "¿Quitar?";
+    texto.className = "rotulo";
+    const pregunta = document.createElement("span");
+    pregunta.className = "registro-quitar-pregunta";
+    const si = document.createElement("button");
+    si.type = "button";
+    si.className = "registro-quitar-si";
+    si.textContent = "Sí";
+    si.setAttribute("aria-label", `Sí, quitar de la cola: ${item.texto}`);
+    si.addEventListener("click", () => { if (temporizador !== null) { clearTimeout(temporizador); temporizador = null; } quitarDeCola(item.id); });
+    const no = document.createElement("button");
+    no.type = "button";
+    no.className = "registro-quitar-no";
+    no.textContent = "No";
+    no.addEventListener("click", normal);
+    const punto = document.createElement("span");
+    punto.textContent = "·";
+    punto.setAttribute("aria-hidden", "true");
+    pregunta.append(si, punto, no);
+    fila.replaceChildren(texto, pregunta);
+    temporizador = setTimeout(normal, ESPERA_QUITAR_MS);
+  };
+  normal();
   return fila;
 }
 
@@ -166,7 +197,8 @@ function pintarCompilar() {
   $("#compilar-boton").disabled = false;          // con una tarea en curso la nueva se encola
   $("#compilar-menu").hidden = true;
   $("#compilar-barra").hidden = !en;
-  $("#compilar-cancelar").hidden = !en;
+  if (!en) $("#compilar-cancelar-confirma").hidden = true;      // la tarea acabó mientras se preguntaba
+  $("#compilar-cancelar").hidden = !en || !$("#compilar-cancelar-confirma").hidden;
   if (en) {
     const t = textoProgreso(COMP.paso, COMP.hecho, COMP.enCurso);
     if (COMP.registro) COMP.registro.pct = t.pct;
@@ -479,7 +511,24 @@ function instalarExportar() {
   $("#exp-cancelar").addEventListener("click", cerrarExportar);
 }
 
+/** «Cancelar»: no cancela, pregunta en la propia barra («¿Cancelar la exportación? Lleva 12 min y se perderá lo hecho.»). */
+function preguntarCancelarCompilar() {
+  const s = COMP.registro && COMP.registro.inicio ? Math.max((Date.now() - COMP.registro.inicio) / 1000, 0) : 0;
+  const min = Math.floor(s / 60);
+  const que = COMP.enCurso === "previa" ? "la previa" : "la exportación";
+  $("#compilar-cancelar-texto").textContent = `¿Cancelar ${que}? Lleva ${min < 1 ? "menos de 1 min" : min + " min"} y se perderá lo hecho.`;
+  $("#compilar-cancelar").hidden = true;
+  $("#compilar-cancelar-confirma").hidden = false;
+}
+
+function noCancelarCompilar() {
+  $("#compilar-cancelar-confirma").hidden = true;
+  $("#compilar-cancelar").hidden = !COMP.enCurso;
+}
+
 async function cancelarCompilar() {
+  $("#compilar-cancelar-confirma").hidden = true;
+  $("#compilar-cancelar").hidden = false;
   $("#compilar-cancelar").disabled = true;      // la cancelación tarda (TERM y, si hace falta, KILL); llega `tarea-fin`
   try { await invocarCompilar("cancelar_tarea"); } catch (e) { $("#compilar-cancelar").disabled = false; }
 }
@@ -500,7 +549,9 @@ async function instalarCompilar() {
   $("#compilar-previa").addEventListener("click", compilarPrevia);
   $("#compilar-exportar").addEventListener("click", abrirExportar);
   instalarExportar();
-  $("#compilar-cancelar").addEventListener("click", cancelarCompilar);
+  $("#compilar-cancelar").addEventListener("click", preguntarCancelarCompilar);
+  $("#compilar-cancelar-si").addEventListener("click", cancelarCompilar);
+  $("#compilar-cancelar-no").addEventListener("click", noCancelarCompilar);
   $("#compilar-texto").addEventListener("click", alternarRegistro);
   $("#compilar-ver-registro").addEventListener("click", verRegistroFinal);
   $("#compilar-carpeta").addEventListener("click", abrirCarpetaCompilar);

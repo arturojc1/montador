@@ -784,3 +784,12 @@ select, input[type=number] { padding-block: calc(3px + .145em) calc(3px - .145em
 /* campos de texto de una línea: el texto interior tampoco se recorta con text-box; se baja con relleno asimétrico, como en select */
 input[type=text] { padding-block: calc(3px + .145em) calc(3px - .145em); }
 .ins-fila input[type=text] { padding-block: calc(2px + .145em) calc(2px - .145em); }
+/* botones de solo icono (deshacer y rehacer): el SVG hereda el color del texto; sin texto que recortar */
+.ico-btn { display: inline-flex; align-items: center; justify-content: center; text-box: normal; padding-block: 4.6px; }   /* 16 + 9,2 + 2 de borde = la altura de Recargar y Ajustar */
+.ico-btn svg { display: block; }
+/* pregunta de «Cancelar» la compilación y de quitar una fila de la cola: en el sitio del botón, sin diálogo */
+.compilar-confirma { display: inline-flex; align-items: center; gap: 6px; }
+.compilar-confirma[hidden] { display: none; }
+.registro-quitar-pregunta { display: inline-flex; align-items: center; gap: 4px; }
+.registro-quitar-si, .registro-quitar-no { padding-inline: 6px; border-color: transparent; background: transparent; }
+.registro-quitar-si:hover, .registro-quitar-no:hover { background: var(--boton); }

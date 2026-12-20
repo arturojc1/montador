@@ -121,6 +121,7 @@ function rutaAOp(metodo, ruta, cuerpo) {
     if (get && area === "estado") return { op: "estado", args: {} };
     if (post && area === "editar") return { op: "editar", args: c };
     if (post && area === "deshacer") return { op: "deshacer", args: c };
+    if (post && area === "rehacer") return { op: "rehacer", args: c };
     if (get && area === "frases") {
       const segmento = new URLSearchParams(consulta).get("segmento");
       return segmento == null ? null : { op: "frases", args: { segmento } };
@@ -1865,7 +1866,7 @@ async function guardarFotos() {
 // Línea de tiempo: el montaje con lo guardado, reproducido con los proxies (sin render)
 // =================================================================================================================
 
-const L = { datos: null, items: [], total: 0, t: 0, jugando: false, t0: 0, reloj0: 0, raf: 0, cargado: new Map(),
+const L = { pila: { hay_deshacer: undefined, hay_rehacer: false }, datos: null, items: [], total: 0, t: 0, jugando: false, t0: 0, reloj0: 0, raf: 0, cargado: new Map(),
             audioSeg: null, seqCarga: 0, seleccion: new Set(), ancla: null,
             delante: null, cambio: null, gracia: 0, forzar: false,
             ajustado: true,       // «Ajustar» es el zoom por defecto: todo el montaje cabe en el ancho
@@ -2098,6 +2099,7 @@ async function cargarLinea(sid, nav) {
   pintarSeleccion();
   pintarListaSegmentos();
   lanzarLigeros();
+  refrescarPila();
   const s = d.segmentos.find(x => x.id === sid);
   buscarLinea(s && sid !== d.segmentos[0].id ? s.inicio_s : Math.min(L.t, L.total));
 }
@@ -2841,7 +2843,8 @@ registrar({ id: "corte_anterior", zona: "linea", texto: "Corte anterior", teclas
 registrar({ id: "corte_siguiente", zona: "linea", texto: "Corte siguiente", teclas: ["↓"], hacer: corteSiguiente });
 registrar({ id: "inicio_segmento", zona: "linea", texto: "Inicio del segmento", teclas: ["Inicio"], hacer: inicioSegmento });
 registrar({ id: "fin_segmento", zona: "linea", texto: "Fin del segmento", teclas: ["Fin"], hacer: finSegmento });
-registrar({ id: "deshacer", zona: "linea", texto: "Deshacer el último cambio", teclas: ["Ctrl+Z"], hacer: () => deshacerUltimo() });
+registrar({ id: "deshacer", zona: "linea", texto: "Deshacer el último cambio", teclas: ["Ctrl+Z"], disponible: () => L.pila.hay_deshacer !== false, hacer: () => deshacerUltimo() });
+registrar({ id: "rehacer", zona: "linea", texto: "Rehacer lo deshecho", teclas: ["Ctrl+Mayús+Z", "Ctrl+Y"], disponible: () => !!L.pila.hay_rehacer, hacer: () => rehacerUltimo() });
 // las herramientas de la columna de la Línea (edicion_linea.js)
 for (const [h, texto, tecla] of [["seleccion", "Herramienta Selección", "V"], ["recorte", "Herramienta Recorte", "T"], ["cuchilla", "Herramienta Cuchilla", "C"]])
   registrar({ id: "herramienta_" + h, zona: "linea", texto, teclas: [tecla], hacer: () => { if (typeof fijarHerramienta === "function") fijarHerramienta(h); } });
@@ -3269,14 +3272,34 @@ async function vaciarPendiente() {
   return null;
 }
 
-/** Deshace el último lote (de la línea, de otra pestaña o de Claude) y recarga la línea. Lo usan Ctrl+Z y, más
- * adelante, el botón «Deshacer» de la barra. En la app va por Rust (`claude_deshacer`), que deja a Claude la nota «se
- * deshizo el lote…» y la entrada del historial; en el estudio web (sin Claude), por `/api/deshacer`. */
-async function deshacerUltimo(lote = null) {
+/** Deshace el último lote (de la línea, de otra pestaña o de Claude) y recarga la línea. Lo usan el botón ↶ y Ctrl+Z. En
+ * la app va por Rust (`claude_deshacer`), que deja a Claude la nota «se deshizo el lote…» y la entrada del historial; en el
+ * estudio web (sin Claude), por `/api/deshacer`. */
+async function deshacerUltimo(lote = null) { return invertirUltimo("deshacer", lote); }
+
+/** Rehace lo último deshecho (↷, Ctrl+Mayús+Z, Ctrl+Y). Va siempre por `/api/rehacer` (en la app, por el puente). */
+async function rehacerUltimo() { return invertirUltimo("rehacer", null); }
+
+/** Qué hay en la pila (de `GET /api/estado`) y a partir de ahí, qué botones ↶ ↷ se pueden pulsar. */
+function pintarPila() {
+  const p = L.pila || {};
+  $("#lin-deshacer").disabled = p.hay_deshacer === false;
+  $("#lin-rehacer").disabled = !p.hay_rehacer;
+}
+async function refrescarPila(pila) {
+  if (!pila) {
+    try { const { status, d } = await pedirSeguro("GET", "/api/estado"); pila = status === 200 && d ? d.pila : null; } catch (e) { pila = null; }
+  }
+  L.pila = pila ? { hay_deshacer: pila.hay_deshacer, hay_rehacer: pila.hay_rehacer } : { hay_deshacer: undefined, hay_rehacer: false };
+  pintarPila();
+}
+
+async function invertirUltimo(sentido, lote) {
   if (CL.enCurso) return;
+  const rehacer = sentido === "rehacer";
   const invocar = async forzar => {
-    if (EN_APP) return window.__TAURI__.core.invoke("claude_deshacer", { forzar, lote });
-    const { status, d } = await pedirSeguro("POST", "/api/deshacer", forzar ? { forzar: true } : {});
+    if (EN_APP && !rehacer) return window.__TAURI__.core.invoke("claude_deshacer", { forzar, lote });
+    const { status, d } = await pedirSeguro("POST", "/api/" + sentido, forzar ? { forzar: true } : {});
     return status === 200 ? d : { ...(d || {}), errores: errores(d, status) };
   };
   const aviso = (txt, error) => {
@@ -3284,18 +3307,18 @@ async function deshacerUltimo(lote = null) {
     else estadoLinea(txt, error);
   };
   const motivo = await vaciarPendiente();
-  if (motivo) { aviso(`No se deshizo nada: ${motivo}`, true); return; }
+  if (motivo) { aviso(`No se ${rehacer ? "rehizo" : "deshizo"} nada: ${motivo}`, true); return; }
   try {
     let r = await invocar(false);
     if (r && r.necesita_forzar) {
       const pregunta = lote
         ? "Después de este encargo hubo más cambios en los mismos segmentos (de Claude o tuyos). Deshacerlo los quita también. ¿Seguir?"
-        : `${(r.errores || []).join("\n")}\n\nSi sigues, se pisan esos cambios. ¿Deshacer igualmente?`;
+        : `${(r.errores || []).join("\n")}\n\nSi sigues, se pisan esos cambios. ¿${rehacer ? "Rehacer" : "Deshacer"} igualmente?`;
       if (!confirm(pregunta)) return;
       r = await invocar(true);
     }
-    if (r && r.errores && !r.lote) { aviso(r.errores.join("\n"), true); return; }
-    if (EN_APP) {
+    if (r && r.errores && !r.lote) { aviso(r.errores.join("\n"), true); refrescarPila(); return; }
+    if (EN_APP && !rehacer) {
       CL.deshecho = r && r.lote ? { lote: r.lote, ficheros: r.ficheros || [] } : null;
       // el historial ya trae la nota «se deshizo…» y el encargo marcado como deshecho
       try { pintarHistorialClaude(await window.__TAURI__.core.invoke("claude_historial")); }
@@ -3303,6 +3326,7 @@ async function deshacerUltimo(lote = null) {
     }
     limpiarSeleccion();                                // las claves son posicionales
     await cargarLinea(st.seg.todos, st.seqNav);
+    refrescarPila(r && typeof r.hay_deshacer === "boolean" ? { hay_deshacer: r.hay_deshacer, hay_rehacer: !!r.hay_rehacer } : undefined);
   } catch (e) {
     aviso(String(e), true);
   }
@@ -4050,6 +4074,7 @@ async function iniciar() {
   // Fotos
   // Línea de tiempo
   $("#lin-deshacer").addEventListener("click", () => deshacerUltimo());
+  $("#lin-rehacer").addEventListener("click", () => rehacerUltimo());
   instalarAyudaLinea();
   instalarPistas();
   $("#lin-recargar").addEventListener("click", () => cargarLinea(st.seg.todos, st.seqNav));

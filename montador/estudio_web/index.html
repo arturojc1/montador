@@ -39,6 +39,11 @@ try {
         <div id="registro-cola" class="registro-cola" hidden></div>
       </div>
       <button id="compilar-cancelar" type="button" hidden>Cancelar</button>
+      <span id="compilar-cancelar-confirma" class="compilar-confirma" role="alertdialog" aria-labelledby="compilar-cancelar-texto" hidden>
+        <span id="compilar-cancelar-texto" class="rotulo"></span>
+        <button id="compilar-cancelar-si" type="button">Sí, cancelar</button>
+        <button id="compilar-cancelar-no" type="button">No</button>
+      </span>
       <div class="compilar-selector">
         <button id="compilar-boton" type="button" aria-haspopup="true">Compilar ▾</button>
         <div id="compilar-menu" class="compilar-menu" hidden>
@@ -160,7 +165,8 @@ try {
           <button id="tl-ajustar" type="button" title="Ver todo el montaje">Ajustar</button>
         </div>
         <div class="grupo">
-          <button id="lin-deshacer" type="button" title="Deshace el último cambio, venga de donde venga (Ctrl+Z)">Deshacer</button>
+          <button id="lin-deshacer" class="ico-btn" type="button" title="Deshacer (Ctrl+Z)" aria-label="Deshacer (Ctrl+Z)"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 3 2.5 6l3 3"/><path d="M3 6h6.5a3.5 3.5 0 0 1 0 7H6"/></svg></button>
+          <button id="lin-rehacer" class="ico-btn" type="button" title="Rehacer (Ctrl+Mayús+Z)" aria-label="Rehacer (Ctrl+Mayús+Z)" disabled><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m10.5 3 3 3-3 3"/><path d="M13 6H6.5a3.5 3.5 0 0 0 0 7H10"/></svg></button>
           <button id="lin-recargar" type="button" title="Vuelve a leer lo guardado en las demás pestañas">Recargar</button>
         </div>
         <div class="grupo">

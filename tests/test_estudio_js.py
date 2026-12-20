@@ -1006,7 +1006,7 @@ class El {
   remove() {}
 }
 const reales = ["#claude-fichas", "#claude-vacio", "#claude-quitar-todos", "#claude-hist", "#lin-estado", "#claude-mas", "#claude-menu",
-                "#claude-nueva", "#claude-terminal", "#claude-enviar", "#claude-parar", "#claude-estado"];
+                "#claude-nueva", "#claude-terminal", "#claude-enviar", "#claude-parar", "#claude-estado", "#lin-deshacer", "#lin-rehacer"];
 const enApp = process.argv[process.argv.length - 2] === "app";
 const els = {}, accedidos = new Set(), invocaciones = [], teclas = [], escuchas = {}, oyentes = {}, fetches = [];
 for (const r of reales) els[r] = new El();
@@ -1014,7 +1014,7 @@ els["#claude-menu"].hidden = true;
 let respuestas = {}, respuestasFetch = [];
 async function fetch(ruta, op) {
   fetches.push({ ruta, body: op && op.body });
-  const r = ruta.includes("deshacer") && respuestasFetch.length ? respuestasFetch.shift() : { status: 200, d: { segmentos: [] } };
+  const r = (ruta.includes("deshacer") || ruta.includes("rehacer")) && respuestasFetch.length ? respuestasFetch.shift() : { status: 200, d: { segmentos: [] } };
   return { status: r.status, json: async () => r.d };
 }
 const document = U();
@@ -1080,6 +1080,22 @@ const textos = () => fichas().map(f => f.children[0].textContent);
     respuestasFetch = [{ status: 409, d: { errores: ["x ha cambiado"], necesita_forzar: true } }, { status: 200, d: { lote: "L9", ficheros: [] } }];
     tecla("z", { ctrlKey: true }); await pausa();
     res.web_forzar = fetches.filter(f => f.ruta.includes("deshacer")).map(f => f.body);
+    // Ctrl+Mayús+Z y Ctrl+Y rehacen (si la pila lo permite); el 409 pregunta igual que deshacer
+    run(`L.pila = { hay_deshacer: true, hay_rehacer: false }`);
+    fetches.length = 0;
+    tecla("Z", { ctrlKey: true, shiftKey: true }); await pausa();
+    res.rehacer_sin_pila = fetches.filter(f => f.ruta.includes("rehacer")).length;
+    run(`L.pila = { hay_deshacer: true, hay_rehacer: true }`);
+    tecla("Z", { ctrlKey: true, shiftKey: true }); await pausa();
+    run(`L.pila = { hay_deshacer: true, hay_rehacer: true }`);
+    tecla("y", { ctrlKey: true }); await pausa();
+    res.rehacer_atajos = fetches.filter(f => f.ruta.includes("rehacer")).map(f => f.ruta);
+    fetches.length = 0;
+    respuestasFetch = [{ status: 409, d: { errores: ["x ha cambiado"], necesita_forzar: true } }, { status: 200, d: { lote: "L8", ficheros: [], hay_deshacer: true, hay_rehacer: false } }];
+    run(`L.pila = { hay_deshacer: true, hay_rehacer: true }`);
+    await run(`rehacerUltimo()`); await pausa();
+    res.rehacer_forzar = fetches.filter(f => f.ruta.includes("rehacer")).map(f => f.body);
+    res.pila_tras_rehacer = [els["#lin-rehacer"].disabled, els["#lin-deshacer"].disabled];
     console.log(JSON.stringify(res));
     return;
   }
@@ -1339,6 +1355,14 @@ class TestContextoVisible(unittest.TestCase):
     def test_ctrl_z_en_la_web_usa_la_api(self):
         self.assertEqual(self.web["web_simple"], ["/api/deshacer"])
         self.assertEqual(self.web["web_forzar"], ["{}", '{"forzar":true}'])
+        for t in ('id="lin-deshacer"', 'id="lin-rehacer"', 'title="Deshacer (Ctrl+Z)"', 'aria-label="Deshacer (Ctrl+Z)"',
+                  'title="Rehacer (Ctrl+Mayús+Z)"', 'aria-label="Rehacer (Ctrl+Mayús+Z)"'):
+            self.assertIn(t, self.html)
+        self.assertRegex(self.html, r'id="lin-rehacer"[^>]*\bdisabled\b')           # sin pila conocida, desactivado
+        self.assertEqual(self.web["rehacer_sin_pila"], 0)                    # sin nada que rehacer, el atajo no hace nada
+        self.assertEqual(self.web["rehacer_atajos"], ["/api/rehacer", "/api/rehacer"])    # Ctrl+Mayús+Z y Ctrl+Y
+        self.assertEqual(self.web["rehacer_forzar"], ["{}", '{"forzar":true}'])
+        self.assertEqual(self.web["pila_tras_rehacer"], [True, False])      # [rehacer.disabled, deshacer.disabled]
 
     def test_fichas_salen_del_contexto_enviado(self):
         r = self.r
@@ -1673,7 +1697,7 @@ document.querySelector = sel => els[sel] || (els[sel] = U());
 document.querySelectorAll = () => [];
 document.createElement = () => new El();
 document.addEventListener = (tipo, f) => { if (tipo === "keydown") teclas.push(f); };
-for (const id of ["#lin-estado", "#lin-deshacer", ".tl-p-video"]) els[id] = new El();
+for (const id of ["#lin-estado", "#lin-deshacer", "#lin-rehacer", ".tl-p-video"]) els[id] = new El();
 els["#tl-scroll"] = U();
 els["#tl-scroll"].addEventListener = (tipo, f) => { (escuchas[tipo] = escuchas[tipo] || []).push(f); };
 els["#tl-scroll"].getBoundingClientRect = () => ({ left: 100, top: 0 });
@@ -2495,7 +2519,7 @@ function U() {
     construct() { return U(); },
   });
 }
-const invocaciones = [], oyentes = {}, clics = {}, mensajes = [], intervalos = [], almacen = {}, creados = [];
+const invocaciones = [], oyentes = {}, clics = {}, mensajes = [], intervalos = [], almacen = {}, creados = [], temporizadores = [], limpiados = [];
 let respuestas = {}, alDia = true, respuestaConfirm = () => true, finalRechazada = false, previaFalla = false;
 async function fetch() { return { status: 200, json: async () => ({ segmentos: [] }) }; }
 const els = {};
@@ -2505,7 +2529,7 @@ document.createElement = tag => { const e = U(); e.tag = tag; e.addEventListener
 const pintadas = [];
 const escDoc = {};
 document.addEventListener = (tipo, f) => { (escDoc[tipo] = escDoc[tipo] || []).push(f); };
-for (const id of ["#compilar-boton", "#compilar-previa", "#compilar-exportar", "#exp-ok", "#compilar-cancelar", "#compilar-carpeta", "#compilar-fin-cerrar", "#compilar-texto", "#compilar-ver-registro"]) {
+for (const id of ["#compilar-boton", "#compilar-previa", "#compilar-exportar", "#exp-ok", "#compilar-cancelar", "#compilar-cancelar-si", "#compilar-cancelar-no", "#compilar-carpeta", "#compilar-fin-cerrar", "#compilar-texto", "#compilar-ver-registro"]) {
   els[id] = U(); els[id].addEventListener = (tipo, f) => { if (tipo === "click") clics[id] = f; };
 }
 const window = U();
@@ -2531,7 +2555,7 @@ class HTMLElement { constructor(escribe) { this.escribe = escribe; } matches() {
 const ctx = vm.createContext({
   HTMLElement, document, window, localStorage: { getItem: k => (k in almacen ? almacen[k] : null), setItem: (k, v) => { almacen[k] = String(v); } }, location: { hash: "" }, fetch, URLSearchParams,
   confirm: m => { mensajes.push(m); return respuestaConfirm(m); },
-  setTimeout: () => 0, clearTimeout: () => {}, setInterval: (f, ms) => { intervalos.push(ms); return intervalos.length; }, clearInterval: () => { intervalos.push("clear"); }, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, performance, Date, Math, JSON, Promise, Map, Set, Array, Object,
+  setTimeout: (f, ms) => { temporizadores.push({ f, ms }); return temporizadores.length; }, clearTimeout: n => { limpiados.push(n); }, setInterval: (f, ms) => { intervalos.push(ms); return intervalos.length; }, clearInterval: () => { intervalos.push("clear"); }, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, performance, Date, Math, JSON, Promise, Map, Set, Array, Object,
   Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp,
 });
 const fuentes = process.argv[process.argv.length - 1].split("|");
@@ -2573,7 +2597,14 @@ els["#registro-lineas"] = U(); els["#registro-lineas"].replaceChildren = (...n) 
   res.progreso_unir = els["#compilar-texto"].textContent;
 
   // cancelar
+  run(`COMP.registro.inicio = Date.now() - 12 * 60000 - 5000`);
   await clics["#compilar-cancelar"](); await pausa();
+  res.pregunta = { texto: els["#compilar-cancelar-texto"].textContent, visible: els["#compilar-cancelar-confirma"].hidden === false,
+                   boton_oculto: els["#compilar-cancelar"].hidden, cancelados: llamadas("cancelar_tarea").length };
+  await clics["#compilar-cancelar-no"](); await pausa();
+  res.tras_no = { visible: els["#compilar-cancelar-confirma"].hidden === false, boton_oculto: els["#compilar-cancelar"].hidden, cancelados: llamadas("cancelar_tarea").length };
+  await clics["#compilar-cancelar"](); await pausa();
+  await clics["#compilar-cancelar-si"](); await pausa();
   res.cancelar = llamadas("cancelar_tarea").length;
   oyentes["tarea-progreso"]({ payload: { tipo: "previa", evento: { hecho_s: 3, total_s: 4 } } });
   res.cancelar_deshabilitado = els["#compilar-cancelar"].disabled;
@@ -2726,6 +2757,16 @@ class TestCompilar(unittest.TestCase):
         self.assertEqual(a["error_carpeta"], "/v/Montajes/Picos")
         self.assertEqual(a["cancelado_texto"], "Compilación cancelada")
 
+    def test_cancelar_pregunta_en_la_pagina(self):
+        a = self.app
+        self.assertEqual(a["pregunta"], {"texto": "¿Cancelar la previa? Lleva 12 min y se perderá lo hecho.", "visible": True,
+                                         "boton_oculto": True, "cancelados": 0})
+        self.assertEqual(a["tras_no"], {"visible": False, "boton_oculto": False, "cancelados": 0})
+        self.assertEqual(a["cancelar"], 1)
+        with open(os.path.join(WEB, "index.html"), encoding="utf-8") as f:
+            html = f.read()
+        self.assertIn(">Sí, cancelar<", html)
+
     def test_cancelar(self):
         self.assertEqual(self.app["cancelar"], 1)
         self.assertTrue(self.app["cancelar_deshabilitado"])      # los eventos de progreso no lo reactivan
@@ -2797,7 +2838,18 @@ const prog = (tipo, evento) => oyentes["tarea-progreso"]({ payload: { tipo, even
   res.cola_filas = creados.filter(e => e.className === "registro-fila-cola").length;
   res.cola_hijos = colas.slice(-1)[0];
   const quitar = creados.filter(e => e.className === "registro-quitar").slice(-2);
+  const clase = c => creados.filter(e => e.className === c);
+  const antesQ = clase("registro-quitar").length;
   await quitar[1].alClic(); await pausa();
+  res.pregunta_quitar = { quitado: llamadas("quitar_de_cola").length, si: clase("registro-quitar-si").length, no: clase("registro-quitar-no").length,
+                          espera: temporizadores[temporizadores.length - 1].ms, si_texto: clase("registro-quitar-si")[0].textContent };
+  temporizadores[temporizadores.length - 1].f();                       // a los 4 s vuelve a la ×
+  res.vuelve = { quitado: llamadas("quitar_de_cola").length, cruces: clase("registro-quitar").length - antesQ };
+  await quitar[1].alClic(); await pausa();                             // otra vez: «No» también vuelve
+  await clase("registro-quitar-no").slice(-1)[0].alClic(); await pausa();
+  res.no_quita = { quitado: llamadas("quitar_de_cola").length, cruces: clase("registro-quitar").length - antesQ };
+  await quitar[1].alClic(); await pausa();
+  await clase("registro-quitar-si").slice(-1)[0].alClic(); await pausa();
   res.quitar = llamadas("quitar_de_cola");
   res.cola_nota = creados.filter(e => e.className === "registro-cola-nota").slice(-1)[0].textContent;
   // con tarea en curso: botón activo, diálogo «Añadir a la cola» e invoca compilar
@@ -2885,6 +2937,9 @@ class TestRegistroYCola(unittest.TestCase):
         self.assertEqual(a["cola_filas"], 2)
         self.assertEqual(a["cola_hijos"], 4)          # título, dos filas y la nota
         self.assertEqual(a["quitar"], [{"id": "8"}])
+        self.assertEqual(a["pregunta_quitar"], {"quitado": 0, "si": 1, "no": 1, "espera": 4000, "si_texto": "Sí"})
+        self.assertEqual(a["vuelve"], {"quitado": 0, "cruces": 1})          # la × se rehace a los 4 s
+        self.assertEqual(a["no_quita"], {"quitado": 0, "cruces": 2})
         self.assertEqual(a["cola_nota"], "Cada una se compila tal como esté el montaje cuando le toque.")
 
     def test_en_curso_el_boton_sigue_activo_y_el_dialogo_encola(self):
@@ -4563,7 +4618,7 @@ class TestVaciarYSinRev(unittest.TestCase):
         self.assertIn("edición sin terminar", a["vence_mensaje"])
 
     def test_deshacer_guarda_el_pendiente_y_luego_deshace(self):
-        self.assertEqual(self.app["deshacer_orden"], ["editar", "claude_deshacer", "claude_historial"])
+        self.assertEqual(self.app["deshacer_orden"], ["editar", "claude_deshacer", "claude_historial", "estado"])   # y el sondeo de la pila de rehacer
         self.assertEqual(self.app["deshacer_vence"], [])
 
     def test_sin_rev_no_se_guarda(self):
@@ -4832,7 +4887,7 @@ class TestDistribucionLinea(unittest.TestCase):
         ids = [[n["attrs"]["id"] for n in _buscar(g, lambda n: "id" in n["attrs"] and n["tag"] in ("button", "select", "input", "span"))]
                for g in grupos]
         self.assertEqual(ids[0], ["tl-menos", "tl-zoom", "tl-mas", "tl-ajustar"])
-        self.assertEqual(ids[1], ["lin-deshacer", "lin-recargar"])
+        self.assertEqual(ids[1], ["lin-deshacer", "lin-rehacer", "lin-recargar"])
         self.assertEqual(ids[2][0], "tl-seguir")
         self.assertIn("tl-calidad", ids[2])
         barra = self._id("lin-barra")
@@ -4984,9 +5039,9 @@ class TestOrdenes(unittest.TestCase):
     def test_registro_sin_teclas_duplicadas_por_zona(self):
         r = self.r
         self.assertEqual([o[0] for o in r["ordenes"]], ["reproducir", "atras5", "adelante5", "corte_anterior", "corte_siguiente",
-                                                         "inicio_segmento", "fin_segmento", "deshacer", "herramienta_seleccion", "herramienta_recorte",
+                                                         "inicio_segmento", "fin_segmento", "deshacer", "rehacer", "herramienta_seleccion", "herramienta_recorte",
                                                          "herramienta_cuchilla", "marcar_entrada", "marcar_salida", "quitar_marcas", "alternar_bucle"])
-        self.assertEqual([o[2][0] for o in r["ordenes"] if o[2]], ["Espacio", "←", "→", "↑", "↓", "Inicio", "Fin", "Ctrl+Z", "V", "T", "C", "I", "O", "Alt+X"])
+        self.assertEqual([o[2][0] for o in r["ordenes"] if o[2]], ["Espacio", "←", "→", "↑", "↓", "Inicio", "Fin", "Ctrl+Z", "Ctrl+Mayús+Z", "V", "T", "C", "I", "O", "Alt+X"])
         self.assertIn("ya es de reproducir", r["dup_tecla"])
         self.assertIn("repetida", r["dup_id"])
         self.assertIsNone(r["otra_zona"])                              # misma tecla en otra zona sí se admite
@@ -5010,7 +5065,7 @@ class TestOrdenes(unittest.TestCase):
 
     def test_ayuda_listada_desde_el_registro(self):
         ayuda = self.r["ayuda"]
-        self.assertEqual(len(ayuda), 16)                               # 14 órdenes con tecla + los dos gestos con el ratón
+        self.assertEqual(len(ayuda), 17)                               # 15 órdenes con tecla + los dos gestos con el ratón
         for fila in ("Espacio Reproducir o parar", "← 5 s atrás", "→ 5 s adelante", "↑ Corte anterior", "↓ Corte siguiente",
                      "Inicio Inicio del segmento", "Fin Fin del segmento", "Ctrl+Z Deshacer el último cambio", "V Herramienta Selección", "T Herramienta Recorte",
                      "C Herramienta Cuchilla"):
