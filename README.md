@@ -66,7 +66,8 @@ que usa el Claude de la app.
   (Ctrl+Z o «Deshacer»);
 - **Compilar ▾** en la cabecera: la previa (540p) o **Exportar…**, un diálogo con el perfil (4K o 1080p), qué exportar (todo, un segmento o lo que hay entre las marcas) y los extras (copia 1080p, capítulos de YouTube, miniaturas, móvil, previa y Shotcut), en segundo plano y con
   prioridad baja, con barra de progreso y **Cancelar** (una previa cancelada no deja nada; una final a medias avisa
-  de lo que haya quedado, sin borrar);
+  de lo que haya quedado, sin borrar). Con una tarea en marcha las nuevas se ponen en cola (hasta 8) y arrancan
+  solas; al pulsar la barra se abre el registro de la compilación (pasos, avisos, tiempo y memoria) con la cola;
 - **Ver › Calidad de previsualización**: «Normal» o «Ligera». La ligera reproduce proxies de 426×240 (los crea la
   primera vez que se elige, en segundo plano), que ocupan en disco el 60 % de los normales (79,5 MB frente a
   132,9 MB en Picos de Europa; se espera que carguen menos al equipo y se salten más rápido, pero no está medido). El

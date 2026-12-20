@@ -5,6 +5,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 
 from . import catalogo, edicion, estudio, montaje, musica, propuesta, proxies, proyecto, render, rpc, voces
 
@@ -155,8 +156,22 @@ def _con_progreso(args, tarea):
     def cancelar(*_):
         raise KeyboardInterrupt
     anterior = signal.signal(signal.SIGTERM, cancelar)
+    mensaje_anterior = render.MENSAJE
+    render.MENSAJE = lambda texto: _evento({"mensaje": texto})
+    ultima_memoria = [float("-inf")]
+
+    def emisor(ev):
+        # la memoria del grupo va en los eventos de avance, como mucho cada 2 s
+        if "hecho_s" in ev:
+            ahora = time.monotonic()
+            if ahora - ultima_memoria[0] >= 2:
+                ultima_memoria[0] = ahora
+                memoria = render.memoria_grupo()
+                if memoria:
+                    ev = dict(ev, memoria=memoria)
+        _evento(ev)
     try:
-        _evento({"resultado": tarea(_evento)})
+        _evento({"resultado": tarea(emisor)})
         return 0
     except (KeyboardInterrupt, Exception) as e:
         msg = "cancelado" if isinstance(e, KeyboardInterrupt) else str(e)
@@ -168,6 +183,7 @@ def _con_progreso(args, tarea):
         _evento(linea)
         return 1
     finally:
+        render.MENSAJE = mensaje_anterior
         signal.signal(signal.SIGTERM, anterior)
 
 

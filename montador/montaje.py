@@ -242,12 +242,12 @@ def _hoja(video, destino, dur):
             os.unlink(tmp)
 
 
-def render_segmento(d, x, alto, hoja=False, hueco_f=0, aparte=False):
+def render_segmento(d, x, alto, hoja=False, hueco_f=0, aparte=False, orden=None):
     """Renderiza el segmento en previas/segmentos/<id>_<alto>.mp4 si cambió su huella; si no, lo reutiliza.
     El fragmento sale ya con su transición (`hueco_f` fotogramas de fundido a negro y de negro en silencio al final;
     0 en el último), el techo de tasa y las etiquetas de color de su alto: la unión solo lo copia. `aparte`: es una
     variante de una exportación parcial (otro `hueco_f` que en el montaje entero): va en «<id>_<alto>_aparte.mp4»
-    para no pisar la caché del montaje.
+    para no pisar la caché del montaje. `orden`: (i, n) del segmento entre los que se renderizan, para el registro.
     -> {ruta, dur_s (sin la transición), pico_db, reutilizado, hoja, frames (sin la transición), hueco_f, avisos}."""
     sid = x["seg"]["id"]
     nombre = f"{sid}_{alto}" + ("_aparte" if aparte else "")
@@ -264,14 +264,21 @@ def render_segmento(d, x, alto, hoja=False, hueco_f=0, aparte=False):
     if previo and previo.get("huella") == h and os.path.isfile(salida):
         st = os.stat(salida)
         reutilizado = [st.st_size, st.st_mtime_ns] == previo.get("salida")
+    titulo = _titulo_segmento(x["seg"])
     if reutilizado:
+        render.mensaje(f"Segmento «{titulo}»: ya estaba hecho, se reutiliza")
         dur, pico = previo["dur_s"], previo["pico_db"]
     else:
+        tomas = x["edl"]["tomas"] if x["edl"]["tipo"] == "clips" else x["edl"].get("fotos") or []
+        cuantas = f"{len(tomas)} {'tomas' if x['edl']['tipo'] == 'clips' else 'fotos'}"
+        cuando = f" {orden[0]} de {orden[1]}:" if orden else ""
+        render.mensaje(f"Segmento{cuando} «{titulo}» ({cuantas}, {render.mmss(x['edl']['frames'] / FPS)})")
         if x["edl"]["tipo"] == "clips":
             render.segmento_clips(d, x["seg"], x["edl"]["tomas"], x["tramo"], salida, alto, hueco_f)
         else:
             fotos.segmento_fotos(d, x["seg"], x["edl"], x["tramo"], salida, alto, hueco_f)
         dur = round(render.duracion(salida) - hueco_f / FPS, 3)
+        render.mensaje("Midiendo el pico de sonido")
         pico = round(render.pico_real_db(salida), 2)
         st = os.stat(salida)
         _escribir_si_cambia(cache, {"huella": h, "salida": [st.st_size, st.st_mtime_ns], "dur_s": dur,
@@ -286,6 +293,43 @@ def render_segmento(d, x, alto, hoja=False, hueco_f=0, aparte=False):
 
 
 # --- unión -----------------------------------------------------------------------------------------------------------
+
+def _titulo_segmento(seg):
+    return (seg.get("titulo") or "").strip() or seg["id"]
+
+
+def _duracion_texto(segundos):
+    """«12 min 30 s» (o «45 s» si no llega al minuto)."""
+    s = int(round(segundos))
+    return f"{s // 60} min {s % 60} s" if s >= 60 else f"{s} s"
+
+
+def _tamano_texto(n):
+    """El tamaño de un archivo, «1,2 GB» o «850 MB» (decimal, coma española)."""
+    return f"{n / 1e9:.1f} GB".replace(".", ",") if n >= 1e9 else f"{n / 1e6:.0f} MB"
+
+
+def _texto_empieza(perfil, alcance, extras, titulos):
+    """«Empieza: exportación 4K · segmento «Día 1» · extras: miniaturas». `titulos`: {id: título} de los segmentos."""
+    tipo = alcance["tipo"]
+    if tipo == "segmento":
+        que = f"segmento «{titulos.get(alcance['id']) or alcance['id']}»"
+    elif tipo == "tramo":
+        que = f"tramo de {render.mmss(alcance['desde'])} a {render.mmss(alcance['hasta'])}"
+    else:
+        que = "todo el montaje"
+    texto = f"Empieza: exportación {'4K' if perfil == '4k' else '1080p'} · {que}"
+    return texto + (f" · extras: {', '.join(extras)}" if extras else "")
+
+
+def _terminado(t0, ruta):
+    """El mensaje final de una tarea: «Terminado en 12 min 30 s · «nombre», 1,2 GB»."""
+    try:
+        tam = f", {_tamano_texto(os.path.getsize(ruta))}"
+    except OSError:
+        tam = ""
+    render.mensaje(f"Terminado en {_duracion_texto(time.monotonic() - t0)} · «{os.path.basename(ruta)}»{tam}")
+
 
 def _fuente_tarjeta():
     return next((f for f in FUENTES_TARJETA if os.path.isfile(f)), None)
@@ -481,6 +525,8 @@ def unir(d, p, segs, salida, alto, progreso=None, techo=(), codif=None):
             frames.append(pz["frames"] + h)
         try:
             if render.parametros_iguales(rutas):
+                n = len(info)
+                render.mensaje(f"Uniendo {n} segmento{'s' if n != 1 else ''} sin recodificar")
                 _unir_copia(rutas, tmp, total_f, progreso, AUDIO_UNION, os.path.join(d, ".cache"))
             elif alto == 2160:
                 # el respaldo abriría todos los fragmentos 4K en una sola orden (decodificación y memoria a lo
@@ -488,7 +534,9 @@ def unir(d, p, segs, salida, alto, progreso=None, techo=(), codif=None):
                 raise RuntimeError("Los fragmentos no coinciden en su codificación; borra previas/segmentos y vuelve "
                                    "a exportar")
             else:
-                print("Aviso: los fragmentos no tienen los mismos parámetros; se unen recodificando.", file=sys.stderr)
+                aviso = "Aviso: los fragmentos no tienen los mismos parámetros; se unen recodificando."
+                print(aviso, file=sys.stderr)
+                render.mensaje(aviso)
                 _unir_filtro(rutas, frames, tmp, alto, total_f, progreso, techo, codif, os.path.join(d, ".cache"))
         except BaseException:               # fallo o cancelación: no dejar «….en_curso.mp4» a medias
             if os.path.exists(tmp):
@@ -600,7 +648,10 @@ def _render_segmentos(d, xs, alto, progreso, hoja=False, huecos=None):
         render.PROGRESO_CODIFICAR = _avance(progreso, (x["edl"]["frames"] + (huecos[k - 1][0] if huecos else 0)) / FPS)
         try:
             hueco_f, aparte = huecos[k - 1] if huecos else (0, False)
-            segs.append((x, render_segmento(d, x, alto, hoja=hoja, hueco_f=hueco_f, aparte=aparte)))
+            segs.append((x, render_segmento(d, x, alto, hoja=hoja, hueco_f=hueco_f, aparte=aparte,
+                                            orden=(k, len(xs)))))
+            for a in segs[-1][1]["avisos"]:
+                render.mensaje(f"Aviso: {a}")
         finally:
             render.PROGRESO_CODIFICAR = None
     return segs
@@ -617,9 +668,11 @@ def montar(d, baja=True, progreso=None):
     -> {segmentos: {id: {dur_s, pico_db, reutilizado, ruta, hoja, avisos}}, salida, version, dur_s}."""
     if not baja:
         raise ValueError("montar solo hace la versión en baja (--baja); la final es «montador final --confirmado»")
+    t0 = time.monotonic()
     p = proyecto.cargar(d)
     titulo = p["titulo"]
     proyecto._validar_titulo(titulo)
+    render.mensaje("Empieza: previa 540p")
     barrer_restos(d)
     xs = preparar(d, p)
     os.makedirs(os.path.join(d, ".cache"), exist_ok=True)
@@ -638,6 +691,7 @@ def montar(d, baja=True, progreso=None):
         if os.path.exists(tmp):
             os.unlink(tmp)
         raise
+    _terminado(t0, salida)
     return {"segmentos": _resumen(segs), "salida": salida, "version": version, "dur_s": round(total_f / FPS, 3)}
 
 
@@ -873,6 +927,7 @@ def _recortar_lista(lista, off_f, dur_f):
 
 
 def _comprobar_pico(ruta, tmp):
+    render.mensaje("Midiendo el pico de sonido")
     pico = round(render.pico_real_db(tmp), 2)
     if pico > PICO_MAX_DB:
         raise RuntimeError(f"pico real {pico:+.1f} dBTP en el vídeo final (máximo {PICO_MAX_DB:+.1f}): no sigo. "
@@ -950,6 +1005,10 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
     os.makedirs(os.path.join(d, ".cache"), exist_ok=True)
     barrer_restos(d)
     t0 = time.monotonic()
+    render.mensaje(_texto_empieza(nombre_perfil, alcance, extras,
+                                  {sg.get("id"): _titulo_segmento(sg) for sg in p["segmentos"] if sg.get("id")}))
+    for a in resultado.get("avisos", []):
+        render.mensaje(f"Aviso: {a}")
     segs = _render_segmentos(d, xs, alto, progreso,
                              huecos=huecos_segmentos(p_unir, [x["seg"]["id"] for x in xs], p))
     os.makedirs(os.path.dirname(rutas["final"]), exist_ok=True)
@@ -1028,6 +1087,8 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
                 resultado["capitulos"] = texto
                 if avisos:                  # además de en el archivo, para que la interfaz y la CLI los muestren
                     resultado["avisos"] = resultado.get("avisos", []) + list(avisos)
+                    for a in avisos:
+                        render.mensaje(f"Aviso: {a}")
             elif extra == "miniaturas":
                 instantes = instantes_miniatura(lista_unida, {x["seg"]["id"]: x["edl"] for x in xs}, FPS,
                                                 ventana=plan["ventana"])
@@ -1046,6 +1107,7 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
             _guardar_tiempo(d, nombre_perfil, seg_render, total_s)
     except OSError:
         pass                                # el tiempo es solo una estimación: no estropea una final hecha
+    _terminado(t0, rutas["final"])
     return {"version": version, "rutas": rutas, "pico_db": pico, "dur_s": round(total_s, 3),
             "segmentos": _resumen(segs), "mlt_validado": validado, "perfil": nombre_perfil, "extras": extras,
             "alcance": plan["tipo"], **resultado}
