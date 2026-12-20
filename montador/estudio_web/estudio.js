@@ -2966,6 +2966,7 @@ function pintarFichas() {
     el.append(txt, x);
     caja.append(el);
   }
+  pintarRapidasClaude();
   vacio.textContent = "Ningún fragmento: Claude verá todo el montaje";
   vacio.hidden = fs.length > 0;
   todos.hidden = !fs.length;
@@ -2997,7 +2998,8 @@ function r3(x) { return Math.round(x * 1000) / 1000; }
 
 // --- panel de Claude (solo en la app) -----------------------------------------------------------------------------------
 
-const CL = { enCurso: false, deshecho: null, burbuja: null, instalado: false };
+const CL = { enCurso: false, deshecho: null, burbuja: null, instalado: false, texto: "", acciones: [], fichas: [],
+             peticion: "", estado: "", inicio: 0, reloj: null, pintar: 0, ultimoTexto: "" };
 
 function pintarEstadoClaude() {
   $("#claude-enviar").disabled = CL.enCurso;
@@ -3006,9 +3008,12 @@ function pintarEstadoClaude() {
   $("#claude-terminal").disabled = CL.enCurso;
 }
 
+/** Una burbuja del chat. Lo de Claude va en Markdown (seguro: `mdAHtml` escapa todo); lo demás, texto tal cual. */
 function mensajeClaude(rol, texto, fichas) {
   const m = document.createElement("div"), t = document.createElement("div");
-  m.className = `claude-msg ${rol}`; t.className = "claude-texto"; t.textContent = texto || "";
+  m.className = `claude-msg ${rol}`; t.className = "claude-texto";
+  if (rol === "claude") { t.classList.add("md"); t.innerHTML = mdAHtml(texto || ""); }
+  else t.textContent = texto || "";
   m.append(t);
   if (fichas && fichas.length) {          // el contexto que llevó este encargo
     const f = document.createElement("div");
@@ -3022,25 +3027,110 @@ function mensajeClaude(rol, texto, fichas) {
 }
 function avanzarHistorial() { const h = $("#claude-hist"); h.scrollTop = h.scrollHeight; }
 
-function accionClaude(m, a) {
-  const li = document.createElement("div");
-  li.className = "claude-accion"; li.textContent = typeof a.orden === "string" ? a.orden : JSON.stringify(a.orden);
-  if (a.resultado) li.title = typeof a.resultado === "string" ? a.resultado : JSON.stringify(a.resultado);
-  m.append(li);
+/** Título de un segmento por su id (el sid si no está en la línea). */
+function tituloSegmento(sid) {
+  const x = L.items.find(i => i.seg && i.seg.id === sid);
+  return (x && x.seg.titulo) || sid;
+}
+
+function elemento(etiqueta, clase, texto) {
+  const e = document.createElement(etiqueta);
+  if (clase) e.className = clase;
+  if (texto != null) e.textContent = texto;
+  return e;
+}
+
+/** El bloque de un encargo bajo la respuesta de Claude: cambios por fragmento (con Deshacer), comprobaciones,
+ * avisos, errores, las órdenes plegadas, «Reintentar» si falló y la previa si es el último con cambios.
+ * `e`: la entrada del historial ({acciones, lote, deshecho, ok, mensaje}); `fichas` y `peticion`: los del encargo. */
+function bloqueEncargo(m, e, fichas, peticion, ultimo) {
+  const acciones = e.acciones || [];
+  const r = resumenCambios(acciones, fichas || [], tituloSegmento);
+  const conLote = !!e.lote, deshecho = !!e.deshecho;
+  const caja = elemento("div", "claude-encargo");
+  if (conLote || r.filas.length) {
+    const c = elemento("div", "claude-cambios" + (deshecho ? " deshecho" : ""));
+    const cab = elemento("div", "claude-cambios-cab");
+    cab.append(elemento("span", "claude-cambios-titulo", deshecho ? "Cambios (deshechos)" : "Cambios"));
+    if (conLote && !deshecho) {
+      const b = elemento("button", "claude-deshacer", "Deshacer");
+      b.type = "button"; b.title = "Devuelve el montaje a como estaba antes de este encargo";
+      b.addEventListener("click", () => deshacerUltimo(e.lote));
+      cab.append(b);
+    }
+    c.append(cab);
+    for (const f of r.filas) {
+      const fila = elemento(f.clic && !deshecho ? "button" : "div", "claude-fila");
+      if (f.clic && !deshecho) {
+        fila.type = "button"; fila.title = "Selecciónalo en la línea";
+        fila.addEventListener("click", () => irARefClaude(f.ref));
+      }
+      fila.append(elemento("span", "claude-fila-nombre", (f.n != null ? `${f.n} · ` : "") + f.nombre),
+                  elemento("span", "claude-fila-cambios", f.cambios.join(" · ")));
+      c.append(fila);
+    }
+    caja.append(c);
+  }
+  for (const k of r.comprobaciones) caja.append(elemento("div", "claude-comprobado", `${k.titulo}: ${k.texto}`));
+  if (r.avisos.length) {
+    const a = elemento("ul", "claude-avisos");
+    for (const x of r.avisos) a.append(elemento("li", null, x));
+    caja.append(a);
+  }
+  for (const x of r.errores) caja.append(elemento("div", "claude-error", x));
+  if (acciones.length) {
+    const d = elemento("details", "claude-ordenes");
+    d.append(elemento("summary", null, plural(acciones.length, "orden", "órdenes")));
+    for (const a of acciones) {
+      const fallo = a.datos && a.datos.ok === false;
+      const o = elemento("div", "claude-orden" + (fallo ? " fallo" : ""));
+      const orden = typeof a.orden === "string" ? a.orden : JSON.stringify(a.orden);
+      o.append(elemento("div", "claude-orden-txt", `${fallo ? "✗" : "✓"} ${orden}`));
+      if (a.resultado) o.append(elemento("pre", "claude-orden-res", typeof a.resultado === "string" ? a.resultado : JSON.stringify(a.resultado)));
+      d.append(o);
+    }
+    caja.append(d);
+  }
+  if (e.ok === false) {
+    caja.append(elemento("div", "claude-error", e.mensaje || "El encargo no terminó bien"));
+    if (peticion) {
+      const b = elemento("button", "claude-reintentar", "Reintentar");
+      b.type = "button"; b.title = "Vuelve a poner esta petición en la caja";
+      b.addEventListener("click", () => { const t = $("#claude-texto"); t.value = peticion; t.focus(); });
+      caja.append(b);
+    }
+  }
+  if (ultimo && conLote && !deshecho) {
+    const b = elemento("button", "claude-previa", "Compilar previa 540p");
+    b.type = "button"; b.title = "Compila la previsualización en baja (o la añade a la cola)";
+    b.addEventListener("click", () => { if (typeof compilarPrevia === "function") compilarPrevia(); });
+    caja.append(b);
+  }
+  if (caja.children.length) m.append(caja);
+}
+
+/** Clic en una fila del resumen: selecciona ese fragmento y lleva el cabezal a su inicio. */
+function irARefClaude(ref) {
+  const x = L.items.find(i => refDe(i) === ref);
+  if (!x) { mensajeClaude("app", "Ya no está en la línea"); return; }
+  L.seleccion.clear(); L.seleccion.add(x.clave); L.ancla = x.clave;
+  pintarSeleccion();
+  buscarLinea(x.ini);
 }
 
 function pintarHistorialClaude(h) {
   $("#claude-hist").textContent = "";
-  for (const e of h || []) {
-    const { m, t } = mensajeClaude(e.rol === "arturo" ? "arturo" : e.rol === "app" ? "app" : "claude", e.texto,
-                                 e.rol === "arturo" ? e.fichas : null);
-    for (const a of e.acciones || []) accionClaude(m, a);
-    if (e.rol === "claude" && e.ok === false) {
-      const er = document.createElement("div"); er.className = "claude-error"; er.textContent = e.mensaje || "El encargo no terminó bien";
-      m.append(er);
-    }
-    void t;
-  }
+  const lista = h || [];
+  // la previa va en el último encargo que cambió algo (aunque después haya preguntas sin cambios)
+  const ultimaClaude = lista.map(e => e.rol === "claude" && !!e.lote).lastIndexOf(true);
+  let fichas = [], peticion = "";
+  lista.forEach((e, i) => {
+    if (e.rol === "arturo") { fichas = e.fichas || []; peticion = e.texto || ""; CL.ultimoTexto = peticion; }
+    const rol = e.rol === "arturo" ? "arturo" : e.rol === "app" ? "app" : "claude";
+    const { m } = mensajeClaude(rol, e.texto, e.rol === "arturo" ? e.fichas : null);
+    if (rol === "claude") bloqueEncargo(m, e, fichas, peticion, i === ultimaClaude);
+  });
+  avanzarHistorial();
 }
 
 /** Antes de lanzar un encargo solo se espera a los guardados en curso (Claude edita lo guardado). */
@@ -3062,50 +3152,96 @@ async function enviarClaude() {
     usuario = mensajeClaude("arturo", texto, fichas);
     burbuja = CL.burbuja = mensajeClaude("claude", "");
     burbuja.m.classList.add("pensando");
-    CL.deshecho = null;
-    $("#claude-estado").textContent = "Claude está trabajando…";
+    Object.assign(CL, { texto: "", acciones: [], fichas, peticion: texto, ultimoTexto: texto, estado: "", deshecho: null });
+    arrancarRelojClaude();
     await window.__TAURI__.core.invoke("claude_enviar", { texto, contexto, fichas });
     caja.value = "";
   } catch (e) {
     if (usuario) usuario.m.remove();
     if (burbuja) { burbuja.m.remove(); if (CL.burbuja === burbuja) CL.burbuja = null; }
     // «ya hay un encargo» lo rechaza Rust: el que corre es otro, no se toca su estado
-    if (!/en curso/.test(String(e))) { CL.enCurso = false; pintarEstadoClaude(); $("#claude-estado").textContent = ""; }
+    if (!/en curso/.test(String(e))) { CL.enCurso = false; pararRelojClaude(); pintarEstadoClaude(); }
     mensajeClaude("app", String(e)).m.classList.add("error");
   }
 }
 
+/** El estado en vivo: «Ajustando GX011193… · 0:12» en la barra y en la burbuja vacía. */
+function pintarRelojClaude() {
+  const s = Math.floor((Date.now() - CL.inicio) / 1000);
+  const txt = `${CL.estado || "Claude está trabajando…"} · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  $("#claude-estado").textContent = txt;
+  if (CL.burbuja) CL.burbuja.t.dataset.estado = CL.estado || "Pensando…";
+}
+function arrancarRelojClaude() {
+  pararRelojClaude();
+  CL.inicio = Date.now();
+  pintarRelojClaude();
+  CL.reloj = setInterval(pintarRelojClaude, 1000);
+}
+function pararRelojClaude() {
+  if (CL.reloj) clearInterval(CL.reloj);
+  CL.reloj = null;
+  $("#claude-estado").textContent = "";
+}
+
+/** Repinta el Markdown de la burbuja en curso como mucho una vez por fotograma. */
+function repintarTextoClaude() {
+  if (CL.pintar) return;
+  CL.pintar = requestAnimationFrame(() => {
+    CL.pintar = 0;
+    if (CL.burbuja) { CL.burbuja.t.innerHTML = mdAHtml(CL.texto); avanzarHistorial(); }
+  });
+}
+
 function claudeTexto(p) {
   if (!CL.burbuja) { CL.burbuja = mensajeClaude("claude", ""); }
-  CL.burbuja.t.textContent += (p && p.texto) || "";
-  avanzarHistorial();
+  CL.texto += (p && p.texto) || "";
+  repintarTextoClaude();
+}
+
+function claudeEmpieza(p) {
+  CL.estado = estadoDeOrden(p && p.orden);
+  if (CL.enCurso) pintarRelojClaude();
 }
 
 function claudeAccion(p) {
   if (!CL.burbuja) CL.burbuja = mensajeClaude("claude", "");
-  accionClaude(CL.burbuja.m, p || {});
-  avanzarHistorial();
+  CL.acciones.push(p || {});
 }
 
 function claudeFin(p) {
   p = p || {};
   CL.enCurso = false;
-  if (CL.burbuja) {
-    CL.burbuja.m.classList.remove("pensando");
-    if (p.ok === false) {
-      const er = document.createElement("div"); er.className = "claude-error"; er.textContent = p.mensaje || "El encargo no terminó bien";
-      CL.burbuja.m.append(er);
-    }
-  }
-  else if (p.ok === false) mensajeClaude("app", p.mensaje || "El encargo no terminó bien").m.classList.add("error");
+  pararRelojClaude();
+  if (!CL.burbuja) CL.burbuja = mensajeClaude("claude", "");
+  const b = CL.burbuja;
+  b.m.classList.remove("pensando");
+  if (CL.pintar) { cancelAnimationFrame(CL.pintar); CL.pintar = 0; }
+  b.t.innerHTML = mdAHtml(CL.texto);
+  if (p.lote) for (const x of $$(".claude-previa")) x.remove();     // la previa solo va en el último encargo con cambios
+  bloqueEncargo(b.m, { acciones: CL.acciones, lote: p.lote || null, deshecho: false, ok: p.ok, mensaje: p.mensaje },
+                CL.fichas, CL.peticion, true);
+  avanzarHistorial();
   CL.burbuja = null;
   // Sin «coste»: con la suscripción no se cobra nada (claude da el equivalente en precio de API).
-  $("#claude-estado").textContent = "";
   pintarEstadoClaude();
   if (p.ediciones) {
     limpiarSeleccion();                                    // las claves son posicionales
     if (st.pestana === "linea") cargarLinea(st.seg.todos, st.seqNav);
     else $("#aviso-fuera").hidden = false;                 // red de seguridad: los datos de otra pestaña pueden estar viejos
+  }
+}
+
+/** Botones de petición rápida según la selección: rellenan la caja, no envían. */
+function pintarRapidasClaude() {
+  const caja = $("#claude-rapidas");
+  if (!caja || !EN_APP) return;
+  caja.textContent = "";
+  for (const t of peticionesRapidas(contextoSeleccion().fragmentos)) {
+    const b = elemento("button", "claude-rapida", t);
+    b.type = "button";
+    b.addEventListener("click", () => { const c = $("#claude-texto"); c.value = t; c.focus(); });
+    caja.append(b);
   }
 }
 
@@ -3129,10 +3265,10 @@ async function vaciarPendiente() {
 /** Deshace el último lote (de la línea, de otra pestaña o de Claude) y recarga la línea. Lo usan Ctrl+Z y, más
  * adelante, el botón «Deshacer» de la barra. En la app va por Rust (`claude_deshacer`), que deja a Claude la nota «se
  * deshizo el lote…» y la entrada del historial; en el estudio web (sin Claude), por `/api/deshacer`. */
-async function deshacerUltimo() {
+async function deshacerUltimo(lote = null) {
   if (CL.enCurso) return;
   const invocar = async forzar => {
-    if (EN_APP) return window.__TAURI__.core.invoke("claude_deshacer", { forzar });
+    if (EN_APP) return window.__TAURI__.core.invoke("claude_deshacer", { forzar, lote });
     const { status, d } = await pedirSeguro("POST", "/api/deshacer", forzar ? { forzar: true } : {});
     return status === 200 ? d : { ...(d || {}), errores: errores(d, status) };
   };
@@ -3145,13 +3281,18 @@ async function deshacerUltimo() {
   try {
     let r = await invocar(false);
     if (r && r.necesita_forzar) {
-      if (!confirm(`${(r.errores || []).join("\n")}\n\nSi sigues, se pisan esos cambios. ¿Deshacer igualmente?`)) return;
+      const pregunta = lote
+        ? "Después de este encargo hubo más cambios en los mismos segmentos (de Claude o tuyos). Deshacerlo los quita también. ¿Seguir?"
+        : `${(r.errores || []).join("\n")}\n\nSi sigues, se pisan esos cambios. ¿Deshacer igualmente?`;
+      if (!confirm(pregunta)) return;
       r = await invocar(true);
     }
     if (r && r.errores && !r.lote) { aviso(r.errores.join("\n"), true); return; }
     if (EN_APP) {
       CL.deshecho = r && r.lote ? { lote: r.lote, ficheros: r.ficheros || [] } : null;
-      aviso(`Se deshizo el lote ${r && r.lote ? r.lote : ""}`.trim(), false);
+      // el historial ya trae la nota «se deshizo…» y el encargo marcado como deshecho
+      try { pintarHistorialClaude(await window.__TAURI__.core.invoke("claude_historial")); }
+      catch (e) { aviso(`Se deshizo el lote ${r && r.lote ? r.lote : ""}`.trim(), false); }
     }
     limpiarSeleccion();                                // las claves son posicionales
     await cargarLinea(st.seg.todos, st.seqNav);
@@ -3165,7 +3306,7 @@ async function nuevaConversacionClaude() {
   try { await window.__TAURI__.core.invoke("claude_nueva"); } catch (e) { mensajeClaude("app", String(e)); return; }
   $("#claude-hist").textContent = "";
   CL.deshecho = null; CL.burbuja = null;
-  $("#claude-estado").textContent = "";
+  pararRelojClaude();
 }
 
 async function terminalClaude() {
@@ -3194,15 +3335,19 @@ async function instalarPanelClaude() {
   document.addEventListener("keydown", e => { if (e.key === "Escape") menu.hidden = true; });
   $("#claude-texto").addEventListener("keydown", ev => {
     if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); enviarClaude(); }
+    // ↑ con la caja vacía: el último mensaje enviado
+    else if (ev.key === "ArrowUp" && !ev.target.value && CL.ultimoTexto) { ev.preventDefault(); ev.target.value = CL.ultimoTexto; }
   });
   const ev = window.__TAURI__.event;
   if (ev && typeof ev.listen === "function") {
     ev.listen("claude-texto", e => claudeTexto(e.payload));
+    ev.listen("claude-empieza", e => claudeEmpieza(e.payload));
     ev.listen("claude-accion", e => claudeAccion(e.payload));
     ev.listen("claude-fin", e => claudeFin(e.payload));
   }
   pintarEstadoClaude();
   pintarFichas();
+  pintarRapidasClaude();
   try { pintarHistorialClaude(await window.__TAURI__.core.invoke("claude_historial")); } catch (e) { /* sin historial */ }
 }
 
@@ -3897,7 +4042,7 @@ async function iniciar() {
   // Frases
   // Fotos
   // Línea de tiempo
-  $("#lin-deshacer").addEventListener("click", deshacerUltimo);
+  $("#lin-deshacer").addEventListener("click", () => deshacerUltimo());
   instalarAyudaLinea();
   instalarPistas();
   $("#lin-recargar").addEventListener("click", () => cargarLinea(st.seg.todos, st.seqNav));

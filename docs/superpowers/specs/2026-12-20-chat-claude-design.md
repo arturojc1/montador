@@ -142,8 +142,8 @@ Inspiración: Descript Underlord (revertir cada respuesta), Premiere AI Assistan
    ausente = `false`; «Deshacer» sí, si tiene lote.
 5. **Número y nombre.** El número sale de las `fichas` del encargo, por la `ref_antes` del primer eslabón; si el
    fragmento no estaba en la selección, sin número. El nombre corto, del archivo de la ref sin carpeta ni extensión.
-6. **Previa.** Solo en la última entrada `claude` del historial, si tiene lote y no está deshecha; en vivo y al recargar.
-   Al empezar un encargo nuevo, se quita de la anterior.
+6. **Previa.** Solo en la última entrada `claude` **con lote** del historial, si no está deshecha; en vivo y al recargar.
+   Cuando termina un encargo nuevo con cambios, se quita de la anterior (una pregunta sin cambios no la quita).
 7. **Estado en vivo.** Verbo por `tipo` («trozo ajustar» → «Ajustando», «trozo voz» → «Cambiando la voz de», «trozo
    mover» → «Moviendo», «segmento comprobar» → «Comprobando», «linea» → «Leyendo la línea», «trozo ver» → «Mirando»,
    «foto …» → «Cambiando la foto», «deshacer» → «Deshaciendo»…) y objeto: el nombre corto de la primera ref de la orden

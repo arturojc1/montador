@@ -7,16 +7,17 @@ import os, re, shutil, subprocess, sys, unittest
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 JS_ORDENES = os.path.join(RAIZ, "montador", "estudio_web", "ordenes.js")
 JS_ESTUDIO = os.path.join(RAIZ, "montador", "estudio_web", "estudio.js")
+JS_PANEL = os.path.join(RAIZ, "montador", "estudio_web", "claude_panel.js")
 
 
 def _estudio_con_ordenes():
-    """estudio.js registra sus órdenes en ordenes.js (que el HTML carga antes): para los arneses, los dos van en un solo fichero."""
+    """estudio.js registra sus órdenes en ordenes.js y usa claude_panel.js (que el HTML carga antes): para los arneses, van en un solo fichero."""
     import atexit, tempfile
     carpeta = tempfile.mkdtemp(prefix="estudio_js_")
     atexit.register(shutil.rmtree, carpeta, True)
     ruta = os.path.join(carpeta, "estudio.js")
     with open(ruta, "w", encoding="utf-8") as sal:
-        for f in (JS_ORDENES, JS_ESTUDIO):
+        for f in (JS_ORDENES, JS_PANEL, JS_ESTUDIO):
             with open(f, encoding="utf-8") as ent:
                 sal.write(ent.read() + "\n")
     return ruta
@@ -634,7 +635,7 @@ class HTMLElement { constructor(escribe) { this.escribe = escribe; } matches() {
 const ctx = vm.createContext({
   HTMLElement, document, window, localStorage, location: { hash: "" }, fetch, URLSearchParams,
   confirm: m => { mensajeConfirm.push(m); return respuestaConfirm(m); },
-  setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, performance, Date, Math, JSON, Promise, Map, Set, Array, Object,
+  setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, cancelAnimationFrame: () => {}, setInterval: () => 0, clearInterval: () => {}, console, performance, Date, Math, JSON, Promise, Map, Set, Array, Object,
   Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp,
 });
 vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
@@ -791,7 +792,7 @@ const sel = () => run(`[...L.seleccion].sort()`);
   respuestas = { claude_enviar: () => { oyentes["claude-fin"]({ payload: { ok: false, ediciones: false, mensaje: "no encuentro claude en x" } }); return null; } };
   els["#claude-texto"].value = "rápido"; hist.length = 0;
   await run(`enviarClaude()`); await pausa();
-  res.carrera = { burbuja: run(`CL.burbuja`), en_curso: run(`CL.enCurso`), error: textos().includes("no encuentro claude en x"),
+  res.carrera = { burbuja: run(`CL.burbuja`), en_curso: run(`CL.enCurso`), error: textos().some(t => t.includes("no encuentro claude en x")),
                   usuario: textos().includes("rápido") };
 
   // doble envío durante el primer await: solo pasa uno
@@ -1045,7 +1046,7 @@ window.__TAURI__ = !enApp ? undefined : {
 class HTMLElement { constructor(escribe) { this.escribe = escribe; } matches() { return this.escribe; } }
 const ctx = vm.createContext({
   HTMLElement, document, window, localStorage: { getItem: () => null, setItem: () => {} }, location: { hash: "" }, fetch, URLSearchParams,
-  confirm: () => true, setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console,
+  confirm: () => true, setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, cancelAnimationFrame: () => {}, setInterval: () => 0, clearInterval: () => {}, console,
   performance, Date, Math, JSON, Promise, Map, Set, Array, Object, Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp,
 });
 vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
@@ -1162,6 +1163,31 @@ const textos = () => fichas().map(f => f.children[0].textContent);
                               { rol: "arturo", texto: "viejo" }])`);
   res.historial = els["#claude-hist"].children.map(m => m.children.map(c => c.textContent));
 
+  // el bloque del encargo: resumen por fragmento, Deshacer de ese lote y la previa (solo en el último)
+  const buscar = (el, f, out = []) => { if (f(el)) out.push(el); for (const c of el.children || []) buscar(c, f, out); return out; };
+  run(`pintarHistorialClaude([
+    { rol: "arturo", texto: "acorta el 1", fichas: [{ n: 1, ref: "d1/A.MP4@1.0", texto: "1 · …" }] },
+    { rol: "claude", texto: "Hecho: **3 s**", lote: "L1", deshecho: false, ok: true, acciones: [
+      { orden: "montador trozo ajustar d1/A.MP4@1.0 --salida 4 --json", resultado: "{}",
+        datos: { tipo: "trozo ajustar", ok: true, cambios: [{ ref_antes: "d1/A.MP4@1.0", ref: "d1/A.MP4@1.0",
+                 campos: { salida_s: { antes: 5, despues: 4 } } }], avisos: ["ojo"] } }] },
+    { rol: "arturo", texto: "y otro" },
+    { rol: "claude", texto: "Listo", lote: "L2", deshecho: false, ok: true, acciones: [] },
+    { rol: "claude", texto: "Nada", lote: null, ok: false, mensaje: "parado", acciones: [] }])`);
+  const raiz = els["#claude-hist"];
+  const botones = buscar(raiz, e => e.oy && e.oy.click && ["Deshacer", "Compilar previa 540p", "Reintentar"].includes(e._t));
+  res.bloque_botones = botones.map(b => b._t);
+  res.bloque_fila = buscar(raiz, e => e.className === "claude-fila").map(e => e.textContent);
+  res.bloque_md = buscar(raiz, e => e.innerHTML !== undefined && /<strong>/.test(e.innerHTML)).length;
+  buscar(raiz, e => e._t === "Reintentar")[0].oy.click();
+  res.bloque_reintentar = els["#claude-texto"].value;
+  invocaciones.length = 0;
+  respuestas = { claude_deshacer: { lote: "L1", ficheros: [] }, claude_historial: [] };
+  botones[0].oy.click(); await pausa();
+  res.bloque_deshacer = invocaciones.filter(i => i.nombre === "claude_deshacer").map(i => i.a);
+  res.bloque_recarga = invocaciones.some(i => i.nombre === "claude_historial");
+  respuestas = {};
+
   // menú «⋯»
   res.menu_inicial = els["#claude-menu"].hidden;
   els["#claude-mas"].oy.click();
@@ -1227,6 +1253,14 @@ class TestContextoVisible(unittest.TestCase):
             cls.html = f.read()
         with open(os.path.join(WEB, "estudio.css"), encoding="utf-8") as f:
             cls.css = f.read()
+
+    def test_bloque_del_encargo(self):
+        self.assertEqual(self.r["bloque_botones"], ["Deshacer", "Deshacer", "Compilar previa 540p", "Reintentar"])
+        self.assertEqual(self.r["bloque_fila"], ["1 · Asalida 0:05,0 → 0:04,0"])
+        self.assertGreaterEqual(self.r["bloque_md"], 1)
+        self.assertEqual(self.r["bloque_deshacer"], [{"forzar": False, "lote": "L1"}])
+        self.assertTrue(self.r["bloque_recarga"])
+        self.assertEqual(self.r["bloque_reintentar"], "y otro")
 
     def test_sin_seleccion_dice_todo_el_montaje(self):
         v = self.r["vacio"]
@@ -1318,7 +1352,7 @@ class TestContextoVisible(unittest.TestCase):
 
     def test_ctrl_z_deshace_en_la_linea(self):
         r = self.r
-        self.assertEqual(r["ctrl_z"], ['claude_deshacer:{"forzar":false}', "api:linea"])      # por Rust: deja la nota a Claude
+        self.assertEqual(r["ctrl_z"], ['claude_deshacer:{"forzar":false,"lote":null}', "api:linea"])      # por Rust: deja la nota a Claude
         self.assertEqual(r["ctrl_z_forzar"], [False, True])
         self.assertEqual(r["ctrl_z_sel"], [])
         self.assertEqual(r["ctrl_z_campo"], 0)
@@ -1360,7 +1394,7 @@ const document = U(), elementos = {};
 document.querySelector = sel => elementos[sel] || (elementos[sel] = U());
 const ctx = vm.createContext({
   document, window: U(), location: { hash: "" }, fetch, confirm: () => true,
-  setTimeout: setTimeout_, clearTimeout: clearTimeout_, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, performance, Date, Math, JSON, Promise, Map, Set, Array, Object,
+  setTimeout: setTimeout_, clearTimeout: clearTimeout_, getComputedStyle: () => U(), requestAnimationFrame: () => 0, cancelAnimationFrame: () => {}, setInterval: () => 0, clearInterval: () => {}, console, performance, Date, Math, JSON, Promise, Map, Set, Array, Object,
   Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp,
 });
 ctx.window.__TAURI__ = undefined;
@@ -4247,7 +4281,7 @@ class TestVaciarYSinRev(unittest.TestCase):
         self.assertIn("edición sin terminar", a["vence_mensaje"])
 
     def test_deshacer_guarda_el_pendiente_y_luego_deshace(self):
-        self.assertEqual(self.app["deshacer_orden"], ["editar", "claude_deshacer"])
+        self.assertEqual(self.app["deshacer_orden"], ["editar", "claude_deshacer", "claude_historial"])
         self.assertEqual(self.app["deshacer_vence"], [])
 
     def test_sin_rev_no_se_guarda(self):

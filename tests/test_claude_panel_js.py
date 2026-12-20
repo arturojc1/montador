@@ -135,8 +135,15 @@ class TestResumen(unittest.TestCase):
                      accion("c2", "segmento comprobar", comprobar={"sid": "dia1", "falta_s": 0, "sobra_s": 1.2, "errores": [], "duracion_s": 42}),
                      accion("c3", "segmento comprobar", comprobar={"sid": "dia2", "falta_s": 2, "sobra_s": 0, "errores": [], "duracion_s": None})])
         self.assertEqual(r["errores"], ["no cabe", "Falló: montador trozo voz x"])
-        self.assertEqual(r["comprobaciones"], [{"sid": "dia1", "texto": "dura 42,0 s · sobra 1,2 s"},
-                                               {"sid": "dia2", "texto": "falta 2,0 s"}])
+        self.assertEqual(r["comprobaciones"], [{"sid": "dia1", "titulo": "dia1", "texto": "dura 42,0 s · sobra 1,2 s"},
+                                               {"sid": "dia2", "titulo": "dia2", "texto": "falta 2,0 s"}])
+
+    def test_titulos_de_segmento(self):
+        a = [accion("c", "foto compases", [cambio("fotos", "fotos", compases_por_foto=(2, 4))]),
+             accion("k", "segmento comprobar", comprobar={"sid": "fotos", "falta_s": 0, "sobra_s": 0, "errores": [], "duracion_s": 8})]
+        r = evaluar(f'resumenCambios({json.dumps(a)}, [], s => s === "fotos" ? "Paseo" : s)')[0]
+        self.assertEqual(r["filas"][0]["nombre"], "Fotos de Paseo")
+        self.assertEqual(r["comprobaciones"], [{"sid": "fotos", "titulo": "Paseo", "texto": "dura 8,0 s · cuadra"}])
 
     def test_historial_viejo_sin_datos(self):
         r = resumen([{"orden": "montador trozo ajustar x", "resultado": "{…"}])

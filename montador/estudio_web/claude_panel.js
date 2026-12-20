@@ -123,9 +123,10 @@ const igual = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 // --- resumen de cambios -----------------------------------------------------------------------------------------------
 
 /** Agrupa los cambios de un encargo por fragmento. `acciones`: [{orden, resultado, datos}] (las de un historial viejo
- * no traen `datos` y no cuentan); `fichas`: [{n, ref}] de la selección enviada.
- * -> {filas: [{ref, n, nombre, cambios: [texto], clic}], comprobaciones: [{sid, texto}], avisos: [texto], errores: [texto]} */
-function resumenCambios(acciones, fichas) {
+ * no traen `datos` y no cuentan); `fichas`: [{n, ref}] de la selección enviada; `titulo`: sid -> título del segmento.
+ * -> {filas: [{ref, n, nombre, cambios: [texto], clic}], comprobaciones: [{sid, titulo, texto}], avisos: [texto],
+ *     errores: [texto]} */
+function resumenCambios(acciones, fichas, titulo = s => s) {
   const grupos = [], vivos = new Map(), comprobados = new Map(), avisos = [], errores = [];
   const grupo = (refAntes, ref) => {
     let g = refAntes != null ? vivos.get(refAntes) : null;
@@ -148,7 +149,7 @@ function resumenCambios(acciones, fichas) {
     if (d.tipo === "foto orden" && cambios.every(c => Object.keys(c.campos || {}).every(k => k === "orden"))) {
       const sid = String(cambios[0].ref).split("/")[0];
       const g = grupo(`orden:${sid}`, `orden:${sid}`);
-      g.extras.push("nuevo orden de fotos"); g.nombre = `Fotos de ${sid}`; g.sinClic = true;
+      g.extras.push("nuevo orden de fotos"); g.nombre = `Fotos de ${titulo(sid)}`; g.sinClic = true;
       continue;
     }
     for (const c of cambios) {
@@ -190,17 +191,17 @@ function resumenCambios(acciones, fichas) {
     if (!textos.length) continue;
     const f = (fichas || []).find(x => x && x.ref === g.inicial);
     const esSid = !String(g.ref).includes("/");
-    filas.push({ ref: g.ref, n: f ? f.n : null, nombre: g.nombre || (esSid ? `Fotos de ${g.ref}` : nombreCorto(g.ref)),
+    filas.push({ ref: g.ref, n: f ? f.n : null, nombre: g.nombre || (esSid ? `Fotos de ${titulo(g.ref)}` : nombreCorto(g.ref)),
                  cambios: textos, clic: !g.sinClic && !esSid });
   }
   const comprobaciones = [...comprobados.values()].map(c => {
-    if ((c.errores || []).length) return { sid: c.sid, texto: `no se puede montar: ${c.errores.join("; ")}` };
+    if ((c.errores || []).length) return { sid: c.sid, titulo: titulo(c.sid), texto: `no se puede montar: ${c.errores.join("; ")}` };
     const partes = [];
     if (c.duracion_s != null) partes.push(`dura ${numeroComa(c.duracion_s)} s`);
     if (c.falta_s > 0) partes.push(`falta ${numeroComa(c.falta_s)} s`);
     else if (c.sobra_s > 0) partes.push(`sobra ${numeroComa(c.sobra_s)} s`);
     else partes.push("cuadra");
-    return { sid: c.sid, texto: partes.join(" · ") };
+    return { sid: c.sid, titulo: titulo(c.sid), texto: partes.join(" · ") };
   });
   return { filas, comprobaciones, avisos, errores };
 }
