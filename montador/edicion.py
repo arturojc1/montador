@@ -30,7 +30,7 @@ import tempfile
 import time
 
 from . import catalogo as cat
-from . import elecciones
+from . import elecciones, propuesta
 from .api import Api, ErrorApi
 from .revision import con_cerrojo
 
@@ -443,11 +443,14 @@ def _sin_numero(error):
 
 
 @con_cerrojo
-def _editar(d, refs, mutar, anadir=None):
+def _editar(d, refs, mutar, anadir=None, sids=(), retocar=None, agregar=None):
     """Resuelve `refs`, aplica `mutar(k, trozo, ctx, avisos)` (devuelve {campo: nuevo valor} o None) al k-ésimo,
     reescribe los `tras` que apuntaban a trozos cambiados y guarda todo (o nada). `ctx` = [(sid, índice, trozo)] de las refs.
-    Con `anadir(k, trozo_ya_mutado)` (devuelve un trozo nuevo o None) se inserta ese trozo justo detrás del k-ésimo."""
-    if not refs:
+    Con `anadir(k, trozo_ya_mutado)` (devuelve un trozo nuevo o None) se inserta ese trozo justo detrás del k-ésimo.
+    `sids`: segmentos que se cargan aunque ninguna ref sea suyo (para `agregar`). `retocar(datos)`: toca a mano los
+    trozos de `datos` ({sid: lista}) tras `mutar` (lo que los demás tienen en `tras`, por ejemplo). `agregar(datos)`
+    devuelve [(sid, trozo nuevo)] que se añaden al final de su segmento (sin ref previa a la que ir detrás)."""
+    if not refs and not sids:
         raise ErrorEdicion("no se ha dado ninguna ref")
     api = Api(d)
     api.lotes = False       # el lote lo lleva esta función: que `guardar` no abra otro
@@ -461,6 +464,10 @@ def _editar(d, refs, mutar, anadir=None):
         if any(sid == s2 and n == n2 for s2, n2, _ in ctx):
             raise ErrorEdicion(f"la ref {ref} está repetida (apunta al mismo trozo que otra de la lista)")
         ctx.append((sid, n, datos[sid][n]))
+    for sid in sids:
+        if sid not in datos:
+            antes[sid] = _trozos(d, sid)
+            datos[sid] = json.loads(json.dumps(antes[sid]))
     # a qué trozo apunta cada `tras` (en el estado de antes)
     destinos = {}
     for sid, ts in antes.items():
@@ -479,6 +486,8 @@ def _editar(d, refs, mutar, anadir=None):
                 t.pop(campo, None)
             else:
                 t[campo] = v
+    if retocar is not None:
+        retocar(datos)
     for (sid, i), j in destinos.items():
         a, n = antes[sid][j], datos[sid][j]
         tr = datos[sid][i].get("tras")
@@ -516,6 +525,12 @@ def _editar(d, refs, mutar, anadir=None):
                         t["tras"] = {"archivo": nuevo["archivo"], "entrada_s": nuevo["entrada_s"]}
                         resultado.append({"ref_antes": ref_de(sid, t), "ref": ref_de(sid, t), "campos": {
                             "tras": {"antes": viejo, "despues": t["tras"]}}})
+            resultado.append({"ref_antes": None, "ref": ref_de(sid, nuevo),
+                              "campos": {c: {"antes": None, "despues": v} for c, v in sorted(nuevo.items())}})
+            cambios[sid] = True
+    if agregar is not None:
+        for sid, nuevo in agregar(datos):
+            datos[sid].append(nuevo)
             resultado.append({"ref_antes": None, "ref": ref_de(sid, nuevo),
                               "campos": {c: {"antes": None, "despues": v} for c, v in sorted(nuevo.items())}})
             cambios[sid] = True
@@ -776,6 +791,219 @@ def dividir(d, ref, en_s):
         return nuevo
 
     return _editar(d, [ref], mutar, anadir)
+
+
+# --- material: nuevo y sustituir ------------------------------------------------------------------------------------
+
+def material(d, sid):
+    """Los vídeos del segmento por orden de grabación, cada uno con sus `rangos` (los trozos del estudio): lo que
+    pinta el cajón de material. Ver `Api.api_material`."""
+    try:
+        return Api(d).api_material(sid)["material"]
+    except ErrorApi as x:
+        raise ErrorEdicion(str(x)) from None
+
+
+def _largo_compases(tramo, n):
+    """Lo que dura un trozo de `n` compases en cualquier punto del tramo (como `maxCompases` + MARGEN_2C de la
+    página: cuadra a n compases donde caiga). Sin tramo, 4 s. ErrorEdicion si el tramo no tiene n compases."""
+    if tramo is None:
+        return 4.0
+    m = elecciones._max_tramo(tramo, n)
+    if m == float("inf"):
+        raise ErrorEdicion(f"el tramo del segmento tiene {elecciones._compases(tramo)} compases: no caben {n}")
+    return round(m + elecciones.MARGEN_2C, 3)
+
+
+def _del_material(d, sid, archivo):
+    """(clave del campo `archivo`, entrada del catálogo) del vídeo `archivo` si está en el material del segmento."""
+    if not isinstance(archivo, str) or not archivo:
+        raise ErrorEdicion("falta el archivo")
+    try:
+        api = Api(d)
+        seg = api._segmento(sid, "clips")
+    except ErrorApi as x:
+        raise ErrorEdicion(str(x)) from None
+    entradas = cat.cargar(d)
+    idx = elecciones.indice(entradas)
+    for e in propuesta.material(seg, entradas, "video"):
+        if archivo in propuesta._nombres(e):
+            return elecciones.clave(e, idx), e
+    raise ErrorEdicion(f"{archivo}: no está en el material del segmento {sid}")
+
+
+def _rango_valido(clave, e, entrada, salida):
+    if not salida > entrada:
+        raise ErrorEdicion(f"la salida ({salida:g}) debe ser mayor que la entrada ({entrada:g})")
+    total = e.get("duracion_s")
+    if entrada < 0 or (total and salida > float(total) + elecciones.EPS):
+        raise ErrorEdicion(f"{clave}: el rango {entrada:g}–{salida:g} s queda fuera del vídeo "
+                           f"(0–{total if total else '?'} s)")
+
+
+def _solapa(sid, trozos, clave, entrada, salida, ignorar=()):
+    """Error si [entrada, salida) pisa un trozo `elegido` del mismo vídeo (salvo los índices de `ignorar`)."""
+    for i, t in enumerate(trozos):
+        if i in ignorar or t["archivo"] != clave or t.get("estado") != "elegido":
+            continue
+        if entrada < t["salida_s"] - elecciones.EPS and salida > t["entrada_s"] + elecciones.EPS:
+            raise ErrorEdicion(f"{clave}: el rango {entrada:g}–{salida:g} s solapa con {ref_de(sid, t)} "
+                               f"({t['entrada_s']:g}–{t['salida_s']:g} s), que ya está elegido")
+
+
+def _dependientes(trozos, k):
+    """Índices de los trozos cuyo `tras` apunta al k-ésimo (misma regla que `_editar`: el del mismo archivo más cercano)."""
+    res = []
+    for i, t in enumerate(trozos):
+        tr = t.get("tras")
+        if not isinstance(tr, dict) or i == k:
+            continue
+        mismos = [j for j, o in enumerate(trozos) if o["archivo"] == tr["archivo"] and j != i]
+        if mismos and min(mismos, key=lambda j: abs(trozos[j]["entrada_s"] - tr["entrada_s"])) == k:
+            res.append(i)
+    return res
+
+
+def nuevo(d, sid, archivo, entrada_s, salida_s=None, duracion_s=None, compases=None, voz=False, tras=None,
+          inicio=False):
+    """Añade al segmento un trozo `elegido` (origen «añadido») del vídeo `archivo`, que ha de estar en el material del
+    segmento. El final, con una de: `salida_s`, `duracion_s` o `compases` (lo que ocupan n compases en cualquier punto
+    del tramo, más MARGEN_2C; sin tramo, 4 s). Sin `tras` (una ref) ni `inicio`, va en su hora. Rechaza un rango fuera del
+    vídeo o que solape con otro trozo elegido del mismo vídeo. El trozo nuevo sale en `cambios` con `ref_antes` null."""
+    if sum(x is not None for x in (salida_s, duracion_s, compases)) != 1:
+        raise ErrorEdicion("da una de salida_s, duracion_s o compases")
+    if tras and inicio:
+        raise ErrorEdicion("da tras o inicio, no los dos")
+    entrada = round(_num(entrada_s, "entrada_s"), 3)
+    clave, e = _del_material(d, sid, archivo)
+    trozos = _trozos(d, sid)
+    if salida_s is not None:
+        salida = _num(salida_s, "salida_s")
+    elif duracion_s is not None:
+        if _num(duracion_s, "duracion_s") <= 0:
+            raise ErrorEdicion("la duración debe ser positiva")
+        salida = entrada + float(duracion_s)
+    else:
+        if isinstance(compases, bool) or not isinstance(compases, int) or compases < 1:
+            raise ErrorEdicion("compases debe ser un entero de 1 en adelante")
+        salida = entrada + _largo_compases(Api(d)._tramo(sid)[0], compases)
+    salida = round(salida, 3)
+    _rango_valido(clave, e, entrada, salida)
+    _solapa(sid, trozos, clave, entrada, salida)
+    marca = None
+    if tras:
+        sid_t, archivo_t, entrada_t = _partir(tras)
+        if sid_t != sid:
+            raise ErrorEdicion(f"{tras}: no está en el segmento {sid}")
+        t = trozos[_buscar(trozos, tras, sid_t, archivo_t, entrada_t)]
+        marca = {"archivo": t["archivo"], "entrada_s": t["entrada_s"]}
+    elif inicio:
+        marca = "inicio"
+    nuevo_t = {"archivo": clave, "entrada_s": entrada, "salida_s": salida, "estado": "elegido", "ancla": None,
+               "voz": bool(voz), "origen": "añadido"}
+    if marca is not None:
+        nuevo_t["tras"] = marca
+    return _editar(d, [], None, sids=(sid,), agregar=lambda datos: [(sid, nuevo_t)])
+
+
+def sustituir(d, ref, por_ref=None, por_archivo=None, entrada_s=None):
+    """Lo nuevo ocupa el sitio de `ref` (su `tras`, su ancla y su duración) y `ref` pasa a `propuesto`. Lo nuevo es un
+    trozo existente (`por_ref`: pasa a elegido y su salida se ajusta a la duración) o un rango nuevo de un vídeo del
+    material (`por_archivo` y `entrada_s`). Si el vídeo no da para tanta duración, lo que dé, con aviso. Lo que iba tras
+    `ref` va ahora tras lo nuevo."""
+    if (por_ref is None) == (por_archivo is None):
+        raise ErrorEdicion("da una de por_ref o por_archivo (con entrada_s)")
+    sid, archivo, entrada = _partir(ref)
+    trozos = _trozos(d, sid)
+    k = _buscar(trozos, ref, sid, archivo, entrada)
+    viejo = trozos[k]
+    largo = viejo["salida_s"] - viejo["entrada_s"]
+    clave_viejo = {"archivo": viejo["archivo"], "entrada_s": viejo["entrada_s"]}
+    deps = _dependientes(trozos, k)
+    idx_cat = elecciones.indice(cat.cargar(d))
+    avisos = []
+
+    def tope(clave, entrada_n):
+        """Salida de lo nuevo: entrada + largo, sin pasar del final del vídeo (con aviso si recorta)."""
+        total = (idx_cat.get(clave) or {}).get("duracion_s")
+        salida = entrada_n + largo
+        if total and salida > float(total) + elecciones.EPS:
+            avisos.append(f"{clave}: el vídeo dura {float(total):g} s y desde {entrada_n:g} s da {float(total) - entrada_n:g} s "
+                          f"({largo:g} s tenía {ref_de(sid, viejo)}); queda más corto")
+            salida = float(total)
+        return round(salida, 3)
+
+    def heredado(nuevo_t):
+        """Lo del sitio: el ancla y el `tras` del viejo."""
+        nuevo_t["ancla"] = viejo.get("ancla")
+        nuevo_t.pop("tras", None)
+        tr = viejo.get("tras")
+        if tr is not None and not (isinstance(tr, dict) and tr["archivo"] == nuevo_t["archivo"]
+                                   and abs(tr["entrada_s"] - nuevo_t["entrada_s"]) <= TOLERANCIA_S):
+            nuevo_t["tras"] = json.loads(json.dumps(tr))
+
+    if por_ref is not None:
+        if por_archivo is not None or entrada_s is not None:
+            raise ErrorEdicion("da una de por_ref o por_archivo (con entrada_s), no las dos")
+        sid2, archivo2, entrada2 = _partir(por_ref)
+        if sid2 != sid:
+            raise ErrorEdicion(f"{por_ref}: no está en el segmento {sid}")
+        k2 = _buscar(trozos, por_ref, sid2, archivo2, entrada2)
+        if k2 == k:
+            raise ErrorEdicion(f"{ref}: no se puede sustituir por sí mismo")
+        otro = trozos[k2]
+        if otro.get("estado") == "elegido":
+            raise ErrorEdicion(f"{por_ref}: ya está elegido; para cambiarlo de sitio usa mover")
+        salida = tope(otro["archivo"], otro["entrada_s"])
+        _solapa(sid, trozos, otro["archivo"], otro["entrada_s"], salida, ignorar=(k, k2))
+        nueva_clave = {"archivo": otro["archivo"], "entrada_s": otro["entrada_s"]}
+        refs = [ref, por_ref]
+
+        def mutar(i, t, ctx, av):
+            if i == 0:
+                return _a_propuesto(t)
+            cambio = {"estado": "elegido", "salida_s": salida}
+            hecho = dict(t, **cambio)
+            heredado(hecho)
+            cambio["ancla"] = hecho["ancla"]
+            cambio["tras"] = hecho.get("tras")
+            av.extend(avisos)
+            return cambio
+
+        anadir_args = {}
+    else:
+        if entrada_s is None:
+            raise ErrorEdicion("con por_archivo hace falta entrada_s")
+        entrada_n = round(_num(entrada_s, "entrada_s"), 3)
+        clave, e = _del_material(d, sid, por_archivo)
+        if clave == viejo["archivo"] and abs(entrada_n - viejo["entrada_s"]) <= TOLERANCIA_S:
+            raise ErrorEdicion(f"{ref}: ya es ese rango")
+        salida = tope(clave, entrada_n)
+        _rango_valido(clave, e, entrada_n, salida)
+        _solapa(sid, trozos, clave, entrada_n, salida, ignorar=(k,))
+        nuevo_t = {"archivo": clave, "entrada_s": entrada_n, "salida_s": salida, "estado": "elegido", "ancla": None,
+                   "voz": False, "origen": "añadido"}
+        heredado(nuevo_t)
+        nueva_clave = {"archivo": clave, "entrada_s": entrada_n}
+        refs = [ref]
+
+        def mutar(i, t, ctx, av):
+            av.extend(avisos)
+            return _a_propuesto(t)
+
+        anadir_args = {"agregar": lambda datos: [(sid, nuevo_t)]}
+
+    def retocar(datos):
+        for j in deps:
+            if datos[sid][j].get("tras") == clave_viejo:
+                datos[sid][j]["tras"] = dict(nueva_clave)
+
+    return _editar(d, refs, mutar, retocar=retocar, **anadir_args)
+
+
+def _a_propuesto(t):
+    """Cambio de un trozo que deja su sitio: propuesto, sin ancla (un propuesto no puede tenerla) y sin `tras`."""
+    return {"estado": "propuesto", "ancla": None, "tras": None}
 
 
 def fijar_voz(d, refs, on):

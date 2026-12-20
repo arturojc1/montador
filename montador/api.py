@@ -406,6 +406,30 @@ class Api:
         celdas = self._celdas() if tipo == "foto" else {}
         return [self._ficha(e, idx, celdas) for e in propuesta.material(seg, entradas, tipo)]
 
+    def api_material(self, sid):
+        """El cajón de material: los vídeos del segmento por orden de grabación, cada uno con sus trozos del estudio
+        como `rangos` [{ref, entrada_s, salida_s, estado}] (vacío si no tiene ninguno). Barato: no compone nada.
+        {sid, material: [{archivo, id, proxy, hoja, duracion_s, fecha, hora, dia, descripcion, rangos}]}."""
+        from .edicion import ref_de
+        seg = self._segmento(sid, "clips")
+        entradas = catalogo.cargar(self.d)
+        idx = elecciones.indice(entradas)
+        trozos = self._leer_estudio(sid, "clips") or []
+        por_archivo = {}
+        for t in trozos:
+            por_archivo.setdefault(t["archivo"], []).append(
+                {"ref": ref_de(sid, t), "entrada_s": t["entrada_s"], "salida_s": t["salida_s"],
+                 "estado": t.get("estado")})
+        res = []
+        for e in propuesta.material(seg, entradas, "video"):
+            f = self._ficha(e, idx, {})
+            fecha = f["fecha"] or ""
+            res.append({"archivo": f["archivo"], "id": f["id"], "proxy": f["proxy"], "hoja": f["hoja"],
+                        "duracion_s": f["duracion_s"], "fecha": fecha, "hora": fecha[11:16], "dia": f["dia"],
+                        "descripcion": f["descripcion"],
+                        "rangos": sorted(por_archivo.get(f["archivo"], ()), key=lambda r: r["entrada_s"])})
+        return {"sid": sid, "material": res}
+
     # --- frases ---
     def api_frases(self, sid):
         seg = self._segmento(sid, "clips")
@@ -792,7 +816,7 @@ class Api:
         """{accion, refs, ...} -> 200 {lote, cambios, avisos} | 400 {errores}. «ajustar» ya es la música, de ahí `accion`."""
         from . import edicion       # edicion importa Api: aquí para evitar el import circular
         accion, refs = a.get("accion"), a.get("refs")
-        if accion in ACCIONES_FOTOS and refs is None:
+        if (accion in ACCIONES_FOTOS or accion == "nuevo") and refs is None:
             refs = []
         if not isinstance(refs, list) or not all(isinstance(r, str) for r in refs):
             return 400, {"errores": ["«refs» debe ser una lista de refs"]}
@@ -814,6 +838,15 @@ class Api:
             if ref is None:
                 return 400, {"errores": ["dividir: da exactamente una ref"]}
             r = edicion.dividir(self.d, ref, a.get("en_s"))
+        elif accion == "nuevo":
+            r = edicion.nuevo(self.d, a.get("sid"), a.get("archivo"), a.get("entrada_s"), salida_s=a.get("salida_s"),
+                              duracion_s=a.get("duracion_s"), compases=a.get("compases"), voz=bool(a.get("voz")),
+                              tras=a.get("tras"), inicio=bool(a.get("inicio")))
+        elif accion == "sustituir":
+            if ref is None:
+                return 400, {"errores": ["sustituir: da exactamente una ref"]}
+            r = edicion.sustituir(self.d, ref, por_ref=a.get("por_ref"), por_archivo=a.get("por_archivo"),
+                                  entrada_s=a.get("entrada_s"))
         elif accion == "voz":
             r = edicion.fijar_voz(self.d, refs, a.get("on"))
         elif accion == "estado":
@@ -986,6 +1019,8 @@ class Api:
             return 200, self.api_segmento(a.get("sid"))
         if op == "catalogo":
             return 200, self.api_catalogo(a.get("sid"))
+        if op == "material":
+            return 200, self.api_material(a.get("sid"))
         if op == "fotos":
             return 200, self.api_fotos(a.get("sid"))
         if op == "vista_foto":
