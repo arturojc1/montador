@@ -176,6 +176,8 @@ class Manejador(BaseHTTPRequestHandler):
         llamar = self.server.api.llamar
         if p in (["proyecto"], ["musica"], ["linea"], ["estado"]):
             return self._json(*llamar(p[0], {}))
+        if p == ["tiempos_render"]:
+            return self._json(*llamar("tiempos_render", {}))
         if p == ["previa"]:
             return self._json(*llamar("previa_al_dia", {}))
         if p == ["frases"]:

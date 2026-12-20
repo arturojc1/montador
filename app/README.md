@@ -101,7 +101,14 @@ anterior al encargo.
   vez) y manda a la página `tarea-progreso` y `tarea-fin` (`{tipo, ok, resultado | error, incompleta?}`). La
   previa se escribe en un temporal y se mueve al acabar, así que cancelarla no deja nada. En la final, el 1080p y
   cada salida se mueven al terminar cada una; cancelar entre medias puede dejar una versión incompleta, que se
-  avisa y no se borra. La carpeta de las versiones finales es `Montajes/` o `$MONTADOR_MONTAJES`.
+  avisa y no se borra. «Exportar…» abre un diálogo (perfil, alcance y extras; recuerda perfil y extras) y Rust valida las opciones y las muestra en la confirmación nativa. La carpeta de las versiones finales es `Montajes/` o `$MONTADOR_MONTAJES`.
+- **Tope de memoria:** la previa y la final se lanzan con `systemd-run --user --scope -p MemoryMax=<60 % de la RAM>
+  -p MemorySwapMax=0 -p OOMPolicy=continue nice -n 10 …` (`tope_de_memoria`, en `src/tareas.rs`), para que un render
+  que se dispare no deje el equipo colgado. Antes se prueba una vez que `systemd-run --user --scope` funciona (si
+  no hay bus de usuario, se lanza sin tope y con `nice`). `OOMPolicy=continue` evita que systemd mate todo el ámbito,
+  de modo que el montador llega a contar el fallo: si ffmpeg muere con SIGKILL (-9), el error es «La exportación se
+  ha quedado sin memoria; prueba con 1080p o cierra otras aplicaciones» (`sin_memoria` en la línea final de
+  `--progreso`). La CLI a mano no lleva tope: se pone igual, a mano (ver el README).
 - **Edición directa:** recortar y reordenar tomas en la línea llaman a las operaciones `editar` y `deshacer` de la
   API (las mismas que usa Claude), y todo cambio se puede deshacer.
 - **Calidad de previsualización** (Ver ›): `calidad_previa` en los ajustes, `"normal"` o `"ligera"`; el menú manda

@@ -9,7 +9,7 @@ Arturo pasa una o varias carpetas con vídeos, fotos y audio, y recibe un montaj
 
 ## Lo que manda sobre todo lo demás
 1. **Arturo decide el contenido, tú la técnica.** La estructura, el título, el tono, las escenas, las frases, las fotos y la música las decide él: en la lluvia de ideas y en el estudio. Ni la prisa ni un «confío en ti» te dejan saltarte esas dos fases. Cuando hay prisa, se acortan, pero no desaparecen (ver «Con prisa»).
-2. **Nada en alta sin un «sí, renderiza» explícito** que llegue después de que haya visto la versión en baja. `montador final` exige `--confirmado`, y solo lo pasas con ese sí.
+2. **Nada en alta sin un «sí, renderiza» explícito** que llegue después de que haya visto la versión en baja. `montador final` exige `--confirmado`, y solo lo pasas con ese sí. Vale para **cualquier perfil** (1080 o 4K) y **cualquier alcance** (todo, un segmento o un tramo): cada exportación pide su propio sí, y un «sí» a una no cubre otra distinta.
 3. **Los originales no se tocan:** ni se mueven, ni se renombran, ni se copian, ni se borran.
 4. **No instales ni descargues nada sin permiso.** Eso incluye modelos de Whisper (solo `small` de la caché) y canciones.
 5. **Las versiones se llaman «<Título> vN»**, en `Vídeos/Montajes/<Título>/`. Nunca «(anterior)» y nunca se sobrescribe.
@@ -29,7 +29,7 @@ Arturo pasa una o varias carpetas con vídeos, fotos y audio, y recibe un montaj
 | Propuesta | `montador proponer [--rehacer SEG]` |
 | Estudio | `montador estudio [--puerto 8766]`. Se abre la URL que imprime, en el navegador. |
 | Baja | `montador montar --baja`: segmentos y montaje a 540p en `previas/` |
-| Final | `montador final --confirmado`, solo tras el «sí, renderiza» |
+| Final | `montador final --confirmado [--perfil 4k\|1080] [--segmento ID \| --desde S --hasta S] [--extras a,b,…]`, solo tras el «sí, renderiza» |
 
 ## Fases y dónde paras
 **1. Entrada.**
@@ -65,19 +65,23 @@ Arturo pasa una o varias carpetas con vídeos, fotos y audio, y recibe un montaj
 - Con lo guardado, comprueba los avisos de falta o sobra antes de montar. Si algo no cabe, díselo: no rellenes ni recortes a escondidas.
 
 **5. Montaje en baja.**
-- Lanza `montar --baja`. Mira las hojas de `previas/`, comprueba las duraciones y los avisos, y pásale los vídeos 540p de cada segmento y el montaje completo.
+- Lanza `montar --baja`. Mira las hojas de `previas/`, comprueba las duraciones y los avisos, y pásale los vídeos 540p de cada segmento y el montaje completo. Los de cada segmento terminan con la transición horneada (fundido a negro y negro después, salvo con «corte»): para ver las transiciones, el montaje completo.
 - Itera en el estudio hasta que te dé el visto bueno.
+- Al pedirle el sí, dile qué saldría: perfil, alcance y las salidas nuevas (máster 4K, copia 1080p, capítulos y miniaturas) además de las de siempre.
 
 **6. Final.**
-- Solo tras el «sí, renderiza»: `final --confirmado`.
-- Dale las rutas en `Vídeos/Montajes/<Título>/`: la versión 1080p, la previsualización a 540p, la versión de móvil (720p) y el `.mlt` de Shotcut.
+- Solo tras el «sí, renderiza»: `final --confirmado`. Ese sí debe nombrar lo que se va a hacer (perfil y alcance); si pide otro perfil o alcance, otro sí.
+- Opciones: `--perfil 4k|1080` (por defecto 1080), `--segmento ID` o `--desde S --hasta S` (segundos de la Línea; no se combinan), `--extras` entre `copia1080,capitulos,miniaturas,movil,previa,mlt` (`--extras ""` = ninguno). Por defecto, sin `--perfil` ni `--extras`: previa, móvil y `.mlt`. Con `--perfil 4k` sin `--extras`: `copia1080,capitulos,miniaturas`. Un `--extras` explícito sustituye a esos valores. `copia1080` se ignora con 1080 y `capitulos` en un parcial (con aviso).
+- **Lánzala siempre con tope de memoria**, porque la CLI no lo lleva (la app sí): `systemd-run --user --scope -p MemoryMax=<~60 % de la RAM> -p MemorySwapMax=0 -p OOMPolicy=continue nice -n 10 montador final --confirmado …`. Si ffmpeg muere sin memoria, dilo y propón 1080p.
+- Antes de lanzar un 4K, avisa de que tarda unas 3-4 veces más que el 1080p y de que ocupa unos 30 MB por segundo de vídeo en disco.
+- Dale las rutas de `Vídeos/Montajes/<Título>/`: el máster (`<Título> vN.mp4`, 1080p o 2160p), y según lo pedido la copia 1080p, la previsualización a 540p, el móvil (720p), el `.mlt` de Shotcut, los capítulos y las cuatro miniaturas. En un parcial los nombres llevan el sufijo del segmento o del tramo.
 - Si se para por un pico de más de −1 dBTP, cuéntaselo.
 
 ## Con prisa
 - Junta las preguntas en un solo mensaje: título, estructura propuesta con un segmento por día y una canción para cada uno, desfases y canciones dudosas. Espera la respuesta.
 - Lanza `catalogar --sin-voces` si no hay tiempo para Whisper.
 - Ofrécele revisar en el estudio solo lo esencial (la música y quitar las tomas que no quiera) y montar en baja enseguida.
-- Lo que **no** cambia: él aprueba la estructura y dice «listo» en el estudio antes de montar. La alta va solo con «sí, renderiza».
+- Lo que **no** cambia: él aprueba la estructura y dice «listo» en el estudio antes de montar. La alta va solo con «sí, renderiza», sea cual sea el perfil o el alcance.
 
 ## Errores típicos
 | Tentación | Lo correcto |
@@ -88,4 +92,5 @@ Arturo pasa una o varias carpetas con vídeos, fotos y audio, y recibe un montaj
 | Poner de título el nombre de una carpeta | Preguntar el título. |
 | Escribir descripciones sin abrir las hojas | Abrir cada hoja de contacto antes de describir. |
 | «La baja ya está bien, hago la final» | Esperar el «sí, renderiza». |
+| «Me pidió la final en 1080, así que el 4K o un tramo también vale» | Cada perfil y cada alcance pide su propio «sí, renderiza». |
 | Lanzar `catalogar` con voces sin avisar | Avisar de que puede tardar mucho, o usar `--sin-voces`. |

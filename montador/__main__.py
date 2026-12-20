@@ -6,7 +6,7 @@ import signal
 import subprocess
 import sys
 
-from . import catalogo, edicion, estudio, montaje, musica, propuesta, proxies, proyecto, rpc, voces
+from . import catalogo, edicion, estudio, montaje, musica, propuesta, proxies, proyecto, render, rpc, voces
 
 
 def cmd_nuevo(args):
@@ -163,6 +163,8 @@ def _con_progreso(args, tarea):
         linea = {"error": msg}
         if getattr(e, "incompleta", None):
             linea["incompleta"] = e.incompleta
+        if isinstance(e, render.SinMemoria) or (isinstance(e, subprocess.CalledProcessError) and e.returncode == -9):
+            linea["sin_memoria"] = True
         _evento(linea)
         return 1
     finally:
@@ -182,23 +184,56 @@ def cmd_montar(args):
     print(f"Montaje en baja v{r['version']} ({_seg(r['dur_s'])}): {r['salida']}")
 
 
+def _opciones_final(args):
+    """(perfil, alcance, extras) de `final` a partir de las opciones; None donde no se pidió nada (los valores por
+    defecto los resuelve montaje.final). ValueError en español si las opciones se contradicen."""
+    if args.segmento is not None and (args.desde is not None or args.hasta is not None):
+        raise ValueError("--segmento y --desde/--hasta son excluyentes: o un segmento o un tramo")
+    if (args.desde is None) != (args.hasta is None):
+        raise ValueError("un tramo necesita --desde y --hasta a la vez")
+    if args.perfil is not None and args.perfil not in montaje.PERFILES:
+        raise ValueError(f"perfil no válido: {args.perfil!r} (vale {' o '.join(montaje.PERFILES)})")
+    alcance = None
+    if args.segmento is not None:
+        alcance = {"tipo": "segmento", "id": args.segmento}
+    elif args.desde is not None:
+        alcance = {"tipo": "tramo", "desde": args.desde, "hasta": args.hasta}
+    extras = None
+    if args.extras is not None:
+        extras = [e.strip() for e in args.extras.split(",") if e.strip()]
+        malos = [e for e in extras if e not in montaje.EXTRAS]
+        if malos:
+            raise ValueError(f"extra no válido: {', '.join(malos)} (valen {', '.join(montaje.EXTRAS)})")
+    return args.perfil, alcance, extras
+
+
 def cmd_final(args):
     if not args.confirmado:
         raise ValueError("la versión final solo se renderiza con --confirmado, "
                          "después de revisar la versión en baja (montador montar --baja)")
+
+    def lanzar(progreso=None):
+        perfil, alcance, extras = _opciones_final(args)
+        return montaje.final(_dir_proyecto(args), confirmado=True, progreso=progreso, perfil=perfil,
+                             alcance=alcance, extras=extras)
     if args.progreso:
-        return _con_progreso(args, lambda ev: montaje.final(_dir_proyecto(args), confirmado=True, progreso=ev))
+        return _con_progreso(args, lanzar)
     d = _dir_proyecto(args)
-    print("Segmentos (1080p) y unión; puede tardar…", flush=True)
-    r = montaje.final(d, confirmado=True)
+    _opciones_final(args)
+    print("Segmentos y unión; puede tardar…", flush=True)
+    r = lanzar()
     _lineas_segmentos(d, r["segmentos"])
     print(f"Versión final v{r['version']} ({_seg(r['dur_s'])}), pico real {_db(r['pico_db'])}:")
-    for clave in ("final", "previa", "movil", "mlt"):
-        print(f"  {r['rutas'][clave]}")
-    if r["mlt_validado"]:
-        print("El .mlt se ha validado con melt.")
-    else:
-        print("AVISO: no está el melt de Shotcut (/snap/shotcut/current): el .mlt no se ha validado.")
+    for ruta in r["rutas"].values():
+        for una in ruta if isinstance(ruta, list) else [ruta]:
+            print(f"  {una}")
+    for a in r.get("avisos") or ():
+        print(f"AVISO: {a}")
+    if "mlt" in r["rutas"]:
+        if r["mlt_validado"]:
+            print("El .mlt se ha validado con melt.")
+        else:
+            print("AVISO: no está el melt de Shotcut (/snap/shotcut/current): el .mlt no se ha validado.")
 
 
 def cmd_proxies(args):
@@ -448,11 +483,19 @@ def construir_parser():
     p.add_argument("--progreso", action="store_true", help="una línea JSON por evento en stdout y, al final, el resultado")
     p.set_defaults(func=cmd_montar)
 
-    p = sub.add_parser("final", help="versión final en Montajes/<título>/ (1080p, 540p, móvil y .mlt); "
+    p = sub.add_parser("final", help="versión final en Montajes/<título>/ (por defecto 1080p, 540p, móvil y .mlt; 4K y tramos con opciones); "
                                      "solo con --confirmado")
     p.add_argument("--proyecto", help="carpeta del proyecto (montaje/); por defecto, la actual")
     p.add_argument("--confirmado", action="store_true",
                    help="el autor ha visto la versión en baja y ha dado el visto bueno al render en alta")
+    p.add_argument("--perfil", metavar="4k|1080",
+                   help="alto del máster (por defecto 1080; con 4k, sin --extras: copia1080,capitulos,miniaturas)")
+    p.add_argument("--segmento", metavar="ID", help="exporta solo ese segmento")
+    p.add_argument("--desde", type=float, metavar="S", help="inicio del tramo (s de la Línea); pide --hasta")
+    p.add_argument("--hasta", type=float, metavar="S", help="fin del tramo (s de la Línea); pide --desde")
+    p.add_argument("--extras", metavar="a,b,…",
+                   help="salidas además del máster: " + ", ".join(montaje.EXTRAS) +
+                        " (sustituye a las de por defecto; «» = ninguna)")
     p.add_argument("--progreso", action="store_true", help="una línea JSON por evento en stdout y, al final, el resultado")
     p.set_defaults(func=cmd_final)
 

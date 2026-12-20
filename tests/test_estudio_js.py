@@ -399,7 +399,7 @@ window.__TAURI__ = enApp ? {
     if (nombre === "api") return { estado: 200, cuerpo: { segmentos: [], titulo: "Picos" } };
     return null;
   } },
-  event: { listen: async (nombre, f) => { oyentes[nombre] = f; return () => {}; } },
+  event: { listen: async (nombre, f) => { const antes = oyentes[nombre]; oyentes[nombre] = ev => { if (antes) antes(ev); return f(ev); }; return () => {}; } },
 } : undefined;
 const temas = [];
 class HTMLElement { constructor(escribe) { this.isContentEditable = false; this.escribe = escribe; } matches() { return this.escribe; } }
@@ -628,7 +628,7 @@ window.__TAURI__ = enApp ? {
     if (nombre in respuestas) { const r = respuestas[nombre]; return typeof r === "function" ? r(a) : r; }
     return null;
   } },
-  event: { listen: async (nombre, f) => { oyentes[nombre] = f; return () => {}; } },
+  event: { listen: async (nombre, f) => { const antes = oyentes[nombre]; oyentes[nombre] = ev => { if (antes) antes(ev); return f(ev); }; return () => {}; } },
 } : undefined;
 class HTMLElement { constructor(escribe) { this.escribe = escribe; } matches() { return this.escribe; } }
 const ctx = vm.createContext({
@@ -1040,7 +1040,7 @@ window.__TAURI__ = !enApp ? undefined : {
     if (nombre === "claude_historial") return [];
     return null;
   } },
-  event: { listen: async (nombre, f) => { oyentes[nombre] = f; return () => {}; } },
+  event: { listen: async (nombre, f) => { const antes = oyentes[nombre]; oyentes[nombre] = ev => { if (antes) antes(ev); return f(ev); }; return () => {}; } },
 };
 class HTMLElement { constructor(escribe) { this.escribe = escribe; } matches() { return this.escribe; } }
 const ctx = vm.createContext({
@@ -2428,7 +2428,7 @@ const document = U();
 document.querySelector = sel => els[sel] || (els[sel] = U());
 const escDoc = {};
 document.addEventListener = (tipo, f) => { (escDoc[tipo] = escDoc[tipo] || []).push(f); };
-for (const id of ["#compilar-boton", "#compilar-previa", "#compilar-final", "#compilar-cancelar", "#compilar-carpeta", "#compilar-fin-cerrar"]) {
+for (const id of ["#compilar-boton", "#compilar-previa", "#compilar-exportar", "#exp-ok", "#compilar-cancelar", "#compilar-carpeta", "#compilar-fin-cerrar"]) {
   els[id] = U(); els[id].addEventListener = (tipo, f) => { if (tipo === "click") clics[id] = f; };
 }
 const window = U();
@@ -2459,6 +2459,7 @@ const ctx = vm.createContext({
 });
 const fuentes = process.argv[process.argv.length - 1].split("|");
 for (const f of fuentes) vm.runInContext(fs.readFileSync(f, "utf8"), ctx);
+const exportar = async () => { await clics["#compilar-exportar"](); await pausa(); await clics["#exp-ok"](); await pausa(); };
 const run = code => vm.runInContext(code, ctx);
 const esperar = () => new Promise(r => setImmediate(r));
 const pausa = async () => { for (let k = 0; k < 20; k++) await esperar(); };
@@ -2512,20 +2513,20 @@ const llamadas = nombre => invocaciones.filter(i => i.nombre === nombre).map(i =
   // final: la página ya no pregunta (lo hace Rust dentro de `compilar`); solo pasa `avisoPrevia` y, si Rust dice que
   // no, vuelve al reposo sin mostrar un error
   mensajes.length = 0; finalRechazada = true; alDia = false;
-  await clics["#compilar-final"](); await pausa();
+  await exportar();
   res.final_no = { invocaciones: llamadas("compilar").slice(1), en_curso: els["#compilar-boton"].disabled, fin_visible: els["#compilar-fin"].hidden === false };
   finalRechazada = false; alDia = true;
-  await clics["#compilar-final"](); await pausa();
+  await exportar();
   res.final_al_dia = llamadas("compilar").pop();
   oyentes["tarea-fin"]({ payload: { tipo: "final", ok: false, error: "x" } });
   // si falla la consulta de la previa, la final sigue y el diálogo avisa
   previaFalla = true;
-  await clics["#compilar-final"](); await pausa();
+  await exportar();
   res.final_previa_falla = llamadas("compilar").pop();
   previaFalla = false;
   oyentes["tarea-fin"]({ payload: { tipo: "final", ok: false, error: "x" } });
   alDia = false;
-  await clics["#compilar-final"](); await pausa();
+  await exportar();
   res.final_si = llamadas("compilar");
   res.confirm_final = mensajes.length;
   res.cancelar_reactivado = els["#compilar-cancelar"].disabled;
@@ -2534,9 +2535,10 @@ const llamadas = nombre => invocaciones.filter(i => i.nombre === nombre).map(i =
   ev({ paso: "segmento", i: 1, n: 2, id: "a" }); ev({ hecho_s: 5, total_s: 5 });
   ev({ paso: "segmento", i: 2, n: 2, id: "b" }); ev({ hecho_s: 5, total_s: 5 });
   ev({ paso: "unir" }); ev({ hecho_s: 10, total_s: 10 });
+  ev({ paso: "copia1080" }); ev({ hecho_s: 10, total_s: 10 });
   ev({ paso: "previa" }); ev({ hecho_s: 10, total_s: 10 });
   ev({ paso: "movil" }); ev({ hecho_s: 10, total_s: 10 });
-  ev({ paso: "mlt" });
+  ev({ paso: "mlt" }); ev({ paso: "capitulos" }); ev({ paso: "miniaturas" });
   res.anchos_final = anchos;
   oyentes["tarea-fin"]({ payload: { tipo: "final", ok: true, resultado: { rutas: { final: "/v/Montajes/Picos/Picos v3.mp4", previa: "x", movil: "y", mlt: "z" } } } });
   res.fin_final = els["#compilar-fin-texto"].textContent;
@@ -2546,7 +2548,8 @@ const llamadas = nombre => invocaciones.filter(i => i.nombre === nombre).map(i =
   // doble clic en Final: una sola confirmación
   oyentes["tarea-fin"]({ payload: { tipo: "final", ok: false, error: "x" } });
   const antesDoble = llamadas("compilar").length;
-  const d1 = clics["#compilar-final"](), d2 = clics["#compilar-final"]();
+  await clics["#compilar-exportar"](); await pausa();
+  const d1 = clics["#exp-ok"](), d2 = clics["#exp-ok"]();
   await d1; await d2; await pausa();
   res.doble_confirm = llamadas("compilar").length - antesDoble;
   oyentes["tarea-fin"]({ payload: { tipo: "final", ok: false, error: "x" } });
@@ -2614,12 +2617,12 @@ class TestCompilar(unittest.TestCase):
     def test_final_la_confirma_rust_no_la_pagina(self):
         a = self.app
         # rechazada por Rust: se invocó con el aviso (no hay previa al día), sin error visible y sin confirm() de la página
-        self.assertEqual(a["final_no"]["invocaciones"], [{"tipo": "final", "avisoPrevia": True}])
+        self.assertEqual(a["final_no"]["invocaciones"], [{"tipo": "final", "avisoPrevia": True, "opciones": {"perfil": "4k", "alcance": "todo", "extras": ["copia1080", "capitulos", "miniaturas"]}}])
         self.assertFalse(a["final_no"]["fin_visible"])
-        self.assertEqual(a["final_al_dia"], {"tipo": "final", "avisoPrevia": False})
-        self.assertEqual(a["final_si"][-1], {"tipo": "final", "avisoPrevia": True})
+        self.assertEqual(a["final_al_dia"], {"tipo": "final", "avisoPrevia": False, "opciones": {"perfil": "4k", "alcance": "todo", "extras": ["copia1080", "capitulos", "miniaturas"]}})
+        self.assertEqual(a["final_si"][-1], {"tipo": "final", "avisoPrevia": True, "opciones": {"perfil": "4k", "alcance": "todo", "extras": ["copia1080", "capitulos", "miniaturas"]}})
         self.assertEqual(a["confirm_final"], 0)
-        self.assertEqual(a["final_previa_falla"], {"tipo": "final", "avisoPrevia": True})
+        self.assertEqual(a["final_previa_falla"], {"tipo": "final", "avisoPrevia": True, "opciones": {"perfil": "4k", "alcance": "todo", "extras": ["copia1080", "capitulos", "miniaturas"]}})
 
     def test_progreso_pinta_barra(self):
         a = self.app
@@ -2635,7 +2638,7 @@ class TestCompilar(unittest.TestCase):
         self.assertTrue(a["fin_visible"] and a["fin_carpeta_visible"] and a["fin_boton_activo"])
         self.assertTrue(a["fin_barra_oculta"])
         self.assertEqual(a["abrir_carpeta"], [{"ruta": "/v/P/montaje/previas"}])
-        self.assertEqual(a["fin_final"], "Versión final lista: Picos v3.mp4")
+        self.assertEqual(a["fin_final"], "Exportación lista: Picos v3.mp4")
         self.assertEqual(a["abrir_carpeta_final"], {"ruta": "/v/Montajes/Picos"})
 
     def test_fin_error_muestra_mensaje_e_incompleta(self):
@@ -2662,7 +2665,7 @@ class TestCompilar(unittest.TestCase):
         a = self.app["anchos_final"]
         self.assertEqual(a, sorted(a))
         self.assertEqual(a[0], 0)
-        self.assertEqual((a[3], a[5], a[-1]), (70, 85, 98))
+        self.assertEqual((a[3], a[5], a[-1]), (60, 72, 99))
 
     def test_boton_desactivado_en_curso(self):
         a = self.app
@@ -2671,6 +2674,274 @@ class TestCompilar(unittest.TestCase):
         self.assertEqual(a["previa_doble"], 1)
         self.assertEqual(a["rechazo_texto"], "No se pudo compilar: ya hay una tarea en curso")
         self.assertTrue(a["rechazo_activo"])
+
+
+ARNES_EXPORTAR = r"""
+const fs = require("fs"), vm = require("vm");
+function U() {
+  const guardado = {};
+  return new Proxy(function () {}, {
+    get(t, k) {
+      if (k in guardado) return guardado[k];
+      if (k === Symbol.toPrimitive) return () => 0;
+      if (k === Symbol.iterator) return function* () {};
+      if (k === "then") return undefined;
+      if (k === "length") return 0;
+      return (guardado[k] = U());
+    },
+    set(t, k, v) { guardado[k] = v; return true; },
+    apply() { return U(); },
+    construct() { return U(); },
+  });
+}
+class El {
+  constructor() { this.checked = false; this.disabled = false; this.hidden = false; this.value = ""; this.textContent = ""; this.oyentes = {};
+    this.abierto = false; this.opciones = []; this.classList = { toggle() {}, add() {}, remove() {} }; this.style = {}; }
+  addEventListener(t, f) { (this.oyentes[t] = this.oyentes[t] || []).push(f); }
+  showModal() { this.abierto = true; } close() { this.abierto = false; }
+  replaceChildren(...hijos) { this.opciones = hijos; } append(...hijos) { this.opciones.push(...hijos); }
+}
+const invocaciones = [], oyentes = {}, els = {}, almacen = {};
+let tiempos = { "4k": null, "1080": null }, alDia = false, linea = null, finalRechazada = false;
+async function fetch() { return { status: 200, json: async () => ({ segmentos: [] }) }; }
+const document = U();
+document.querySelector = sel => els[sel] || (els[sel] = U());
+document.createElement = tag => { const e = new El(); e.tag = tag; return e; };
+const IDS = ["#compilar-boton", "#compilar-previa", "#compilar-exportar", "#compilar-cancelar", "#compilar-carpeta", "#compilar-fin-cerrar",
+  "#compilar-fin", "#compilar-fin-texto", "#compilar-fin-detalle", "#compilar-barra", "#compilar-texto", "#compilar-relleno",
+  "#exportar", "#exp-ok", "#exp-cancelar", "#exp-estimacion", "#exp-segmento", "#exp-tramo-texto",
+  "#exp-perfil-4k", "#exp-perfil-1080", "#exp-alcance-todo", "#exp-alcance-segmento", "#exp-alcance-tramo",
+  ...["copia1080", "previa", "movil", "mlt", "capitulos", "miniaturas"].map(x => "#exp-extra-" + x)];
+for (const id of IDS) els[id] = new El();
+const window = U();
+window.addEventListener = () => {};
+window.__MONTADOR_MEDIOS__ = undefined;
+window.__TAURI__ = {
+  core: { invoke: async (nombre, a) => {
+    invocaciones.push({ nombre, a });
+    if (nombre === "estado_app") return { tema: "oscuro", generacion: 1, proyecto: "/v/P/montaje", recientes: [] };
+    if (nombre === "api") {
+      if (a.op === "previa_al_dia") return { estado: 200, cuerpo: { al_dia: alDia, previa: null } };
+      if (a.op === "tiempos_render") return { estado: 200, cuerpo: tiempos };
+      if (a.op === "linea") return { estado: 200, cuerpo: linea };
+      return { estado: 200, cuerpo: { segmentos: [], titulo: "Picos" } };
+    }
+    if (nombre === "claude_historial") return [];
+    if (nombre === "compilar" && finalRechazada) throw "la versión final no se ha confirmado";
+    return null;
+  } },
+  event: { listen: async (nombre, f) => { const antes = oyentes[nombre]; oyentes[nombre] = ev => { if (antes) antes(ev); return f(ev); }; return () => {}; } },
+};
+class HTMLElement { constructor(escribe) { this.escribe = escribe; } matches() { return this.escribe; } }
+const ctx = vm.createContext({
+  HTMLElement, document, window, location: { hash: "" }, fetch, URLSearchParams,
+  localStorage: { getItem: k => (k in almacen ? almacen[k] : null), setItem: (k, v) => { almacen[k] = String(v); } },
+  confirm: () => true,
+  setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, performance, Date, Math, JSON, Promise, Map, Set, Array, Object,
+  Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp, isFinite, parseFloat, parseInt, Boolean,
+});
+const fuentes = process.argv[process.argv.length - 1].split("|");
+for (const f of fuentes) vm.runInContext(fs.readFileSync(f, "utf8"), ctx);
+const run = code => vm.runInContext(code, ctx);
+const esperar = () => new Promise(r => setImmediate(r));
+const pausa = async () => { for (let k = 0; k < 20; k++) await esperar(); };
+const llamadas = nombre => invocaciones.filter(i => i.nombre === nombre).map(i => i.a);
+const clic = async id => { for (const f of els[id].oyentes.click || []) await f({}); await pausa(); };
+const cambia = async (id, props) => { Object.assign(els[id], props); for (const f of els[id].oyentes.change || []) await f({ target: els[id] }); await pausa(); };
+const abrir = async () => { await clic("#compilar-exportar"); };
+const estado = () => {
+  const x = {};
+  for (const k of ["copia1080", "previa", "movil", "mlt", "capitulos", "miniaturas"]) x[k] = { marcada: els["#exp-extra-" + k].checked, desactivada: els["#exp-extra-" + k].disabled };
+  return { abierto: els["#exportar"].abierto, perfil4k: els["#exp-perfil-4k"].checked, perfil1080: els["#exp-perfil-1080"].checked,
+    todo: els["#exp-alcance-todo"].checked, segmento: els["#exp-alcance-segmento"].checked, tramo: els["#exp-alcance-tramo"].checked,
+    tramo_desactivado: els["#exp-alcance-tramo"].disabled, tramo_texto: els["#exp-tramo-texto"].textContent,
+    select_desactivado: els["#exp-segmento"].disabled, titulos: els["#exp-segmento"].opciones.map(o => o.textContent),
+    estimacion: els["#exp-estimacion"].textContent, extras: x };
+};
+const lineaDe = total => ({ titulo: "Picos", duracion_s: total, segmentos: [
+  { id: "dia1", titulo: "Día 1", inicio_s: 0, duracion_s: 40, errores: [] }, { id: "dia2", titulo: "Día 2", inicio_s: 40, duracion_s: total - 40 },
+  // no se pueden exportar: con errores (falta material) o sin duración (sin tramo de música)
+  { id: "roto", titulo: "Roto", inicio_s: total, duracion_s: 10, errores: ["falta material: 3 s"] },
+  { id: "vacio", titulo: "Vacío", inicio_s: total, duracion_s: 0, errores: [] }] });
+const SALIDA = {};
+(async () => {
+  await pausa();
+  run(`st.proyecto = { titulo: "Picos" }`);
+  linea = lineaDe(100);
+  const res = {};
+  await abrir();
+  res.defecto = estado();
+  await clic("#exp-ok");
+  res.invoca_defecto = llamadas("compilar").pop();
+  oyentes["tarea-fin"]({ payload: { tipo: "final", ok: false, error: "x" } });
+  res.guardado_tras_exportar = almacen["estudio.exportar"] || null;
+
+  // 1080: la copia se queda sin enviar (aunque siga marcada) y vuelve con 4K
+  await abrir();
+  await cambia("#exp-perfil-1080", { checked: true });
+  res.en_1080 = estado();
+  await clic("#exp-ok");
+  res.invoca_1080 = llamadas("compilar").pop();
+  oyentes["tarea-fin"]({ payload: { tipo: "final", ok: false, error: "x" } });
+  await abrir();
+  res.recordado_1080 = estado();
+  await cambia("#exp-perfil-4k", { checked: true });
+  res.vuelve_4k = estado();
+  await clic("#exp-cancelar");
+  res.cancelado_cerrado = estado().abierto;
+  res.cancelado_invoca = llamadas("compilar").length;
+
+  // un segmento: sin capítulos
+  await abrir();
+  await cambia("#exp-perfil-4k", { checked: true });
+  await cambia("#exp-alcance-segmento", { checked: true });
+  await cambia("#exp-segmento", { value: "dia2" });
+  res.en_segmento = estado();
+  await clic("#exp-ok");
+  res.invoca_segmento = llamadas("compilar").pop();
+  oyentes["tarea-fin"]({ payload: { tipo: "final", ok: false, error: "x" } });
+
+  // marcas: el tramo se habilita y envía desde/hasta
+  run(`L.marcas = { a: 12.5, b: 40 }`);
+  await abrir();
+  await cambia("#exp-perfil-4k", { checked: true });
+  res.con_marcas = estado();
+  await cambia("#exp-alcance-tramo", { checked: true });
+  res.estimacion_tramo = els["#exp-estimacion"].textContent;
+  await clic("#exp-ok");
+  res.invoca_tramo = llamadas("compilar").pop();
+  oyentes["tarea-fin"]({ payload: { tipo: "final", ok: false, error: "x" } });
+  run(`L.marcas = { a: 10, b: 10.6 }`);
+  await abrir();
+  res.tramo_corto = els["#exp-alcance-tramo"].disabled;
+  await clic("#exp-cancelar");
+  run(`L.marcas = { a: null, b: null }`);
+
+  // estimación con tiempos medidos
+  tiempos = { "4k": 2.5, "1080": 0.8 };
+  await abrir();
+  await cambia("#exp-perfil-4k", { checked: true });
+  res.est_4k = els["#exp-estimacion"].textContent;
+  await cambia("#exp-perfil-1080", { checked: true });
+  res.est_1080 = els["#exp-estimacion"].textContent;
+  await clic("#exp-cancelar");
+  res.pidio_tiempos = llamadas("api").filter(a => a.op === "tiempos_render").length;
+
+  // fin con la lista de archivos y error de memoria tal cual
+  await abrir();
+  await clic("#exp-ok");
+  oyentes["tarea-progreso"]({ payload: { tipo: "final", evento: { paso: "copia1080" } } });
+  oyentes["tarea-progreso"]({ payload: { tipo: "final", evento: { hecho_s: 5, total_s: 10 } } });
+  res.paso_copia = els["#compilar-texto"].textContent;
+  oyentes["tarea-progreso"]({ payload: { tipo: "final", evento: { paso: "miniaturas" } } });
+  res.paso_miniaturas = els["#compilar-texto"].textContent;
+  oyentes["tarea-fin"]({ payload: { tipo: "final", ok: true, resultado: { rutas: {
+    final: "/m/Picos/Picos v1.mp4", copia1080: "/m/Picos/Picos v1 (1080p).mp4", capitulos: "/m/Picos/Picos v1 – capítulos.txt",
+    miniaturas: ["/m/Picos/Picos v1 – miniatura 1.jpg", "/m/Picos/Picos v1 – miniatura 2.jpg"] },
+    avisos: ["YouTube pide al menos 3 capítulos y hay 2: no los mostrará"] } } });
+  res.fin_texto = els["#compilar-fin-texto"].textContent;
+  res.fin_detalle = els["#compilar-fin-detalle"].textContent;
+  res.fin_carpeta = run(`COMP.carpeta`);
+  await abrir();
+  await clic("#exp-ok");
+  oyentes["tarea-fin"]({ payload: { tipo: "final", ok: false, error: "La exportación se ha quedado sin memoria; prueba con 1080p o cierra otras aplicaciones" } });
+  res.fin_memoria = els["#compilar-fin-texto"].textContent;
+
+  // sin tiempos medidos y sin la Línea cargada: la frase genérica
+  tiempos = { "4k": null, "1080": null };
+  await abrir();
+  res.est_generica = els["#exp-estimacion"].textContent;
+  res.tramo_sin_marcas = els["#exp-alcance-tramo"].disabled;
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+def _exportar(almacen_previo=None):
+    import json
+    r = subprocess.run([NODE, "-e", ARNES_EXPORTAR, "--", "x", "x", JS + "|" + JS_COMPILAR], capture_output=True, text=True,
+                       timeout=60, stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestExportar(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.r = _exportar()
+
+    def test_exportar_por_defecto_4k_con_copia_capitulos_miniaturas(self):
+        d = self.r["defecto"]
+        self.assertTrue(d["abierto"] and d["perfil4k"] and not d["perfil1080"])
+        self.assertTrue(d["todo"] and not d["segmento"] and not d["tramo"])
+        marcadas = [k for k, v in d["extras"].items() if v["marcada"]]
+        self.assertEqual(sorted(marcadas), ["capitulos", "copia1080", "miniaturas"])
+        self.assertFalse(any(v["desactivada"] for v in d["extras"].values()))
+        self.assertEqual(d["titulos"], ["Día 1", "Día 2"], "sin los segmentos con errores ni de duración 0")
+
+    def test_marcas_habilitan_tramo(self):
+        self.assertTrue(self.r["defecto"]["tramo_desactivado"])
+        c = self.r["con_marcas"]
+        self.assertFalse(c["tramo_desactivado"])
+        self.assertEqual(c["tramo_texto"], "Entre las marcas (0:12,5–0:40)")
+        self.assertEqual(self.r["invoca_tramo"]["opciones"],
+                         {"perfil": "4k", "alcance": "tramo", "desde": 12.5, "hasta": 40, "extras": ["copia1080", "miniaturas"]})
+        self.assertTrue(self.r["tramo_sin_marcas"])
+        self.assertTrue(self.r["tramo_corto"], "un tramo de menos de 1 s no se puede exportar")
+
+    def test_copia_solo_con_4k(self):
+        a = self.r["en_1080"]["extras"]["copia1080"]
+        self.assertTrue(a["desactivada"])
+        self.assertEqual(self.r["invoca_1080"]["opciones"]["perfil"], "1080")
+        self.assertEqual(self.r["invoca_1080"]["opciones"]["extras"], ["capitulos", "miniaturas"])
+        self.assertFalse(self.r["vuelve_4k"]["extras"]["copia1080"]["desactivada"])
+
+    def test_capitulos_solo_con_todo(self):
+        s = self.r["en_segmento"]
+        self.assertTrue(s["extras"]["capitulos"]["desactivada"])
+        self.assertFalse(s["select_desactivado"])
+        self.assertEqual(self.r["invoca_segmento"]["opciones"],
+                         {"perfil": "4k", "alcance": "segmento", "segmento": "dia2", "extras": ["copia1080", "miniaturas"]})
+        self.assertTrue(self.r["defecto"]["select_desactivado"])
+
+    def test_opciones_recordadas(self):
+        import json
+        g = json.loads(self.r["guardado_tras_exportar"])
+        self.assertEqual(g["perfil"], "4k")
+        self.assertEqual(sorted(g["extras"]), ["capitulos", "copia1080", "miniaturas"])
+        self.assertNotIn("alcance", g)
+        # recordado el 1080: al reabrir sigue en 1080 y el alcance vuelve a «todo»
+        r = self.r["recordado_1080"]
+        self.assertTrue(r["perfil1080"] and r["todo"] and not r["tramo"])
+        self.assertTrue(r["extras"]["copia1080"]["marcada"])       # la casilla recuerda lo marcado aunque esté desactivada
+
+    def test_invoca_compilar_con_opciones(self):
+        self.assertEqual(self.r["invoca_defecto"],
+                         {"tipo": "final", "avisoPrevia": True,
+                          "opciones": {"perfil": "4k", "alcance": "todo", "extras": ["copia1080", "capitulos", "miniaturas"]}})
+        self.assertEqual(self.r["cancelado_invoca"], 2)          # Cancelar no invoca nada más
+        self.assertFalse(self.r["cancelado_cerrado"])
+
+    def test_estimacion_con_y_sin_tiempos(self):
+        self.assertIn("1:40", self.r["est_4k"])
+        self.assertIn("unos 4 min", self.r["est_4k"])            # 100 s × 2,5
+        self.assertIn("unos 1 min", self.r["est_1080"])          # 100 s × 0,8 = 80 s
+        self.assertIn("4K tarda unas 3-4 veces más que 1080p", self.r["est_generica"])
+        self.assertIn("0:27,5", self.r["estimacion_tramo"])
+        self.assertGreaterEqual(self.r["pidio_tiempos"], 1)
+
+    def test_progreso_de_los_pasos_nuevos_y_fin(self):
+        self.assertRegex(self.r["paso_copia"], r"^Compilando: copia 1080p · \d+ %$")
+        self.assertRegex(self.r["paso_miniaturas"], r"^Compilando: miniaturas · \d+ %$")
+        self.assertEqual(self.r["fin_texto"], "Exportación lista: Picos v1.mp4")
+        self.assertEqual(self.r["fin_detalle"], "Archivos escritos:\n  Picos v1.mp4\n  Picos v1 (1080p).mp4\n  Picos v1 – capítulos.txt\n"
+                                                "  Picos v1 – miniatura 1.jpg\n  Picos v1 – miniatura 2.jpg\n"
+                                                "Aviso: YouTube pide al menos 3 capítulos y hay 2: no los mostrará")
+        self.assertEqual(self.r["fin_carpeta"], "/m/Picos")
+        self.assertEqual(self.r["fin_memoria"], "No se pudo compilar: La exportación se ha quedado sin memoria; "
+                                                "prueba con 1080p o cierra otras aplicaciones")
 
 
 
@@ -3867,7 +4138,7 @@ const pendiente = () => run(`insProgramar("volumen", -12, ["d1/A.mp4@20.0"], v =
     };
     // compilar la final con un deslizador por guardar: la edición va antes que la consulta de la previa y que `compilar`
     pendiente();
-    await run(`compilarFinal()`);
+    await run(`exportarAhora({ perfil: "1080", alcance: "todo", extras: [] })`);
     res.final_orden = orden.splice(0); run(`COMP.enCurso = null`);
     pendiente();
     await run(`compilarPrevia()`);

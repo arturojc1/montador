@@ -48,7 +48,10 @@ proyecto (o con `--proyecto`):
 | Propuesta automática | `bin/montador proponer` |
 | Estudio web | `bin/montador estudio` (abre un servidor en `127.0.0.1`) |
 | Versión en baja | `bin/montador montar --baja` (540p, en `previas/`) |
-| Versión final | `bin/montador final --confirmado` (1080p, 540p, móvil y `.mlt` de Shotcut) |
+| Versión final | `bin/montador final --confirmado` (1080p, 540p, móvil y `.mlt` de Shotcut); con `--perfil 4k\|1080`, `--segmento ID` o `--desde S --hasta S` (un segmento o un tramo, en segundos de la Línea) y `--extras copia1080,capitulos,miniaturas,movil,previa,mlt` (ver la [guía](docs/GUIA.md#opciones-de-exportación)). Por la CLI no hay tope de memoria: ver la nota de abajo |
+
+Un 4K gasta bastante memoria: la app lanza la final con un tope (ver [app/README.md](app/README.md)); por la CLI, lánzala
+tú igual, con `systemd-run --user --scope -p MemoryMax=<~60 % de la RAM> -p MemorySwapMax=0 -p OOMPolicy=continue nice -n 10 bin/montador final --confirmado …`.
 
 `bin/montador --help` lista todas, también las de edición (`linea`, `trozo`, `segmento` y `deshacer`), que son las
 que usa el Claude de la app.
@@ -61,7 +64,7 @@ que usa el Claude de la app.
   directamente**: recortas una toma arrastrando su borde (con imán al compás), reordenas arrastrando, y el
   inspector del lateral izquierdo ajusta voz, volumen, estado y comentarios; todo se guarda solo y se deshace
   (Ctrl+Z o «Deshacer»);
-- **Compilar ▾** en la cabecera: la previa (540p) o la final (1080p, móvil y Shotcut), en segundo plano y con
+- **Compilar ▾** en la cabecera: la previa (540p) o **Exportar…**, un diálogo con el perfil (4K o 1080p), qué exportar (todo, un segmento o lo que hay entre las marcas) y los extras (copia 1080p, capítulos de YouTube, miniaturas, móvil, previa y Shotcut), en segundo plano y con
   prioridad baja, con barra de progreso y **Cancelar** (una previa cancelada no deja nada; una final a medias avisa
   de lo que haya quedado, sin borrar);
 - **Ver › Calidad de previsualización**: «Normal» o «Ligera». La ligera reproduce proxies de 426×240 (los crea la

@@ -667,17 +667,22 @@ fn emisor_tarea(app: &AppHandle) -> Emisor {
 }
 
 /// Compila la previa (540p) o la final. La final la confirma aquí mismo el diálogo nativo (solo sigue con «Sí,
-/// renderiza»); `aviso_previa` es informativo (la página sabe si hay previa al día) y solo añade texto al diálogo.
+/// renderiza»), con las `opciones` (validadas aquí con listas cerradas) en el texto; `aviso_previa` es informativo (la página sabe si hay previa al día) y solo añade texto al diálogo.
 /// Es `async` para poder esperar al diálogo sin bloquear el hilo principal. Vuelve en cuanto la tarea arranca.
 #[tauri::command]
 async fn compilar(
     tipo: String,
     aviso_previa: Option<bool>,
+    opciones: Option<tareas::OpcionesExportar>,
     app: AppHandle,
     tareas: State<'_, Arc<Tareas>>,
 ) -> Result<(), String> {
     if tipo != "previa" && tipo != "final" {
         return Err(format!("tipo de compilación desconocido: {tipo}"));
+    }
+    // opciones inválidas: error antes de cualquier diálogo
+    if let Some(o) = &opciones {
+        tareas::validar_opciones(o)?;
     }
     // sin proyecto abierto, error antes de cualquier diálogo
     let montaje = estado(&app).puente.proyecto().ok_or("no hay ningún proyecto abierto")?;
@@ -694,13 +699,13 @@ async fn compilar(
         }
         d.blocking_show()
     };
-    tareas.iniciar_confirmado(emisor_tarea(&app), &tipo, &titulo, aviso_previa.unwrap_or(false), &preguntar)
+    tareas.iniciar_confirmado(emisor_tarea(&app), &tipo, &titulo, aviso_previa.unwrap_or(false), opciones.as_ref(), &preguntar)
 }
 
 /// Genera los proxies ligeros (426×240) que faltan. Vuelve enseguida.
 #[tauri::command]
 fn generar_ligeros(app: AppHandle, tareas: State<'_, Arc<Tareas>>) -> Result<(), String> {
-    tareas.iniciar(emisor_tarea(&app), "ligeros")
+    tareas.iniciar(emisor_tarea(&app), "ligeros", None)
 }
 
 /// Cancela la tarea en curso (en otro hilo: espera a que acabe). Llega `tarea-fin`.

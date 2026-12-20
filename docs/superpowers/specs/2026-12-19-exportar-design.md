@@ -124,6 +124,38 @@ Se recuerdan entre sesiones en `localStorage`. Por defecto:
 - Las salidas parciales y el aviso de lo que quedó escrito siguen las reglas actuales («…en_curso…» y no se borra el máster).
 - La skill `montaje-video` y `docs/GUIA.md` documentan las opciones nuevas. La regla «nada en alta sin un sí, renderiza» se aplica igual a cualquier perfil.
 
+### Memoria acotada: unión por fragmentos *(añadido el 2026-12-19 a petición de Arturo)*
+
+Arturo quiere exportar vídeos largos en 4K sin que se sature la memoria del equipo. Hoy cada toma ya se recodifica sola,
+pero la composición de un segmento y la unión de los segmentos abren todas sus entradas en una sola orden de ffmpeg.
+En 4K, la memoria crece con el número de entradas.
+
+- **Transición horneada.** El fundido a negro de los últimos `dur_s` y el hueco de negro en silencio se renderizan al
+  final de cada segmento (y en las tarjetas). El resultado final es el mismo que hoy, pero sin que la unión tenga que
+  mezclar nada.
+- **Unión sin recodificar.**
+  - Todos los fragmentos salen con los mismos parámetros: resolución, fps, códec, perfil, nivel, pix_fmt, `timebase`
+    y AAC 48 kHz.
+  - Se juntan con el demuxer `concat` y `-c copy`, con memoria casi constante.
+  - Si los saltos de audio AAC en las uniones dan clics, el audio se recodifica entero en un paso aparte (es barato) y
+    el vídeo sigue copiándose.
+  - El techo de tasa de bits y las etiquetas bt709 se aplican a cada fragmento.
+- **Tomas por tandas.** Dentro de un segmento, las tomas intermedias se componen en tandas de pocas entradas, como
+  máximo N (lo fija la medida), y se juntan igual. La música y el ducking van en un paso solo de audio sobre el
+  segmento entero.
+- **Medida antes y después.** Se mide el pico de memoria (`/usr/bin/time -v`, «Maximum resident set size») de:
+  - un export 1080p completo de la copia de prueba;
+  - un tramo 4K de unos 30 s.
+
+  Las cifras quedan en el informe. Objetivo: que el pico no dependa del número de segmentos ni de la duración.
+- **Tope en la app.** Las tareas de exportar de la app se lanzan con
+  `systemd-run --user --scope -p MemoryMax=<60 % de la RAM> -p MemorySwapMax=0`.
+  - Si se supera, el proceso muere y la app dice: «La exportación se ha quedado sin memoria; prueba con 1080p o
+    cierra otras aplicaciones».
+  - Así no se cuelga el equipo.
+  - Si no hay `systemd-run`, se lanza como hoy.
+- La previa (540p) usa la misma unión: también gana.
+
 ### Decisiones de detalle *(de Claude, tras la revisión del diseño)*
 
 - **Nombres de archivo:**

@@ -38,7 +38,7 @@ try {
         <button id="compilar-boton" type="button" aria-haspopup="true">Compilar ▾</button>
         <div id="compilar-menu" class="compilar-menu" hidden>
           <button id="compilar-previa" type="button">Previa (540p)</button>
-          <button id="compilar-final" type="button">Final…</button>
+          <button id="compilar-exportar" type="button">Exportar…</button>
         </div>
       </div>
     </div>
@@ -341,6 +341,38 @@ try {
   </div>
   <p id="zoom-desc" class="zoom-desc"></p>
 </div>
+
+<dialog id="exportar" class="exportar" aria-labelledby="exp-titulo">
+  <h2 id="exp-titulo" class="exp-titulo">Exportar</h2>
+  <fieldset class="exp-grupo">
+    <legend>Perfil</legend>
+    <label class="casilla exp-op"><input type="radio" name="exp-perfil" id="exp-perfil-4k" checked><span>4K, para la tele y YouTube</span></label>
+    <label class="casilla exp-op"><input type="radio" name="exp-perfil" id="exp-perfil-1080"><span>1080p</span></label>
+  </fieldset>
+  <fieldset class="exp-grupo">
+    <legend>Qué exportar</legend>
+    <label class="casilla exp-op"><input type="radio" name="exp-alcance" id="exp-alcance-todo" checked><span>Todo el montaje</span></label>
+    <div class="exp-fila">
+      <label class="casilla exp-op"><input type="radio" name="exp-alcance" id="exp-alcance-segmento"><span>Un segmento</span></label>
+      <select id="exp-segmento" aria-label="Segmento a exportar" disabled></select>
+    </div>
+    <label class="casilla exp-op"><input type="radio" name="exp-alcance" id="exp-alcance-tramo" disabled><span id="exp-tramo-texto">Entre las marcas</span></label>
+  </fieldset>
+  <fieldset class="exp-grupo">
+    <legend>Extras</legend>
+    <label class="casilla exp-op"><input type="checkbox" id="exp-extra-copia1080"><span>Copia 1080p (solo con 4K)</span></label>
+    <label class="casilla exp-op"><input type="checkbox" id="exp-extra-capitulos"><span>Capítulos de YouTube (solo con todo el montaje)</span></label>
+    <label class="casilla exp-op"><input type="checkbox" id="exp-extra-miniaturas"><span>Miniaturas (4 imágenes)</span></label>
+    <label class="casilla exp-op"><input type="checkbox" id="exp-extra-movil"><span>Versión para móvil</span></label>
+    <label class="casilla exp-op"><input type="checkbox" id="exp-extra-previa"><span>Previa 540p</span></label>
+    <label class="casilla exp-op"><input type="checkbox" id="exp-extra-mlt"><span>Proyecto de Shotcut</span></label>
+  </fieldset>
+  <p id="exp-estimacion" class="exp-estimacion"></p>
+  <div class="exp-botones">
+    <button id="exp-cancelar" type="button">Cancelar</button>
+    <button id="exp-ok" type="button" class="exp-principal">Exportar</button>
+  </div>
+</dialog>
 
 <template id="tpl-trozo">
   <article class="trozo">

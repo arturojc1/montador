@@ -96,16 +96,19 @@ def zoom_perspective(W, H, ritmo=ZOOM_POR_S, fps=FPS):
 
 def cadena_foto(i, frames, W, H, orientacion=1, ritmo=ZOOM_POR_S, giro=0):
     """[i:v] (un único fotograma) -> [v{i}]: enderezada (EXIF y giro del autor), encajada en W×H sobre negro (una
-    vez), repetida `frames` veces y con el zoom lento subpíxel."""
+    vez), repetida `frames` veces y con el zoom lento subpíxel. `setparams=range=tv`: el JPEG llega marcado como rango
+    completo y el RGB saldría convertido a yuvj420p; todos los fragmentos tienen que ser iguales para unirse sin
+    recodificar."""
     return (f"[{i}:v]{ROTACION.get(orientacion, '')}{GIRO.get(giro or 0, '')}"
             f"scale={W}:{H}:force_original_aspect_ratio=decrease:"
             f"flags=lanczos,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=gbrp,"
             f"loop=loop={frames - 1}:size=1:start=0,setpts=N/{FPS}/TB,{zoom_perspective(W, H, ritmo)},"
-            f"trim=end_frame={frames},format=yuv420p[v{i}]")
+            f"trim=end_frame={frames},setparams=range=tv,format=yuv420p[v{i}]")
 
 
-def segmento_fotos(p, seg, eleccion, tramo, salida, alto=540):
-    """Renderiza el segmento `fotos` en `salida` (mp4 W×alto, 25 fps, yuv420p, AAC 48 kHz).
+def segmento_fotos(p, seg, eleccion, tramo, salida, alto=540, hueco_f=0):
+    """Renderiza el segmento `fotos` en `salida` (mp4 W×alto, 25 fps, yuv420p, AAC 48 kHz; con `hueco_f`
+    fotogramas más de transición horneada: fundido a negro y negro en silencio).
 
     p: directorio del proyecto (para el catálogo); seg: el segmento de proyecto.json; eleccion: estudio/<id>.json
     ({fotos, final, compases_por_foto}) o, ya calculado, el resultado de `plan`; tramo: el del segmento."""
@@ -117,19 +120,24 @@ def segmento_fotos(p, seg, eleccion, tramo, salida, alto=540):
     total = tramo["fin_s"] - tramo["inicio_s"]
     n_total = render.frames_total(tramo)
     inicios = [round(f["t_segmento_s"] * FPS) for f in pl["fotos"]] + [n_total]
-    cmd, partes, etiquetas = [], [], []
+    frames_fotos = [inicios[i + 1] - inicios[i] for i in range(len(pl["fotos"]))]
     for i, f in enumerate(pl["fotos"]):
-        frames = inicios[i + 1] - inicios[i]
-        if frames <= 0:
+        if frames_fotos[i] <= 0:
             raise ValueError(f"{que}: la foto {f['archivo']} no ocupa ningún fotograma")
         if not f.get("ruta") or not os.path.isfile(f["ruta"]):
             raise ValueError(f"{que}: no encuentro la foto {f.get('ruta') or f['archivo']}")
-        cmd += ["-noautorotate", "-i", f["ruta"]]
-        partes.append(cadena_foto(i, frames, W, H, orientacion_exif(f["ruta"]), giro=f.get("giro", 0)))
-        etiquetas.append(f"[v{i}]")
-    n = len(pl["fotos"])
-    partes.append("".join(etiquetas) + f"concat=n={n}:v=1:a=0,format=yuv420p[vout]")
-    cmd += render.entrada_musica(tramo, total, que)
-    partes.append(render.cadena_musica(n, total, ganancia=render.ganancia_musica(tramo, total)))
-    partes.append("[mus]" + render.limitador(total))
-    render.codificar(cmd, partes, salida, alto, n_total, que)
+
+    def foto(i, j):
+        f = pl["fotos"][i]
+        return (["-noautorotate", "-i", f["ruta"]],
+                cadena_foto(j, frames_fotos[i], W, H, orientacion_exif(f["ruta"]), giro=f.get("giro", 0)), [])
+    # el vídeo por tandas de pocas fotos (cada JPEG se decodifica entero: decenas a la vez agotan la memoria) y un
+    # paso solo de audio con el vídeo copiado
+    with render.directorio_de_trabajo(salida) as tomas_dir:
+        fragmentos = render.video_por_tandas(frames_fotos, foto, tomas_dir, W, H, alto, que, hueco_f)
+        lista = os.path.join(tomas_dir, "tandas.txt")
+        render.lista_concat(fragmentos, lista)
+        cmd = ["-f", "concat", "-safe", "0", "-i", lista, *render.entrada_musica(tramo, total, que)]
+        partes = [render.cadena_musica(1, total, ganancia=render.ganancia_musica(tramo, total)),
+                  "[mus]" + render.limitador(total)]
+        render.audio_sobre_video(cmd, partes, salida, n_total, que, hueco_f)

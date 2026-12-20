@@ -14,38 +14,241 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, Weak};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
+use std::time::{Duration, Instant};
 
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::claude::{Emisor, ENTORNO_QUITADO};
 use crate::puente::Puente;
 
 pub const YA_HAY: &str = "ya hay una tarea en curso";
+/// Lo que se espera a la sonda de `systemd-run` antes de darla por mala.
+const SONDA_LIMITE: Duration = Duration::from_secs(3);
 /// Tras SIGTERM, lo que se espera antes de SIGKILL.
 const ESPERA_TERM: Duration = Duration::from_secs(3);
 
-/// La línea de órdenes de una tarea (`previa`, `final` o `ligeros`): prioridad baja y el CLI del montador.
-pub fn orden_tarea(montador: &Path, tipo: &str) -> Option<Vec<String>> {
-    let args: [&str; 3] = match tipo {
-        "previa" => ["montar", "--baja", "--progreso"],
-        "final" => ["final", "--confirmado", "--progreso"],
-        "ligeros" => ["proxies", "--ligeros", "--progreso"],
+/// Los extras que admite `montador final --extras` (la lista cerrada). Es una copia de `EXTRAS` de `montador/montaje.py`:
+/// un test (`extras_coinciden_con_montaje_py`) la compara con el fichero para que no se desfasen.
+pub const EXTRAS: [&str; 6] = ["copia1080", "capitulos", "miniaturas", "movil", "previa", "mlt"];
+/// El orden en que el montador los hace (`ORDEN_EXTRAS` de `montaje.py`) y en que se nombran en la confirmación.
+const ORDEN_EXTRAS: [&str; 6] = ["copia1080", "previa", "movil", "mlt", "capitulos", "miniaturas"];
+
+/// Lo que la página pide al exportar. Rust lo valida con listas cerradas (`validar_opciones`) antes de pintar nada.
+#[derive(Debug, Clone, Deserialize)]
+pub struct OpcionesExportar {
+    pub perfil: String,
+    pub alcance: String,
+    pub segmento: Option<String>,
+    pub desde: Option<f64>,
+    pub hasta: Option<f64>,
+    pub extras: Vec<String>,
+}
+
+/// ¿Es un id de segmento aceptable? `^[A-Za-z0-9_-]{1,64}$`.
+fn id_valido(s: &str) -> bool {
+    (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// Valida las opciones contra listas cerradas. Lo que sale de aquí es seguro de pasar como argumentos al CLI.
+pub fn validar_opciones(o: &OpcionesExportar) -> Result<(), String> {
+    if !["4k", "1080"].contains(&o.perfil.as_str()) {
+        return Err(format!("perfil no válido: {}", o.perfil));
+    }
+    match o.alcance.as_str() {
+        "todo" => {
+            if o.segmento.is_some() || o.desde.is_some() || o.hasta.is_some() {
+                return Err("«todo» no admite segmento ni tramo".into());
+            }
+        }
+        "segmento" => {
+            let Some(id) = o.segmento.as_deref() else { return Err("falta el segmento".into()) };
+            if !id_valido(id) {
+                return Err("id de segmento no válido".into());
+            }
+            if o.desde.is_some() || o.hasta.is_some() {
+                return Err("un segmento no admite tramo".into());
+            }
+        }
+        "tramo" => {
+            if o.segmento.is_some() {
+                return Err("un tramo no admite segmento".into());
+            }
+            match (o.desde, o.hasta) {
+                // como el motor: un tramo dura al menos 1 s (con la misma holgura de redondeo)
+                (Some(d), Some(h)) if d.is_finite() && h.is_finite() && d >= 0.0 && h - d >= 1.0 - 1e-9 => {}
+                _ => return Err("tramo no válido: hace falta 0 ≤ desde y que dure al menos 1 s".into()),
+            }
+        }
+        otro => return Err(format!("alcance no válido: {otro}")),
+    }
+    for (i, e) in o.extras.iter().enumerate() {
+        if !EXTRAS.contains(&e.as_str()) {
+            return Err(format!("extra no válido: {e}"));
+        }
+        if o.extras[..i].contains(e) {
+            return Err(format!("extra repetido: {e}"));
+        }
+    }
+    Ok(())
+}
+
+/// La memoria total en bytes según el texto de `/proc/meminfo`.
+fn memoria_total(meminfo: &str) -> Option<u64> {
+    let l = meminfo.lines().find(|l| l.starts_with("MemTotal:"))?;
+    let kb: u64 = l.split_whitespace().nth(1)?.parse().ok()?;
+    Some(kb * 1024)
+}
+
+/// El tope de memoria de un render: el 60 % de la RAM, solo si `systemd-run --user --scope` funciona de verdad en este
+/// equipo (existe y consigue abrir el ámbito; sin bus de usuario falla). Se prueba una vez. `None`: se lanza sin tope.
+pub fn tope_de_memoria() -> Option<u64> {
+    static TOPE: OnceLock<Option<u64>> = OnceLock::new();
+    *TOPE.get_or_init(|| {
+        let tope = memoria_total(&std::fs::read_to_string("/proc/meminfo").ok()?)? / 100 * 60;
+        let Ok(mut hijo) = Command::new("systemd-run")
+            .args(["--user", "--scope", "-q", "-p", &format!("MemoryMax={tope}"), "-p", "MemorySwapMax=0", "-p", "OOMPolicy=continue", "true"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            return None;
+        };
+        // con un tiempo límite: un bus colgado no debe dejar la app esperando
+        let limite = Instant::now() + SONDA_LIMITE;
+        loop {
+            match hijo.try_wait() {
+                Ok(Some(s)) => return s.success().then_some(tope),
+                Ok(None) if Instant::now() < limite => std::thread::sleep(Duration::from_millis(20)),
+                _ => {
+                    let _ = hijo.kill();
+                    let _ = hijo.wait();
+                    return None;
+                }
+            }
+        }
+    })
+}
+
+/// La línea de órdenes de una tarea (`previa`, `final` o `ligeros`): prioridad baja y el CLI del montador. Con tope de
+/// memoria disponible (`tope_de_memoria`), la previa y la final van en un ámbito de systemd con `MemoryMax`.
+pub fn orden_tarea(montador: &Path, tipo: &str, opciones: Option<&OpcionesExportar>) -> Option<Vec<String>> {
+    // la sonda solo para las tareas que llevan tope
+    let tope = if matches!(tipo, "previa" | "final") { tope_de_memoria() } else { None };
+    orden_tarea_con(montador, tipo, opciones, tope)
+}
+
+/// `orden_tarea` con el tope de memoria (bytes) dado: `None` es la línea de hoy, sin `systemd-run`.
+pub fn orden_tarea_con(
+    montador: &Path,
+    tipo: &str,
+    opciones: Option<&OpcionesExportar>,
+    tope: Option<u64>,
+) -> Option<Vec<String>> {
+    let mut args: Vec<String> = match tipo {
+        "previa" => vec!["montar".into(), "--baja".into(), "--progreso".into()],
+        "final" => vec!["final".into(), "--confirmado".into(), "--progreso".into()],
+        "ligeros" => vec!["proxies".into(), "--ligeros".into(), "--progreso".into()],
         _ => return None,
     };
-    let mut o: Vec<String> = ["nice", "-n", "10", "ionice", "-c", "3"].iter().map(|s| s.to_string()).collect();
+    if let (Some(o), "final") = (opciones, tipo) {
+        // tras `final --confirmado` y antes de `--progreso`
+        let mut nuevas: Vec<String> = vec!["--perfil".into(), o.perfil.clone()];
+        match o.alcance.as_str() {
+            // `--opción=valor`: un valor que empiece por «-» no puede pasar por otra opción
+            "segmento" => nuevas.push(format!("--segmento={}", o.segmento.as_deref().unwrap_or_default())),
+            "tramo" => {
+                nuevas.push(format!("--desde={}", sin_cero_negativo(o.desde.unwrap_or_default())));
+                nuevas.push(format!("--hasta={}", sin_cero_negativo(o.hasta.unwrap_or_default())));
+            }
+            _ => {}
+        }
+        // siempre explícito, aunque esté vacío: `--extras ""` es «ninguno»; sin él el CLI pondría los de por defecto
+        nuevas.extend(["--extras".into(), o.extras.join(",")]);
+        let pos = args.len() - 1;
+        args.splice(pos..pos, nuevas);
+    }
+    let mut o: Vec<String> = Vec::new();
+    if let (Some(t), "previa" | "final") = (tope, tipo) {
+        o.extend(
+            ["systemd-run", "--user", "--scope", "-q", "-p"].iter().map(|s| s.to_string()),
+        );
+        o.push(format!("MemoryMax={t}"));
+        // OOMPolicy=continue: si el kernel mata a ffmpeg, systemd no para el ámbito con TERM (carrera con el JSON de error)
+        o.extend(["-p", "MemorySwapMax=0", "-p", "OOMPolicy=continue"].iter().map(|s| s.to_string()));
+    }
+    o.extend(["nice", "-n", "10", "ionice", "-c", "3"].iter().map(|s| s.to_string()));
     o.push(montador.join("bin").join("montador").to_string_lossy().into_owned());
-    o.extend(args.iter().map(|s| s.to_string()));
+    o.extend(args);
     Some(o)
 }
 
+/// El mensaje cuando el render muere por el tope de memoria.
+pub const SIN_MEMORIA: &str = "La exportación se ha quedado sin memoria; prueba con 1080p o cierra otras aplicaciones";
+
+/// `-0.0` pasa a `0.0` (si no, se escribiría «-0»).
+fn sin_cero_negativo(x: f64) -> f64 {
+    if x == 0.0 { 0.0 } else { x }
+}
+
+/// ¿Murió el render por falta de memoria? Solo con señales fiables: el propio proceso salió con 137 o por SIGKILL, o el
+/// montador marcó su error con `"sin_memoria": true` (su ffmpeg murió por SIGKILL, lo normal cuando el ámbito de
+/// systemd mata solo al hijo). Nada de buscar texto suelto en el log.
+pub fn murio_sin_memoria(codigo: Option<i32>, senal: Option<i32>, marca_sin_memoria: bool) -> bool {
+    codigo == Some(137) || senal == Some(libc::SIGKILL) || marca_sin_memoria
+}
+
+fn nombre_extra(e: &str) -> &str {
+    match e {
+        "copia1080" => "copia 1080p",
+        "capitulos" => "capítulos",
+        "miniaturas" => "miniaturas",
+        "movil" => "versión de móvil",
+        "previa" => "previsualización 540p",
+        "mlt" => "proyecto de Shotcut",
+        otro => otro,
+    }
+}
+
+/// `m:ss` de unos segundos; con décimas («1:30,1») solo si la parte fraccionaria no es 0.
+fn minutos_segundos(s: f64) -> String {
+    let d = (s.max(0.0) * 10.0).round() as u64;
+    let (t, dec) = (d / 10, d % 10);
+    let base = format!("{}:{:02}", t / 60, t % 60);
+    if dec == 0 { base } else { format!("{base},{dec}") }
+}
+
 /// El texto del diálogo nativo que pide confirmar la versión final. `aviso_previa` (que dice la página) solo añade
-/// una frase: no cambia que el diálogo se muestre siempre.
-pub fn texto_confirmacion_final(titulo: &str, aviso_previa: bool) -> String {
-    let mut t = format!(
-        "Vas a renderizar la versión final (1080p, móvil y Shotcut) en Montajes/{titulo}/. Tarda bastante. ¿Seguro?"
-    );
+/// una frase: no cambia que el diálogo se muestre siempre. Con `opciones` nombra el perfil, el alcance y los extras
+/// (que se suponen ya validados); sin ellas, la final de siempre.
+pub fn texto_confirmacion_final(titulo: &str, aviso_previa: bool, opciones: Option<&OpcionesExportar>) -> String {
+    let mut t = match opciones {
+        None => format!(
+            "Vas a renderizar la versión final (1080p, previsualización 540p, móvil y Shotcut) en Montajes/{titulo}/. Tarda bastante. ¿Seguro?"
+        ),
+        Some(o) => {
+            let perfil = if o.perfil == "4k" { "4K" } else { "1080p" };
+            let alcance = match o.alcance.as_str() {
+                "segmento" => format!("el segmento «{}»", o.segmento.as_deref().unwrap_or("")),
+                "tramo" => format!(
+                    "el tramo {}–{}",
+                    minutos_segundos(o.desde.unwrap_or_default()),
+                    minutos_segundos(o.hasta.unwrap_or_default())
+                ),
+                _ => "todo el montaje".to_string(),
+            };
+            let nombres: Vec<&str> =
+                ORDEN_EXTRAS.iter().filter(|e| o.extras.iter().any(|x| x == *e)).map(|e| nombre_extra(e)).collect();
+            let con = match nombres.as_slice() {
+                [] => String::new(),
+                [uno] => format!(", con {uno}"),
+                [resto @ .., ultimo] => format!(", con {} y {ultimo}", resto.join(", ")),
+            };
+            format!("Vas a exportar en {perfil} {alcance}{con}, en Montajes/{titulo}/. Tarda bastante. ¿Seguro?")
+        }
+    };
     if aviso_previa {
         t.push_str(" No has visto una previa con los últimos cambios.");
     }
@@ -88,7 +291,7 @@ pub fn ruta_permitida(montaje: &Path, montajes: &Path, ruta: &Path) -> Option<Pa
 fn es_final(v: &Value) -> bool {
     let Some(o) = v.as_object() else { return false };
     (o.len() == 1 && o.contains_key("resultado"))
-        || (o.contains_key("error") && o.keys().all(|k| k == "error" || k == "incompleta"))
+        || (o.contains_key("error") && o.keys().all(|k| k == "error" || k == "incompleta" || k == "sin_memoria"))
 }
 
 /// Una tarea en marcha.
@@ -159,23 +362,39 @@ impl Tareas {
         tipo: &str,
         titulo: &str,
         aviso_previa: bool,
+        opciones: Option<&OpcionesExportar>,
         confirmar: &dyn Fn(&str) -> bool,
     ) -> Result<(), String> {
+        // opciones inválidas (o en una tarea que no las admite): error sin diálogo
+        if let Some(o) = opciones {
+            if tipo != "final" {
+                return Err("solo la versión final admite opciones".to_string());
+            }
+            validar_opciones(o)?;
+        }
         if tipo == "final" {
             if self.en_curso().is_some() {
                 return Err(YA_HAY.to_string());
             }
-            if !confirmar(&texto_confirmacion_final(titulo, aviso_previa)) {
+            if !confirmar(&texto_confirmacion_final(titulo, aviso_previa, opciones)) {
                 return Err("la versión final no se ha confirmado".to_string());
             }
         }
-        self.iniciar(emitir, tipo)
+        self.iniciar(emitir, tipo, opciones)
     }
 
     /// Lanza la tarea y vuelve enseguida; lo demás llega por eventos. Error si ya hay una o no se puede lanzar.
-    pub fn iniciar(self: &Arc<Self>, emitir: Emisor, tipo: &str) -> Result<(), String> {
+    pub fn iniciar(
+        self: &Arc<Self>,
+        emitir: Emisor,
+        tipo: &str,
+        opciones: Option<&OpcionesExportar>,
+    ) -> Result<(), String> {
+        if let Some(o) = opciones {
+            validar_opciones(o)?;
+        }
         let montaje = self.puente.proyecto().ok_or("no hay ningún proyecto abierto")?;
-        let orden = orden_tarea(&self.puente.montador(), tipo).ok_or_else(|| format!("tarea desconocida: {tipo}"))?;
+        let orden = orden_tarea(&self.puente.montador(), tipo, opciones).ok_or_else(|| format!("tarea desconocida: {tipo}"))?;
         let mut en_curso = self.en_curso.lock().unwrap();
         if en_curso.as_ref().is_some_and(|e| !e.emitido.load(Ordering::SeqCst)) {
             return Err(YA_HAY.to_string());
@@ -255,8 +474,20 @@ impl Tareas {
             let estado = hijo.wait();
             *ej.pid.lock().unwrap() = None;
             let err = errores.join().unwrap_or_default();
+            let (codigo, senal) = match &estado {
+                Ok(e) => (e.code(), std::os::unix::process::ExitStatusExt::signal(e)),
+                Err(_) => (None, None),
+            };
             let carga = if ej.parado.load(Ordering::SeqCst) {
                 json!({"tipo": ej.tipo, "ok": false, "error": "cancelado"})
+            } else if !matches!(&fin, Some(v) if v.get("resultado").is_some())
+                && murio_sin_memoria(
+                    codigo,
+                    senal,
+                    fin.as_ref().is_some_and(|v| v.get("sin_memoria").and_then(Value::as_bool) == Some(true)),
+                )
+            {
+                json!({"tipo": ej.tipo, "ok": false, "error": SIN_MEMORIA})
             } else {
                 match fin {
                     Some(v) if v.get("error").is_some() => {

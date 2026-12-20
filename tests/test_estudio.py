@@ -724,6 +724,21 @@ class TestFotos(Base):
             inicio += x["duracion_s"]
         self.assertAlmostEqual(d["duracion_s"], inicio, places=3)
 
+    def test_linea_calcula_una_vez_por_segmento(self):
+        from unittest import mock
+        from montador import elecciones as el
+        self.assertEqual(self.api("POST", "/api/segmento/s1", {"trozos": [trozo("A.MP4", 10.0, 30.0)]})[0], 200)
+        componer, tramos = [], []
+        orig_c, orig_t = el.componer, el.tramo_del_segmento
+        with mock.patch.object(el, "componer", lambda *a, **k: componer.append(1) or orig_c(*a, **k)), \
+                mock.patch.object(el, "tramo_del_segmento", lambda d, sid, **k: tramos.append(sid) or orig_t(d, sid, **k)):
+            s, d = self.api("GET", "/api/linea")
+        self.assertEqual(s, 200, d)
+        clips = [x for x in d["segmentos"] if x["tipo"] == "clips" and x["tomas"]]
+        self.assertTrue(clips)
+        self.assertEqual(len(componer), len(clips))
+        self.assertEqual(len(tramos), len(set(tramos)))      # el tramo de cada segmento, una sola vez
+
     def test_linea_lleva_comentario_y_compases_por_foto(self):
         t = trozo("A.MP4", 10.0, 30.0)
         t["comentario"] = "mejor más corto"
@@ -891,9 +906,9 @@ class TestCss(unittest.TestCase):
                     self.assertIn("background: var(--acento)", cuerpo, f"borde de acento sin relleno: {sel.strip()}")
 
     def test_css_acento_solo_rellena_reproducir(self):
-        """D1: el acento no es relleno de botón (activo, primario…); solo #lin-play, y el contorno de foco."""
+        """D1: el acento no es relleno de botón (activo, primario…); solo #lin-play y el botón «Exportar» del diálogo, y el contorno de foco."""
         import re
-        permitidos = {"#lin-play", "#lin-play:hover:not(:disabled)"}
+        permitidos = {"#lin-play", "#lin-play:hover:not(:disabled)", ".exp-principal", ".exp-principal:hover:not(:disabled)"}
         for regla in re.findall(r"[^{}]+\{[^{}]*\}", self.css):
             sel, cuerpo = regla.split("{", 1)
             sel = re.sub(r"/\*.*?\*/", "", sel, flags=re.S).strip()

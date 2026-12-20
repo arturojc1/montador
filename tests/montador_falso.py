@@ -11,6 +11,7 @@ Modos:
   lento    un evento y 60 s de espera; con SIGTERM escribe {"error":"cancelado"} y sale con 1.
   nieto    como `lento`, pero antes lanza un `sleep 300` (nieto) y deja su pid en `nieto.pid` del cwd.
   terco    como `lento`, pero ignora SIGTERM (hay que llegar al KILL).
+  sinmemoria  como `error`, pero con la marca `sin_memoria` (su ffmpeg murió por SIGKILL).
   error    un evento y {"error": …, "incompleta": …} con salida 1.
   sucio    una línea que no es UTF-8, una con `error` y otra clave (es progreso) y luego como `ok`.
   mudo     sale con 3 sin escribir ninguna línea final (y algo por stderr).
@@ -67,6 +68,14 @@ if modo == "sucio":
 if modo == "mudo":
     print("algo se ha roto", file=sys.stderr)
     sys.exit(3)
+
+if modo == "sinmemoria":
+    # el formato real de `--progreso` cuando muere su ffmpeg por SIGKILL (render.SinMemoria)
+    linea({"paso": "segmento", "i": 1, "n": 1, "id": "dia1"})
+    print("Killed", file=sys.stderr)
+    linea({"error": "segmento dia1: ffmpeg falló (lo mató el sistema, probablemente por falta de memoria)",
+           "sin_memoria": True})
+    sys.exit(1)
 
 if modo == "error":
     linea({"paso": "segmento", "i": 1, "n": 1, "id": "dia1"})

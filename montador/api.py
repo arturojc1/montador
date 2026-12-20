@@ -481,19 +481,24 @@ class Api:
         {titulo, segmentos: [{id, tipo, titulo, inicio_s (en la línea), duracion_s, apertura_s, musica: {audio,
         desde_s, duracion_s, ganancia_db}, tomas | fotos, errores}]}. Un segmento que no se puede montar va con sus
         errores y sin tomas (no para la línea)."""
-        from . import render
+        from . import montaje, render
         p = self._proyecto()
+        # las duraciones salen de la misma función que las exportaciones: los mismos fotogramas
+        # y se reutiliza lo que calcula (el tramo y la composición de cada segmento), no se hace dos veces
+        detalle = {}
+        frames = [fr for _, fr, _e in montaje.frames_linea(self.d, p, detalle=detalle)]
         entradas = catalogo.cargar(self.d)
         idx = elecciones.indice(entradas)
         canciones = musica.cargar(self.d)
         vs = elecciones.voces_del_proyecto(self.d)
         celdas = self._celdas()
-        res, t = [], 0.0
-        for seg in p.get("segmentos", ()):
+        res, t_f = [], 0
+        for seg, fr in zip(p.get("segmentos", ()), frames):
             sid = seg.get("id")
-            x = {"id": sid, "tipo": seg.get("tipo"), "titulo": seg.get("titulo", ""), "inicio_s": round(t, 3),
+            x = {"id": sid, "tipo": seg.get("tipo"), "titulo": seg.get("titulo", ""), "inicio_s": round(t_f / render.FPS, 3),
                  "duracion_s": 0.0, "apertura_s": 0.0, "musica": None, "tomas": [], "fotos": [], "errores": []}
-            tramo, error = self._tramo(sid, p, canciones)
+            previo = detalle.get(sid)
+            tramo, error = (previo["tramo"], previo["error"]) if previo else self._tramo(sid, p, canciones)
             if tramo is None:
                 x["errores"].append(error or "sin tramo de música")
                 res.append(x)
@@ -514,8 +519,11 @@ class Api:
                                         if a <= c_ <= b]}
             try:
                 if seg.get("tipo") == "clips":
-                    trozos = self._leer_estudio(sid, "clips") or []
-                    r = elecciones.componer(trozos, tramo, entradas, vs)
+                    if previo and previo["compuesto"] is not None:
+                        r = previo["compuesto"]
+                    else:
+                        trozos = self._leer_estudio(sid, "clips") or []
+                        r = elecciones.componer(trozos, tramo, entradas, vs)
                     x["apertura_s"] = r.get("apertura_s", 0.0)
                     for tm in r["tomas"]:
                         c = idx.get(tm["archivo"]) or {}
@@ -542,10 +550,10 @@ class Api:
                                            "celda": ({k: cel[k] for k in ("col", "fila", "cols", "filas")} if cel else None)})
             except ValueError as err:
                 x["errores"].append(str(err))
-            x["duracion_s"] = round(total + x["apertura_s"], 3)
-            t += x["duracion_s"]
+            x["duracion_s"] = round((fr or 0) / render.FPS, 3)
+            t_f += fr or 0
             res.append(x)
-        return {"titulo": p.get("titulo", ""), "duracion_s": round(t, 3), "segmentos": res}
+        return {"titulo": p.get("titulo", ""), "duracion_s": round(t_f / render.FPS, 3), "segmentos": res}
 
     VISTA_LADO = 1600
 
@@ -850,6 +858,23 @@ class Api:
         fuentes += [t for t, f in mtimes(self.d, ".json") if f == "proyecto.json"]
         return {"al_dia": all(t <= t_previa for t in fuentes), "previa": nombre}
 
+    def tiempos_render(self):
+        """{"4k": f|null, "1080": f|null}: segundos de render por segundo de vídeo del último render de cada perfil
+        (.cache/tiempos.json, que escribe montaje.final). Lo que falte o no sea un número positivo es null."""
+        try:
+            with open(os.path.join(self.d, ".cache", "tiempos.json"), encoding="utf-8") as f:
+                datos = json.load(f)
+        except (OSError, ValueError):
+            datos = {}
+        if not isinstance(datos, dict):
+            datos = {}
+
+        def valor(k):
+            v = datos.get(k)
+            ok = isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v > 0
+            return v if ok else None
+        return {"4k": valor("4k"), "1080": valor("1080")}
+
     def api_estado(self):
         """{ficheros: {rel: rev}, conjuntos: {nombre: rev}}: la revisión de cada fichero que lee la página (el sondeo del
         estudio web la compara con la que leyó). `conjuntos.musica` es la de la pestaña Música (dos ficheros)."""
@@ -947,4 +972,6 @@ class Api:
             return self.deshacer(a)
         if op == "previa_al_dia":
             return 200, self.previa_al_dia()
+        if op == "tiempos_render":
+            return 200, self.tiempos_render()
         return 404, {"errores": [f"operación desconocida: {op}"]}

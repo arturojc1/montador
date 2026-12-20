@@ -632,6 +632,21 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .compilar-fin-detalle { flex-basis: 100%; margin: 0; white-space: pre-wrap; font-size: 12px; }
 .compilar-fin-detalle[hidden], .compilar-fin button[hidden] { display: none; }
 
+/* el diálogo «Exportar…»: tokens del tema; el acento solo rellena el botón principal (ningún borde ni contorno de acento) */
+.exportar { width: min(30em, calc(100vw - 32px)); padding: 16px 20px; color: var(--texto); background: var(--papel); border: 1px solid var(--hilo-f); border-radius: var(--radio); }
+.exportar::backdrop { background: rgba(0, 0, 0, .45); }
+.exp-titulo { margin: 0 0 8px; font-size: 16px; }
+.exp-grupo { margin: 0 0 10px; padding: 6px 10px 8px; border: 1px solid var(--borde); border-radius: var(--radio); display: flex; flex-direction: column; gap: 4px; }
+.exp-grupo legend { padding: 0 4px; font-size: 12px; color: var(--suave); }
+.exp-fila { display: flex; align-items: center; gap: 8px; }
+.exp-fila select { flex: 1 1 0; min-width: 0; }
+.exp-op input { accent-color: var(--tinta); }
+.exp-op input:disabled + span { opacity: .45; }
+.exp-estimacion { margin: 4px 0 12px; font-size: 13px; color: var(--suave); }
+.exp-botones { display: flex; justify-content: flex-end; gap: 8px; }
+.exp-principal { background: var(--acento); color: var(--acento-texto); border-color: transparent; font-weight: 600; }
+.exp-principal:hover:not(:disabled) { background: var(--acento); filter: brightness(1.12); }
+
 /* recortar y reordenar en la línea: asas de 6 px en los bordes de cada clip y la capa del fantasma (sin bordes de acento) */
 .tl-asa { position: absolute; top: 0; bottom: 0; width: 6px; z-index: 3; cursor: ew-resize; }
 .tl-asa.izq { left: 0; }

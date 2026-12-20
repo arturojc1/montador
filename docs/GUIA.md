@@ -54,9 +54,16 @@ Con lo que hayas guardado en el estudio, se monta una versión en **baja resoluc
 `montaje/previas/«<Título> vN (baja).mp4»`. Puedes volver al estudio, cambiar cosas y pedir otra versión en baja
 tantas veces como quieras; solo se rehacen los segmentos que han cambiado.
 
+Ojo: el vídeo 540p de **cada segmento** termina con la transición ya horneada (el fundido a negro y el negro
+posterior, o nada si la transición es «corte»), porque así se une luego sin recodificar. Para ver cómo queda el
+montaje con sus transiciones, mira el **montaje completo** en baja.
+
 ### 6. Final
 **Nada se renderiza en alta resolución sin que tú lo digas expresamente** (por ejemplo, «sí, renderiza la final»).
-Cuando das el visto bueno, se crea en `Vídeos/Montajes/<Título>/`:
+Esto vale para cualquier perfil (1080p o 4K) y para cualquier alcance (todo el montaje, un segmento o un tramo):
+cada exportación necesita su propio «sí».
+
+Cuando das el visto bueno, se crea en `Vídeos/Montajes/<Título>/`. Sin más indicaciones, es lo de siempre:
 - `<Título> vN.mp4`: el vídeo final en 1080p;
 - `<Título> vN (previsualización 540p).mp4`;
 - `<Título> vN (móvil).mp4`: más ligero, para enviar;
@@ -64,6 +71,47 @@ Cuando das el visto bueno, se crea en `Vídeos/Montajes/<Título>/`:
 
 Cada vez que se rehace la final se crea una **versión nueva** (v1, v2, v3…). Las anteriores nunca se sobrescriben
 ni se borran.
+
+#### Opciones de exportación
+Se piden a Claude («renderiza en 4K», «exporta solo el día 1») o desde la app. La orden es
+`montador final --confirmado` más estas opciones:
+
+| Opción | Qué hace |
+|---|---|
+| `--perfil 4k` o `--perfil 1080` | El alto del máster. Por defecto, 1080. |
+| `--segmento ID` | Exporta solo ese segmento. |
+| `--desde S --hasta S` | Exporta un tramo, en segundos de la Línea (el tiempo del montaje unido). Van juntas y no se combinan con `--segmento`. |
+| `--extras a,b,…` | Qué salidas se hacen además del máster. Valen `copia1080`, `capitulos`, `miniaturas`, `movil`, `previa` y `mlt`. `--extras ""` no hace ninguna. |
+| `--progreso` | Una línea JSON por evento; la usa la app. |
+
+Valores por defecto de los extras:
+- Sin `--perfil` ni `--extras`: previsualización 540p, móvil y `.mlt` (lo de siempre).
+- Con `--perfil 4k` y sin `--extras`: copia 1080p, capítulos y miniaturas.
+- Si pasas `--extras`, sustituye a esos valores por defecto.
+
+Salidas nuevas:
+- `<Título> vN.mp4` es siempre el máster del perfil elegido (2160p con `--perfil 4k`);
+- `<Título> vN (1080p).mp4`: copia del máster a 1080p (con el perfil 1080 se ignora);
+- `<Título> vN – capítulos.txt`: los capítulos con su tiempo;
+- `<Título> vN – miniatura 1.jpg` a `4.jpg`: cuatro fotogramas de 1280×720.
+
+En una exportación parcial el nombre lleva el segmento o el tramo («<Título> vN – Día 1.mp4», «<Título> vN – tramo
+1m05-2m10.mp4»). Los capítulos solo se hacen con todo el montaje; en un parcial se ignoran y se avisa.
+
+**Cuánto tarda:** el 4K tarda unas 3-4 veces más que el 1080p, y un montaje largo puede ser cuestión de horas. El
+máster se une por fragmentos, así que no hace falta mucha memoria, pero sí disco libre (un 4K ocupa unos 30 MB por
+segundo de vídeo mientras se hace). Si falta espacio, se para antes de empezar. Si falta memoria, la exportación se detiene con un aviso
+(prueba con 1080p o cierra otras aplicaciones). Tras un primer render, la app
+estima el tiempo con lo que tardó el anterior de cada perfil (solo cuenta el render del máster, y solo si en
+ese render no se reutilizó ningún segmento de una vez anterior).
+
+**Por la línea de órdenes** no hay tope de memoria (la app sí lo pone). Al lanzar `final` a mano, y sobre todo un
+4K, hazlo así, con un tope de en torno al 60 % de tu RAM:
+
+```
+systemd-run --user --scope -p MemoryMax=<~60 % de la RAM> -p MemorySwapMax=0 -p OOMPolicy=continue \
+  nice -n 10 /home/arturojc/Vídeos/montador/bin/montador final --confirmado …
+```
 
 ## El estudio
 

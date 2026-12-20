@@ -327,6 +327,22 @@ class TestEditar(te.Base):
         os.utime(p, (t, t))
         self.assertEqual(self.a.llamar("previa_al_dia", {}), (200, {"al_dia": False, "previa": None}))
 
+    def test_api_tiempos_render(self):
+        self.assertEqual(self.a.llamar("tiempos_render", {}), (200, {"4k": None, "1080": None}))
+        cache = os.path.join(self.d, ".cache")
+        os.makedirs(cache, exist_ok=True)
+        ruta = os.path.join(cache, "tiempos.json")
+        with open(ruta, "w", encoding="utf-8") as f:
+            f.write('{"1080": 2.5, "4k": 9.125, "otro": 1}')
+        self.assertEqual(self.a.llamar("tiempos_render", {}), (200, {"4k": 9.125, "1080": 2.5}))
+        self.assertEqual(self.api("GET", "/api/tiempos_render"), (200, {"4k": 9.125, "1080": 2.5}))
+        with open(ruta, "w", encoding="utf-8") as f:
+            f.write('{"1080": "x", "4k": -1}')
+        self.assertEqual(self.a.llamar("tiempos_render", {}), (200, {"4k": None, "1080": None}))
+        with open(ruta, "w", encoding="utf-8") as f:
+            f.write("no es json")
+        self.assertEqual(self.a.llamar("tiempos_render", {}), (200, {"4k": None, "1080": None}))
+
     def test_previa_al_dia(self):
         self.assertEqual(self.a.llamar("previa_al_dia", {}), (200, {"al_dia": False, "previa": None}))
         previas = os.path.join(self.d, "previas")

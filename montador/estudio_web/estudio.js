@@ -117,6 +117,7 @@ function rutaAOp(metodo, ruta, cuerpo) {
     if (get && area === "musica") return { op: "musica", args: {} };
     if (get && area === "linea") return { op: "linea", args: {} };
     if (get && area === "previa") return { op: "previa_al_dia", args: {} };
+    if (get && area === "tiempos_render") return { op: "tiempos_render", args: {} };
     if (get && area === "estado") return { op: "estado", args: {} };
     if (post && area === "editar") return { op: "editar", args: c };
     if (post && area === "deshacer") return { op: "deshacer", args: c };
