@@ -112,7 +112,7 @@ class TestLotesDeGuardado(te.Base):
 
     def lotes(self):
         d = os.path.join(self.d, ".cache", "deshacer")
-        return sorted(os.listdir(d)) if os.path.isdir(d) else []
+        return sorted(n for n in os.listdir(d) if os.path.isdir(os.path.join(d, n))) if os.path.isdir(d) else []
 
     def test_guardar_crea_lote_y_se_deshace(self):
         te.escribir(self.fichero(), {"segmento": "s1", "trozos": [te.trozo("A.MP4", 10.0, 18.0)]})
@@ -197,7 +197,7 @@ class TestEditar(te.Base):
 
     def lotes(self):
         d = os.path.join(self.d, ".cache", "deshacer")
-        return sorted(os.listdir(d)) if os.path.isdir(d) else []
+        return sorted(n for n in os.listdir(d) if os.path.isdir(os.path.join(d, n))) if os.path.isdir(d) else []
 
     def test_editar_volumen(self):
         refs = ["s1/A.MP4@10.0", "s1/A.MP4@30.0"]
@@ -311,6 +311,23 @@ class TestEditar(te.Base):
         self.assertEqual(estado, 200, r)
         self.assertEqual(r["lote"], lote)
         self.assertEqual(self.trozos(), antes)
+
+    def test_rehacer_y_pila_en_la_api(self):
+        antes = self.trozos()
+        estado, r = self.a.llamar("editar", {"accion": "estado", "refs": ["s1/A.MP4@10.0"], "estado": "descartado"})
+        despues = self.trozos()
+        self.assertEqual(self.a.llamar("estado", {})[1]["pila"], {"hay_deshacer": True, "hay_rehacer": False})
+        estado, r = self.a.llamar("deshacer", {})
+        self.assertEqual((r["hay_deshacer"], r["hay_rehacer"]), (False, True))
+        self.assertEqual(self.a.llamar("estado", {})[1]["pila"], {"hay_deshacer": False, "hay_rehacer": True})
+        self.assertEqual(self.trozos(), antes)
+        estado, r = self.a.llamar("rehacer", {})
+        self.assertEqual(estado, 200, r)
+        self.assertEqual((r["hay_deshacer"], r["hay_rehacer"]), (True, False))
+        self.assertEqual(self.trozos(), despues)
+        estado, r = self.a.llamar("rehacer", {})
+        self.assertEqual(estado, 400)
+        self.assertEqual(r["errores"], ["no hay nada que rehacer"])
 
     def test_deshacer_sin_nada_es_400(self):
         estado, r = self.a.llamar("deshacer", {})

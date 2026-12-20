@@ -12,6 +12,7 @@ Modos:
   texto         texto en trozos (text_delta) y el mensaje completo; result correcto.
   acciones      una llamada a Bash (`montador trozo duracion …`) con su resultado, crea la instantánea del lote
                 (`.cache/deshacer/$MONTADOR_LOTE/lote.json`, como el CLI de verdad) y acaba con texto.
+  pila          una llamada a `montador deshacer --json` (resultado ok) sin lote propio.
   error-sesion  cualquier --resume falla como sesión inexistente.
   bucle         llamadas a Bash sin fin (cada 0,05 s).
   lento         un trozo de texto y 30 s de espera antes de acabar.
@@ -31,7 +32,7 @@ carpeta = os.path.dirname(os.path.abspath(sys.argv[0]))
 if os.path.basename(sys.argv[0]) == "montador":
     import shutil
     ap = argparse.ArgumentParser()
-    ap.add_argument("orden", choices=["deshacer"])
+    ap.add_argument("orden", choices=["deshacer", "rehacer"])
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--forzar", action="store_true")
     ap.add_argument("--proyecto", required=True)
@@ -41,6 +42,21 @@ if os.path.basename(sys.argv[0]) == "montador":
     if os.environ.get("MONTADOR_SIN_FORZAR") or os.environ.get("MONTADOR_PROYECTO_FIJO"):
         print(json.dumps({"errores": ["el botón Deshacer lleva el entorno encerrado de Claude"]}))
         sys.exit(3)
+    if m.orden == "rehacer":
+        # rehace el último deshecho: lo anota en `D/rehechos` (las pruebas lo leen)
+        if os.path.exists(os.path.join(m.proyecto, "pisado")) and not m.forzar:
+            print(json.dumps({"errores": ["estudio/dia1.json: ha cambiado desde el deshacer; rehacer lo pisaría "
+                                          "(usa forzar)"]}, ensure_ascii=False))
+            sys.exit(2)
+        hechos = os.path.join(m.proyecto, "deshechos")
+        pila = open(hechos).read().split() if os.path.exists(hechos) else []
+        if not pila:
+            print(json.dumps({"errores": ["no hay nada que rehacer"]}))
+            sys.exit(2)
+        with open(hechos, "w") as f:
+            f.write(" ".join(pila[:-1]))
+        print(json.dumps({"lote": pila[-1], "ficheros": ["estudio/dia1.json"], "pisados": []}))
+        sys.exit(0)
     base = os.path.join(m.proyecto, ".cache", "deshacer")
     lotes = sorted(os.listdir(base), key=lambda n: os.path.getmtime(os.path.join(base, n))) \
         if os.path.isdir(base) else []
@@ -56,6 +72,8 @@ if os.path.basename(sys.argv[0]) == "montador":
         print(json.dumps({"errores": [f"no existe el lote {lote}"]}))
         sys.exit(2)
     shutil.rmtree(os.path.join(base, lote))
+    with open(os.path.join(m.proyecto, "deshechos"), "a") as f:
+        f.write(lote + " ")
     print(json.dumps({"lote": lote, "ficheros": ["estudio/dia1.json"],
                       "pisados": ["estudio/dia1.json"] if m.forzar else []}))
     sys.exit(0)
@@ -68,7 +86,7 @@ if os.path.basename(sys.argv[0]) == "claude" and os.path.exists(opciones):
     extra = open(opciones).read().split()
 
 ap = argparse.ArgumentParser()
-ap.add_argument("--modo", default="texto", choices=["texto", "acciones", "lote-vacio", "error-sesion", "bucle", "lento"])
+ap.add_argument("--modo", default="texto", choices=["texto", "acciones", "lote-vacio", "pila", "error-sesion", "bucle", "lento"])
 ap.add_argument("-p", action="store_true")
 ap.add_argument("--session-id")
 ap.add_argument("--resume")
@@ -166,6 +184,11 @@ elif a.modo in ("acciones", "lote-vacio"):
     bash(orden, json.dumps({"ref": "dia1/GX011147.MP4@11.9", "duracion_s": 2.0, "relleno": "x" * 400}))
     texto("Listo: el trozo dura ahora 2 s.", ["Listo: ", "el trozo dura ahora 2 s."])
     resultado(texto="Listo: el trozo dura ahora 2 s.", turnos=2)
+elif a.modo == "pila":
+    # Claude ejecuta `montador deshacer`: no crea lote propio, pero cambia ficheros de otro
+    bash("montador deshacer --json", json.dumps({"lote": "otro", "ficheros": ["estudio/dia1.json"], "pisados": []}))
+    texto("Deshecho.", ["Deshecho."])
+    resultado(texto="Deshecho.", turnos=2)
 elif a.modo == "bucle":
     i = 0
     while True:

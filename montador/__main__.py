@@ -439,6 +439,16 @@ def cmd_deshacer(args):
     _salida(args, r, texto)
 
 
+def cmd_rehacer(args):
+    if args.forzar and os.environ.get("MONTADOR_SIN_FORZAR"):
+        raise edicion.ErrorEdicion("forzar solo se puede desde el botón Rehacer")
+    r = edicion.rehacer(_dir_proyecto(args), forzar=args.forzar)
+    texto = f"Rehecho el lote {r['lote']}: {len(r['ficheros'])} fichero(s) restaurados."
+    if r.get("pisados"):
+        texto += "\nPisados (cambiados después): " + ", ".join(r["pisados"])
+    _salida(args, r, texto)
+
+
 def construir_parser():
     ap = argparse.ArgumentParser(prog="montador", description="Montajes de vídeo a partir de carpetas de material.")
     sub = ap.add_subparsers(dest="comando", required=True, metavar="comando")
@@ -615,6 +625,10 @@ def construir_parser():
     p.add_argument("--lote", help="id del lote; por defecto, el último")
     p.add_argument("--forzar", action="store_true", help="aunque alguien haya cambiado los ficheros después")
     p.set_defaults(func=cmd_deshacer)
+
+    p = comun(sub.add_parser("rehacer", help="vuelve a poner lo último que se deshizo"))
+    p.add_argument("--forzar", action="store_true", help="aunque alguien haya cambiado los ficheros después")
+    p.set_defaults(func=cmd_rehacer)
     return ap
 
 

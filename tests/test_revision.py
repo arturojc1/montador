@@ -32,7 +32,7 @@ class Base(te.Base):
 
     def lotes(self):
         d = os.path.join(self.d, ".cache", "deshacer")
-        return sorted(os.listdir(d)) if os.path.isdir(d) else []
+        return sorted(n for n in os.listdir(d) if os.path.isdir(os.path.join(d, n))) if os.path.isdir(d) else []
 
     def bytes(self, rel):
         with open(os.path.join(self.d, rel), "rb") as f:

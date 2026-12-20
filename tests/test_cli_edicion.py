@@ -175,6 +175,20 @@ class TestCliEdicion(te.Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.bytes_s1(), antes)
 
+    def test_rehacer_cli_y_sin_forzar(self):
+        self.assertEqual(self.run_cli("trozo", "ajustar", REF, "--salida", "16", "--json").returncode, 0)
+        despues = self.bytes_s1()
+        self.assertEqual(self.run_cli("deshacer", "--json").returncode, 0)
+        r = self.run_encerrado("rehacer", "--forzar", "--json", sin_forzar=True)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertEqual(json.loads(r.stdout), {"errores": ["forzar solo se puede desde el botón Rehacer"]})
+        r = self.run_encerrado("rehacer", "--json", sin_forzar=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.bytes_s1(), despues)
+        r = self.run_cli("rehacer", "--json")
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(json.loads(r.stdout)["errores"], ["no hay nada que rehacer"])
+
     def test_foto_girar_json(self):
         te.escribir(self.fichero("fotos"), {"segmento": "fotos", "fotos": ["F1.jpg", "F2.jpg"], "final": "F2.jpg",
                                             "compases_por_foto": 2})
@@ -207,7 +221,7 @@ class TestCliEdicion(te.Base):
             md = f.read()
         for orden in ("montador linea", "montador trozo ver", "montador trozo ajustar", "montador trozo voz",
                       "montador trozo estado", "montador trozo mover", "montador trozo dividir", "montador trozo ancla",
-                      "montador trozo comentario", "montador segmento comprobar", "montador deshacer",
+                      "montador trozo comentario", "montador segmento comprobar", "montador deshacer", "montador rehacer",
                       "montador foto orden", "montador foto estado", "montador foto girar",
                       "montador foto final", "montador foto compases"):
             self.assertIn(orden, md)

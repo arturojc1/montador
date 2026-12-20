@@ -656,6 +656,13 @@ async fn claude_deshacer(forzar: bool, lote: Option<String>, claude: State<'_, A
     tauri::async_runtime::spawn_blocking(move || c.deshacer(forzar, lote)).await.map_err(|e| format!("error interno: {e}"))?
 }
 
+/// Rehacer lo último que se deshizo (simétrico a `claude_deshacer`; sin `lote`).
+#[tauri::command]
+async fn claude_rehacer(forzar: bool, claude: State<'_, Arc<Claude>>) -> Result<Value, String> {
+    let c = claude.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || c.rehacer(forzar)).await.map_err(|e| format!("error interno: {e}"))?
+}
+
 /// El historial del panel del proyecto abierto.
 #[tauri::command]
 fn claude_historial(claude: State<'_, Arc<Claude>>) -> Value {
@@ -880,6 +887,7 @@ fn main() {
             claude_nueva,
             claude_terminal,
             claude_deshacer,
+            claude_rehacer,
             claude_historial,
             compilar,
             generar_ligeros,

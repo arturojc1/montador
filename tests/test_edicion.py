@@ -50,6 +50,165 @@ class TestEdicion(te.Base):
         edicion.deshacer(self.d)
         self.assertNotIn("volumen_db", self.trozos()[0])
 
+    def test_rehacer_devuelve_el_estado_de_despues(self):
+        edicion.fijar_volumen(self.d, ["s1/A.MP4@10.0"], -12)
+        despues = self.bytes()
+        self.assertFalse(edicion.hay_rehacer(self.d))
+        r = edicion.deshacer(self.d)
+        self.assertTrue(r["hay_rehacer"])
+        self.assertFalse(r["hay_deshacer"])
+        self.assertNotIn("volumen_db", self.trozos()[0])
+        r = edicion.rehacer(self.d)
+        self.assertEqual(self.bytes(), despues)
+        self.assertEqual(r["ficheros"], ["estudio/s1.json"])
+        self.assertEqual((r["hay_deshacer"], r["hay_rehacer"]), (True, False))
+        # y se puede volver a deshacer
+        edicion.deshacer(self.d)
+        self.assertNotIn("volumen_db", self.trozos()[0])
+
+    def test_dos_deshacer_dos_rehacer_en_orden_inverso(self):
+        edicion.fijar_volumen(self.d, ["s1/A.MP4@10.0"], -12)
+        uno = self.bytes()
+        edicion.fijar_duck(self.d, ["s1/A.MP4@10.0"], -20)
+        dos = self.bytes()
+        edicion.deshacer(self.d)
+        edicion.deshacer(self.d)
+        edicion.rehacer(self.d)
+        self.assertEqual(self.bytes(), uno)
+        edicion.rehacer(self.d)
+        self.assertEqual(self.bytes(), dos)
+        with self.assertRaises(ErrorEdicion) as c:
+            edicion.rehacer(self.d)
+        self.assertEqual(c.exception.errores, ["no hay nada que rehacer"])
+
+    def test_rehacer_con_el_lote_ilegible_da_error_claro(self):
+        edicion.fijar_volumen(self.d, ["s1/A.MP4@10.0"], -12)
+        edicion.deshacer(self.d)
+        lista = edicion._deshechos(self.d)
+        # el lote se listó, pero su lote.json ya no se lee
+        with mock.patch.object(edicion, "_deshechos", lambda d: lista), \
+                mock.patch.object(edicion, "_leer_lote", lambda carpeta: None):
+            with self.assertRaises(ErrorEdicion) as c:
+                edicion.rehacer(self.d)
+        self.assertIn("no se puede leer", c.exception.errores[0])
+
+    def test_edicion_nueva_vacia_la_pila_de_rehacer(self):
+        edicion.fijar_volumen(self.d, ["s1/A.MP4@10.0"], -12)
+        edicion.deshacer(self.d)
+        self.assertTrue(edicion.hay_rehacer(self.d))
+        edicion.fijar_duck(self.d, ["s1/A.MP4@10.0"], -20)
+        self.assertFalse(edicion.hay_rehacer(self.d))
+        with self.assertRaises(ErrorEdicion) as c:
+            edicion.rehacer(self.d)
+        self.assertEqual(c.exception.errores, ["no hay nada que rehacer"])
+
+    def test_rehacer_con_ficheros_cambiados_pide_forzar(self):
+        edicion.fijar_volumen(self.d, ["s1/A.MP4@10.0"], -12)
+        despues = self.bytes()
+        edicion.deshacer(self.d)
+        self.poner([te.trozo("A.MP4", 10.0, 17.0)])
+        with self.assertRaises(ErrorEdicion) as c:
+            edicion.rehacer(self.d)
+        self.assertIn("usa forzar", c.exception.errores[0])
+        r = edicion.rehacer(self.d, forzar=True)
+        self.assertEqual(r["pisados"], ["estudio/s1.json"])
+        self.assertEqual(self.bytes(), despues)
+
+    def pila_json(self):
+        with open(os.path.join(self.d, edicion.DIR_DESHACER, edicion.PILA_JSON), encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_pila_json_se_mantiene_y_se_reconstruye(self):
+        edicion.fijar_volumen(self.d, ["s1/A.MP4@10.0"], -12)
+        self.assertEqual(self.pila_json(), {"hay_deshacer": True, "hay_rehacer": False})
+        edicion.deshacer(self.d)
+        self.assertEqual(self.pila_json(), {"hay_deshacer": False, "hay_rehacer": True})
+        edicion.rehacer(self.d)
+        self.assertEqual(self.pila_json(), {"hay_deshacer": True, "hay_rehacer": False})
+        edicion.deshacer(self.d)
+        edicion.fijar_duck(self.d, ["s1/A.MP4@10.0"], -20)
+        self.assertEqual(self.pila_json(), {"hay_deshacer": True, "hay_rehacer": False})
+        edicion.deshacer(self.d)
+        # borrado o roto: se recalcula una vez y se reescribe
+        ruta = os.path.join(self.d, edicion.DIR_DESHACER, edicion.PILA_JSON)
+        for contenido in (None, b"{no es json", b'{"hay_deshacer": 1}'):
+            if contenido is None:
+                os.unlink(ruta)
+            else:
+                with open(ruta, "wb") as f:
+                    f.write(contenido)
+            self.assertEqual((edicion.hay_deshacer(self.d), edicion.hay_rehacer(self.d)), (False, True))
+            self.assertEqual(self.pila_json(), {"hay_deshacer": False, "hay_rehacer": True})
+
+    def test_pila_json_no_cambia_si_la_edicion_falla(self):
+        refs = self.dos_segmentos()
+        edicion.fijar_volumen(self.d, refs[:1], -12)
+        edicion.deshacer(self.d)
+        with self.fallar("otro"), self.assertRaises(ErrorEdicion):
+            edicion.fijar_voz(self.d, refs, True)
+        self.assertEqual(self.pila_json(), {"hay_deshacer": False, "hay_rehacer": True})
+
+    def test_mismo_id_que_un_deshecho_no_lo_pierde_si_la_edicion_falla_o_no_cambia(self):
+        refs = self.dos_segmentos()
+        os.environ["MONTADOR_LOTE"] = "z"
+        edicion.fijar_volumen(self.d, refs[:1], -12)
+        despues = self.bytes("s1")
+        edicion.deshacer(self.d)
+        # falla
+        with self.fallar("otro"), self.assertRaises(ErrorEdicion):
+            edicion.fijar_voz(self.d, refs, True)
+        self.assertTrue(edicion.hay_rehacer(self.d))
+        # no cambia nada (el volumen ya es el de por defecto)
+        edicion.fijar_volumen(self.d, refs[:1], 0)
+        self.assertTrue(edicion.hay_rehacer(self.d))
+        self.assertEqual(os.listdir(os.path.join(self.d, edicion.DIR_DESHACER, "z")).count("lote.json"), 1)
+        edicion.rehacer(self.d)
+        self.assertEqual(self.bytes("s1"), despues)
+        # y una edición real con ese id sí la vacía
+        edicion.deshacer(self.d)
+        edicion.fijar_duck(self.d, refs[:1], -20)
+        self.assertFalse(edicion.hay_rehacer(self.d))
+        self.assertEqual([n for n in os.listdir(os.path.join(self.d, edicion.DIR_DESHACER)) if n != edicion.PILA_JSON], ["z"])
+
+    def test_recalculo_de_pila_no_pisa_una_valida(self):
+        edicion.fijar_volumen(self.d, ["s1/A.MP4@10.0"], -12)
+        ruta = os.path.join(self.d, edicion.DIR_DESHACER, edicion.PILA_JSON)
+        os.unlink(ruta)
+        # otra operación escribe la pila correcta justo cuando el sondeo iba a recalcular
+        original = edicion._leer_pila
+        llamadas = []
+
+        def leer(d):
+            llamadas.append(1)
+            if len(llamadas) == 1:
+                resultado = original(d)      # None: no existe
+                edicion._escribir_pila(d)    # la operación la deja escrita
+                os.utime(ruta)
+                return resultado
+            return original(d)
+        with mock.patch.object(edicion, "_leer_pila", leer), \
+                mock.patch.object(edicion, "_escribir_pila", wraps=edicion._escribir_pila) as esc:
+            self.assertTrue(edicion.hay_deshacer(self.d))
+        # el recálculo bajo cerrojo vio la pila válida y no volvió a escribir (solo la escritura simulada de arriba)
+        self.assertEqual(esc.call_count, 1)
+
+    def test_desaparcar_no_enmascara_la_excepcion(self):
+        carpeta = os.path.join(self.d, "x")
+        edicion._desaparcar(carpeta, carpeta + "~deshecho")      # no existe: no hace nada
+
+    def test_fallo_al_instantanear_devuelve_el_deshecho_a_su_sitio(self):
+        refs = self.dos_segmentos()
+        os.environ["MONTADOR_LOTE"] = "z"
+        edicion.fijar_volumen(self.d, refs[:1], -12)
+        edicion.deshacer(self.d)
+        with mock.patch.object(edicion, "_instantanea", side_effect=OSError("disco")), \
+                self.assertRaises(OSError):
+            edicion.fijar_duck(self.d, refs[:1], -20)
+        base = os.path.join(self.d, edicion.DIR_DESHACER)
+        self.assertEqual(sorted(n for n in os.listdir(base) if n != edicion.PILA_JSON), ["z"])
+        self.assertTrue(edicion.hay_rehacer(self.d))
+        edicion.rehacer(self.d)
+
     def test_volumen_por_defecto_quita_el_campo(self):
         edicion.fijar_volumen(self.d, ["s1/A.MP4@10.0"], -6)
         edicion.fijar_volumen(self.d, ["s1/A.MP4@10.0"], 0)
@@ -233,8 +392,7 @@ class TestEdicion(te.Base):
         with self.assertRaises(ErrorEdicion):
             edicion.dividir(self.d, "s1/A.MP4@10.0", 18.0)
         self.assertEqual(self.bytes(), previo)
-        self.assertFalse(os.path.isdir(os.path.join(self.d, edicion.DIR_DESHACER)) and
-                         os.listdir(os.path.join(self.d, edicion.DIR_DESHACER)))
+        self.assertEqual(edicion._lotes(self.d), [])
 
     def test_dividir_conserva_ancla_en_la_primera_y_tras_van_a_la_segunda(self):
         t = te.trozo("A.MP4", 10.0, 18.0, ancla="apertura")

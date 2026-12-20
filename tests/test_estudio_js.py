@@ -738,6 +738,12 @@ const sel = () => run(`[...L.seleccion].sort()`);
   res.fin_activo = els["#claude-enviar"].disabled;
   res.fin_recarga = invocaciones.filter(i => i.nombre === "api").length - antes;
   items();
+  // con Claude trabajando, ↶ y ↷ desactivados; al acabar vuelven según la pila
+  run(`L.pila = { hay_deshacer: true, hay_rehacer: true }`);
+  els["#claude-texto"].value = "hola"; await run(`enviarClaude()`); await pausa();
+  res.botones_en_curso = [els["#lin-deshacer"].disabled, els["#lin-rehacer"].disabled];
+  oyentes["claude-fin"]({ payload: { ok: true, ediciones: false, coste: 0, lote: null, mensaje: null } }); await pausa();
+  res.botones_tras_fin = [els["#lin-deshacer"].disabled, els["#lin-rehacer"].disabled];
   // fin sin ediciones no recarga
   els["#claude-texto"].value = "hola"; await run(`enviarClaude()`); await pausa();
   const antes2 = invocaciones.filter(i => i.nombre === "api").length;
@@ -894,6 +900,11 @@ class TestSeleccionYPanelClaude(unittest.TestCase):
         self.assertEqual(a["enviar_en_curso"], 1)
         self.assertFalse(a["fin_activo"])
 
+    def test_deshacer_rehacer_desactivados_con_claude_en_curso(self):
+        a = self.app
+        self.assertEqual(a["botones_en_curso"], [True, True])
+        self.assertEqual(a["botones_tras_fin"][0], False)                    # deshacer vuelve; rehacer según la pila
+
     def test_fin_con_ediciones_recarga_linea(self):
         self.assertGreaterEqual(self.app["fin_recarga"], 1)
         self.assertEqual(self.app["fin_sin_ediciones"], 0)
@@ -1006,7 +1017,7 @@ class El {
   remove() {}
 }
 const reales = ["#claude-fichas", "#claude-vacio", "#claude-quitar-todos", "#claude-hist", "#lin-estado", "#claude-mas", "#claude-menu",
-                "#claude-nueva", "#claude-terminal", "#claude-enviar", "#claude-parar", "#claude-estado"];
+                "#claude-nueva", "#claude-terminal", "#claude-enviar", "#claude-parar", "#claude-estado", "#lin-deshacer", "#lin-rehacer"];
 const enApp = process.argv[process.argv.length - 2] === "app";
 const els = {}, accedidos = new Set(), invocaciones = [], teclas = [], escuchas = {}, oyentes = {}, fetches = [];
 for (const r of reales) els[r] = new El();
@@ -1014,7 +1025,7 @@ els["#claude-menu"].hidden = true;
 let respuestas = {}, respuestasFetch = [];
 async function fetch(ruta, op) {
   fetches.push({ ruta, body: op && op.body });
-  const r = ruta.includes("deshacer") && respuestasFetch.length ? respuestasFetch.shift() : { status: 200, d: { segmentos: [] } };
+  const r = (ruta.includes("deshacer") || ruta.includes("rehacer")) && respuestasFetch.length ? respuestasFetch.shift() : { status: 200, d: { segmentos: [] } };
   return { status: r.status, json: async () => r.d };
 }
 const document = U();
@@ -1080,6 +1091,22 @@ const textos = () => fichas().map(f => f.children[0].textContent);
     respuestasFetch = [{ status: 409, d: { errores: ["x ha cambiado"], necesita_forzar: true } }, { status: 200, d: { lote: "L9", ficheros: [] } }];
     tecla("z", { ctrlKey: true }); await pausa();
     res.web_forzar = fetches.filter(f => f.ruta.includes("deshacer")).map(f => f.body);
+    // Ctrl+Mayús+Z y Ctrl+Y rehacen (si la pila lo permite); el 409 pregunta igual que deshacer
+    run(`L.pila = { hay_deshacer: true, hay_rehacer: false }`);
+    fetches.length = 0;
+    tecla("Z", { ctrlKey: true, shiftKey: true }); await pausa();
+    res.rehacer_sin_pila = fetches.filter(f => f.ruta.includes("rehacer")).length;
+    run(`L.pila = { hay_deshacer: true, hay_rehacer: true }`);
+    tecla("Z", { ctrlKey: true, shiftKey: true }); await pausa();
+    run(`L.pila = { hay_deshacer: true, hay_rehacer: true }`);
+    tecla("y", { ctrlKey: true }); await pausa();
+    res.rehacer_atajos = fetches.filter(f => f.ruta.includes("rehacer")).map(f => f.ruta);
+    fetches.length = 0;
+    respuestasFetch = [{ status: 409, d: { errores: ["x ha cambiado"], necesita_forzar: true } }, { status: 200, d: { lote: "L8", ficheros: [], hay_deshacer: true, hay_rehacer: false } }];
+    run(`L.pila = { hay_deshacer: true, hay_rehacer: true }`);
+    await run(`rehacerUltimo()`); await pausa();
+    res.rehacer_forzar = fetches.filter(f => f.ruta.includes("rehacer")).map(f => f.body);
+    res.pila_tras_rehacer = [els["#lin-rehacer"].disabled, els["#lin-deshacer"].disabled];
     console.log(JSON.stringify(res));
     return;
   }
@@ -1205,6 +1232,15 @@ const textos = () => fichas().map(f => f.children[0].textContent);
   respuestas = { claude_deshacer: a => (a.forzar ? { lote: "L2", ficheros: [] } : { errores: ["x cambió"], necesita_forzar: true }) };
   tecla("z", { ctrlKey: true }); await pausa();
   res.ctrl_z_forzar = invocaciones.filter(i => i.nombre === "claude_deshacer").map(i => i.a.forzar);
+  respuestas = {};
+  // rehacer en la app va por Rust (como deshacer): quita CL.deshecho y repinta el historial
+  invocaciones.length = 0;
+  run(`CL.deshecho = { lote: "L1", ficheros: [] }; L.pila = { hay_deshacer: true, hay_rehacer: true }`);
+  respuestas = { claude_rehacer: { lote: "L1", ficheros: [] }, claude_historial: [] };
+  await run(`rehacerUltimo()`); await pausa();
+  res.app_rehacer = invocaciones.filter(i => ["claude_rehacer", "claude_historial"].includes(i.nombre))
+    .map(i => i.nombre + ":" + JSON.stringify(i.a || null));
+  res.app_rehacer_deshecho = run(`CL.deshecho`);
   respuestas = {};
   res.ctrl_z_sel = sel();
   invocaciones.length = 0;
@@ -1339,6 +1375,14 @@ class TestContextoVisible(unittest.TestCase):
     def test_ctrl_z_en_la_web_usa_la_api(self):
         self.assertEqual(self.web["web_simple"], ["/api/deshacer"])
         self.assertEqual(self.web["web_forzar"], ["{}", '{"forzar":true}'])
+        for t in ('id="lin-deshacer"', 'id="lin-rehacer"', 'title="Deshacer (Ctrl+Z)"', 'aria-label="Deshacer (Ctrl+Z)"',
+                  'title="Rehacer (Ctrl+Mayús+Z)"', 'aria-label="Rehacer (Ctrl+Mayús+Z)"'):
+            self.assertIn(t, self.html)
+        self.assertRegex(self.html, r'id="lin-rehacer"[^>]*\bdisabled\b')           # sin pila conocida, desactivado
+        self.assertEqual(self.web["rehacer_sin_pila"], 0)                    # sin nada que rehacer, el atajo no hace nada
+        self.assertEqual(self.web["rehacer_atajos"], ["/api/rehacer", "/api/rehacer"])    # Ctrl+Mayús+Z y Ctrl+Y
+        self.assertEqual(self.web["rehacer_forzar"], ["{}", '{"forzar":true}'])
+        self.assertEqual(self.web["pila_tras_rehacer"], [True, False])      # [rehacer.disabled, deshacer.disabled]
 
     def test_fichas_salen_del_contexto_enviado(self):
         r = self.r
@@ -1355,6 +1399,8 @@ class TestContextoVisible(unittest.TestCase):
         self.assertEqual(r["ctrl_z"], ['claude_deshacer:{"forzar":false,"lote":null}', "api:linea"])      # por Rust: deja la nota a Claude
         self.assertEqual(r["ctrl_z_forzar"], [False, True])
         self.assertEqual(r["ctrl_z_sel"], [])
+        self.assertEqual(r["app_rehacer"], ['claude_rehacer:{"forzar":false}', "claude_historial:null"])   # por Rust, no por /api/rehacer
+        self.assertIsNone(r["app_rehacer_deshecho"])
         self.assertEqual(r["ctrl_z_campo"], 0)
         self.assertEqual(r["ctrl_z_otra_pestana"], 0)
 
@@ -1673,7 +1719,7 @@ document.querySelector = sel => els[sel] || (els[sel] = U());
 document.querySelectorAll = () => [];
 document.createElement = () => new El();
 document.addEventListener = (tipo, f) => { if (tipo === "keydown") teclas.push(f); };
-for (const id of ["#lin-estado", "#lin-deshacer", ".tl-p-video"]) els[id] = new El();
+for (const id of ["#lin-estado", "#lin-deshacer", "#lin-rehacer", ".tl-p-video"]) els[id] = new El();
 els["#tl-scroll"] = U();
 els["#tl-scroll"].addEventListener = (tipo, f) => { (escuchas[tipo] = escuchas[tipo] || []).push(f); };
 els["#tl-scroll"].getBoundingClientRect = () => ({ left: 100, top: 0 });
@@ -1847,6 +1893,27 @@ const sel = () => run(`[...L.seleccion].sort()`);
   res.hay_escucha_scroll = (escuchas.scroll || []).length > 0;
   els["#tl-scroll"].getBoundingClientRect = rectOriginal;
 
+  // --- asas de recorte: ancho según el clip y zona para moverlo (el clip B mide 2 s) ---
+  res.asa_anchos = run(`[5, 11.9, 12, 29.9, 30, 200].map(anchoAsa)`);
+  res.asa_clases = {};
+  for (const pps of [3, 10, 20]) res.asa_clases[pps] = run(`L.pps = ${pps}; claseAsas(x_(L.items[1].fin) - x_(L.items[1].ini))`);
+  await cargar(["A", "B", "C"]); fetches.length = 0;
+  run(`L.pps = 3`);                                          // B: 6 px; el asa izquierda lo cubriría entero
+  abajo("d1#1", 100 + 5 * 3, "izq");
+  res.asa_6px = run(`EDL.gesto && EDL.gesto.tipo`);
+  run(`edicionCancelar()`);
+  run(`L.pps = 10`);                                         // B: 20 px: aquí el asa sí recorta
+  abajo("d1#1", 100 + 4 * 10 + 1, "izq");
+  res.asa_20px = run(`EDL.gesto && EDL.gesto.tipo`);
+  run(`edicionCancelar()`);
+  // la línea de inserción aparece al mover y no al recortar
+  abajo("d1#1", X(5)); mover(X(8)); fotograma();
+  res.insercion_mover = run(`EDL.capa.hueco.style.display`);
+  run(`edicionCancelar()`);
+  abajo("d1#0", X(4), "der"); mover(X(4) + 20); fotograma();
+  res.insercion_recorte = run(`EDL.capa.hueco.style.display`);
+  run(`edicionCancelar()`);
+
   // --- deshacer: botón y Ctrl+Z (no en un campo) ---
   fetches.length = 0;
   els["#lin-deshacer"].oy.click(); await pausa();
@@ -1926,6 +1993,18 @@ class TestEdicionLinea(unittest.TestCase):
         self.assertEqual(r["mov_pinturas"], 1)                         # 50 movimientos, un repintado
         self.assertEqual(r["mov_capa"], 1)
         self.assertEqual(r["mov_etiqueta"], "3 compases · 6,0 s")
+
+    def test_asas_segun_el_ancho_del_clip(self):
+        self.assertEqual(self.r["asa_anchos"], [0, 0, 4, 4, 10, 10])         # < 12 px sin asas, < 30 px de 4 px
+        self.assertEqual(self.r["asa_clases"], {"3": "minimo", "10": "estrecho", "20": ""})   # cambia con el zoom
+
+    def test_clip_de_6_px_se_mueve_aunque_se_pulse_su_asa(self):
+        self.assertEqual(self.r["asa_6px"], "mover")
+        self.assertEqual(self.r["asa_20px"], "borde")                        # con sitio, el asa recorta como siempre
+
+    def test_linea_de_insercion_solo_al_mover(self):
+        self.assertEqual(self.r["insercion_mover"], "block")
+        self.assertEqual(self.r["insercion_recorte"], "none")
 
     def test_arrastre_menor_6px_es_clic(self):
         self.assertEqual(self.r["clic"], {"llamadas": 0, "rafs": 0, "sel": ["d1#1"]})
@@ -2129,6 +2208,217 @@ class TestCalidad(unittest.TestCase):
         self.assertIn("proxies-240/", js)
         self.assertNotIn(".cache", self.app["src_a"])
         self.assertEqual(self.app["src_a"], "http://127.0.0.1:1/k/proxies-240/A.mp4")
+
+
+class TestBordesDeClipYTextoCentrado(unittest.TestCase):
+    """Tarea 4 del pulido: hueco y asas de los clips, y texto centrado con `text-box` (el aspecto se comprueba en WebKitGTK)."""
+    @classmethod
+    def setUpClass(cls):
+        web = os.path.join(RAIZ, "montador", "estudio_web")
+        cls.css = open(os.path.join(web, "estudio.css"), encoding="utf-8").read()
+        cls.js = open(os.path.join(web, "estudio.js"), encoding="utf-8").read()
+
+    def test_hueco_de_2_px_y_franja(self):
+        self.assertRegex(self.css, r"\.tl-clip \{[^}]*border-width: 0 1px")             # 1 px por lado: 2 px entre clips
+        self.assertRegex(self.css, r"\.tl-clip \{[^}]*--franja-alto: 14px")
+        self.assertRegex(self.css, r"\.tl-clip \.tl-etq \{[^}]*background: var\(--franja\)")
+        self.assertRegex(self.js, r"const ALTO_MINI = 42;")                              # 56 - 14: las miniaturas van bajo la franja
+
+    def test_asas_de_10_px_y_4_en_clips_estrechos(self):
+        self.assertRegex(self.css, r"\.tl-asa \{[^}]*width: 10px")
+        self.assertRegex(self.css, r"\.tl-clip\.estrecho \.tl-asa \{ width: 4px; \}")
+        self.assertNotRegex(self.css, r"rgba\(0, 0, 0, \.55\);\n\s*display: none")        # el filo de la línea de inserción es un token
+        self.assertRegex(self.js, r"const ANCHO_ESTRECHO = 30;")
+        self.assertIn("const ANCHO_MINIMO = 12;", self.js)
+        self.assertIn("if (!ap && anchoAsa(ancho) > 0) for", self.js)         # un clip mínimo no lleva asas
+        self.assertRegex(self.css, r"\.tl-clip:hover \.tl-asa::after \{ opacity")           # las asas se ven al pasar por el clip
+
+    def test_sin_acento_en_los_clips(self):
+        clips = self.css[self.css.index("Hueco de 2 px"):self.css.index(".tl-seg .tl-etq")]
+        asas = self.css[self.css.index(".tl-asa {"):self.css.index(".tl-clip.arrastrado")]
+        insercion = self.css[self.css.index(".tl-fantasma-hueco {"):self.css.index("/* fotos en la línea")]
+        for trozo in (clips, asas, insercion):
+            self.assertNotIn("--acento", trozo)
+            self.assertNotIn("--cabezal", trozo)
+            self.assertNotIn("--hilo-f", trozo)
+
+    def test_rotulos_sueltos_en_su_propio_elemento(self):
+        html = open(os.path.join(RAIZ, "montador", "estudio_web", "index.html"), encoding="utf-8").read()
+        for t in ("Tema", "Calidad", "Seguir el cabezal", "Segmento", "Canción", "Con voz", "Ocultar descartados"):
+            self.assertIn(f'<span class="rotulo">{t}</span>', html)       # un texto anónimo en un flex no se recorta con text-box
+        self.assertIn('rot.className = "rotulo"', self.js)                 # el «bucle» del reproductor, generado en JS
+        self.assertRegex(self.css, r"\.rotulo, [^{]*\{ text-box: trim-both cap alphabetic; \}")
+
+    def test_text_box_en_controles_de_una_linea(self):
+        m = re.search(r"([^{}]*)\{ text-box: trim-both cap alphabetic; \}", self.css)
+        self.assertIsNotNone(m)
+        for sel in ("button", ".balance", ".tl-etq-nombre", ".tl-menu button"):
+            self.assertIn(sel, m.group(1))
+        self.assertRegex(self.css, r"button \{ padding-block: calc\(3px \+ var\(--trim\)\); \}")   # la altura no cambia
+
+
+ARNES_ONDA = r"""
+const fs = require("fs"), vm = require("vm");
+function U() {
+  const guardado = {};
+  return new Proxy(function () {}, {
+    get(t, k) {
+      if (k in guardado) return guardado[k];
+      if (k === Symbol.toPrimitive) return () => 0;
+      if (k === Symbol.iterator) return function* () {};
+      if (k === "then") return undefined;
+      if (k === "length") return 0;
+      return (guardado[k] = U());
+    },
+    set(t, k, v) { guardado[k] = v; return true; },
+    apply() { return U(); },
+    construct() { return U(); },
+  });
+}
+const peticiones = [], dibujos = [];
+let estadoPicos = 200, binario = null;
+async function fetch(ruta) {
+  peticiones.push(ruta);
+  if (ruta.startsWith("/api/picos")) return { status: estadoPicos, ok: estadoPicos === 200, json: async () => estadoPicos === 200 ? { picos: "audio/c.picos" } : { errores: ["no"] } };
+  return { status: 200, ok: true, arrayBuffer: async () => binario, json: async () => ({}) };
+}
+function lienzo(ancho) {
+  const rects = [], trazos = [];
+  const g = { scale() {}, translate() {}, beginPath() {}, stroke() {}, fill() {}, closePath() {}, save() {}, restore() {},
+    moveTo(x, y) { trazos.push(["m", x, y]); }, lineTo(x, y) { trazos.push(["l", x, y]); },
+    fillRect(x, y, w, h) { rects.push({ x, y, w, h, alfa: g.globalAlpha }); }, clearRect() {}, globalAlpha: 1 };
+  return { clientHeight: 52, clientWidth: ancho, style: {}, rects, trazos, getContext: () => g };
+}
+const sc = new Proxy({ scrollLeft: 0, clientWidth: 400 }, { get: (t, k) => k in t ? t[k] : U() });
+const els = { "#tl-scroll": sc };
+const document = U();
+document.querySelector = sel => els[sel] || U();
+const window = U();
+window.__TAURI__ = undefined; window.__MONTADOR_MEDIOS__ = undefined; window.devicePixelRatio = 1;
+const ctx = vm.createContext({
+  document, window, location: { hash: "" }, fetch, confirm: () => true, URLSearchParams,
+  setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, performance, Date, Math, JSON, Promise, Map, Set, Array, Object,
+  Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp, Int8Array, Float32Array, Uint8Array, ArrayBuffer, DataView, Error,
+});
+vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
+const run = code => vm.runInContext(code, ctx);
+const esperar = () => new Promise(r => setImmediate(r));
+function fichero(pares, porSeg = 200, cuantos = pares.length) {
+  const b = new Uint8Array(12 + 2 * pares.length);
+  b.set([80, 73, 67, 79, 83, 49]);
+  const dv = new DataView(b.buffer);
+  dv.setUint16(6, porSeg, true); dv.setUint32(8, cuantos, true);
+  pares.forEach(([a, c], i) => { b[12 + 2 * i] = a & 255; b[13 + 2 * i] = c & 255; });
+  return b.buffer;
+}
+ctx.fichero = fichero; ctx.lienzo = lienzo; ctx.sc = sc; ctx.dibujos = dibujos;
+(async () => {
+  for (let k = 0; k < 20; k++) await esperar();
+  const res = {};
+  peticiones.length = 0;
+  const buenos = [[-10, 20], [-30, 5], [0, 0], [-127, 127]];
+  ctx.buf = fichero(buenos);
+  res.leer = run(`(() => { const p = leerPicos(buf); return { porSeg: p.porSeg, min: Array.from(p.min), max: Array.from(p.max) }; })()`);
+  ctx.malaMagia = (() => { const b = new Uint8Array(fichero(buenos)); b[0] = 88; return b.buffer; })();
+  ctx.corto = fichero(buenos, 200, 5);
+  ctx.largo = new Uint8Array(fichero(buenos).byteLength + 2).buffer;
+  res.invalidos = run(`[leerPicos(malaMagia), leerPicos(corto), leerPicos(new ArrayBuffer(4)), leerPicos(null)]`);
+  // reducción por píxel: 8 pares a 2 por segundo "lógico" (porSeg=4): 2 s visibles en 2 px = 4 pares por píxel
+  ctx.p8 = fichero([[-1, 1], [-5, 2], [-2, 9], [-3, 3], [-4, 4], [-8, 1], [0, 2], [-6, 7]], 4);
+  res.columnas = run(`(() => { const p = leerPicos(p8); const c = columnasOnda(p, 0, 2, 2); return { linea: c.linea, mn: Array.from(c.mn), mx: Array.from(c.mx) }; })()`);
+  // mucho zoom: 4 pares en 40 px -> línea interpolada, sin saltos
+  res.zoom = run(`(() => { const p = leerPicos(p8); const c = columnasOnda(p, 0, 2, 40); return { linea: c.linea, mx: Array.from(c.mx) }; })()`);
+  // dibujo con picos: tramo de 10 s a 20 px/s = 200 px, visible entero; 200 pares/s
+  const pares = []; for (let i = 0; i < 2000; i++) pares.push([-Math.round(60 * Math.abs(Math.sin(i / 30))), Math.round(60 * Math.abs(Math.sin(i / 30)))]);
+  ctx.pares = fichero(pares);
+  run(`L.pps = 20; L.items = [];`);
+  ctx.s = { inicio_s: 0, apertura_s: 0, musica: { audio: "audio/c.mp3", desde_s: 0, duracion_s: 10, energia: [{ t: 0, rms: 0.5 }, { t: 5, rms: 1 }], compases: [2, 4] } };
+  ctx.cv1 = lienzo(200);
+  run(`dibujarOndaLinea(cv1, s)`);
+  res.sin_picos = { rects: ctx.cv1.rects.filter(r => r.alfa === 0.75).map(r => r.w) };
+  binario = ctx.pares;
+  await run(`pedirPicos("audio/c.mp3")`);
+  await run(`pedirPicos("audio/c.mp3")`);
+  res.peticiones_ok = peticiones.slice();
+  ctx.cv2 = lienzo(200);
+  run(`dibujarOndaLinea(cv2, s)`);
+  res.con_picos = { rects: ctx.cv2.rects.map(r => ({ x: r.x, w: r.w, h: r.h, alfa: r.alfa })), ancho: ctx.cv2.style.width, izq: ctx.cv2.style.left };
+  // a mucho zoom: 20 s de tramo a 600 px/s -> 12000 px de bloque, ventana de 400 px: el canvas es solo lo visible
+  ctx.s2 = { inicio_s: 0, apertura_s: 0, musica: { audio: "audio/c.mp3", desde_s: 0, duracion_s: 10, energia: [], compases: [] } };
+  run(`L.pps = 600`);
+  sc.scrollLeft = 3000;
+  ctx.cv3 = lienzo(6000);
+  run(`dibujarOndaLinea(cv3, s2)`);
+  res.visible = { izq: ctx.cv3.style.left, ancho: ctx.cv3.style.width, n: ctx.cv3.rects.length, trazos: ctx.cv3.trazos.length };
+  // un 422: una sola petición y a la energía
+  peticiones.length = 0; estadoPicos = 422;
+  await run(`pedirPicos("audio/mala.mp3")`);
+  await run(`pedirPicos("audio/mala.mp3")`);
+  res.peticiones_422 = peticiones.slice();
+  res.estado_422 = run(`PICOS.get("audio/mala.mp3").estado`);
+  res.ruta = run(`[rutaAOp("GET", "/api/picos?audio=audio%2Fc%20d.mp3"), rutaAOp("GET", "/api/picos")]`);
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestOndaConPicos(unittest.TestCase):
+    """Tarea 3 del pulido: onda de la música con picos (mín/máx por píxel), línea a mucho zoom, caída a la energía."""
+    @classmethod
+    def setUpClass(cls):
+        import json
+        r = subprocess.run([NODE, "-e", ARNES_ONDA, "--", JS], capture_output=True, text=True, timeout=60,
+                           stdin=subprocess.DEVNULL)
+        if r.returncode != 0:
+            raise AssertionError(r.stderr)
+        cls.res = json.loads(r.stdout.strip().splitlines()[-1])
+
+    def test_leer_picos(self):
+        r = self.res["leer"]
+        self.assertEqual(r["porSeg"], 200)
+        self.assertEqual(r["min"], [-10, -30, 0, -127])
+        self.assertEqual(r["max"], [20, 5, 0, 127])
+
+    def test_leer_picos_valida(self):
+        self.assertEqual(self.res["invalidos"], [None, None, None, None])      # magia, longitud, corto y nulo
+
+    def test_reduccion_por_pixel_da_min_y_max(self):
+        c = self.res["columnas"]
+        self.assertFalse(c["linea"])
+        self.assertEqual([round(x * 127) for x in c["mn"]], [-5, -8])          # pares 0-3 y 4-7
+        self.assertEqual([round(x * 127) for x in c["mx"]], [9, 7])
+
+    def test_mucho_zoom_es_linea_interpolada(self):
+        z = self.res["zoom"]
+        self.assertTrue(z["linea"])
+        saltos = [abs(b - a) for a, b in zip(z["mx"], z["mx"][1:])]
+        self.assertLess(max(saltos), 0.1)                                       # continua, sin escalones de bloque
+
+    def test_sin_picos_cae_a_la_energia(self):
+        self.assertTrue(self.res["sin_picos"]["rects"])                         # los rectángulos de energía de siempre
+
+    def test_con_picos_columnas_de_1_px(self):
+        c = self.res["con_picos"]
+        rs = [r for r in c["rects"] if r["alfa"] == 0.75]
+        self.assertGreater(len(rs), 150)
+        self.assertLessEqual(max(r["w"] for r in rs), 1)                        # nada de bloques anchos
+        self.assertGreaterEqual(min(r["h"] for r in rs), 1)
+
+    def test_canvas_solo_lo_visible(self):
+        v = self.res["visible"]
+        self.assertLessEqual(float(v["ancho"][:-2]), 400 + 2 * 120)             # ventana más margen, no los 6000 px del bloque
+        self.assertGreater(float(v["izq"][:-2]), 2000)                          # desplazado a la parte visible
+        self.assertEqual(v["n"], 0)                                             # a 600 px/s (< 1 par por píxel) es línea, no rectángulos
+        self.assertGreater(v["trazos"], 600)
+
+    def test_una_sola_peticion_por_cancion(self):
+        self.assertEqual(self.res["peticiones_ok"], ["/api/picos?audio=audio%2Fc.mp3", "/audio/c.picos"])
+        self.assertEqual(self.res["peticiones_422"], ["/api/picos?audio=audio%2Fmala.mp3"])    # un 422 no se reintenta
+        self.assertEqual(self.res["estado_422"], "fallo")
+
+    def test_ruta_de_la_app(self):
+        self.assertEqual(self.res["ruta"], [{"op": "picos", "args": {"audio": "audio/c d.mp3"}}, None])
 
 
 if __name__ == "__main__":
@@ -2454,7 +2744,7 @@ function U() {
     construct() { return U(); },
   });
 }
-const invocaciones = [], oyentes = {}, clics = {}, mensajes = [], intervalos = [], almacen = {}, creados = [];
+const invocaciones = [], oyentes = {}, clics = {}, mensajes = [], intervalos = [], almacen = {}, creados = [], temporizadores = [], limpiados = [];
 let respuestas = {}, alDia = true, respuestaConfirm = () => true, finalRechazada = false, previaFalla = false;
 async function fetch() { return { status: 200, json: async () => ({ segmentos: [] }) }; }
 const els = {};
@@ -2464,7 +2754,7 @@ document.createElement = tag => { const e = U(); e.tag = tag; e.addEventListener
 const pintadas = [];
 const escDoc = {};
 document.addEventListener = (tipo, f) => { (escDoc[tipo] = escDoc[tipo] || []).push(f); };
-for (const id of ["#compilar-boton", "#compilar-previa", "#compilar-exportar", "#exp-ok", "#compilar-cancelar", "#compilar-carpeta", "#compilar-fin-cerrar", "#compilar-texto", "#compilar-ver-registro"]) {
+for (const id of ["#compilar-boton", "#compilar-previa", "#compilar-exportar", "#exp-ok", "#compilar-cancelar", "#compilar-cancelar-si", "#compilar-cancelar-no", "#compilar-carpeta", "#compilar-fin-cerrar", "#compilar-texto", "#compilar-ver-registro"]) {
   els[id] = U(); els[id].addEventListener = (tipo, f) => { if (tipo === "click") clics[id] = f; };
 }
 const window = U();
@@ -2490,7 +2780,7 @@ class HTMLElement { constructor(escribe) { this.escribe = escribe; } matches() {
 const ctx = vm.createContext({
   HTMLElement, document, window, localStorage: { getItem: k => (k in almacen ? almacen[k] : null), setItem: (k, v) => { almacen[k] = String(v); } }, location: { hash: "" }, fetch, URLSearchParams,
   confirm: m => { mensajes.push(m); return respuestaConfirm(m); },
-  setTimeout: () => 0, clearTimeout: () => {}, setInterval: (f, ms) => { intervalos.push(ms); return intervalos.length; }, clearInterval: () => { intervalos.push("clear"); }, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, performance, Date, Math, JSON, Promise, Map, Set, Array, Object,
+  setTimeout: (f, ms) => { temporizadores.push({ f, ms }); return temporizadores.length; }, clearTimeout: n => { limpiados.push(n); }, setInterval: (f, ms) => { intervalos.push(ms); return intervalos.length; }, clearInterval: () => { intervalos.push("clear"); }, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, performance, Date, Math, JSON, Promise, Map, Set, Array, Object,
   Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp,
 });
 const fuentes = process.argv[process.argv.length - 1].split("|");
@@ -2532,7 +2822,14 @@ els["#registro-lineas"] = U(); els["#registro-lineas"].replaceChildren = (...n) 
   res.progreso_unir = els["#compilar-texto"].textContent;
 
   // cancelar
+  run(`COMP.registro.inicio = Date.now() - 12 * 60000 - 5000`);
   await clics["#compilar-cancelar"](); await pausa();
+  res.pregunta = { texto: els["#compilar-cancelar-texto"].textContent, visible: els["#compilar-cancelar-confirma"].hidden === false,
+                   boton_oculto: els["#compilar-cancelar"].hidden, cancelados: llamadas("cancelar_tarea").length };
+  await clics["#compilar-cancelar-no"](); await pausa();
+  res.tras_no = { visible: els["#compilar-cancelar-confirma"].hidden === false, boton_oculto: els["#compilar-cancelar"].hidden, cancelados: llamadas("cancelar_tarea").length };
+  await clics["#compilar-cancelar"](); await pausa();
+  await clics["#compilar-cancelar-si"](); await pausa();
   res.cancelar = llamadas("cancelar_tarea").length;
   oyentes["tarea-progreso"]({ payload: { tipo: "previa", evento: { hecho_s: 3, total_s: 4 } } });
   res.cancelar_deshabilitado = els["#compilar-cancelar"].disabled;
@@ -2685,6 +2982,16 @@ class TestCompilar(unittest.TestCase):
         self.assertEqual(a["error_carpeta"], "/v/Montajes/Picos")
         self.assertEqual(a["cancelado_texto"], "Compilación cancelada")
 
+    def test_cancelar_pregunta_en_la_pagina(self):
+        a = self.app
+        self.assertEqual(a["pregunta"], {"texto": "¿Cancelar la previa? Lleva 12 min y se perderá lo hecho.", "visible": True,
+                                         "boton_oculto": True, "cancelados": 0})
+        self.assertEqual(a["tras_no"], {"visible": False, "boton_oculto": False, "cancelados": 0})
+        self.assertEqual(a["cancelar"], 1)
+        with open(os.path.join(WEB, "index.html"), encoding="utf-8") as f:
+            html = f.read()
+        self.assertIn(">Sí, cancelar<", html)
+
     def test_cancelar(self):
         self.assertEqual(self.app["cancelar"], 1)
         self.assertTrue(self.app["cancelar_deshabilitado"])      # los eventos de progreso no lo reactivan
@@ -2756,7 +3063,29 @@ const prog = (tipo, evento) => oyentes["tarea-progreso"]({ payload: { tipo, even
   res.cola_filas = creados.filter(e => e.className === "registro-fila-cola").length;
   res.cola_hijos = colas.slice(-1)[0];
   const quitar = creados.filter(e => e.className === "registro-quitar").slice(-2);
+  const clase = c => creados.filter(e => e.className === c);
+  const antesQ = clase("registro-quitar").length;
   await quitar[1].alClic(); await pausa();
+  res.pregunta_quitar = { quitado: llamadas("quitar_de_cola").length, si: clase("registro-quitar-si").length, no: clase("registro-quitar-no").length,
+                          espera: temporizadores[temporizadores.length - 1].ms, si_texto: clase("registro-quitar-si")[0].textContent };
+  // la pregunta sobrevive a que se repinte la cola (línea de registro, progreso, `tarea-cola` con la misma fila)
+  const siAntes = clase("registro-quitar-si").length, tq = run(`COMP.quitando.t`);
+  prog("previa", { mensaje: "otra línea" });
+  oyentes["tarea-cola"]({ payload: { cola: [{ id: "7", tipo: "previa", texto: "Previa" }, { id: "8", tipo: "final", texto: "Final 4K" }] } });
+  res.sobrevive = { sigue: run(`COMP.quitando && COMP.quitando.id`), repintada: clase("registro-quitar-si").length - siAntes, limpiado: limpiados.includes(tq) };
+  temporizadores[temporizadores.length - 1].f();                       // a los 4 s vuelve a la ×
+  res.vuelve = { quitado: llamadas("quitar_de_cola").length, cruces: clase("registro-quitar").length - antesQ };
+  await quitar[1].alClic(); await pausa();                             // otra vez: «No» también vuelve
+  await clase("registro-quitar-no").slice(-1)[0].alClic(); await pausa();
+  res.no_quita = { quitado: llamadas("quitar_de_cola").length, cruces: clase("registro-quitar").length - antesQ };
+  // si la fila desaparece de la cola, la pregunta y su temporizador se limpian
+  await clase("registro-quitar").slice(-1)[0].alClic(); await pausa();
+  const t2 = run(`COMP.quitando.t`);
+  oyentes["tarea-cola"]({ payload: { cola: [{ id: "7", tipo: "previa", texto: "Previa" }] } });
+  res.fila_desaparece = { quitando: run(`COMP.quitando`), limpiado: limpiados.includes(t2) };
+  oyentes["tarea-cola"]({ payload: { cola: [{ id: "7", tipo: "previa", texto: "Previa" }, { id: "8", tipo: "final", texto: "Final 4K" }] } });
+  await clase("registro-quitar").slice(-1)[0].alClic(); await pausa();
+  await clase("registro-quitar-si").slice(-1)[0].alClic(); await pausa();
   res.quitar = llamadas("quitar_de_cola");
   res.cola_nota = creados.filter(e => e.className === "registro-cola-nota").slice(-1)[0].textContent;
   // con tarea en curso: botón activo, diálogo «Añadir a la cola» e invoca compilar
@@ -2844,6 +3173,13 @@ class TestRegistroYCola(unittest.TestCase):
         self.assertEqual(a["cola_filas"], 2)
         self.assertEqual(a["cola_hijos"], 4)          # título, dos filas y la nota
         self.assertEqual(a["quitar"], [{"id": "8"}])
+        self.assertEqual(a["pregunta_quitar"], {"quitado": 0, "si": 1, "no": 1, "espera": 4000, "si_texto": "Sí"})
+        self.assertEqual(a["sobrevive"], {"sigue": "8", "repintada": a["sobrevive"]["repintada"], "limpiado": False})   # repintar la cola no cierra la pregunta
+        self.assertGreaterEqual(a["sobrevive"]["repintada"], 2)               # la fila se rehízo al menos por la línea y por `tarea-cola`
+        self.assertEqual(a["fila_desaparece"], {"quitando": None, "limpiado": True})
+        self.assertEqual(a["vuelve"]["quitado"], 0)                         # la × se rehace a los 4 s
+        self.assertGreater(a["vuelve"]["cruces"], 0)
+        self.assertEqual(a["no_quita"]["quitado"], 0)
         self.assertEqual(a["cola_nota"], "Cada una se compila tal como esté el montaje cuando le toque.")
 
     def test_en_curso_el_boton_sigue_activo_y_el_dialogo_encola(self):
@@ -4141,8 +4477,9 @@ const res = {};
   const p0 = run(`sondearCambios()`);
   res.sondeo_peticiones = peticiones.filter(r => r.includes("/api/estado")).length;
   if (modo === "app") { await p0; console.log(JSON.stringify(res)); return; }
-  await responder("/api/estado", { ficheros: { "estudio/s1.json": "r1" }, conjuntos: { musica: "m1" } });
+  await responder("/api/estado", { ficheros: { "estudio/s1.json": "r1" }, conjuntos: { musica: "m1" }, pila: { hay_deshacer: true, hay_rehacer: true } });
   await p0;
+  res.sondeo_pila = run(`[L.pila.hay_deshacer, L.pila.hay_rehacer]`);
   res.sondeo_igual = run(`$("#aviso-fuera").hidden`);
   const p1 = run(`sondearCambios()`);
   await responder("/api/estado", { ficheros: { "estudio/s1.json": "r9" }, conjuntos: { musica: "m1" } });
@@ -4373,6 +4710,7 @@ class TestControlDeRevision(unittest.TestCase):
         self.assertEqual(w["sondeo_oculto"], 0)
         self.assertEqual(w["sondeo_con_barra"], 0)
         self.assertEqual(w["sondeo_en_vuelo"], 0)
+        self.assertEqual(w["sondeo_pila"], [True, True])               # el sondeo pasa la pila a ↶ ↷
         self.assertIs(w["sondeo_igual"], True)                         # barra oculta: nada cambió
         self.assertIs(w["sondeo_distinto"], False)                     # rev distinta: barra visible
         self.assertIs(w["sondeo_propio"], True)                        # un guardado propio mientras volaba no avisa
@@ -4522,7 +4860,7 @@ class TestVaciarYSinRev(unittest.TestCase):
         self.assertIn("edición sin terminar", a["vence_mensaje"])
 
     def test_deshacer_guarda_el_pendiente_y_luego_deshace(self):
-        self.assertEqual(self.app["deshacer_orden"], ["editar", "claude_deshacer", "claude_historial"])
+        self.assertEqual(self.app["deshacer_orden"], ["editar", "claude_deshacer", "claude_historial", "estado"])   # y el sondeo de la pila de rehacer
         self.assertEqual(self.app["deshacer_vence"], [])
 
     def test_sin_rev_no_se_guarda(self):
@@ -4791,7 +5129,7 @@ class TestDistribucionLinea(unittest.TestCase):
         ids = [[n["attrs"]["id"] for n in _buscar(g, lambda n: "id" in n["attrs"] and n["tag"] in ("button", "select", "input", "span"))]
                for g in grupos]
         self.assertEqual(ids[0], ["tl-menos", "tl-zoom", "tl-mas", "tl-ajustar"])
-        self.assertEqual(ids[1], ["lin-deshacer", "lin-recargar"])
+        self.assertEqual(ids[1], ["lin-deshacer", "lin-rehacer", "lin-recargar"])
         self.assertEqual(ids[2][0], "tl-seguir")
         self.assertIn("tl-calidad", ids[2])
         barra = self._id("lin-barra")
@@ -4943,9 +5281,9 @@ class TestOrdenes(unittest.TestCase):
     def test_registro_sin_teclas_duplicadas_por_zona(self):
         r = self.r
         self.assertEqual([o[0] for o in r["ordenes"]], ["reproducir", "atras5", "adelante5", "corte_anterior", "corte_siguiente",
-                                                         "inicio_segmento", "fin_segmento", "deshacer", "herramienta_seleccion", "herramienta_recorte",
+                                                         "inicio_segmento", "fin_segmento", "deshacer", "rehacer", "herramienta_seleccion", "herramienta_recorte",
                                                          "herramienta_cuchilla", "marcar_entrada", "marcar_salida", "quitar_marcas", "alternar_bucle"])
-        self.assertEqual([o[2][0] for o in r["ordenes"] if o[2]], ["Espacio", "←", "→", "↑", "↓", "Inicio", "Fin", "Ctrl+Z", "V", "T", "C", "I", "O", "Alt+X"])
+        self.assertEqual([o[2][0] for o in r["ordenes"] if o[2]], ["Espacio", "←", "→", "↑", "↓", "Inicio", "Fin", "Ctrl+Z", "Ctrl+Mayús+Z", "V", "T", "C", "I", "O", "Alt+X"])
         self.assertIn("ya es de reproducir", r["dup_tecla"])
         self.assertIn("repetida", r["dup_id"])
         self.assertIsNone(r["otra_zona"])                              # misma tecla en otra zona sí se admite
@@ -4969,7 +5307,7 @@ class TestOrdenes(unittest.TestCase):
 
     def test_ayuda_listada_desde_el_registro(self):
         ayuda = self.r["ayuda"]
-        self.assertEqual(len(ayuda), 16)                               # 14 órdenes con tecla + los dos gestos con el ratón
+        self.assertEqual(len(ayuda), 17)                               # 15 órdenes con tecla + los dos gestos con el ratón
         for fila in ("Espacio Reproducir o parar", "← 5 s atrás", "→ 5 s adelante", "↑ Corte anterior", "↓ Corte siguiente",
                      "Inicio Inicio del segmento", "Fin Fin del segmento", "Ctrl+Z Deshacer el último cambio", "V Herramienta Selección", "T Herramienta Recorte",
                      "C Herramienta Cuchilla"):

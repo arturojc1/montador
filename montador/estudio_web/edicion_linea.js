@@ -171,7 +171,7 @@ function edicionPulsar(ev, clip) {
   if (!x || (x.tipo !== "video" && x.tipo !== "foto") || (x.toma && x.toma.ancla === "apertura")) return null;
   const base = { item: x, x0: ev.clientX, y0: ev.clientY || 0, activo: false, ultimo: ev, pointerId: ev.pointerId };
   const asa = ev.target && typeof ev.target.closest === "function" ? ev.target.closest(".tl-asa") : null;
-  if (x.tipo === "video" && asa && asa.dataset && (asa.dataset.lado === "izq" || asa.dataset.lado === "der")) {
+  if (x.tipo === "video" && asa && anchoAsa(x_(x.fin) - x_(x.ini)) > 0 && asa.dataset && (asa.dataset.lado === "izq" || asa.dataset.lado === "der")) {
     EDL.gesto = { ...base, tipo: "borde", lado: asa.dataset.lado };
     return { borde: true };
   }

@@ -435,7 +435,26 @@ class TestMusicaProyecto(unittest.TestCase):
         # repetir no cambia los nombres ni crea más copias
         self._cli("musica", "analizar", "--proyecto", d, "--rehacer")
         self.assertEqual([x["audio"] for x in musica.cargar(d)], audios)
-        self.assertEqual(len(os.listdir(os.path.join(d, "audio"))), 2)
+        self.assertEqual(len(os.listdir(os.path.join(d, "audio"))), 4)       # dos copias mp3 y sus dos .picos
+
+    @unittest.skipUnless(HAY_NUMPY, SIN_NUMPY)
+    def test_analizar_deja_los_picos_junto_a_la_copia(self):
+        a = self._carpeta("Música A", "Canción de prueba.wav")
+        d = proyecto.nuevo("Picos", [self.material], carpetas_musica=[a])
+        self._cli("musica", "analizar", "--proyecto", d)
+        audio = musica.cargar(d)[0]["audio"]
+        picos = os.path.join(d, os.path.splitext(audio)[0] + ".picos")
+        self.assertTrue(os.path.isfile(picos), os.listdir(os.path.join(d, "audio")))
+        with open(picos, "rb") as f:
+            self.assertEqual(f.read(6), b"PICOS1")
+
+    def test_fallo_de_picos_es_un_aviso_no_un_error(self):
+        a = self._carpeta("Música A", "Canción de prueba.wav")
+        d = proyecto.nuevo("Sin picos", [self.material], carpetas_musica=[a])
+        with mock.patch.object(musica.picos, "generar", side_effect=ValueError("roto")):
+            canc, errores, avisos = musica.analizar_proyecto(d)
+        self.assertEqual((len(canc), errores), (1, []))
+        self.assertTrue(any("picos" in x for x in avisos), avisos)
 
     def test_carpeta_movida_conserva_los_ajustes(self):
         a = self._carpeta("Música A", "Canción de prueba.wav")

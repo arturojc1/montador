@@ -155,8 +155,8 @@ Si sale el aviso **«Revisar»**, el ritmo detectado es dudoso: escúchalo con e
 ### Guardar
 Todo se guarda solo: los clics, al momento; lo que escribes, 400 ms después del último cambio, y un recorte
 arrastrado, al soltarlo. Cada pestaña dice «Guardado», «Guardando…» o «No guardado: motivo». Si un guardado se
-rechaza, el cambio se queda en pantalla y se reintenta con el siguiente. Cada guardado se puede deshacer con
-«Deshacer» o Ctrl+Z. Lo guardado es lo que se usa para el montaje en baja.
+rechaza, el cambio se queda en pantalla y se reintenta con el siguiente. Cada guardado se puede deshacer y rehacer
+con los botones ↶ ↷ de la Línea o con Ctrl+Z, Ctrl+Mayús+Z y Ctrl+Y. Lo guardado es lo que se usa para el montaje en baja.
 
 ### Avisos y errores
 - **Avisos:** no impiden montar, pero conviene mirarlos, por ejemplo «sobra material» o «la foto de

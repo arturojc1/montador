@@ -7,6 +7,7 @@ Operaciones (op: args):
   catalogo: {sid}              frases: {segmento}            frase: {fid, cuerpo}       fotos: {sid}
   guardar_fotos: {sid, cuerpo} musica: {}                    ajustar: {cuerpo}          tramo: {sid, cuerpo}
   linea: {}                    vista_foto: {fid} -> {"ruta": "vistas/<fid>.jpg"} (relativa al proyecto)
+  picos: {audio: "audio/<f>.mp3"} -> {"picos": "audio/<f>.picos"} (los genera si faltan; ver picos.py)
   estado: {} -> {ficheros: {rel: rev}, conjuntos: {musica, proyecto}}   (el sondeo del estudio web; no escribe)
 
 Revisión: las lecturas segmento, fotos, musica, frases y proyecto devuelven `rev` (revision.rev_de de los ficheros que
@@ -22,7 +23,7 @@ import re
 import subprocess
 import threading
 
-from . import catalogo, elecciones, fotos as mod_fotos, musica, propuesta, proxies, proyecto, revision, voces
+from . import catalogo, elecciones, fotos as mod_fotos, musica, picos as mod_picos, propuesta, proxies, proyecto, revision, voces
 
 MAX_PUNTOS_ENERGIA = 400
 
@@ -98,6 +99,7 @@ class Api:
         self.d = os.path.abspath(d)
         self.lotes = True                    # cada guardado deja un lote de deshacer (edicion.py lo quita: lleva el suyo)
         self.cerrojo = threading.Lock()      # las escrituras (leer, cambiar y guardar) van de una en una
+        self.picos_fallidos = {}                  # (audio, mtime del mp3) -> mensaje: no se reintenta hasta que cambie
         self.cerrojo_vistas = threading.Lock()   # las copias grandes de las fotos, de una en una
 
     @contextlib.contextmanager
@@ -193,6 +195,28 @@ class Api:
                 and os.path.isfile(os.path.join(self.d, a))):
             return a
         return None
+
+    def picos(self, a):
+        """Op `picos` {audio: "audio/<f>.mp3"} -> {"picos": "audio/<f>.picos"}: deja los picos de onda junto a la
+        copia ligera (los genera si faltan o si la copia es más reciente). Solo ficheros de audio/ que existan."""
+        if not (isinstance(a, str) and re.fullmatch(r"audio/[^/\\]+\.mp3", a) and not a.startswith("audio/.")
+                and os.path.isfile(os.path.join(self.d, a))):
+            raise NoEncontrado("no encontrado")
+        rel = mod_picos.ruta_de(a)
+        destino = os.path.join(self.d, rel)
+        origen = os.path.join(self.d, a)
+        with self.cerrojo_vistas:
+            if not mod_picos.al_dia(destino, origen):
+                clave = (a, os.path.getmtime(origen))
+                if clave in self.picos_fallidos:        # ya falló con este mp3: no se relanza ffmpeg en cada petición
+                    raise ErrorApi(self.picos_fallidos[clave], 422)
+                try:
+                    mod_picos.generar(origen, destino)
+                except (RuntimeError, OSError) as x:
+                    msg = f"no se pueden calcular los picos de {a}: {x}"
+                    self.picos_fallidos[clave] = msg
+                    raise ErrorApi(msg, 422) from None
+        return {"picos": rel}
 
     def _celdas(self):
         """{ruta del original: {hoja, col, fila}} de las hojas de fotos (hojas/fotos.json) que existen."""
@@ -831,11 +855,23 @@ class Api:
         return edicion.foto_final(self.d, sid, archivo)
 
     def deshacer(self, a):
-        """{lote?, forzar?} -> 200 {lote, ficheros, pisados} | 400 {errores} | 409 {errores, necesita_forzar}."""
+        """{lote?, forzar?} -> 200 {lote, ficheros, pisados, hay_deshacer, hay_rehacer} | 400 {errores} | 409 {errores, necesita_forzar}."""
         from . import edicion
         try:
             with self._escritura():
                 return 200, edicion.deshacer(self.d, lote=a.get("lote"), forzar=bool(a.get("forzar")))
+        except edicion.ErrorEdicion as x:
+            if any("usa forzar" in e for e in x.errores):
+                return 409, {"errores": x.errores, "necesita_forzar": True}
+            return 400, {"errores": x.errores}
+
+    def rehacer(self, a):
+        """{forzar?} -> 200 {lote, ficheros, pisados, hay_deshacer, hay_rehacer} | 400 {errores} |
+        409 {errores, necesita_forzar}."""
+        from . import edicion
+        try:
+            with self._escritura():
+                return 200, edicion.rehacer(self.d, forzar=bool(a.get("forzar")))
         except edicion.ErrorEdicion as x:
             if any("usa forzar" in e for e in x.errores):
                 return 409, {"errores": x.errores, "necesita_forzar": True}
@@ -878,6 +914,7 @@ class Api:
     def api_estado(self):
         """{ficheros: {rel: rev}, conjuntos: {nombre: rev}}: la revisión de cada fichero que lee la página (el sondeo del
         estudio web la compara con la que leyó). `conjuntos.musica` es la de la pestaña Música (dos ficheros)."""
+        from . import edicion       # edicion importa Api: aquí para evitar el import circular
         ficheros = ["proyecto.json", "frases.json", "musica.json", os.path.join(elecciones.DIR_ESTUDIO, elecciones.MUSICA_ESTUDIO)]
         try:
             segmentos = self._proyecto().get("segmentos", ())
@@ -898,7 +935,8 @@ class Api:
         revs = {rel: revision.rev_de(self.d, [rel], huellas) for rel in dict.fromkeys(ficheros)}
         return {"ficheros": revs,
                 "conjuntos": {"musica": revision.rev_de(self.d, REV_MUSICA, huellas),
-                              "proyecto": revision.rev_de(self.d, REV_PROYECTO, huellas)}}
+                              "proyecto": revision.rev_de(self.d, REV_PROYECTO, huellas)},
+                "pila": {"hay_deshacer": edicion.hay_deshacer(self.d), "hay_rehacer": edicion.hay_rehacer(self.d)}}
 
     # --- despacho único (HTTP y rpc) ---
     def comprobar_segmento(self, op, sid):
@@ -954,6 +992,8 @@ class Api:
             return 200, {"ruta": "vistas/" + self.vista_foto(a.get("fid"))}
         if op == "vista_mini":
             return 200, {"ruta": "vistas/" + self.vista_mini(a.get("fid"))}
+        if op == "picos":
+            return 200, self.picos((a or {}).get("audio"))
         if op == "vista":
             return 200, self.vista(a["sid"], a["trozos"])
         if op == "guardar":
@@ -970,6 +1010,8 @@ class Api:
             return self.editar(a)
         if op == "deshacer":
             return self.deshacer(a)
+        if op == "rehacer":
+            return self.rehacer(a)
         if op == "previa_al_dia":
             return 200, self.previa_al_dia()
         if op == "tiempos_render":

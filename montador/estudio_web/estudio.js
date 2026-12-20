@@ -121,6 +121,11 @@ function rutaAOp(metodo, ruta, cuerpo) {
     if (get && area === "estado") return { op: "estado", args: {} };
     if (post && area === "editar") return { op: "editar", args: c };
     if (post && area === "deshacer") return { op: "deshacer", args: c };
+    if (post && area === "rehacer") return { op: "rehacer", args: c };
+    if (get && area === "picos") {
+      const audio = new URLSearchParams(consulta).get("audio");
+      return audio == null ? null : { op: "picos", args: { audio } };
+    }
     if (get && area === "frases") {
       const segmento = new URLSearchParams(consulta).get("segmento");
       return segmento == null ? null : { op: "frases", args: { segmento } };
@@ -384,6 +389,7 @@ async function sondearCambios() {
     if (status !== 200 || st.pestana !== p || v.rev !== rev0 || guardandoAhora(p)) return;   // lo propio o ya viejo
     const actual = revDeEstado(p, d);
     if (actual && actual !== v.rev) $("#aviso-fuera").hidden = false;
+    if (d && d.pila) refrescarPila(d.pila);          // ↶ ↷ al día tras ediciones por CLI
   } finally {
     sondeando = false;
   }
@@ -523,7 +529,8 @@ function activarVideo({ cont, proxy, desde, rango, bucle = true, alTiempo, alPar
     const c = document.createElement("input");
     c.type = "checkbox"; c.checked = a.bucle;
     c.addEventListener("change", () => { a.bucle = c.checked; });
-    lab.append(c, " bucle");
+    const rot = document.createElement("span"); rot.className = "rotulo"; rot.textContent = "bucle";
+    lab.append(c, " ", rot);
     cont.append(lab);
   }
   v.addEventListener("loadedmetadata", () => {
@@ -1864,7 +1871,7 @@ async function guardarFotos() {
 // Línea de tiempo: el montaje con lo guardado, reproducido con los proxies (sin render)
 // =================================================================================================================
 
-const L = { datos: null, items: [], total: 0, t: 0, jugando: false, t0: 0, reloj0: 0, raf: 0, cargado: new Map(),
+const L = { pila: { hay_deshacer: undefined, hay_rehacer: false }, datos: null, items: [], total: 0, t: 0, jugando: false, t0: 0, reloj0: 0, raf: 0, cargado: new Map(),
             audioSeg: null, seqCarga: 0, seleccion: new Set(), ancla: null,
             delante: null, cambio: null, gracia: 0, forzar: false,
             ajustado: true,       // «Ajustar» es el zoom por defecto: todo el montaje cabe en el ancho
@@ -2097,6 +2104,7 @@ async function cargarLinea(sid, nav) {
   pintarSeleccion();
   pintarListaSegmentos();
   lanzarLigeros();
+  refrescarPila();
   const s = d.segmentos.find(x => x.id === sid);
   buscarLinea(s && sid !== d.segmentos[0].id ? s.inicio_s : Math.min(L.t, L.total));
 }
@@ -2213,7 +2221,14 @@ function pintarMarcoLinea(t, x) {
 
 const HOJA_VIDEO = { cols: 4, filas: 3 };   // las hojas de los vídeos: 12 fotogramas repartidos (catalogo.py)
 const PPS_MAX = 60;                          // zoom máximo: px por segundo
-const ALTO_MINI = 56;                        // alto de las miniaturas de la pista de vídeo (el del bloque)
+const ANCHO_ESTRECHO = 30;                  // un clip más estrecho que esto (px) lleva asas de 4 px en vez de 10
+const ANCHO_MINIMO = 12;                    // y uno más estrecho que esto no lleva asas: todo él se agarra para moverlo (el recorte, con la herramienta Recorte)
+
+/** El ancho de las asas de recorte (px) de un clip de `ancho` px: 10, 4 si es estrecho o 0 si es mínimo. Lo usan el dibujo
+ * (clase `estrecho` o `minimo` y asas) y `edicionPulsar`, para que el agarre real coincida con lo que se ve. */
+function anchoAsa(ancho) { return ancho < ANCHO_MINIMO ? 0 : ancho < ANCHO_ESTRECHO ? 4 : 10; }
+function claseAsas(ancho) { return ancho < ANCHO_MINIMO ? "minimo" : ancho < ANCHO_ESTRECHO ? "estrecho" : ""; }
+const ALTO_MINI = 42;                        // alto de las miniaturas de la pista de vídeo (el del bloque menos la franja de 14 px)
 
 function ppsAjustado() { return Math.max(($("#tl-scroll").clientWidth - 2) / Math.max(L.total, 1), 0.5); }
 
@@ -2306,13 +2321,14 @@ function pintarPista() {
     const tk = document.createElement("div");
     tk.className = mayor ? "tl-tick mayor" : "tl-tick";
     tk.style.left = `${x_(t)}px`;
-    if (mayor) { const l = document.createElement("span"); l.textContent = mmss(t); tk.append(l); }
+    if (mayor) { const l = document.createElement("span"); l.textContent = mmss(t); tk.append(l); if (x_(t) > W - 48) tk.classList.add("fin"); }
     regla.append(tk);
   }
   lienzo.append(regla);
   pintarMarcas(regla);
 
   const pista = cls => { const p = document.createElement("div"); p.className = `tl-pista ${cls}`; lienzo.append(p); return p; };
+  ONDAS.length = 0;
   const pSeg = pista("tl-p-seg"), pVid = pista("tl-p-video"), pVoz = pista("tl-p-voz"), pMus = pista("tl-p-musica");
 
   L.datos.segmentos.forEach((s, k) => {
@@ -2331,7 +2347,9 @@ function pintarPista() {
       mb.append(cv);
       etiqueta(mb, m.cancion);
       pMus.append(mb);
+      ONDAS.push({ cv, s });
       requestAnimationFrame(() => dibujarOndaLinea(cv, s));
+      pedirPicos(m.audio);
     }
   });
 
@@ -2346,12 +2364,14 @@ function pintarPista() {
         + (ap ? "\nApertura: antes de la música, con su sonido" : "") + (tm.ancla === "final" ? "\nAncla: final" : "")
         + (tm.descripcion ? `\n${tm.descripcion}` : ""));
       tiraVideo(b, x, ancho);
+      const asas = claseAsas(ancho);
+      if (asas) b.classList.add(asas);                           // estrecho: asas de 4 px; mínimo: sin asas (queda zona para mover)
       b.dataset.clave = x.clave;
       marcarSel(b, nums);
       const marcas = (ap ? "♪̸ " : "") + (tm.ancla === "final" ? "⚑ " : "");
       etiqueta(b, marcas + tm.archivo.replace(/\.[^.]+$/, ""), seg(x.fin - x.ini, 1));
       b.dataset.clave = x.clave;
-      if (!ap) for (const lado of ["izq", "der"]) {            // asas de recorte (cursor ↔, 6 px)
+      if (!ap && anchoAsa(ancho) > 0) for (const lado of ["izq", "der"]) {            // asas de recorte (cursor ↔; 10 px, 4 si es estrecho)
         const a = document.createElement("div"); a.className = `tl-asa ${lado}`; a.dataset.lado = lado; b.append(a);
       }
       pVid.append(b);
@@ -2411,7 +2431,7 @@ function programarMinis() {
 
 /** Dibuja la foto `img` en el lienzo `cv` recortada a cubrir (centrada) y con su giro. */
 function dibujarMiniFoto(cv, img, giro, ancho) {
-  const w = Math.max(Math.round(ancho), 1), h = ALTO_MINI;
+  const w = Math.max(Math.round(ancho), 1), h = ALTO_MINI - 5;   // bajo la franja y sobre la banda de 5 px
   if (typeof cv.getContext !== "function") return false;
   const g = cv.getContext("2d");
   if (!g) return false;
@@ -2440,18 +2460,98 @@ function pintarFotosVisibles() {
 
 function colorVar(nombre) { return getComputedStyle(document.documentElement).getPropertyValue(nombre).trim() || "#888"; }
 
-/** Onda del tramo (energía), compases, fundidos y bajadas bajo las voces, en el canvas de su bloque de música. */
+// --- onda de la música: picos precalculados por el motor (`audio/<f>.picos`), como Audacity o Premiere ------------------
+
+/** Los picos de cada canción por su ruta `audio/<f>.mp3`: {estado: "cargando" | "listo" | "fallo", datos}. Una sola
+ * petición por canción y sesión: un fallo (404, 422, fichero raro) no se reintenta; entonces se pinta la energía. */
+const PICOS = new Map();
+const MARGEN_ONDA = 120;                    // px a cada lado de lo visible que ya se dejan pintados al desplazarse
+
+/** Lee un `.picos` (little-endian): «PICOS1», uint16 pares/s, uint32 nº de pares y int8 [mín, máx] intercalados desde el
+ * byte 12. Devuelve {porSeg, min, max} o null si la magia o la longitud (12 + 2n) no cuadran. */
+function leerPicos(buffer) {
+  if (!buffer || typeof buffer.byteLength !== "number" || buffer.byteLength < 12) return null;
+  const b = new Uint8Array(buffer), dv = new DataView(buffer);
+  if ("PICOS1".split("").some((c, k) => b[k] !== c.charCodeAt(0))) return null;
+  const porSeg = dv.getUint16(6, true), n = dv.getUint32(8, true);
+  if (!porSeg || buffer.byteLength !== 12 + 2 * n) return null;
+  const datos = new Int8Array(buffer, 12, 2 * n), min = new Int8Array(n), max = new Int8Array(n);
+  for (let i = 0; i < n; i++) { min[i] = datos[2 * i]; max[i] = datos[2 * i + 1]; }
+  return { porSeg, min, max };
+}
+
+/** Por cada uno de los `w` píxeles entre los instantes `t0` y `t1` de la canción, el mínimo y el máximo (en -1…1) de los
+ * pares que caen en él: la envolvente rellena. Si un píxel abarca menos de un par (mucho zoom) no hay bloques: `linea` es
+ * true y los valores van interpolados entre los pares vecinos. */
+function columnasOnda(picos, t0, t1, w) {
+  const n = picos.min.length, mn = new Float32Array(w), mx = new Float32Array(w);
+  const dt = t1 - t0, linea = dt * picos.porSeg / w < 1;
+  for (let i = 0; i < w; i++) {
+    if (linea) {
+      const q = (t0 + (i + 0.5) / w * dt) * picos.porSeg - 0.5, k = Math.floor(q), f = q - k;
+      const a = Math.min(Math.max(k, 0), n - 1), c = Math.min(Math.max(k + 1, 0), n - 1);
+      if (n && q > -1 && q < n) {
+        mn[i] = (picos.min[a] * (1 - f) + picos.min[c] * f) / 127;
+        mx[i] = (picos.max[a] * (1 - f) + picos.max[c] * f) / 127;
+      }
+      continue;
+    }
+    const a = Math.max(Math.floor((t0 + i / w * dt) * picos.porSeg), 0);
+    const b = Math.min(Math.max(Math.floor((t0 + (i + 1) / w * dt) * picos.porSeg), a + 1), n);
+    let lo = 127, hi = -127;
+    for (let k = a; k < b; k++) { if (picos.min[k] < lo) lo = picos.min[k]; if (picos.max[k] > hi) hi = picos.max[k]; }
+    if (a < b) { mn[i] = lo / 127; mx[i] = hi / 127; }
+  }
+  return { mn, mx, linea };
+}
+
+/** Pide los picos de una canción (la op `picos` los genera si faltan) y los descarga como el mp3; después repinta. */
+async function pedirPicos(audio) {
+  if (!audio || PICOS.has(audio)) return;
+  PICOS.set(audio, { estado: "cargando" });
+  try {
+    const r = await pedirSeguro("GET", `/api/picos?audio=${encodeURIComponent(audio)}`);
+    if (r.status !== 200 || !r.d || typeof r.d.picos !== "string") throw new Error("sin picos");
+    const resp = await fetch(url(r.d.picos));
+    if (!resp.ok) throw new Error("sin picos");
+    const datos = leerPicos(await resp.arrayBuffer());
+    if (!datos) throw new Error("picos no válidos");
+    PICOS.set(audio, { estado: "listo", datos });
+  } catch (e) {
+    PICOS.set(audio, { estado: "fallo" });
+    return;
+  }
+  programarOndas();
+}
+
+const ONDAS = [];                           // {cv, s} de los bloques de música de la pista actual
+let rafOndas = 0;
+
+/** Repinta las ondas visibles en el próximo fotograma (una vez, aunque se pida muchas): zoom, desplazamiento o datos nuevos. */
+function programarOndas() {
+  if (rafOndas || typeof requestAnimationFrame !== "function") return;
+  rafOndas = requestAnimationFrame(() => { rafOndas = 0; for (const o of ONDAS) dibujarOndaLinea(o.cv, o.s); });
+}
+
+/** Onda del tramo, compases, fundidos y bajadas bajo las voces, en el canvas de su bloque de música. El canvas solo cubre
+ * la parte visible del bloque (más un margen): a mucho zoom el bloque mide miles de píxeles y no cabría en un canvas. */
 function dibujarOndaLinea(cv, s) {
-  const m = s.musica, w = cv.clientWidth, h = cv.clientHeight;
-  if (!w || !h) return;
+  const m = s.musica, h = cv.clientHeight;
+  const bw = m.duracion_s * L.pps, bx = x_(s.inicio_s + s.apertura_s);     // el bloque, en el lienzo
+  const sc = $("#tl-scroll"), vi = sc.scrollLeft || 0, vf = vi + (sc.clientWidth || bw);
+  const x0 = Math.max(bx, vi - MARGEN_ONDA), x1 = Math.min(bx + bw, vf + MARGEN_ONDA);
+  const off = Math.floor(x0 - bx), w = Math.ceil(x1 - bx) - off;
+  if (!h || w <= 0 || bw < 1) return;
   const dpr = window.devicePixelRatio || 1;
+  cv.style.left = `${off}px`; cv.style.right = "auto"; cv.style.width = `${w}px`;
   cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
   const g = cv.getContext("2d");
   g.scale(dpr, dpr);
-  const px = t => t / m.duracion_s * w;
+  g.translate(-off, 0);                                                    // abajo, x es la del bloque entero
+  const px = t => t / m.duracion_s * bw;
   // compases
   g.fillStyle = colorVar("--compas");
-  for (const c of m.compases || []) g.fillRect(Math.round(px(c)), 0, 1, h);
+  for (const c of m.compases || []) { const x = Math.round(px(c)); if (x >= off && x < off + w) g.fillRect(x, 0, 1, h); }
   // envolvente de volumen: fundidos y voces (en tiempo de la canción)
   const voces = [];
   for (const x of L.items) {
@@ -2461,18 +2561,39 @@ function dibujarOndaLinea(cv, s) {
   }
   const env = t => Math.max(0, Math.min(1, t / FUNDIDO_ENTRADA, (m.duracion_s - t) / FUNDIDO_SALIDA))
     * (voces.find(([a, b]) => t >= a && t <= b) || [0, 0, 1])[2];
-  const en = m.energia || [], max = Math.max(...en.map(p => p.rms), 1e-6), mid = h / 2;
+  const mid = h / 2, alto = h / 2 - 3, pk = m.audio ? PICOS.get(m.audio) : null;
   g.fillStyle = colorVar("--onda-tramo");
   g.globalAlpha = 0.75;
-  for (let i = 0; i < en.length; i++) {
-    const p = en[i], sig = en[i + 1], x0 = px(p.t), x1 = sig ? px(sig.t) : px(p.t) + 2;
-    const a = Math.sqrt(p.rms / max) * (h / 2 - 3) * env(p.t);
-    g.fillRect(x0, mid - a, Math.max(x1 - x0 - 0.5, 1), Math.max(a * 2, 1));
+  if (pk && pk.estado === "listo") {
+    // por píxel, de mín a máx (realce raíz); la envolvente de volumen multiplica la amplitud
+    const t0 = (m.desde_s || 0) + off / bw * m.duracion_s, t1 = (m.desde_s || 0) + (off + w) / bw * m.duracion_s;
+    const c = columnasOnda(pk.datos, t0, t1, w), raiz = v => v >= 0 ? Math.sqrt(v) : -Math.sqrt(-v);
+    const arriba = new Float32Array(w), abajo = new Float32Array(w);
+    for (let i = 0; i < w; i++) {
+      const e = env((off + i + 0.5) / bw * m.duracion_s) * alto;
+      arriba[i] = mid - raiz(c.mx[i]) * e; abajo[i] = mid - raiz(c.mn[i]) * e;
+    }
+    if (c.linea) {                                                          // mucho zoom: contorno continuo, relleno entre mín y máx
+      g.beginPath();
+      for (let i = 0; i < w; i++) i ? g.lineTo(off + i + 0.5, arriba[i]) : g.moveTo(off + 0.5, arriba[i]);
+      for (let i = w - 1; i >= 0; i--) g.lineTo(off + i + 0.5, Math.max(abajo[i], arriba[i] + 1));
+      g.closePath(); g.fill();
+    } else {
+      for (let i = 0; i < w; i++) g.fillRect(off + i, arriba[i], 1, Math.max(abajo[i] - arriba[i], 1));
+    }
+  } else {                                                                  // sin picos (aún o nunca): la energía de siempre
+    const en = m.energia || [], max = Math.max(...en.map(p => p.rms), 1e-6);
+    for (let i = 0; i < en.length; i++) {
+      const p = en[i], sig = en[i + 1], xa = px(p.t), xb = sig ? px(sig.t) : px(p.t) + 2;
+      if (xb < off || xa > off + w) continue;
+      const a = Math.sqrt(p.rms / max) * alto * env(p.t);
+      g.fillRect(xa, mid - a, Math.max(xb - xa - 0.5, 1), Math.max(a * 2, 1));
+    }
   }
   g.globalAlpha = 1;
   // línea de volumen
   g.strokeStyle = colorVar("--texto"); g.globalAlpha = 0.55; g.lineWidth = 1; g.beginPath();
-  for (let xx = 0; xx <= w; xx += 2) { const y = 3 + (1 - env(xx / w * m.duracion_s)) * (h - 6); xx ? g.lineTo(xx, y) : g.moveTo(xx, y); }
+  for (let xx = off; xx <= off + w; xx += 2) { const y = 3 + (1 - env(xx / bw * m.duracion_s)) * (h - 6); xx > off ? g.lineTo(xx, y) : g.moveTo(xx, y); }
   g.stroke(); g.globalAlpha = 1;
 }
 
@@ -2838,7 +2959,8 @@ registrar({ id: "corte_anterior", zona: "linea", texto: "Corte anterior", teclas
 registrar({ id: "corte_siguiente", zona: "linea", texto: "Corte siguiente", teclas: ["↓"], hacer: corteSiguiente });
 registrar({ id: "inicio_segmento", zona: "linea", texto: "Inicio del segmento", teclas: ["Inicio"], hacer: inicioSegmento });
 registrar({ id: "fin_segmento", zona: "linea", texto: "Fin del segmento", teclas: ["Fin"], hacer: finSegmento });
-registrar({ id: "deshacer", zona: "linea", texto: "Deshacer el último cambio", teclas: ["Ctrl+Z"], hacer: () => deshacerUltimo() });
+registrar({ id: "deshacer", zona: "linea", texto: "Deshacer el último cambio", teclas: ["Ctrl+Z"], disponible: () => L.pila.hay_deshacer !== false, hacer: () => deshacerUltimo() });
+registrar({ id: "rehacer", zona: "linea", texto: "Rehacer lo deshecho", teclas: ["Ctrl+Mayús+Z", "Ctrl+Y"], disponible: () => !!L.pila.hay_rehacer, hacer: () => rehacerUltimo() });
 // las herramientas de la columna de la Línea (edicion_linea.js)
 for (const [h, texto, tecla] of [["seleccion", "Herramienta Selección", "V"], ["recorte", "Herramienta Recorte", "T"], ["cuchilla", "Herramienta Cuchilla", "C"]])
   registrar({ id: "herramienta_" + h, zona: "linea", texto, teclas: [tecla], hacer: () => { if (typeof fijarHerramienta === "function") fijarHerramienta(h); } });
@@ -3006,6 +3128,7 @@ function pintarEstadoClaude() {
   $("#claude-parar").disabled = !CL.enCurso;
   $("#claude-nueva").disabled = CL.enCurso;
   $("#claude-terminal").disabled = CL.enCurso;
+  pintarPila();
 }
 
 /** Una burbuja del chat. Lo de Claude va en Markdown (seguro: `mdAHtml` escapa todo); lo demás, texto tal cual. */
@@ -3229,6 +3352,7 @@ function claudeFin(p) {
   CL.burbuja = null;
   // Sin «coste»: con la suscripción no se cobra nada (claude da el equivalente en precio de API).
   pintarEstadoClaude();
+  if (p.ediciones) refrescarPila();                        // Claude añadió lotes a la pila
   if (p.ediciones) {
     limpiarSeleccion();                                    // las claves son posicionales
     if (st.pestana === "linea") cargarLinea(st.seg.todos, st.seqNav);
@@ -3266,14 +3390,38 @@ async function vaciarPendiente() {
   return null;
 }
 
-/** Deshace el último lote (de la línea, de otra pestaña o de Claude) y recarga la línea. Lo usan Ctrl+Z y, más
- * adelante, el botón «Deshacer» de la barra. En la app va por Rust (`claude_deshacer`), que deja a Claude la nota «se
- * deshizo el lote…» y la entrada del historial; en el estudio web (sin Claude), por `/api/deshacer`. */
-async function deshacerUltimo(lote = null) {
+/** Deshace el último lote (de la línea, de otra pestaña o de Claude) y recarga la línea. Lo usan el botón ↶ y Ctrl+Z. En
+ * la app va por Rust (`claude_deshacer`), que deja a Claude la nota «se deshizo el lote…» y la entrada del historial; en el
+ * estudio web (sin Claude), por `/api/deshacer`. */
+async function deshacerUltimo(lote = null) { return invertirUltimo("deshacer", lote); }
+
+/** Rehace lo último deshecho (↷, Ctrl+Mayús+Z, Ctrl+Y). En la app va por Rust (`claude_rehacer`: nota para Claude y marca
+ * del historial, simétrico a deshacer); en el estudio web, por `/api/rehacer`. */
+async function rehacerUltimo() { return invertirUltimo("rehacer", null); }
+
+/** Qué hay en la pila (de `GET /api/estado`) y a partir de ahí, qué botones ↶ ↷ se pueden pulsar. */
+function pintarPila() {
+  const p = L.pila || {};
+  $("#lin-deshacer").disabled = CL.enCurso || p.hay_deshacer === false;     // con Claude trabajando no se deshace nada
+  $("#lin-rehacer").disabled = CL.enCurso || !p.hay_rehacer;
+}
+let seqPila = 0;
+async function refrescarPila(pila) {
+  const mi = ++seqPila;
+  if (!pila) {
+    try { const { status, d } = await pedirSeguro("GET", "/api/estado"); pila = status === 200 && d ? d.pila : null; } catch (e) { pila = null; }
+    if (mi !== seqPila) return;                  // llegó otra consulta después: esta respuesta es vieja
+  }
+  L.pila = pila ? { hay_deshacer: pila.hay_deshacer, hay_rehacer: pila.hay_rehacer } : { hay_deshacer: undefined, hay_rehacer: false };
+  pintarPila();
+}
+
+async function invertirUltimo(sentido, lote) {
   if (CL.enCurso) return;
+  const rehacer = sentido === "rehacer";
   const invocar = async forzar => {
-    if (EN_APP) return window.__TAURI__.core.invoke("claude_deshacer", { forzar, lote });
-    const { status, d } = await pedirSeguro("POST", "/api/deshacer", forzar ? { forzar: true } : {});
+    if (EN_APP) return window.__TAURI__.core.invoke(rehacer ? "claude_rehacer" : "claude_deshacer", rehacer ? { forzar } : { forzar, lote });
+    const { status, d } = await pedirSeguro("POST", "/api/" + sentido, forzar ? { forzar: true } : {});
     return status === 200 ? d : { ...(d || {}), errores: errores(d, status) };
   };
   const aviso = (txt, error) => {
@@ -3281,25 +3429,27 @@ async function deshacerUltimo(lote = null) {
     else estadoLinea(txt, error);
   };
   const motivo = await vaciarPendiente();
-  if (motivo) { aviso(`No se deshizo nada: ${motivo}`, true); return; }
+  if (motivo) { aviso(`No se ${rehacer ? "rehizo" : "deshizo"} nada: ${motivo}`, true); return; }
   try {
     let r = await invocar(false);
     if (r && r.necesita_forzar) {
       const pregunta = lote
         ? "Después de este encargo hubo más cambios en los mismos segmentos (de Claude o tuyos). Deshacerlo los quita también. ¿Seguir?"
-        : `${(r.errores || []).join("\n")}\n\nSi sigues, se pisan esos cambios. ¿Deshacer igualmente?`;
+        : `${(r.errores || []).join("\n")}\n\nSi sigues, se pisan esos cambios. ¿${rehacer ? "Rehacer" : "Deshacer"} igualmente?`;
       if (!confirm(pregunta)) return;
       r = await invocar(true);
     }
-    if (r && r.errores && !r.lote) { aviso(r.errores.join("\n"), true); return; }
+    if (r && r.errores && !r.lote) { aviso(r.errores.join("\n"), true); refrescarPila(); return; }
     if (EN_APP) {
-      CL.deshecho = r && r.lote ? { lote: r.lote, ficheros: r.ficheros || [] } : null;
-      // el historial ya trae la nota «se deshizo…» y el encargo marcado como deshecho
+      // rehacer vuelve a dar por aplicado lo deshecho; deshacer lo guarda para el aviso del panel
+      CL.deshecho = !rehacer && r && r.lote ? { lote: r.lote, ficheros: r.ficheros || [] } : null;
+      // el historial ya trae la nota «se deshizo/rehízo…» y el encargo marcado (o desmarcado) como deshecho
       try { pintarHistorialClaude(await window.__TAURI__.core.invoke("claude_historial")); }
-      catch (e) { aviso(`Se deshizo el lote ${r && r.lote ? r.lote : ""}`.trim(), false); }
+      catch (e) { aviso(`Se ${rehacer ? "rehízo" : "deshizo"} el lote ${r && r.lote ? r.lote : ""}`.trim(), false); }
     }
     limpiarSeleccion();                                // las claves son posicionales
     await cargarLinea(st.seg.todos, st.seqNav);
+    refrescarPila(r && typeof r.hay_deshacer === "boolean" ? { hay_deshacer: r.hay_deshacer, hay_rehacer: !!r.hay_rehacer } : undefined);
   } catch (e) {
     aviso(String(e), true);
   }
@@ -4047,6 +4197,7 @@ async function iniciar() {
   // Fotos
   // Línea de tiempo
   $("#lin-deshacer").addEventListener("click", () => deshacerUltimo());
+  $("#lin-rehacer").addEventListener("click", () => rehacerUltimo());
   instalarAyudaLinea();
   instalarPistas();
   $("#lin-recargar").addEventListener("click", () => cargarLinea(st.seg.todos, st.seqNav));
@@ -4081,7 +4232,7 @@ async function iniciar() {
   });
   sc.addEventListener("pointerup", ev => { if (typeof marcaSoltar === "function") marcaSoltar(); if (typeof edicionSoltar === "function") edicionSoltar(ev); L.arrastrando = false; });
   sc.addEventListener("pointercancel", () => { if (typeof marcaSoltar === "function") marcaSoltar(); if (typeof edicionCancelar === "function") edicionCancelar(); L.arrastrando = false; });
-  sc.addEventListener("scroll", () => { programarMinis(); if (typeof cerrarMenuFoto === "function") cerrarMenuFoto(); });
+  sc.addEventListener("scroll", () => { programarMinis(); programarOndas(); if (typeof cerrarMenuFoto === "function") cerrarMenuFoto(); });
   sc.addEventListener("contextmenu", ev => {
     const clip = clipDe(ev);
     if (clip && typeof menuFotoAbrir === "function" && menuFotoAbrir(ev, clip)) ev.preventDefault();

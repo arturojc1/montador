@@ -90,7 +90,7 @@ class Base(unittest.TestCase):
         escribir(os.path.join(d, "estudio", "musica.json"), {"segmentos": {
             "s1": {"cancion": "Clics", "tramo": {"inicio_s": 100.0, "fin_s": 120.0}, "auto": True},
             "fotos": {"cancion": "Clics", "tramo": {"inicio_s": 0.0, "fin_s": 20.0}, "auto": True}}})
-        for rel, datos in (("proxies/A.mp4", CONTENIDO), (".cache/proxies-240/A.mp4", CONTENIDO[:200]), ("audio/Clics.mp3", CONTENIDO),
+        for rel, datos in (("proxies/A.mp4", CONTENIDO), (".cache/proxies-240/A.mp4", CONTENIDO[:200]), ("audio/Clics.mp3", CONTENIDO), ("audio/Clics.picos", b"PICOS1" + CONTENIDO[:50]),
                            (f"audio/{AUDIO_APOSTROFO}", CONTENIDO[:100]), ("hojas/fotos_01.jpg", b"\xff\xd8jpg"),
                            ("secreto.txt", b"no")):
             os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
@@ -307,6 +307,26 @@ class TestFicheros(Base):
         r, _ = self.pedir("GET", "/audio/Clics.mp3", cabeceras={"Range": "bytes=2000-"})
         self.assertEqual(r.status, 416)
         self.assertEqual(self.pedir("GET", "/audio/Clics.wav")[0].status, 404)
+
+    def test_picos_se_sirven_como_binario(self):
+        r, d = self.pedir("GET", "/audio/Clics.picos")
+        self.assertEqual((r.status, d[:6], r.getheader("Content-Type")), (200, b"PICOS1", "application/octet-stream"))
+        r, d = self.pedir("GET", "/audio/Clics.picos", cabeceras={"Range": "bytes=6-9"})
+        self.assertEqual((r.status, len(d)), (206, 4))
+        self.assertEqual(self.pedir("GET", "/audio/NoHay.picos")[0].status, 404)
+        self.assertEqual(self.pedir("GET", "/hojas/fotos_01.picos")[0].status, 404)
+
+    def test_api_picos_genera_y_valida(self):
+        import subprocess
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=d=1", "-c:a", "libmp3lame",
+                        os.path.join(self.d, "audio", "Tono.mp3")], check=True, capture_output=True, stdin=subprocess.DEVNULL)
+        q = quote("audio/Tono.mp3", safe="")
+        r, d = self.pedir("GET", f"/api/picos?audio={q}")
+        self.assertEqual((r.status, json.loads(d)), (200, {"picos": "audio/Tono.picos"}))
+        r, d = self.pedir("GET", "/audio/Tono.picos")
+        self.assertEqual((r.status, d[:6]), (200, b"PICOS1"))
+        self.assertEqual(self.pedir("GET", "/api/picos?audio=..%2Fsecreto.txt")[0].status, 404)
+        self.assertEqual(self.pedir("GET", "/api/picos")[0].status, 404)
 
     def test_ruta_con_apostrofo(self):
         # el proyecto está en «Viaje 'Día 1'/montaje» y el audio se llama «L'été à Zürich.mp3»

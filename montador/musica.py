@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 import wave
 
+from . import picos
 from .revision import cerrojo_proyecto, con_cerrojo, rev_de
 
 SR, HOP = 8000, 80          # tramas de 10 ms
@@ -738,6 +739,12 @@ def analizar_proyecto(d, rehacer=False, progreso=None):
             destino = os.path.join(d, audio)
             if not vigente or not os.path.exists(destino):
                 _copia_ligera(ruta, destino)
+            try:
+                picos_de = picos.ruta_de(destino)
+                if not picos.al_dia(picos_de, destino):
+                    picos.generar(destino, picos_de)
+            except Exception as err:       # noqa: BLE001 — accesorios: sin picos la Línea dibuja la energía, no es un fallo de la canción
+                avisos.append(f"no se pudieron calcular los picos de onda de {os.path.basename(ruta)}: {err}")
             canciones.append(e)
         except (RuntimeError, ValueError, OSError, subprocess.CalledProcessError) as err:
             errores.append((ruta, str(err)))
