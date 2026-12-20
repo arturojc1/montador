@@ -251,6 +251,7 @@ pub fn datos_de(orden: &str, contenido: &str, es_error: bool) -> Value {
         return json!({"tipo": tipo, "ok": false, "errores": [e]});
     };
     let lista = |k: &str| v[k].as_array().cloned().unwrap_or_default();
+    // `comprobar` describe el segmento entero: sus avisos no son de este encargo (siguen en `resultado`)
     if tipo == "segmento comprobar" {
         let sid = orden.split_whitespace().skip(3).find(|x| !x.starts_with("--")).unwrap_or_default();
         let tomas = lista("tomas");
@@ -260,8 +261,7 @@ pub fn datos_de(orden: &str, contenido: &str, es_error: bool) -> Value {
             json!(tomas.iter().filter_map(|t| t["duracion_s"].as_f64()).sum::<f64>())
         };
         return json!({"tipo": tipo, "ok": !es_error, "comprobar": {"sid": sid, "falta_s": v["falta_s"],
-                      "sobra_s": v["sobra_s"], "errores": lista("errores"), "duracion_s": duracion},
-                      "avisos": lista("avisos")});
+                      "sobra_s": v["sobra_s"], "errores": lista("errores"), "duracion_s": duracion}});
     }
     let errores = lista("errores");
     let ok = !es_error && errores.is_empty();
