@@ -2131,6 +2131,40 @@ class TestCalidad(unittest.TestCase):
         self.assertEqual(self.app["src_a"], "http://127.0.0.1:1/k/proxies-240/A.mp4")
 
 
+class TestBordesDeClipYTextoCentrado(unittest.TestCase):
+    """Tarea 4 del pulido: hueco y asas de los clips, y texto centrado con `text-box` (el aspecto se comprueba en WebKitGTK)."""
+    @classmethod
+    def setUpClass(cls):
+        web = os.path.join(RAIZ, "montador", "estudio_web")
+        cls.css = open(os.path.join(web, "estudio.css"), encoding="utf-8").read()
+        cls.js = open(os.path.join(web, "estudio.js"), encoding="utf-8").read()
+
+    def test_hueco_de_2_px_y_franja(self):
+        self.assertRegex(self.css, r"\.tl-clip \{[^}]*border-width: 0 1px")             # 1 px por lado: 2 px entre clips
+        self.assertRegex(self.css, r"\.tl-clip \{[^}]*--franja-alto: 14px")
+        self.assertRegex(self.css, r"\.tl-clip \.tl-etq \{[^}]*background: var\(--franja\)")
+        self.assertRegex(self.js, r"const ALTO_MINI = 42;")                              # 56 - 14: las miniaturas van bajo la franja
+
+    def test_asas_de_10_px_y_4_en_clips_estrechos(self):
+        self.assertRegex(self.css, r"\.tl-asa \{[^}]*width: 10px")
+        self.assertRegex(self.css, r"\.tl-clip\.estrecho \.tl-asa \{ width: 4px; \}")
+        self.assertRegex(self.js, r"const ANCHO_ESTRECHO = 30;")
+        self.assertIn('if (ancho < ANCHO_ESTRECHO) b.classList.add("estrecho")', self.js)
+        self.assertRegex(self.css, r"\.tl-clip:hover \.tl-asa::after \{ opacity")           # las asas se ven al pasar por el clip
+
+    def test_sin_acento_en_los_clips(self):
+        nuevo = self.css[self.css.index("Hueco de 2 px"):self.css.index(".tl-seg .tl-etq")]
+        self.assertNotIn("--acento", nuevo)
+        self.assertNotIn("--cabezal", nuevo)
+
+    def test_text_box_en_controles_de_una_linea(self):
+        m = re.search(r"([^{}]*)\{ text-box: trim-both cap alphabetic; \}", self.css)
+        self.assertIsNotNone(m)
+        for sel in ("button", ".balance", ".tl-etq-nombre", ".tl-menu button"):
+            self.assertIn(sel, m.group(1))
+        self.assertRegex(self.css, r"button \{ padding-block: calc\(3px \+ var\(--trim\)\); \}")   # la altura no cambia
+
+
 if __name__ == "__main__":
     unittest.main()
 

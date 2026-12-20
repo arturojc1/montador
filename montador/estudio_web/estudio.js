@@ -2213,7 +2213,8 @@ function pintarMarcoLinea(t, x) {
 
 const HOJA_VIDEO = { cols: 4, filas: 3 };   // las hojas de los vídeos: 12 fotogramas repartidos (catalogo.py)
 const PPS_MAX = 60;                          // zoom máximo: px por segundo
-const ALTO_MINI = 56;                        // alto de las miniaturas de la pista de vídeo (el del bloque)
+const ANCHO_ESTRECHO = 30;                  // un clip más estrecho que esto (px) lleva asas de 4 px en vez de 10
+const ALTO_MINI = 42;                        // alto de las miniaturas de la pista de vídeo (el del bloque menos la franja de 14 px)
 
 function ppsAjustado() { return Math.max(($("#tl-scroll").clientWidth - 2) / Math.max(L.total, 1), 0.5); }
 
@@ -2346,6 +2347,7 @@ function pintarPista() {
         + (ap ? "\nApertura: antes de la música, con su sonido" : "") + (tm.ancla === "final" ? "\nAncla: final" : "")
         + (tm.descripcion ? `\n${tm.descripcion}` : ""));
       tiraVideo(b, x, ancho);
+      if (ancho < ANCHO_ESTRECHO) b.classList.add("estrecho");    // asas de 4 px: queda sitio para mover el clip
       b.dataset.clave = x.clave;
       marcarSel(b, nums);
       const marcas = (ap ? "♪̸ " : "") + (tm.ancla === "final" ? "⚑ " : "");
@@ -2411,7 +2413,7 @@ function programarMinis() {
 
 /** Dibuja la foto `img` en el lienzo `cv` recortada a cubrir (centrada) y con su giro. */
 function dibujarMiniFoto(cv, img, giro, ancho) {
-  const w = Math.max(Math.round(ancho), 1), h = ALTO_MINI;
+  const w = Math.max(Math.round(ancho), 1), h = ALTO_MINI - 5;   // bajo la franja y sobre la banda de 5 px
   if (typeof cv.getContext !== "function") return false;
   const g = cv.getContext("2d");
   if (!g) return false;

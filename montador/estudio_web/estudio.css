@@ -531,8 +531,12 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .tl-mus { top: 3px; bottom: 3px; border-radius: var(--radio); }
 .tl-mus canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 /* cada toma: su tira de miniaturas; el corte, una línea oscura entre tomas */
-.tl-clip { top: 3px; bottom: 3px; background: var(--clip); border-radius: var(--radio); box-shadow: inset -1px 0 0 var(--corte), inset 1px 0 0 var(--corte); }
-.tl-clip.apertura { background: repeating-linear-gradient(135deg, var(--clip) 0 6px, var(--clip-raya) 6px 12px); }
+/* Hueco de 2 px entre clips: borde transparente de 1 px por lado (el fondo se recorta al relleno; la posición temporal no cambia).
+   Franja superior de 14 px (--franja: la base algo más oscura) con el nombre; las miniaturas van debajo. */
+.tl-clip { --base: var(--clip); --tinte: var(--toma); --franja: color-mix(in srgb, var(--tinte) 42%, var(--base)); --franja-alto: 14px;
+  top: 3px; bottom: 3px; background: var(--base); background-clip: padding-box; border: solid transparent; border-width: 0 1px;
+  border-radius: var(--radio); }
+.tl-clip.apertura { background: repeating-linear-gradient(135deg, var(--clip) 0 6px, var(--clip-raya) 6px 12px); background-clip: padding-box; }
 .tl-clip.activo::after { content: ""; position: absolute; inset: 0; background: rgba(255, 255, 255, .16); pointer-events: none; }
 /* bloque seleccionado: oscurecido y con una marca, sin bordes de acento */
 .tl-clip { cursor: pointer; }
@@ -540,13 +544,14 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .tl-clip.sel .tl-etq { z-index: 2; }
 /* el número de la ficha, en la misma pasada de pintado: --n lo pone el JS en el bloque */
 .tl-clip.sel { counter-reset: n var(--n); }
-.tl-clip.sel::after { content: counter(n); position: absolute; inset: 2px auto auto 2px; z-index: 2; min-width: 1.4em; padding: 0 3px; text-align: center;
+.tl-clip.sel::after { content: counter(n); position: absolute; inset: 2px auto auto 2px; z-index: 2; min-width: 1.4em; padding: .3em 3px; text-align: center;
   font-size: 11px; line-height: 1.3; border-radius: var(--radio); background: var(--papel); color: var(--texto); pointer-events: none; }
-.tl-clip.sel .tl-etq { left: calc(1.4em + 10px); }   /* la etiqueta deja sitio a la insignia; la insignia no se recorta nunca */
+.tl-clip.sel .tl-etq { padding-left: calc(1.4em + 10px); }   /* la etiqueta deja sitio a la insignia; la insignia no se recorta nunca */
 .tl-clip.sel.resalta::before { background: rgba(0, 0, 0, .25); }
 .tl-clip.sel.activo::before { background: rgba(0, 0, 0, .4); }   /* el ::after de un clip elegido es su insignia: el clip activo se aclara aquí */
 .tl-clip.sel.activo.resalta::before { background: rgba(0, 0, 0, .2); }
-.tl-tira { position: absolute; inset: 0; display: flex; overflow: hidden; opacity: .9; }
+.tl-tira { position: absolute; inset: var(--franja-alto, 0px) 0 0 0; display: flex; overflow: hidden; opacity: .9; }
+.tl-clip:hover .tl-tira { opacity: 1; filter: brightness(1.18); }
 .tl-mini { flex: 0 0 auto; height: 100%; aspect-ratio: 16 / 9; background-repeat: no-repeat; background-color: var(--corte);
   box-shadow: inset -1px 0 0 rgba(0, 0, 0, .35); }
 .tl-clip .tl-mini { aspect-ratio: auto; }
@@ -555,7 +560,8 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .tl-mini.foto { transform-origin: center; }
 .tl-etq { position: absolute; left: 3px; top: 2px; right: 3px; display: flex; gap: 6px; align-items: baseline;
   font-size: 11px; white-space: nowrap; overflow: hidden; pointer-events: none; }
-.tl-clip .tl-etq { color: var(--clip-etq); text-shadow: 0 0 3px var(--corte), 0 0 2px var(--corte); }
+.tl-clip .tl-etq { left: 0; right: 0; top: 0; height: var(--franja-alto); padding: 0 5px; align-items: center; background: var(--franja); color: var(--clip-etq); }
+.tl-clip:hover .tl-etq { background: color-mix(in srgb, var(--franja) 80%, #fff); }
 .tl-etq-nombre { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 .tl-etq-sub { opacity: .8; font-variant-numeric: tabular-nums; }
 .tl-seg .tl-etq, .tl-mus .tl-etq { color: var(--texto); }
@@ -703,21 +709,34 @@ button.claude-fila:hover { background: var(--boton); }
 .exp-principal:hover:not(:disabled) { background: var(--acento); filter: brightness(1.12); }
 
 /* recortar y reordenar en la línea: asas de 6 px en los bordes de cada clip y la capa del fantasma (sin bordes de acento) */
-.tl-asa { position: absolute; top: 0; bottom: 0; width: 6px; z-index: 3; cursor: ew-resize; }
+.tl-asa { position: absolute; top: 0; bottom: 0; width: 10px; z-index: 3; cursor: ew-resize; }   /* agarre de 10 px dentro del clip */
+.tl-clip.estrecho .tl-asa { width: 4px; }                                                        /* clip < 30 px: queda sitio para moverlo */
 .tl-asa.izq { left: 0; }
 .tl-asa.der { right: 0; }
-.tl-asa:hover { background: rgba(255, 255, 255, .28); }
+/* al pasar el ratón por el clip se ven las asas: un fondo claro y una muesca en el borde (blanco, nunca acento) */
+.tl-asa::after { content: ""; position: absolute; top: 50%; width: 2px; height: 16px; margin-top: -8px; border-radius: 1px;
+  background: var(--clip-etq); opacity: 0; }
+.tl-asa.izq::after { left: 2px; }
+.tl-asa.der::after { right: 2px; }
+.tl-clip.estrecho .tl-asa::after { width: 1px; left: 1px; right: auto; }
+.tl-clip.estrecho .tl-asa.der::after { left: auto; right: 1px; }
+.tl-clip:hover .tl-asa { background: rgba(255, 255, 255, .2); }
+.tl-clip:hover .tl-asa::after { opacity: .85; }
+.tl-asa:hover, .tl-clip:hover .tl-asa:hover { background: rgba(255, 255, 255, .38); }
+.tl-asa:hover::after { opacity: 1; }
 .tl-clip.arrastrado { opacity: .4; }
 .tl-fantasma { position: absolute; inset: 0; z-index: 5; pointer-events: none; }
 .tl-fantasma-bloque { position: absolute; top: 3px; bottom: 3px; border-radius: var(--radio);
   background: color-mix(in srgb, var(--clip) 65%, transparent); }
 .tl-fantasma-etq { position: absolute; left: 0; bottom: 100%; margin-bottom: 2px; padding: 1px 6px; white-space: nowrap;
   font-size: 11px; border-radius: var(--radio); background: var(--papel); color: var(--texto); }
-.tl-fantasma-hueco { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--hilo-f); display: none; }
+/* línea de inserción: blanca con un filo oscuro, para que se vea sobre las pistas oscuras en claro y oscuro */
+.tl-fantasma-hueco { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1px; background: var(--clip-etq);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .55); display: none; }
 
 /* fotos en la línea: miniatura en lienzo y banda de color propia (distinta de la de los vídeos) */
-.tl-clip.foto { background: color-mix(in srgb, var(--estribillo) 28%, var(--clip)); }
-.tl-foto-img { position: absolute; inset: 0 0 5px 0; width: 100%; height: calc(100% - 5px); }
+.tl-clip.foto { --tinte: var(--estribillo); --base: color-mix(in srgb, var(--estribillo) 28%, var(--clip)); }
+.tl-foto-img { position: absolute; inset: var(--franja-alto) 0 5px 0; width: 100%; height: calc(100% - var(--franja-alto) - 5px); }
 .tl-banda-foto { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: var(--estribillo); }
 /* menú contextual de una foto */
 .tl-menu { position: fixed; z-index: 30; display: flex; flex-direction: column; min-width: 12em; padding: 4px;
@@ -733,3 +752,26 @@ button.claude-fila:hover { background: var(--boton); }
 .tl-marca.entrada::after { left: 4px; }
 .tl-marca.salida::after { left: 0; }
 .lin-ico[aria-pressed="true"] { background: var(--hilo); color: var(--texto); }
+
+/* ---------------------------------------------------------------- texto centrado en su caja
+   Nimbus Sans deja más hueco bajo las letras que encima: sin esto todo texto queda ~2 px alto. `text-box` recorta la caja del
+   texto a la altura de mayúscula y la línea base; el relleno vertical suma --trim (= (1,4 - 0,73) / 2 em, lo recortado por
+   lado con interlínea 1,4) para que la altura de los controles no cambie. Solo líneas sueltas, no párrafos. */
+:root { --trim: .328em; }
+button, .balance, .tl-fantasma-etq, .reproductor .bucle, .foto .etiqueta-cierre, #zoom-indicador, .tl-etq-nombre, .tl-etq-sub, .tl-clip.sel::after,
+.tl-n-txt, .tl-zoom, .lin-segs .n, .tl-menu button { text-box: trim-both cap alphabetic; }
+button { padding-block: calc(3px + var(--trim)); }
+/* WebKit no aplica text-box al texto interior de un select: se baja con el relleno (el texto queda .145 em alto en Nimbus Sans) */
+select, input[type=number] { padding-block: calc(3px + .145em) calc(3px - .145em); }
+.ins-fila select { padding-block: calc(2px + .145em) calc(2px - .145em); }
+.tl-zoom { padding-block: var(--trim); }
+.pestanas button { padding-block: calc(5px + var(--trim)); }
+.estado-guardado button, .aviso-fuera button, .compilar-fin button, .foto .botones-foto button, .claude-reintentar, .claude-previa { padding-block: calc(1px + var(--trim)); }
+.balance, .reproductor .bucle { padding-block: calc(2px + var(--trim)); }
+.tl-fantasma-etq, .foto .etiqueta-cierre { padding-block: calc(1px + var(--trim)); }
+#zoom-indicador { padding-block: calc(4px + var(--trim)); }
+.tl-menu button { padding-block: calc(6px + var(--trim)); }
+.tl-herr button, .tl-n .tl-pista-btn, .lin-segs button { padding-block: 0; }
+/* los que recortan con overflow (puntos suspensivos) perderían los rabillos de g, p, y: el recorte se amplía con relleno y se anula con margen */
+.tl-etq-nombre, .tl-etq-sub, .tl-n-txt, .lin-segs .n { padding-block: .3em; margin-block: -.3em; }
+.tl-etq { padding-block: var(--trim); }   /* la etiqueta de segmentos, música y voces mantiene su caja; la de los clips es la franja */
