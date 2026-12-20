@@ -738,6 +738,12 @@ const sel = () => run(`[...L.seleccion].sort()`);
   res.fin_activo = els["#claude-enviar"].disabled;
   res.fin_recarga = invocaciones.filter(i => i.nombre === "api").length - antes;
   items();
+  // con Claude trabajando, ↶ y ↷ desactivados; al acabar vuelven según la pila
+  run(`L.pila = { hay_deshacer: true, hay_rehacer: true }`);
+  els["#claude-texto"].value = "hola"; await run(`enviarClaude()`); await pausa();
+  res.botones_en_curso = [els["#lin-deshacer"].disabled, els["#lin-rehacer"].disabled];
+  oyentes["claude-fin"]({ payload: { ok: true, ediciones: false, coste: 0, lote: null, mensaje: null } }); await pausa();
+  res.botones_tras_fin = [els["#lin-deshacer"].disabled, els["#lin-rehacer"].disabled];
   // fin sin ediciones no recarga
   els["#claude-texto"].value = "hola"; await run(`enviarClaude()`); await pausa();
   const antes2 = invocaciones.filter(i => i.nombre === "api").length;
@@ -893,6 +899,11 @@ class TestSeleccionYPanelClaude(unittest.TestCase):
         self.assertTrue(a["parar_activo"])
         self.assertEqual(a["enviar_en_curso"], 1)
         self.assertFalse(a["fin_activo"])
+
+    def test_deshacer_rehacer_desactivados_con_claude_en_curso(self):
+        a = self.app
+        self.assertEqual(a["botones_en_curso"], [True, True])
+        self.assertEqual(a["botones_tras_fin"][0], False)                    # deshacer vuelve; rehacer según la pila
 
     def test_fin_con_ediciones_recarga_linea(self):
         self.assertGreaterEqual(self.app["fin_recarga"], 1)
@@ -1871,6 +1882,27 @@ const sel = () => run(`[...L.seleccion].sort()`);
   res.hay_escucha_scroll = (escuchas.scroll || []).length > 0;
   els["#tl-scroll"].getBoundingClientRect = rectOriginal;
 
+  // --- asas de recorte: ancho según el clip y zona para moverlo (el clip B mide 2 s) ---
+  res.asa_anchos = run(`[5, 11.9, 12, 29.9, 30, 200].map(anchoAsa)`);
+  res.asa_clases = {};
+  for (const pps of [3, 10, 20]) res.asa_clases[pps] = run(`L.pps = ${pps}; claseAsas(x_(L.items[1].fin) - x_(L.items[1].ini))`);
+  await cargar(["A", "B", "C"]); fetches.length = 0;
+  run(`L.pps = 3`);                                          // B: 6 px; el asa izquierda lo cubriría entero
+  abajo("d1#1", 100 + 5 * 3, "izq");
+  res.asa_6px = run(`EDL.gesto && EDL.gesto.tipo`);
+  run(`edicionCancelar()`);
+  run(`L.pps = 10`);                                         // B: 20 px: aquí el asa sí recorta
+  abajo("d1#1", 100 + 4 * 10 + 1, "izq");
+  res.asa_20px = run(`EDL.gesto && EDL.gesto.tipo`);
+  run(`edicionCancelar()`);
+  // la línea de inserción aparece al mover y no al recortar
+  abajo("d1#1", X(5)); mover(X(8)); fotograma();
+  res.insercion_mover = run(`EDL.capa.hueco.style.display`);
+  run(`edicionCancelar()`);
+  abajo("d1#0", X(4), "der"); mover(X(4) + 20); fotograma();
+  res.insercion_recorte = run(`EDL.capa.hueco.style.display`);
+  run(`edicionCancelar()`);
+
   // --- deshacer: botón y Ctrl+Z (no en un campo) ---
   fetches.length = 0;
   els["#lin-deshacer"].oy.click(); await pausa();
@@ -1950,6 +1982,18 @@ class TestEdicionLinea(unittest.TestCase):
         self.assertEqual(r["mov_pinturas"], 1)                         # 50 movimientos, un repintado
         self.assertEqual(r["mov_capa"], 1)
         self.assertEqual(r["mov_etiqueta"], "3 compases · 6,0 s")
+
+    def test_asas_segun_el_ancho_del_clip(self):
+        self.assertEqual(self.r["asa_anchos"], [0, 0, 4, 4, 10, 10])         # < 12 px sin asas, < 30 px de 4 px
+        self.assertEqual(self.r["asa_clases"], {"3": "minimo", "10": "estrecho", "20": ""})   # cambia con el zoom
+
+    def test_clip_de_6_px_se_mueve_aunque_se_pulse_su_asa(self):
+        self.assertEqual(self.r["asa_6px"], "mover")
+        self.assertEqual(self.r["asa_20px"], "borde")                        # con sitio, el asa recorta como siempre
+
+    def test_linea_de_insercion_solo_al_mover(self):
+        self.assertEqual(self.r["insercion_mover"], "block")
+        self.assertEqual(self.r["insercion_recorte"], "none")
 
     def test_arrastre_menor_6px_es_clic(self):
         self.assertEqual(self.r["clic"], {"llamadas": 0, "rafs": 0, "sel": ["d1#1"]})
@@ -2172,14 +2216,20 @@ class TestBordesDeClipYTextoCentrado(unittest.TestCase):
     def test_asas_de_10_px_y_4_en_clips_estrechos(self):
         self.assertRegex(self.css, r"\.tl-asa \{[^}]*width: 10px")
         self.assertRegex(self.css, r"\.tl-clip\.estrecho \.tl-asa \{ width: 4px; \}")
+        self.assertNotRegex(self.css, r"rgba\(0, 0, 0, \.55\);\n\s*display: none")        # el filo de la línea de inserción es un token
         self.assertRegex(self.js, r"const ANCHO_ESTRECHO = 30;")
-        self.assertIn('if (ancho < ANCHO_ESTRECHO) b.classList.add("estrecho")', self.js)
+        self.assertIn("const ANCHO_MINIMO = 12;", self.js)
+        self.assertIn("if (!ap && anchoAsa(ancho) > 0) for", self.js)         # un clip mínimo no lleva asas
         self.assertRegex(self.css, r"\.tl-clip:hover \.tl-asa::after \{ opacity")           # las asas se ven al pasar por el clip
 
     def test_sin_acento_en_los_clips(self):
-        nuevo = self.css[self.css.index("Hueco de 2 px"):self.css.index(".tl-seg .tl-etq")]
-        self.assertNotIn("--acento", nuevo)
-        self.assertNotIn("--cabezal", nuevo)
+        clips = self.css[self.css.index("Hueco de 2 px"):self.css.index(".tl-seg .tl-etq")]
+        asas = self.css[self.css.index(".tl-asa {"):self.css.index(".tl-clip.arrastrado")]
+        insercion = self.css[self.css.index(".tl-fantasma-hueco {"):self.css.index("/* fotos en la línea")]
+        for trozo in (clips, asas, insercion):
+            self.assertNotIn("--acento", trozo)
+            self.assertNotIn("--cabezal", trozo)
+            self.assertNotIn("--hilo-f", trozo)
 
     def test_rotulos_sueltos_en_su_propio_elemento(self):
         html = open(os.path.join(RAIZ, "montador", "estudio_web", "index.html"), encoding="utf-8").read()
@@ -2843,12 +2893,23 @@ const prog = (tipo, evento) => oyentes["tarea-progreso"]({ payload: { tipo, even
   await quitar[1].alClic(); await pausa();
   res.pregunta_quitar = { quitado: llamadas("quitar_de_cola").length, si: clase("registro-quitar-si").length, no: clase("registro-quitar-no").length,
                           espera: temporizadores[temporizadores.length - 1].ms, si_texto: clase("registro-quitar-si")[0].textContent };
+  // la pregunta sobrevive a que se repinte la cola (línea de registro, progreso, `tarea-cola` con la misma fila)
+  const siAntes = clase("registro-quitar-si").length, tq = run(`COMP.quitando.t`);
+  prog("previa", { mensaje: "otra línea" });
+  oyentes["tarea-cola"]({ payload: { cola: [{ id: "7", tipo: "previa", texto: "Previa" }, { id: "8", tipo: "final", texto: "Final 4K" }] } });
+  res.sobrevive = { sigue: run(`COMP.quitando && COMP.quitando.id`), repintada: clase("registro-quitar-si").length - siAntes, limpiado: limpiados.includes(tq) };
   temporizadores[temporizadores.length - 1].f();                       // a los 4 s vuelve a la ×
   res.vuelve = { quitado: llamadas("quitar_de_cola").length, cruces: clase("registro-quitar").length - antesQ };
   await quitar[1].alClic(); await pausa();                             // otra vez: «No» también vuelve
   await clase("registro-quitar-no").slice(-1)[0].alClic(); await pausa();
   res.no_quita = { quitado: llamadas("quitar_de_cola").length, cruces: clase("registro-quitar").length - antesQ };
-  await quitar[1].alClic(); await pausa();
+  // si la fila desaparece de la cola, la pregunta y su temporizador se limpian
+  await clase("registro-quitar").slice(-1)[0].alClic(); await pausa();
+  const t2 = run(`COMP.quitando.t`);
+  oyentes["tarea-cola"]({ payload: { cola: [{ id: "7", tipo: "previa", texto: "Previa" }] } });
+  res.fila_desaparece = { quitando: run(`COMP.quitando`), limpiado: limpiados.includes(t2) };
+  oyentes["tarea-cola"]({ payload: { cola: [{ id: "7", tipo: "previa", texto: "Previa" }, { id: "8", tipo: "final", texto: "Final 4K" }] } });
+  await clase("registro-quitar").slice(-1)[0].alClic(); await pausa();
   await clase("registro-quitar-si").slice(-1)[0].alClic(); await pausa();
   res.quitar = llamadas("quitar_de_cola");
   res.cola_nota = creados.filter(e => e.className === "registro-cola-nota").slice(-1)[0].textContent;
@@ -2938,8 +2999,12 @@ class TestRegistroYCola(unittest.TestCase):
         self.assertEqual(a["cola_hijos"], 4)          # título, dos filas y la nota
         self.assertEqual(a["quitar"], [{"id": "8"}])
         self.assertEqual(a["pregunta_quitar"], {"quitado": 0, "si": 1, "no": 1, "espera": 4000, "si_texto": "Sí"})
-        self.assertEqual(a["vuelve"], {"quitado": 0, "cruces": 1})          # la × se rehace a los 4 s
-        self.assertEqual(a["no_quita"], {"quitado": 0, "cruces": 2})
+        self.assertEqual(a["sobrevive"], {"sigue": "8", "repintada": a["sobrevive"]["repintada"], "limpiado": False})   # repintar la cola no cierra la pregunta
+        self.assertGreaterEqual(a["sobrevive"]["repintada"], 2)               # la fila se rehízo al menos por la línea y por `tarea-cola`
+        self.assertEqual(a["fila_desaparece"], {"quitando": None, "limpiado": True})
+        self.assertEqual(a["vuelve"]["quitado"], 0)                         # la × se rehace a los 4 s
+        self.assertGreater(a["vuelve"]["cruces"], 0)
+        self.assertEqual(a["no_quita"]["quitado"], 0)
         self.assertEqual(a["cola_nota"], "Cada una se compila tal como esté el montaje cuando le toque.")
 
     def test_en_curso_el_boton_sigue_activo_y_el_dialogo_encola(self):

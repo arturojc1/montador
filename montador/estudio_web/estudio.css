@@ -561,7 +561,7 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .tl-etq { position: absolute; left: 3px; top: 2px; right: 3px; display: flex; gap: 6px; align-items: baseline;
   font-size: 11px; white-space: nowrap; overflow: hidden; pointer-events: none; }
 .tl-clip .tl-etq { left: 0; right: 0; top: 0; height: var(--franja-alto); padding: 0 5px; align-items: center; background: var(--franja); color: var(--clip-etq); }
-.tl-clip:hover .tl-etq { background: color-mix(in srgb, var(--franja) 80%, #fff); }
+.tl-clip:hover .tl-etq { background: color-mix(in srgb, var(--franja) 80%, var(--clip-etq)); }
 .tl-etq-nombre { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 .tl-etq-sub { opacity: .8; font-variant-numeric: tabular-nums; }
 .tl-seg .tl-etq, .tl-mus .tl-etq { color: var(--texto); }
@@ -710,7 +710,7 @@ button.claude-fila:hover { background: var(--boton); }
 
 /* recortar y reordenar en la línea: asas de 6 px en los bordes de cada clip y la capa del fantasma (sin bordes de acento) */
 .tl-asa { position: absolute; top: 0; bottom: 0; width: 10px; z-index: 3; cursor: ew-resize; }   /* agarre de 10 px dentro del clip */
-.tl-clip.estrecho .tl-asa { width: 4px; }                                                        /* clip < 30 px: queda sitio para moverlo */
+.tl-clip.estrecho .tl-asa { width: 4px; }                                                        /* clip < 30 px: queda sitio para moverlo; < 12 px (`.minimo`) no lleva asas */
 .tl-asa.izq { left: 0; }
 .tl-asa.der { right: 0; }
 /* al pasar el ratón por el clip se ven las asas: un fondo claro y una muesca en el borde (blanco, nunca acento) */
@@ -731,8 +731,8 @@ button.claude-fila:hover { background: var(--boton); }
 .tl-fantasma-etq { position: absolute; left: 0; bottom: 100%; margin-bottom: 2px; padding: 1px 6px; white-space: nowrap;
   font-size: 11px; border-radius: var(--radio); background: var(--papel); color: var(--texto); }
 /* línea de inserción: blanca con un filo oscuro, para que se vea sobre las pistas oscuras en claro y oscuro */
-.tl-fantasma-hueco { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1px; background: var(--clip-etq);
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, .55); display: none; }
+.tl-fantasma-hueco { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1.5px; background: var(--clip-etq);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--corte) 55%, transparent); display: none; }
 
 /* fotos en la línea: miniatura en lienzo y banda de color propia (distinta de la de los vídeos) */
 .tl-clip.foto { --tinte: var(--estribillo); --base: color-mix(in srgb, var(--estribillo) 28%, var(--clip)); }
@@ -772,6 +772,7 @@ select, input[type=number] { padding-block: calc(3px + .145em) calc(3px - .145em
 .tl-fantasma-etq, .foto .etiqueta-cierre { padding-block: calc(1px + var(--trim)); }
 #zoom-indicador { padding-block: calc(4px + var(--trim)); }
 .tl-menu button { padding-block: calc(6px + var(--trim)); }
+/* botones de icono, o de alto fijo con el contenido centrado por flex: sin relleno vertical que compensar (no hay texto que recortar) */
 .tl-herr button, .tl-n .tl-pista-btn, .lin-segs button { padding-block: 0; }
 /* los que recortan con overflow (puntos suspensivos) perderían los rabillos de g, p, y: el recorte se amplía con relleno y se anula con margen */
 .tl-etq-nombre, .tl-etq-sub, .tl-n-txt, .lin-segs .n, .ins-etq, .ins-valor { padding-block: .3em; margin-block: -.3em; }

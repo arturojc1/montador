@@ -2217,6 +2217,12 @@ function pintarMarcoLinea(t, x) {
 const HOJA_VIDEO = { cols: 4, filas: 3 };   // las hojas de los vídeos: 12 fotogramas repartidos (catalogo.py)
 const PPS_MAX = 60;                          // zoom máximo: px por segundo
 const ANCHO_ESTRECHO = 30;                  // un clip más estrecho que esto (px) lleva asas de 4 px en vez de 10
+const ANCHO_MINIMO = 12;                    // y uno más estrecho que esto no lleva asas: todo él se agarra para moverlo (el recorte, con la herramienta Recorte)
+
+/** El ancho de las asas de recorte (px) de un clip de `ancho` px: 10, 4 si es estrecho o 0 si es mínimo. Lo usan el dibujo
+ * (clase `estrecho` o `minimo` y asas) y `edicionPulsar`, para que el agarre real coincida con lo que se ve. */
+function anchoAsa(ancho) { return ancho < ANCHO_MINIMO ? 0 : ancho < ANCHO_ESTRECHO ? 4 : 10; }
+function claseAsas(ancho) { return ancho < ANCHO_MINIMO ? "minimo" : ancho < ANCHO_ESTRECHO ? "estrecho" : ""; }
 const ALTO_MINI = 42;                        // alto de las miniaturas de la pista de vídeo (el del bloque menos la franja de 14 px)
 
 function ppsAjustado() { return Math.max(($("#tl-scroll").clientWidth - 2) / Math.max(L.total, 1), 0.5); }
@@ -2350,13 +2356,14 @@ function pintarPista() {
         + (ap ? "\nApertura: antes de la música, con su sonido" : "") + (tm.ancla === "final" ? "\nAncla: final" : "")
         + (tm.descripcion ? `\n${tm.descripcion}` : ""));
       tiraVideo(b, x, ancho);
-      if (ancho < ANCHO_ESTRECHO) b.classList.add("estrecho");    // asas de 4 px: queda sitio para mover el clip
+      const asas = claseAsas(ancho);
+      if (asas) b.classList.add(asas);                           // estrecho: asas de 4 px; mínimo: sin asas (queda zona para mover)
       b.dataset.clave = x.clave;
       marcarSel(b, nums);
       const marcas = (ap ? "♪̸ " : "") + (tm.ancla === "final" ? "⚑ " : "");
       etiqueta(b, marcas + tm.archivo.replace(/\.[^.]+$/, ""), seg(x.fin - x.ini, 1));
       b.dataset.clave = x.clave;
-      if (!ap) for (const lado of ["izq", "der"]) {            // asas de recorte (cursor ↔, 6 px)
+      if (!ap && anchoAsa(ancho) > 0) for (const lado of ["izq", "der"]) {            // asas de recorte (cursor ↔; 10 px, 4 si es estrecho)
         const a = document.createElement("div"); a.className = `tl-asa ${lado}`; a.dataset.lado = lado; b.append(a);
       }
       pVid.append(b);
@@ -3012,6 +3019,7 @@ function pintarEstadoClaude() {
   $("#claude-parar").disabled = !CL.enCurso;
   $("#claude-nueva").disabled = CL.enCurso;
   $("#claude-terminal").disabled = CL.enCurso;
+  pintarPila();
 }
 
 /** Una burbuja del chat. Lo de Claude va en Markdown (seguro: `mdAHtml` escapa todo); lo demás, texto tal cual. */
@@ -3235,6 +3243,7 @@ function claudeFin(p) {
   CL.burbuja = null;
   // Sin «coste»: con la suscripción no se cobra nada (claude da el equivalente en precio de API).
   pintarEstadoClaude();
+  if (p.ediciones) refrescarPila();                        // Claude añadió lotes a la pila
   if (p.ediciones) {
     limpiarSeleccion();                                    // las claves son posicionales
     if (st.pestana === "linea") cargarLinea(st.seg.todos, st.seqNav);
@@ -3283,12 +3292,15 @@ async function rehacerUltimo() { return invertirUltimo("rehacer", null); }
 /** Qué hay en la pila (de `GET /api/estado`) y a partir de ahí, qué botones ↶ ↷ se pueden pulsar. */
 function pintarPila() {
   const p = L.pila || {};
-  $("#lin-deshacer").disabled = p.hay_deshacer === false;
-  $("#lin-rehacer").disabled = !p.hay_rehacer;
+  $("#lin-deshacer").disabled = CL.enCurso || p.hay_deshacer === false;     // con Claude trabajando no se deshace nada
+  $("#lin-rehacer").disabled = CL.enCurso || !p.hay_rehacer;
 }
+let seqPila = 0;
 async function refrescarPila(pila) {
+  const mi = ++seqPila;
   if (!pila) {
     try { const { status, d } = await pedirSeguro("GET", "/api/estado"); pila = status === 200 && d ? d.pila : null; } catch (e) { pila = null; }
+    if (mi !== seqPila) return;                  // llegó otra consulta después: esta respuesta es vieja
   }
   L.pila = pila ? { hay_deshacer: pila.hay_deshacer, hay_rehacer: pila.hay_rehacer } : { hay_deshacer: undefined, hay_rehacer: false };
   pintarPila();
