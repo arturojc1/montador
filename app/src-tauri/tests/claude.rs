@@ -600,12 +600,12 @@ fn datos_de_ordenes() {
 
     let d = claude::datos_de(
         "montador segmento comprobar dia1 --json",
-        r#"{"falta_s":0,"sobra_s":1.2,"avisos":["del segmento"],"errores":[],"tomas":[{"duracion_s":2},{"duracion_s":3}]}"#,
+        r#"{"falta_s":0,"sobra_s":1.2,"avisos":["del segmento"],"errores":[],"tomas":[{"entrada_s":1.5,"salida_s":3.5},{"entrada_s":10,"salida_s":13.05}]}"#,
         false,
     );
     assert_eq!(d["tipo"], json!("segmento comprobar"));
     assert_eq!(d["ok"], json!(true));
-    assert_eq!(d["comprobar"], json!({"sid": "dia1", "falta_s": 0, "sobra_s": 1.2, "errores": [], "duracion_s": 5.0}));
+    assert_eq!(d["comprobar"], json!({"sid": "dia1", "falta_s": 0, "sobra_s": 1.2, "errores": [], "duracion_s": 5.05}));
     assert!(d.get("avisos").is_none());
 
     let grande = format!(r#"{{"segmentos":[{}]}}"#, vec!["{\"a\":1}"; 500].join(","));

@@ -258,7 +258,9 @@ pub fn datos_de(orden: &str, contenido: &str, es_error: bool) -> Value {
         let duracion = if tomas.is_empty() {
             Value::Null
         } else {
-            json!(tomas.iter().filter_map(|t| t["duracion_s"].as_f64()).sum::<f64>())
+            // cada toma ya cuadrada a compases: su duración en el segmento es salida − entrada
+            let d: f64 = tomas.iter().filter_map(|t| Some(t["salida_s"].as_f64()? - t["entrada_s"].as_f64()?)).sum();
+            json!((d * 1000.0).round() / 1000.0)
         };
         return json!({"tipo": tipo, "ok": !es_error, "comprobar": {"sid": sid, "falta_s": v["falta_s"],
                       "sobra_s": v["sobra_s"], "errores": lista("errores"), "duracion_s": duracion}});

@@ -88,7 +88,7 @@ Inspiración: Descript Underlord (revertir cada respuesta), Premiere AI Assistan
   - `ok`: `is_error` del bloque falso y sin `errores` no vacíos (en `comprobar`, `errores` es del segmento, no de la
     orden: va dentro de `comprobar`).
   - `cambios`, `avisos`: tal cual del JSON. `comprobar`: `{sid, falta_s, sobra_s, errores, duracion_s}` (sid sacado
-    de la orden; duración sumando `tomas`).
+    de la orden; duración = suma de `salida_s − entrada_s` de las `tomas`).
   - `linea` y `trozo ver`: sin cuerpo (solo `tipo` y `ok`), para no inflar el historial.
   - El `resultado` de texto se mantiene, ampliado a 2000 letras, para el plegado de órdenes.
   Si no es JSON (orden denegada, error de shell): `ok: false` y el texto como error.
