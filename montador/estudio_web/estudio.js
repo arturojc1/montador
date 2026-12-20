@@ -3075,7 +3075,11 @@ function bloqueEncargo(m, e, fichas, peticion, ultimo) {
   if (r.avisos.length) {
     const a = elemento("ul", "claude-avisos");
     for (const x of r.avisos) a.append(elemento("li", null, x));
-    caja.append(a);
+    if (r.avisos.length > 2) {          // muchos: plegados, para que no tapen la respuesta
+      const d = elemento("details", "claude-avisos-plegados");
+      d.append(elemento("summary", null, `${r.avisos.length} avisos del motor`), a);
+      caja.append(d);
+    } else caja.append(a);
   }
   for (const x of r.errores) caja.append(elemento("div", "claude-error", x));
   if (acciones.length) {

@@ -617,6 +617,9 @@ button.claude-fila:hover { background: var(--boton); }
 .claude-cambios.deshecho .claude-fila { text-decoration: line-through; color: var(--suave); }
 .claude-comprobado { color: var(--suave); font-variant-numeric: tabular-nums; }
 .claude-avisos { margin: 0; padding: 3px 6px 3px 1.4em; border-radius: var(--radio); background: var(--aviso-fondo); color: var(--aviso); }
+.claude-avisos-plegados { align-self: stretch; color: var(--aviso); font-size: .92em; }
+.claude-avisos-plegados summary { cursor: pointer; }
+.claude-avisos-plegados .claude-avisos { margin-top: 3px; }
 .claude-ordenes { align-self: stretch; color: var(--suave); font-size: .9em; }
 .claude-ordenes summary { cursor: pointer; }
 .claude-orden { margin-top: 3px; }
