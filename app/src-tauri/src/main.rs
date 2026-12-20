@@ -548,9 +548,15 @@ fn ejecutar(app: &AppHandle, accion: Accion) {
     if !matches!(accion, Accion::Recargar) {
         let tareas = app.state::<Arc<Tareas>>().inner().clone();
         if tareas.en_curso().is_some() {
+            let en_cola = tareas.cola().len();
+            let texto = if en_cola == 0 {
+                "Hay una compilación en curso: ¿cancelarla y salir?".to_string()
+            } else {
+                format!("Hay una compilación en curso y {en_cola} en cola: ¿cancelarla y salir?")
+            };
             let mut d = app
                 .dialog()
-                .message("Hay una compilación en curso: ¿cancelarla y salir?")
+                .message(texto)
                 .title("Compilación en curso")
                 .kind(MessageDialogKind::Warning)
                 .buttons(MessageDialogButtons::OkCancelCustom("Sí".into(), "No".into()));
@@ -560,6 +566,8 @@ fn ejecutar(app: &AppHandle, accion: Accion) {
             if !d.blocking_show() {
                 return;
             }
+            // la cola primero: si no, al caer la en curso arrancaría la siguiente
+            tareas.vaciar_cola();
             tareas.cancelar();
         }
     }
@@ -715,6 +723,18 @@ fn cancelar_tarea(tareas: State<'_, Arc<Tareas>>) {
     std::thread::spawn(move || t.cancelar());
 }
 
+/// Quita una tarea de la cola. `false` si ya no estaba.
+#[tauri::command]
+fn quitar_de_cola(id: u64, tareas: State<'_, Arc<Tareas>>) -> bool {
+    tareas.quitar_de_cola(id)
+}
+
+/// La cola de tareas: `[{id, tipo, texto}]`.
+#[tauri::command]
+fn cola_de_tareas(tareas: State<'_, Arc<Tareas>>) -> Vec<serde_json::Value> {
+    tareas.cola()
+}
+
 /// El tipo de la tarea en curso, si hay una.
 #[tauri::command]
 fn tarea_en_curso(tareas: State<'_, Arc<Tareas>>) -> Option<String> {
@@ -865,6 +885,8 @@ fn main() {
             generar_ligeros,
             cancelar_tarea,
             tarea_en_curso,
+            quitar_de_cola,
+            cola_de_tareas,
             abrir_carpeta
         ])
         .on_menu_event(|app, ev| al_menu(app, ev.id().as_ref()))

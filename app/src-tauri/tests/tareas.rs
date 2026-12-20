@@ -83,6 +83,7 @@ impl Banco {
 
 impl Drop for Banco {
     fn drop(&mut self) {
+        self.tareas.vaciar_cola();
         self.tareas.cancelar();
         self.puente.cerrar();
         let _ = fs::remove_dir_all(&self.d);
@@ -675,4 +676,193 @@ fn un_error_del_montador_con_sin_memoria_da_el_mensaje() {
     let f = b.fin(1, 10);
     assert_eq!(f["ok"], false);
     assert_eq!(f["error"], tareas::SIN_MEMORIA);
+}
+
+// --- la cola ---
+
+impl Banco {
+    fn encolar(&self, tipo: &str) -> Result<(), String> {
+        self.tareas.iniciar_confirmado(self.emisor(), tipo, "Picos", false, None, &|_| true)
+    }
+
+    /// Cambia el modo del montador falso para las tareas que arranquen desde ahora.
+    fn modo(&self, modo: &str) {
+        fs::write(self.d.join("montador/bin/opciones"), modo).unwrap();
+    }
+}
+
+#[test]
+fn con_una_en_curso_la_previa_y_la_final_se_encolan() {
+    let b = banco("cola-encola", "lento");
+    b.lanzar("previa").unwrap();
+    b.encolar("previa").unwrap();
+    b.tareas.iniciar_confirmado(b.emisor(), "final", "Picos", false, Some(&OpcionesExportar { extras: vec!["miniaturas".into()], ..segmento("dia1") }), &|_| true).unwrap();
+    // solo se lanzó la primera
+    b.esperar("primera lanzada", || b.llamadas().len() == 1);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(b.llamadas().len(), 1);
+    let cola = b.tareas.cola();
+    assert_eq!(cola.len(), 2);
+    assert_eq!(cola[0]["tipo"], "previa");
+    assert_eq!(cola[0]["texto"], "Previa 540p");
+    assert_eq!(cola[1]["tipo"], "final");
+    assert_ne!(cola[0]["id"], cola[1]["id"]);
+    // y cada cambio de la cola se avisa a la página
+    let avisos = b.de("tarea-cola");
+    assert_eq!(avisos.len(), 2);
+    assert_eq!(avisos[1]["cola"], json!(cola));
+}
+
+#[test]
+fn los_ligeros_no_se_encolan() {
+    let b = banco("cola-ligeros", "lento");
+    b.lanzar("previa").unwrap();
+    assert_eq!(b.encolar("ligeros").unwrap_err(), "ya hay una tarea en curso");
+    assert!(b.tareas.cola().is_empty());
+}
+
+#[test]
+fn al_acabar_arranca_la_siguiente_en_orden() {
+    let b = banco("cola-fifo", "lento");
+    b.lanzar("previa").unwrap();
+    b.encolar("previa").unwrap();
+    let o = OpcionesExportar { segmento: Some("dia1".into()), ..op("4k", "segmento", &["miniaturas"]) };
+    b.tareas.iniciar_confirmado(b.emisor(), "final", "Picos", false, Some(&o), &|_| true).unwrap();
+    assert_eq!(b.tareas.cola()[1]["texto"], "Exportación 4K · segmento «dia1» · miniaturas");
+    // las que quedan acaban solas; la primera, cancelándola
+    b.esperar("primer evento", || !b.de("tarea-progreso").is_empty());
+    b.modo("ok");
+    b.tareas.cancelar();
+    assert_eq!(b.fin(1, 10)["error"], "cancelado");
+    // cancelar la en curso arranca la siguiente, y esa la otra
+    let f2 = b.fin(2, 10);
+    assert_eq!((f2["tipo"].as_str(), f2["ok"].as_bool()), (Some("previa"), Some(true)));
+    let f3 = b.fin(3, 10);
+    assert_eq!((f3["tipo"].as_str(), f3["ok"].as_bool()), (Some("final"), Some(true)));
+    let l = b.llamadas();
+    assert_eq!(l.len(), 3);
+    assert_eq!(l[1]["args"], json!(["montar", "--baja", "--progreso"]));
+    assert_eq!(
+        l[2]["args"],
+        json!(["final", "--confirmado", "--perfil", "4k", "--segmento=dia1", "--extras", "miniaturas", "--progreso"])
+    );
+    b.esperar("sin tarea", || b.tareas.en_curso().is_none());
+    assert!(b.tareas.cola().is_empty());
+    assert_eq!(b.de("tarea-cola").last().unwrap()["cola"], json!([]));
+}
+
+#[test]
+fn cambiar_de_proyecto_vacia_la_cola_sin_arrancar_nada() {
+    let b = banco("cola-cambio", "lento");
+    b.lanzar("previa").unwrap();
+    b.encolar("previa").unwrap();
+    b.encolar("previa").unwrap();
+    b.esperar("primer evento", || !b.de("tarea-progreso").is_empty());
+    b.puente.cambiar(Cambio::Proyecto(b.d.join("B/montaje")));
+    assert_eq!(b.fin(1, 10)["error"], "cancelado");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(b.llamadas().len(), 1, "no debe arrancar la siguiente");
+    assert!(b.tareas.cola().is_empty());
+    assert!(b.tareas.en_curso().is_none());
+    assert_eq!(b.de("tarea-fin").len(), 1);
+}
+
+#[test]
+fn la_final_rechazada_no_se_encola_y_el_texto_cuenta_las_de_delante() {
+    let b = banco("cola-no", "lento");
+    b.lanzar("previa").unwrap();
+    let textos = Mutex::new(Vec::new());
+    let r = b.tareas.iniciar_confirmado(b.emisor(), "final", "Picos", false, None, &|t| {
+        textos.lock().unwrap().push(t.to_string());
+        false
+    });
+    assert!(r.is_err());
+    assert!(b.tareas.cola().is_empty());
+    // con una en curso hay una de delante; con otra en cola, dos
+    b.encolar("previa").unwrap();
+    let _ = b.tareas.iniciar_confirmado(b.emisor(), "final", "Picos", true, None, &|t| {
+        textos.lock().unwrap().push(t.to_string());
+        false
+    });
+    let t = textos.lock().unwrap().clone();
+    assert!(t[0].ends_with("Tarda bastante. ¿Seguro? Se compilará cuando acabe la tarea de delante."), "{}", t[0]);
+    assert!(t[1].ends_with("Se compilará cuando acaben las 2 tareas de delante."), "{}", t[1]);
+    assert!(t[1].contains("No has visto una previa"));
+    assert_eq!(b.tareas.cola().len(), 1);
+    // sin nada en marcha, el texto es el de siempre
+    let b2 = banco("cola-no2", "ok");
+    let _ = b2.tareas.iniciar_confirmado(b2.emisor(), "final", "Picos", false, None, &|t| {
+        assert!(!t.contains("Se compilará"));
+        false
+    });
+}
+
+#[test]
+fn la_cola_tiene_tope_de_ocho() {
+    let b = banco("cola-tope", "lento");
+    b.lanzar("previa").unwrap();
+    for _ in 0..8 {
+        b.encolar("previa").unwrap();
+    }
+    assert_eq!(b.tareas.cola().len(), 8);
+    assert_eq!(b.encolar("previa").unwrap_err(), "la cola está llena (8 tareas)");
+    // la final ni siquiera pregunta
+    let r = b.tareas.iniciar_confirmado(b.emisor(), "final", "Picos", false, None, &|_| panic!("sin diálogo"));
+    assert_eq!(r.unwrap_err(), "la cola está llena (8 tareas)");
+    assert_eq!(b.tareas.cola().len(), 8);
+}
+
+#[test]
+fn quitar_de_cola_quita_solo_esa() {
+    let b = banco("cola-quitar", "lento");
+    b.lanzar("previa").unwrap();
+    b.encolar("previa").unwrap();
+    b.tareas.iniciar_confirmado(b.emisor(), "final", "Picos", false, None, &|_| true).unwrap();
+    let cola = b.tareas.cola();
+    let (id_previa, id_final) = (cola[0]["id"].as_u64().unwrap(), cola[1]["id"].as_u64().unwrap());
+    assert!(b.tareas.quitar_de_cola(id_previa));
+    assert!(!b.tareas.quitar_de_cola(id_previa), "ya no está");
+    assert!(!b.tareas.quitar_de_cola(9999));
+    let cola = b.tareas.cola();
+    assert_eq!(cola.len(), 1);
+    assert_eq!(cola[0]["id"].as_u64().unwrap(), id_final);
+    assert_eq!(b.de("tarea-cola").last().unwrap()["cola"], json!(cola));
+    // al acabar la primera arranca la final y no la previa quitada
+    b.esperar("primer evento", || !b.de("tarea-progreso").is_empty());
+    b.modo("ok");
+    b.tareas.cancelar();
+    assert_eq!(b.fin(1, 10)["error"], "cancelado");
+    assert_eq!(b.fin(2, 10)["tipo"], "final");
+    assert_eq!(b.llamadas().len(), 2);
+}
+
+#[test]
+fn si_la_siguiente_no_se_puede_lanzar_se_avisa_y_se_prueba_la_otra() {
+    let b = banco("cola-falla", "lento");
+    b.lanzar("previa").unwrap();
+    b.encolar("previa").unwrap();
+    b.encolar("previa").unwrap();
+    b.esperar("primer evento", || !b.de("tarea-progreso").is_empty());
+    // sin ejecutable ninguna sale bien: cada una da su error y la cola se vacía
+    fs::remove_file(b.d.join("montador/bin/montador")).unwrap();
+    b.tareas.cancelar();
+    assert_eq!(b.fin(1, 10)["error"], "cancelado");
+    let f2 = b.fin(2, 10);
+    assert_eq!((f2["tipo"].as_str(), f2["ok"].as_bool()), (Some("previa"), Some(false)));
+    assert!(!f2["error"].as_str().unwrap().is_empty());
+    assert_eq!(b.fin(3, 10)["ok"], false);
+    assert!(b.tareas.cola().is_empty());
+    assert!(b.tareas.en_curso().is_none());
+}
+
+#[test]
+fn el_texto_de_una_tarea_en_la_cola() {
+    assert_eq!(tareas::texto_de_tarea("previa", None), "Previa 540p");
+    assert_eq!(tareas::texto_de_tarea("final", None), "Versión final");
+    assert_eq!(tareas::texto_de_tarea("final", Some(&op("1080", "todo", &[]))), "Exportación 1080p · todo el montaje");
+    assert_eq!(
+        tareas::texto_de_tarea("final", Some(&op("1080", "todo", &["movil", "copia1080"]))),
+        "Exportación 1080p · todo el montaje · copia 1080p · versión de móvil"
+    );
+    assert_eq!(tareas::texto_de_tarea("final", Some(&tramo(0.0, 61.0))), "Exportación 1080p · tramo 0:00–1:01");
 }

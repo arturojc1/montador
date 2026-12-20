@@ -3,17 +3,20 @@
 //! en baja prioridad (`nice` e `ionice`), con `cwd` = la carpeta `montaje/` y en su propio grupo de procesos.
 //! No pasa por el motor `rpc`: este sigue libre mientras dura.
 //!
-//! - Una tarea a la vez (`YA_HAY`).
+//! - Una tarea a la vez (`YA_HAY`). Con una en curso, la previa y la final se encolan (hasta `MAX_COLA`) y arrancan solas,
+//!   por orden, al acabar la anterior; los ligeros no se encolan.
 //! - Cancelar manda TERM al grupo entero (el montador mata su ffmpeg y borra sus temporales) y, a los 3 s, KILL.
-//! - Cambiar de proyecto o de montador, y cerrar, cancelan la tarea (la app pregunta antes).
-//! - Eventos a la página: `tarea-progreso` `{tipo, evento}` y `tarea-fin` `{tipo, ok, resultado | error, incompleta?}`.
+//! - Cambiar de proyecto o de montador, y cerrar, vacían la cola y cancelan la tarea (la app pregunta antes).
+//! - Eventos a la página: `tarea-progreso` `{tipo, evento}`, `tarea-fin` `{tipo, ok, resultado | error, incompleta?}` y
+//!   `tarea-cola` `{cola: [{id, tipo, texto}]}` cada vez que cambia la cola.
 
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
 use std::sync::mpsc;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -24,6 +27,10 @@ use crate::claude::{Emisor, ENTORNO_QUITADO};
 use crate::puente::Puente;
 
 pub const YA_HAY: &str = "ya hay una tarea en curso";
+/// Cuántas tareas caben en la cola (sin contar la que está en curso).
+pub const MAX_COLA: usize = 8;
+/// El error al intentar encolar con la cola llena.
+pub const COLA_LLENA: &str = "la cola está llena (8 tareas)";
 /// Lo que se espera a la sonda de `systemd-run` antes de darla por mala.
 const SONDA_LIMITE: Duration = Duration::from_secs(3);
 /// Tras SIGTERM, lo que se espera antes de SIGKILL.
@@ -255,6 +262,41 @@ pub fn texto_confirmacion_final(titulo: &str, aviso_previa: bool, opciones: Opti
     t
 }
 
+/// Cómo se nombra una tarea en la cola: «Previa 540p», «Versión final» o, con opciones, «Exportación 4K · segmento
+/// «dia1» · miniaturas» (perfil, alcance y extras en el orden en que el montador los hace). Las opciones se suponen validadas.
+pub fn texto_de_tarea(tipo: &str, opciones: Option<&OpcionesExportar>) -> String {
+    match (tipo, opciones) {
+        ("previa", _) => "Previa 540p".to_string(),
+        ("final", Some(o)) => {
+            let mut partes = vec![
+                format!("Exportación {}", if o.perfil == "4k" { "4K" } else { "1080p" }),
+                match o.alcance.as_str() {
+                    "segmento" => format!("segmento «{}»", o.segmento.as_deref().unwrap_or("")),
+                    "tramo" => format!(
+                        "tramo {}–{}",
+                        minutos_segundos(o.desde.unwrap_or_default()),
+                        minutos_segundos(o.hasta.unwrap_or_default())
+                    ),
+                    _ => "todo el montaje".to_string(),
+                },
+            ];
+            partes.extend(ORDEN_EXTRAS.iter().filter(|e| o.extras.iter().any(|x| x == *e)).map(|e| nombre_extra(e).to_string()));
+            partes.join(" · ")
+        }
+        ("final", None) => "Versión final".to_string(),
+        (otro, _) => otro.to_string(),
+    }
+}
+
+/// La frase que se añade al diálogo de la final cuando va a esperar a `delante` tareas (la en curso y las de la cola).
+pub fn aviso_de_cola(delante: usize) -> String {
+    if delante == 1 {
+        "Se compilará cuando acabe la tarea de delante.".to_string()
+    } else {
+        format!("Se compilará cuando acaben las {delante} tareas de delante.")
+    }
+}
+
 /// El título del proyecto (`titulo` de `<montaje>/proyecto.json`): la carpeta de la final es `Montajes/<titulo>/`. Si no se
 /// puede leer, el nombre de la carpeta del proyecto (la del montaje, o su padre si se llama `montaje`).
 pub fn titulo_del_proyecto(montaje: &Path) -> String {
@@ -329,9 +371,22 @@ impl Ejecucion {
     }
 }
 
+/// Una tarea esperando turno. `texto` es lo que ve la página (`texto_de_tarea`).
+pub struct Encolada {
+    pub id: u64,
+    pub tipo: String,
+    pub opciones: Option<OpcionesExportar>,
+    pub texto: String,
+}
+
 pub struct Tareas {
     puente: Arc<Puente>,
     en_curso: Mutex<Option<Arc<Ejecucion>>>,
+    /// Las que esperan, por orden de llegada.
+    cola: Mutex<VecDeque<Encolada>>,
+    siguiente_id: AtomicU64,
+    /// El último emisor que se usó: la cola avisa de sus cambios (también los de `al_cambiar`, que no traen emisor).
+    emisor: Mutex<Option<Emisor>>,
     /// Los eventos salen de uno en uno: el progreso de una tarea nueva espera a que acabe de emitirse el fin de la anterior.
     emision: Mutex<()>,
 }
@@ -339,10 +394,19 @@ pub struct Tareas {
 impl Tareas {
     /// Se apunta en el puente para cancelar al cambiar de proyecto o de montador y al cerrar.
     pub fn new(puente: Arc<Puente>) -> Arc<Tareas> {
-        let t = Arc::new(Tareas { puente: puente.clone(), en_curso: Mutex::new(None), emision: Mutex::new(()) });
+        let t = Arc::new(Tareas {
+            puente: puente.clone(),
+            en_curso: Mutex::new(None),
+            cola: Mutex::new(VecDeque::new()),
+            siguiente_id: AtomicU64::new(1),
+            emisor: Mutex::new(None),
+            emision: Mutex::new(()),
+        });
         let debil: Weak<Tareas> = Arc::downgrade(&t);
         puente.al_cambiar(Box::new(move || {
             if let Some(t) = debil.upgrade() {
+                // primero la cola: si no, al caer la en curso arrancaría la siguiente en el proyecto que se deja
+                t.vaciar_cola();
                 t.cancelar();
             }
         }));
@@ -356,6 +420,7 @@ impl Tareas {
 
     /// Como `iniciar`, pero la final solo se lanza si `confirmar(texto)` dice que sí (el diálogo nativo de la app): ningún
     /// script de la página puede saltárselo. La previa y los ligeros no preguntan. Bloquea mientras dura la pregunta.
+    /// Con otra tarea en curso, la previa y la final no dan error: se encolan (`MAX_COLA` como mucho) y arrancan solas.
     pub fn iniciar_confirmado(
         self: &Arc<Self>,
         emitir: Emisor,
@@ -373,14 +438,130 @@ impl Tareas {
             validar_opciones(o)?;
         }
         if tipo == "final" {
-            if self.en_curso().is_some() {
-                return Err(YA_HAY.to_string());
+            let delante = self.delante();
+            // con la cola llena no se pregunta nada que luego no se pueda cumplir
+            if delante > 0 && self.cola.lock().unwrap().len() >= MAX_COLA {
+                return Err(COLA_LLENA.to_string());
             }
-            if !confirmar(&texto_confirmacion_final(titulo, aviso_previa, opciones)) {
+            let mut texto = texto_confirmacion_final(titulo, aviso_previa, opciones);
+            if delante > 0 {
+                texto.push(' ');
+                texto.push_str(&aviso_de_cola(delante));
+            }
+            if !confirmar(&texto) {
                 return Err("la versión final no se ha confirmado".to_string());
             }
         }
-        self.iniciar(emitir, tipo, opciones)
+        if tipo == "ligeros" {
+            return self.iniciar(emitir, tipo, opciones);
+        }
+        *self.emisor.lock().unwrap() = Some(emitir.clone());
+        // Con algo delante, a la cola. Si la en curso acaba justo ahora, `arrancar_siguiente` la recoge.
+        if self.delante() == 0 {
+            match self.iniciar(emitir.clone(), tipo, opciones) {
+                Err(e) if e == YA_HAY => {}
+                r => return r,
+            }
+        }
+        self.encolar(emitir, tipo, opciones)
+    }
+
+    /// Cuántas tareas hay por delante de una que llegue ahora: la en curso y las de la cola.
+    fn delante(&self) -> usize {
+        usize::from(self.en_curso().is_some()) + self.cola.lock().unwrap().len()
+    }
+
+    fn encolar(self: &Arc<Self>, emitir: Emisor, tipo: &str, opciones: Option<&OpcionesExportar>) -> Result<(), String> {
+        if tipo != "previa" && tipo != "final" {
+            return Err(YA_HAY.to_string());
+        }
+        {
+            let mut cola = self.cola.lock().unwrap();
+            if cola.len() >= MAX_COLA {
+                return Err(COLA_LLENA.to_string());
+            }
+            cola.push_back(Encolada {
+                id: self.siguiente_id.fetch_add(1, Ordering::SeqCst),
+                tipo: tipo.to_string(),
+                opciones: opciones.cloned(),
+                texto: texto_de_tarea(tipo, opciones),
+            });
+        }
+        self.avisar_cola(&emitir);
+        // si la en curso acabó entre medias, nadie más va a arrancar esta
+        self.arrancar_siguiente(&emitir);
+        Ok(())
+    }
+
+    /// La cola como la ve la página: `[{id, tipo, texto}]`.
+    pub fn cola(&self) -> Vec<Value> {
+        self.cola.lock().unwrap().iter().map(|e| json!({"id": e.id, "tipo": e.tipo, "texto": e.texto})).collect()
+    }
+
+    /// Quita una tarea de la cola. `false` si ya no estaba (arrancó, o se quitó antes).
+    pub fn quitar_de_cola(&self, id: u64) -> bool {
+        let quitada = {
+            let mut cola = self.cola.lock().unwrap();
+            let n = cola.len();
+            cola.retain(|e| e.id != id);
+            cola.len() != n
+        };
+        if quitada {
+            self.avisar_cola_guardado();
+        }
+        quitada
+    }
+
+    /// Vacía la cola (no toca la tarea en curso): antes de cancelar por un cambio de proyecto o al cerrar.
+    pub fn vaciar_cola(&self) {
+        let habia = {
+            let mut cola = self.cola.lock().unwrap();
+            let h = !cola.is_empty();
+            cola.clear();
+            h
+        };
+        if habia {
+            self.avisar_cola_guardado();
+        }
+    }
+
+    fn avisar_cola(&self, emitir: &Emisor) {
+        let _g = self.emision.lock().unwrap();
+        emitir("tarea-cola", json!({"cola": self.cola()}));
+    }
+
+    fn avisar_cola_guardado(&self) {
+        let emisor = self.emisor.lock().unwrap().clone();
+        if let Some(e) = emisor {
+            self.avisar_cola(&e);
+        }
+    }
+
+    /// Si no hay tarea en curso, lanza la primera de la cola. Si no se puede lanzar, emite su `tarea-fin` con el error y
+    /// prueba la siguiente. Se llama desde el hilo lector al acabar una tarea.
+    fn arrancar_siguiente(self: &Arc<Self>, emitir: &Emisor) {
+        loop {
+            if self.en_curso().is_some() {
+                return;
+            }
+            let Some(e) = self.cola.lock().unwrap().pop_front() else { return };
+            match self.iniciar(emitir.clone(), &e.tipo, e.opciones.as_ref()) {
+                Ok(()) => {
+                    self.avisar_cola(emitir);
+                    return;
+                }
+                // alguien se nos adelantó: vuelve a su sitio y ya arrancará al acabar esa
+                Err(m) if m == YA_HAY => {
+                    self.cola.lock().unwrap().push_front(e);
+                    return;
+                }
+                Err(m) => {
+                    self.avisar_cola(emitir);
+                    let _g = self.emision.lock().unwrap();
+                    emitir("tarea-fin", json!({"tipo": e.tipo, "ok": false, "error": m}));
+                }
+            }
+        }
     }
 
     /// Lanza la tarea y vuelve enseguida; lo demás llega por eventos. Error si ya hay una o no se puede lanzar.
@@ -436,11 +617,14 @@ impl Tareas {
             let mut hijo = match cmd.spawn() {
                 Ok(h) => h,
                 Err(e) => {
-                    let _ = tx.send(Err(format!("no se pudo lanzar {}: {e}", orden.join(" "))));
-                    let mut en_curso = yo.en_curso.lock().unwrap();
-                    if en_curso.as_ref().is_some_and(|x| Arc::ptr_eq(x, &ej)) {
-                        *en_curso = None;
+                    {
+                        // primero se libera y luego se avisa: quien llama puede probar enseguida con otra
+                        let mut en_curso = yo.en_curso.lock().unwrap();
+                        if en_curso.as_ref().is_some_and(|x| Arc::ptr_eq(x, &ej)) {
+                            *en_curso = None;
+                        }
                     }
+                    let _ = tx.send(Err(format!("no se pudo lanzar {}: {e}", orden.join(" "))));
                     return;
                 }
             };
@@ -522,6 +706,8 @@ impl Tareas {
                 }
             }
             ej.acabar();
+            // y ahora la siguiente de la cola, si la hay (cancelar y el cambio de proyecto la vacían antes)
+            yo.arrancar_siguiente(&emitir);
         });
         drop(en_curso);
         rx.recv().unwrap_or_else(|_| Err("no se pudo lanzar la tarea".into()))
