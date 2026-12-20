@@ -377,6 +377,12 @@ pub struct Encolada {
     pub tipo: String,
     pub opciones: Option<OpcionesExportar>,
     pub texto: String,
+    /// El proyecto en el que se encoló: si al llegar su turno es otro, se descarta (nunca se lanza en un proyecto ajeno).
+    pub proyecto: Option<PathBuf>,
+}
+
+fn cola_en_json(cola: &VecDeque<Encolada>) -> Value {
+    json!({"cola": cola.iter().map(|e| json!({"id": e.id, "tipo": e.tipo, "texto": e.texto})).collect::<Vec<_>>()})
 }
 
 pub struct Tareas {
@@ -385,6 +391,9 @@ pub struct Tareas {
     /// Las que esperan, por orden de llegada.
     cola: Mutex<VecDeque<Encolada>>,
     siguiente_id: AtomicU64,
+    /// Generación del puente en la que se paró la cola (cambio de proyecto o de montador, o cierre en marcha): mientras
+    /// siga siendo la actual no se encola ni arranca nada. Al cambiar de verdad la generación sube y se levanta sola.
+    parada: Mutex<Option<u64>>,
     /// El último emisor que se usó: la cola avisa de sus cambios (también los de `al_cambiar`, que no traen emisor).
     emisor: Mutex<Option<Emisor>>,
     /// Los eventos salen de uno en uno: el progreso de una tarea nueva espera a que acabe de emitirse el fin de la anterior.
@@ -399,6 +408,7 @@ impl Tareas {
             en_curso: Mutex::new(None),
             cola: Mutex::new(VecDeque::new()),
             siguiente_id: AtomicU64::new(1),
+            parada: Mutex::new(None),
             emisor: Mutex::new(None),
             emision: Mutex::new(()),
         });
@@ -406,7 +416,7 @@ impl Tareas {
         puente.al_cambiar(Box::new(move || {
             if let Some(t) = debil.upgrade() {
                 // primero la cola: si no, al caer la en curso arrancaría la siguiente en el proyecto que se deja
-                t.vaciar_cola();
+                t.parar_cola();
                 t.cancelar();
             }
         }));
@@ -438,6 +448,8 @@ impl Tareas {
             validar_opciones(o)?;
         }
         if tipo == "final" {
+            // OJO: `delante` se calcula antes del diálogo, que puede quedarse abierto mucho rato: el texto puede quedar
+            // desfasado y la cola llenarse mientras tanto (`encolar` lo vuelve a comprobar y da `COLA_LLENA`).
             let delante = self.delante();
             // con la cola llena no se pregunta nada que luego no se pueda cumplir
             if delante > 0 && self.cola.lock().unwrap().len() >= MAX_COLA {
@@ -457,10 +469,14 @@ impl Tareas {
         }
         *self.emisor.lock().unwrap() = Some(emitir.clone());
         // Con algo delante, a la cola. Si la en curso acaba justo ahora, `arrancar_siguiente` la recoge.
-        if self.delante() == 0 {
-            match self.iniciar(emitir.clone(), tipo, opciones) {
-                Err(e) if e == YA_HAY => {}
-                r => return r,
+        {
+            // con la cola cogida: nadie se cuela entre mirar que no hay nada y lanzar
+            let cola = self.cola.lock().unwrap();
+            if cola.is_empty() && self.en_curso().is_none() && !self.parada_activa() {
+                match self.iniciar(emitir.clone(), tipo, opciones) {
+                    Err(e) if e == YA_HAY => {}
+                    r => return r,
+                }
             }
         }
         self.encolar(emitir, tipo, opciones)
@@ -471,12 +487,31 @@ impl Tareas {
         usize::from(self.en_curso().is_some()) + self.cola.lock().unwrap().len()
     }
 
+    /// ¿Está la cola parada por un cambio de proyecto o de montador (o un cierre) que aún no ha terminado?
+    fn parada_activa(&self) -> bool {
+        *self.parada.lock().unwrap() == Some(self.puente.generacion())
+    }
+
+    /// Para la cola y la vacía: lo primero de un cambio, antes de cancelar la tarea en curso. Hasta que el puente cambie
+    /// de generación, `encolar` rechaza y `arrancar_siguiente` no lanza nada.
+    pub fn parar_cola(&self) {
+        *self.parada.lock().unwrap() = Some(self.puente.generacion());
+        self.vaciar_cola();
+    }
+
     fn encolar(self: &Arc<Self>, emitir: Emisor, tipo: &str, opciones: Option<&OpcionesExportar>) -> Result<(), String> {
         if tipo != "previa" && tipo != "final" {
             return Err(YA_HAY.to_string());
         }
         {
             let mut cola = self.cola.lock().unwrap();
+            if self.parada_activa() {
+                return Err("se está cambiando de proyecto".to_string());
+            }
+            // una previa ya esperando vale para la que llega: no se duplica
+            if tipo == "previa" && cola.iter().any(|e| e.tipo == "previa") {
+                return Ok(());
+            }
             if cola.len() >= MAX_COLA {
                 return Err(COLA_LLENA.to_string());
             }
@@ -485,9 +520,10 @@ impl Tareas {
                 tipo: tipo.to_string(),
                 opciones: opciones.cloned(),
                 texto: texto_de_tarea(tipo, opciones),
+                proyecto: self.puente.proyecto(),
             });
+            self.emitir_cola(&cola, &emitir);
         }
-        self.avisar_cola(&emitir);
         // si la en curso acabó entre medias, nadie más va a arrancar esta
         self.arrancar_siguiente(&emitir);
         Ok(())
@@ -495,68 +531,70 @@ impl Tareas {
 
     /// La cola como la ve la página: `[{id, tipo, texto}]`.
     pub fn cola(&self) -> Vec<Value> {
-        self.cola.lock().unwrap().iter().map(|e| json!({"id": e.id, "tipo": e.tipo, "texto": e.texto})).collect()
+        cola_en_json(&self.cola.lock().unwrap())["cola"].as_array().cloned().unwrap_or_default()
     }
 
     /// Quita una tarea de la cola. `false` si ya no estaba (arrancó, o se quitó antes).
     pub fn quitar_de_cola(&self, id: u64) -> bool {
-        let quitada = {
-            let mut cola = self.cola.lock().unwrap();
-            let n = cola.len();
-            cola.retain(|e| e.id != id);
-            cola.len() != n
-        };
+        let mut cola = self.cola.lock().unwrap();
+        let n = cola.len();
+        cola.retain(|e| e.id != id);
+        let quitada = cola.len() != n;
         if quitada {
-            self.avisar_cola_guardado();
+            self.avisar_cola_guardado(&cola);
         }
         quitada
     }
 
     /// Vacía la cola (no toca la tarea en curso): antes de cancelar por un cambio de proyecto o al cerrar.
     pub fn vaciar_cola(&self) {
-        let habia = {
-            let mut cola = self.cola.lock().unwrap();
-            let h = !cola.is_empty();
+        let mut cola = self.cola.lock().unwrap();
+        if !cola.is_empty() {
             cola.clear();
-            h
-        };
-        if habia {
-            self.avisar_cola_guardado();
+            self.avisar_cola_guardado(&cola);
         }
     }
 
-    fn avisar_cola(&self, emitir: &Emisor) {
+    /// Emite `tarea-cola` con la cola tal como está. Orden de cerrojos: primero la cola y luego la emisión.
+    fn emitir_cola(&self, cola: &VecDeque<Encolada>, emitir: &Emisor) {
         let _g = self.emision.lock().unwrap();
-        emitir("tarea-cola", json!({"cola": self.cola()}));
+        emitir("tarea-cola", cola_en_json(cola));
     }
 
-    fn avisar_cola_guardado(&self) {
+    fn avisar_cola_guardado(&self, cola: &VecDeque<Encolada>) {
         let emisor = self.emisor.lock().unwrap().clone();
         if let Some(e) = emisor {
-            self.avisar_cola(&e);
+            self.emitir_cola(cola, &e);
         }
     }
 
-    /// Si no hay tarea en curso, lanza la primera de la cola. Si no se puede lanzar, emite su `tarea-fin` con el error y
-    /// prueba la siguiente. Se llama desde el hilo lector al acabar una tarea.
+    /// Si no hay tarea en curso, lanza la primera de la cola (descartando antes las de otro proyecto). Si no se puede
+    /// lanzar, emite su `tarea-fin` con el error y prueba la siguiente. Todo con la cola cogida: ni `vaciar_cola` ni otro
+    /// `arrancar_siguiente` se meten a medias, así que no hace falta devolver nada al frente por la espalda.
     fn arrancar_siguiente(self: &Arc<Self>, emitir: &Emisor) {
+        let mut cola = self.cola.lock().unwrap();
         loop {
-            if self.en_curso().is_some() {
+            if self.parada_activa() || self.en_curso().is_some() {
                 return;
             }
-            let Some(e) = self.cola.lock().unwrap().pop_front() else { return };
+            let proyecto = self.puente.proyecto();
+            let antes = cola.len();
+            cola.retain(|e| e.proyecto == proyecto);
+            if cola.len() != antes {
+                self.emitir_cola(&cola, emitir);
+            }
+            let Some(e) = cola.pop_front() else { return };
+            // la cola sin la que arranca, antes de lanzarla
+            self.emitir_cola(&cola, emitir);
             match self.iniciar(emitir.clone(), &e.tipo, e.opciones.as_ref()) {
-                Ok(()) => {
-                    self.avisar_cola(emitir);
-                    return;
-                }
-                // alguien se nos adelantó: vuelve a su sitio y ya arrancará al acabar esa
+                Ok(()) => return,
+                // alguien lanzó otra directa (los ligeros) entre medias: vuelve a su sitio y arrancará al acabar esa
                 Err(m) if m == YA_HAY => {
-                    self.cola.lock().unwrap().push_front(e);
+                    cola.push_front(e);
+                    self.emitir_cola(&cola, emitir);
                     return;
                 }
                 Err(m) => {
-                    self.avisar_cola(emitir);
                     let _g = self.emision.lock().unwrap();
                     emitir("tarea-fin", json!({"tipo": e.tipo, "ok": false, "error": m}));
                 }
@@ -705,9 +743,10 @@ impl Tareas {
                     *en_curso = None;
                 }
             }
-            ej.acabar();
-            // y ahora la siguiente de la cola, si la hay (cancelar y el cambio de proyecto la vacían antes)
+            // la siguiente de la cola, si la hay, antes de soltar a `cancelar`: un cambio de proyecto ya paró la cola
+            // y no arranca nada; una cancelación suelta sí deja arrancar la siguiente
             yo.arrancar_siguiente(&emitir);
+            ej.acabar();
         });
         drop(en_curso);
         rx.recv().unwrap_or_else(|_| Err("no se pudo lanzar la tarea".into()))

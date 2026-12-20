@@ -567,7 +567,7 @@ fn ejecutar(app: &AppHandle, accion: Accion) {
                 return;
             }
             // la cola primero: si no, al caer la en curso arrancaría la siguiente
-            tareas.vaciar_cola();
+            tareas.parar_cola();
             tareas.cancelar();
         }
     }

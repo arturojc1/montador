@@ -802,7 +802,7 @@ fn la_cola_tiene_tope_de_ocho() {
     let b = banco("cola-tope", "lento");
     b.lanzar("previa").unwrap();
     for _ in 0..8 {
-        b.encolar("previa").unwrap();
+        b.encolar("final").unwrap();
     }
     assert_eq!(b.tareas.cola().len(), 8);
     assert_eq!(b.encolar("previa").unwrap_err(), "la cola está llena (8 tareas)");
@@ -841,7 +841,7 @@ fn si_la_siguiente_no_se_puede_lanzar_se_avisa_y_se_prueba_la_otra() {
     let b = banco("cola-falla", "lento");
     b.lanzar("previa").unwrap();
     b.encolar("previa").unwrap();
-    b.encolar("previa").unwrap();
+    b.encolar("final").unwrap();
     b.esperar("primer evento", || !b.de("tarea-progreso").is_empty());
     // sin ejecutable ninguna sale bien: cada una da su error y la cola se vacía
     fs::remove_file(b.d.join("montador/bin/montador")).unwrap();
@@ -865,4 +865,54 @@ fn el_texto_de_una_tarea_en_la_cola() {
         "Exportación 1080p · todo el montaje · copia 1080p · versión de móvil"
     );
     assert_eq!(tareas::texto_de_tarea("final", Some(&tramo(0.0, 61.0))), "Exportación 1080p · tramo 0:00–1:01");
+}
+
+#[test]
+fn encolar_mientras_cancela_un_cambio_de_proyecto_no_arranca_nada() {
+    // con TERM ignorado el cambio espera ~3 s a la en curso: en ese rato la página aún puede pedir compilar
+    let b = Arc::new(banco("cola-carrera", "terco"));
+    fs::create_dir_all(b.d.join("B/montaje")).unwrap();
+    b.lanzar("previa").unwrap();
+    b.esperar("primer evento", || !b.de("tarea-progreso").is_empty());
+    let b2 = b.clone();
+    let cambio = std::thread::spawn(move || b2.puente.cambiar(Cambio::Proyecto(b2.d.join("B/montaje"))));
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(b.encolar("previa").is_err(), "con el cambio en marcha no se encola");
+    assert!(b.tareas.iniciar_confirmado(b.emisor(), "final", "Picos", false, None, &|_| true).is_err());
+    cambio.join().unwrap();
+    assert_eq!(b.fin(1, 10)["error"], "cancelado");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(b.llamadas().len(), 1, "no debe arrancar nada tras el cambio");
+    assert!(b.tareas.cola().is_empty());
+    assert!(b.tareas.en_curso().is_none());
+    // y ya en el proyecto nuevo se vuelve a poder
+    b.modo("ok");
+    b.lanzar("previa").unwrap();
+    assert_eq!(b.fin(2, 10)["ok"], true);
+}
+
+#[test]
+fn una_previa_esperando_no_se_duplica() {
+    let b = banco("cola-previa-unica", "lento");
+    b.lanzar("previa").unwrap();
+    b.encolar("previa").unwrap();
+    b.encolar("previa").unwrap();
+    assert_eq!(b.tareas.cola().len(), 1);
+    // la final sí se añade, y otra previa tampoco si ya hay una esperando delante
+    b.encolar("final").unwrap();
+    b.encolar("previa").unwrap();
+    assert_eq!(b.tareas.cola().len(), 2);
+}
+
+#[test]
+fn el_aviso_de_cola_sale_sin_la_que_arranca() {
+    let b = banco("cola-aviso", "lento");
+    b.lanzar("previa").unwrap();
+    b.encolar("previa").unwrap();
+    b.esperar("primer evento", || !b.de("tarea-progreso").is_empty());
+    b.modo("ok");
+    b.tareas.cancelar();
+    assert_eq!(b.fin(2, 10)["tipo"], "previa");
+    let avisos = b.de("tarea-cola");
+    assert_eq!(avisos.last().unwrap()["cola"], json!([]));
 }
