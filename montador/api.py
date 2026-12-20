@@ -7,6 +7,7 @@ Operaciones (op: args):
   catalogo: {sid}              frases: {segmento}            frase: {fid, cuerpo}       fotos: {sid}
   guardar_fotos: {sid, cuerpo} musica: {}                    ajustar: {cuerpo}          tramo: {sid, cuerpo}
   linea: {}                    vista_foto: {fid} -> {"ruta": "vistas/<fid>.jpg"} (relativa al proyecto)
+  picos: {audio: "audio/<f>.mp3"} -> {"picos": "audio/<f>.picos"} (los genera si faltan; ver picos.py)
   estado: {} -> {ficheros: {rel: rev}, conjuntos: {musica, proyecto}}   (el sondeo del estudio web; no escribe)
 
 Revisión: las lecturas segmento, fotos, musica, frases y proyecto devuelven `rev` (revision.rev_de de los ficheros que
@@ -22,7 +23,7 @@ import re
 import subprocess
 import threading
 
-from . import catalogo, elecciones, fotos as mod_fotos, musica, propuesta, proxies, proyecto, revision, voces
+from . import catalogo, elecciones, fotos as mod_fotos, musica, picos as mod_picos, propuesta, proxies, proyecto, revision, voces
 
 MAX_PUNTOS_ENERGIA = 400
 
@@ -193,6 +194,22 @@ class Api:
                 and os.path.isfile(os.path.join(self.d, a))):
             return a
         return None
+
+    def picos(self, a):
+        """Op `picos` {audio: "audio/<f>.mp3"} -> {"picos": "audio/<f>.picos"}: deja los picos de onda junto a la
+        copia ligera (los genera si faltan o si la copia es más reciente). Solo ficheros de audio/ que existan."""
+        if not (isinstance(a, str) and re.fullmatch(r"audio/[^/\\]+\.mp3", a) and not a.startswith("audio/.")
+                and os.path.isfile(os.path.join(self.d, a))):
+            raise NoEncontrado("no encontrado")
+        rel = mod_picos.ruta_de(a)
+        destino = os.path.join(self.d, rel)
+        with self.cerrojo_vistas:
+            if not (os.path.isfile(destino) and os.path.getmtime(destino) >= os.path.getmtime(os.path.join(self.d, a))):
+                try:
+                    mod_picos.generar(os.path.join(self.d, a), destino)
+                except (RuntimeError, OSError) as x:
+                    raise ErrorApi(f"no se pueden calcular los picos de {a}: {x}", 422) from None
+        return {"picos": rel}
 
     def _celdas(self):
         """{ruta del original: {hoja, col, fila}} de las hojas de fotos (hojas/fotos.json) que existen."""
@@ -968,6 +985,8 @@ class Api:
             return 200, {"ruta": "vistas/" + self.vista_foto(a.get("fid"))}
         if op == "vista_mini":
             return 200, {"ruta": "vistas/" + self.vista_mini(a.get("fid"))}
+        if op == "picos":
+            return 200, self.picos((a or {}).get("audio"))
         if op == "vista":
             return 200, self.vista(a["sid"], a["trozos"])
         if op == "guardar":

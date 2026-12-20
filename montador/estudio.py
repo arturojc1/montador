@@ -8,7 +8,7 @@ Uso: montador estudio [--proyecto D] [--puerto 8766]
 
 API (todo JSON, UTF-8; los errores son {"errores": [mensaje, ...]}):
   GET  /                              estudio_web/index.html (/<f> o /static/<f>: el resto de esa carpeta)
-  GET  /proxies/<f>.mp4, /audio/<f>.mp3   200, o 206/416 con Range (Accept-Ranges: bytes)
+  GET  /proxies/<f>.mp4, /audio/<f>.mp3, /audio/<f>.picos   200, o 206/416 con Range (Accept-Ranges: bytes)
   GET  /hojas/<f>.jpg                 hoja de contacto
   GET  /vistas/mini/<id>.jpg          miniatura (96 px de alto) de esa foto, para la línea de tiempo; se hace una vez
   GET  /vistas/<id>.jpg               copia de una foto del catálogo a 1600 px como mucho (para verla en grande; se
@@ -19,6 +19,7 @@ API (todo JSON, UTF-8; los errores son {"errores": [mensaje, ...]}):
   POST /api/segmento/<id>/vista       {trozos} -> {tomas, avisos, falta_s, sobra_s, errores}; no escribe nada
   POST /api/segmento/<id>             {trozos} -> 200 {avisos} | 400 {errores}
   GET  /api/catalogo/<id>             el material del segmento (vídeos o fotos)
+  GET  /api/picos?audio=audio/<f>.mp3 {picos: "audio/<f>.picos"} (los genera si faltan; luego GET /audio/<f>.picos)
   GET  /api/frases?segmento=<id>      las frases del segmento con su estado y si están elegidas
   GET  /api/fotos/<id>                {fotos, final, compases_por_foto, candidatas, tramo...}
   POST /api/fotos/<id>                {fotos, final, compases_por_foto} -> 200 {avisos} | 400 {errores}
@@ -55,9 +56,9 @@ TROZO_FICHERO = 65536
 TIPOS = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
          ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml",
          ".png": "image/png", ".ico": "image/x-icon", ".jpg": "image/jpeg", ".mp4": "video/mp4",
-         ".mp3": "audio/mpeg", ".otf": "font/otf", ".ttf": "font/ttf", ".woff2": "font/woff2"}
+         ".mp3": "audio/mpeg", ".picos": "application/octet-stream", ".otf": "font/otf", ".ttf": "font/ttf", ".woff2": "font/woff2"}
 # carpeta del proyecto -> extensión que se sirve y si admite Range
-CARPETAS = {"proxies": (".mp4", True), "audio": (".mp3", True), "hojas": (".jpg", False), "proxies-240": (".mp4", True)}
+CARPETAS = {"proxies": (".mp4", True), "audio": ((".mp3", ".picos"), True), "hojas": (".jpg", False), "proxies-240": (".mp4", True)}
 # carpeta de la URL -> carpeta real, si no es la misma (los proxies ligeros viven en .cache/)
 CARPETA_REAL = {"proxies-240": os.path.join(".cache", "proxies-240")}
 
@@ -151,7 +152,7 @@ class Manejador(BaseHTTPRequestHandler):
                 return self._archivo(self.server.dir_pagina, p[1:])
             if p[0] in CARPETAS and len(p) == 2:
                 ext, rango = CARPETAS[p[0]]
-                if not p[1].lower().endswith(ext):
+                if not p[1].lower().endswith(ext):      # `ext` es un texto o una tupla de extensiones
                     return self._error(404, "no encontrado")
                 return self._archivo(os.path.join(self.server.d, CARPETA_REAL.get(p[0], p[0])), [p[1]], rango=rango)
             if p[0] == "vistas" and len(p) == 2 and p[1].lower().endswith(".jpg"):
@@ -186,6 +187,9 @@ class Manejador(BaseHTTPRequestHandler):
             q = parse_qs(urlsplit(self.path).query)
             sid = (q.get("segmento") or [None])[0]
             return self._json(*llamar("frases", {"segmento": sid} if sid else {}))
+        if p == ["picos"]:
+            q = parse_qs(urlsplit(self.path).query)
+            return self._json(*llamar("picos", {"audio": (q.get("audio") or [None])[0]}))
         if len(p) == 2 and p[0] in ("segmento", "catalogo", "fotos"):
             return self._json(*llamar(p[0], {"sid": p[1]}))
         self._error(404, "no encontrado")

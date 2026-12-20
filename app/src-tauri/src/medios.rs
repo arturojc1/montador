@@ -24,8 +24,14 @@ const ESPERA_RED: Duration = Duration::from_secs(30);
 pub type PedirVista = Arc<dyn Fn(&str, bool) + Send + Sync>;
 
 /// Carpetas que se sirven y la extensión que se admite en cada una.
-const CARPETAS: [(&str, &str); 5] =
-    [("proxies", "mp4"), ("proxies-240", "mp4"), ("hojas", "jpg"), ("audio", "mp3"), ("vistas", "jpg")];
+/// En `audio/` van la copia ligera (`mp3`) y sus picos de onda (`picos`, binario).
+const CARPETAS: [(&str, &[&str]); 5] = [
+    ("proxies", &["mp4"]),
+    ("proxies-240", &["mp4"]),
+    ("hojas", &["jpg"]),
+    ("audio", &["mp3", "picos"]),
+    ("vistas", &["jpg"]),
+];
 
 /// Carpeta real (relativa al proyecto) de una carpeta de la URL: los proxies ligeros viven en `.cache/`.
 fn carpeta_real(carpeta: &str) -> &str {
@@ -73,9 +79,9 @@ pub fn resolver(raiz: &Path, ruta: &str) -> Result<PathBuf, Rechazo> {
         }
         _ => "",
     };
-    let ext = CARPETAS.iter().find(|(c, _)| *c == carpeta).ok_or(Rechazo::Prohibida)?.1;
+    let exts = CARPETAS.iter().find(|(c, _)| *c == carpeta).ok_or(Rechazo::Prohibida)?.1;
     let (base, e) = nombre.rsplit_once('.').ok_or(Rechazo::Prohibida)?;
-    if nombre.contains('/') || nombre.starts_with('.') || base.is_empty() || !e.eq_ignore_ascii_case(ext) {
+    if nombre.contains('/') || nombre.starts_with('.') || base.is_empty() || !exts.iter().any(|x| e.eq_ignore_ascii_case(x)) {
         return Err(Rechazo::Prohibida);
     }
     let raiz = raiz.canonicalize().map_err(|_| Rechazo::NoExiste)?;
@@ -283,6 +289,7 @@ fn tipo(fichero: &Path) -> &'static str {
     match fichero.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
         Some("mp4") => "video/mp4",
         Some("mp3") => "audio/mpeg",
+        Some("picos") => "application/octet-stream",
         _ => "image/jpeg",
     }
 }
@@ -394,6 +401,7 @@ mod tests {
         fs::write(raiz.join(".cache/proxies-240/GX011137.mp4"), b"lig").unwrap();
         fs::write(raiz.join("hojas/fotos_01.jpg"), b"jpg").unwrap();
         fs::write(raiz.join("audio/Moncrieff - Stubborn (Official Video).mp3"), b"mp3").unwrap();
+        fs::write(raiz.join("audio/Moncrieff - Stubborn (Official Video).picos"), b"PICOS1").unwrap();
         fs::write(raiz.join("catalogo.json"), b"{}").unwrap();
         fs::write(base.join("Picos de Europa 26'").join("catalogo.json"), b"{}").unwrap();
         fs::write(base.join("Picos de Europa 26'").join("Videos/GX011137.MP4"), b"orig").unwrap();
@@ -567,6 +575,12 @@ mod tests {
         assert!(r.starts_with("HTTP/1.1 416 ") && r.contains("Content-Range: bytes */3\r\n"), "{r}");
         let r = get(&base, &a, &format!("/{k}/audio/Moncrieff%20-%20Stubborn%20(Official%20Video).mp3"), "");
         assert!(r.starts_with("HTTP/1.1 200 OK\r\n") && r.contains("Content-Type: audio/mpeg\r\n"), "{r}");
+        let r = get(&base, &a, &format!("/{k}/audio/Moncrieff%20-%20Stubborn%20(Official%20Video).picos"), "");
+        assert!(r.starts_with("HTTP/1.1 200 OK\r\n") && r.contains("Content-Type: application/octet-stream\r\n"), "{r}");
+        assert!(r.ends_with("\r\n\r\nPICOS1"), "{r}");
+        // los picos solo se sirven desde audio/
+        let r = get(&base, &a, &format!("/{k}/hojas/x.picos"), "");
+        assert!(r.starts_with("HTTP/1.1 404 "), "{r}");
     }
 
     #[test]
