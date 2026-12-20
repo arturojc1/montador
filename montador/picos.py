@@ -13,6 +13,29 @@ MAGIA = b"PICOS1"
 SR = 8000
 PARES_POR_S = 200
 BLOQUE = SR // PARES_POR_S      # 40 muestras por par
+CABECERA = len(MAGIA) + struct.calcsize("<HI")      # 12 bytes
+TIMEOUT_S = 300
+
+
+def valido(ruta):
+    """El fichero existe, empieza por la magia y su tamaño es exactamente 12 + 2 × (número de pares)."""
+    try:
+        with open(ruta, "rb") as f:
+            cab = f.read(CABECERA)
+        if len(cab) != CABECERA or cab[:len(MAGIA)] != MAGIA:
+            return False
+        _, n = struct.unpack("<HI", cab[len(MAGIA):])
+        return os.path.getsize(ruta) == CABECERA + 2 * n
+    except (OSError, struct.error):
+        return False
+
+
+def al_dia(ruta, audio):
+    """Los picos `ruta` sirven para la copia `audio`: válidos y no más viejos que ella."""
+    try:
+        return valido(ruta) and os.path.getmtime(ruta) >= os.path.getmtime(audio)
+    except OSError:
+        return False
 
 
 def ruta_de(audio):
@@ -27,25 +50,29 @@ def generar(ruta_audio, destino):
     except ImportError:
         raise RuntimeError("los picos de onda necesitan numpy: usa bin/montador "
                            "(o MONTADOR_PYTHON con un Python que lo tenga)") from None
-    r = subprocess.run(["ffmpeg", "-v", "error", "-i", ruta_audio, "-vn", "-ac", "1", "-ar", str(SR),
-                        "-f", "s16le", "-"], capture_output=True, stdin=subprocess.DEVNULL)
+    try:
+        r = subprocess.run(["ffmpeg", "-v", "error", "-i", ruta_audio, "-vn", "-ac", "1", "-ar", str(SR),
+                            "-f", "s16le", "-"], capture_output=True, stdin=subprocess.DEVNULL, timeout=TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"ffmpeg tarda demasiado en decodificar {ruta_audio}") from None
     if r.returncode != 0:
         raise RuntimeError(f"ffmpeg no puede leer {ruta_audio}: {r.stderr.decode(errors='replace').strip()[-300:]}")
-    x = np.frombuffer(r.stdout[: len(r.stdout) // 2 * 2], dtype="<i2").astype(np.int32)
+    x = np.frombuffer(r.stdout[: len(r.stdout) // 2 * 2], dtype="<i2")
     n = -(-len(x) // BLOQUE)
-    if n:
-        # el último bloque, si es parcial, se rellena repitiendo su última muestra (no altera su mín ni su máx)
-        x = np.pad(x, (0, n * BLOQUE - len(x)), mode="edge").reshape(n, BLOQUE)
-        mn, mx = x.min(axis=1), x.max(axis=1)
-    else:
-        mn = mx = np.zeros(0, dtype=np.int32)
-    pico = max(int(np.abs(mn).max(initial=0)), int(np.abs(mx).max(initial=0)))
-    pares = np.empty(2 * n, dtype=np.int8)
+    completos = len(x) // BLOQUE
+    mn = np.zeros(n, dtype=np.int16)
+    mx = np.zeros(n, dtype=np.int16)
+    if completos:
+        bloques = x[: completos * BLOQUE].reshape(completos, BLOQUE)      # vistas: sin copiar el PCM
+        mn[:completos], mx[:completos] = bloques.min(axis=1), bloques.max(axis=1)
+    if n > completos:                                                       # el último bloque, parcial
+        mn[-1], mx[-1] = x[completos * BLOQUE:].min(), x[completos * BLOQUE:].max()
+    # abs(-32768) desborda en int16: el pico se calcula en int32 (solo sobre los n mín y máx)
+    pico = max(int(np.abs(mn.astype(np.int32)).max(initial=0)), int(np.abs(mx.astype(np.int32)).max(initial=0)))
+    pares = np.zeros(2 * n, dtype=np.int8)
     if pico:
-        pares[0::2] = np.round(mn * (127.0 / pico))
-        pares[1::2] = np.round(mx * (127.0 / pico))
-    else:
-        pares[:] = 0
+        pares[0::2] = np.round(mn.astype(np.float64) * (127.0 / pico))
+        pares[1::2] = np.round(mx.astype(np.float64) * (127.0 / pico))
     carpeta = os.path.dirname(os.path.abspath(destino))
     os.makedirs(carpeta, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=".picos.", suffix=".tmp", dir=carpeta)

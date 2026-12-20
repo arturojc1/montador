@@ -99,6 +99,7 @@ class Api:
         self.d = os.path.abspath(d)
         self.lotes = True                    # cada guardado deja un lote de deshacer (edicion.py lo quita: lleva el suyo)
         self.cerrojo = threading.Lock()      # las escrituras (leer, cambiar y guardar) van de una en una
+        self.picos_fallidos = {}                  # (audio, mtime del mp3) -> mensaje: no se reintenta hasta que cambie
         self.cerrojo_vistas = threading.Lock()   # las copias grandes de las fotos, de una en una
 
     @contextlib.contextmanager
@@ -203,12 +204,18 @@ class Api:
             raise NoEncontrado("no encontrado")
         rel = mod_picos.ruta_de(a)
         destino = os.path.join(self.d, rel)
+        origen = os.path.join(self.d, a)
         with self.cerrojo_vistas:
-            if not (os.path.isfile(destino) and os.path.getmtime(destino) >= os.path.getmtime(os.path.join(self.d, a))):
+            if not mod_picos.al_dia(destino, origen):
+                clave = (a, os.path.getmtime(origen))
+                if clave in self.picos_fallidos:        # ya falló con este mp3: no se relanza ffmpeg en cada petición
+                    raise ErrorApi(self.picos_fallidos[clave], 422)
                 try:
-                    mod_picos.generar(os.path.join(self.d, a), destino)
+                    mod_picos.generar(origen, destino)
                 except (RuntimeError, OSError) as x:
-                    raise ErrorApi(f"no se pueden calcular los picos de {a}: {x}", 422) from None
+                    msg = f"no se pueden calcular los picos de {a}: {x}"
+                    self.picos_fallidos[clave] = msg
+                    raise ErrorApi(msg, 422) from None
         return {"picos": rel}
 
     def _celdas(self):

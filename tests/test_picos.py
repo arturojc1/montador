@@ -61,6 +61,29 @@ class TestPicos(unittest.TestCase):
             picos.generar(malo, destino)
         self.assertFalse(os.path.exists(destino))
 
+    def test_silencio_total_son_ceros(self):
+        wav = os.path.join(self.tmp, "silencio.wav")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono", "-t", "1.5", wav],
+                       check=True, stdin=subprocess.DEVNULL, capture_output=True)
+        destino = os.path.join(self.tmp, "silencio.picos")
+        picos.generar(wav, destino)
+        _, (_, n), v = _leer(destino)
+        self.assertEqual(n, 300)
+        self.assertEqual(v, [0] * 600)
+
+    def test_valido_detecta_truncados_y_corruptos(self):
+        destino = os.path.join(self.tmp, "v.picos")
+        picos.generar(self.mp3, destino)
+        self.assertTrue(picos.valido(destino))
+        con_datos = open(destino, "rb").read()
+        for nombre, datos in (("corto", con_datos[:-1]), ("cab", con_datos[:8]), ("magia", b"XXXXXX" + con_datos[6:]),
+                              ("largo", con_datos + b"\0"), ("vacio", b"")):
+            ruta = os.path.join(self.tmp, nombre + ".picos")
+            with open(ruta, "wb") as f:
+                f.write(datos)
+            self.assertFalse(picos.valido(ruta), nombre)
+        self.assertFalse(picos.valido(os.path.join(self.tmp, "no_existe.picos")))
+
     def test_ruta_de_picos(self):
         self.assertEqual(picos.ruta_de("audio/Canción (2).mp3"), "audio/Canción (2).picos")
 
@@ -92,6 +115,36 @@ class TestOpPicos(unittest.TestCase):
         self.assertTrue(os.path.isfile(destino))
         with mock.patch.object(picos, "generar", side_effect=AssertionError("no debía regenerar")):
             self.assertEqual(self.api.llamar("picos", {"audio": "audio/S.mp3"})[0], 200)
+
+    def test_regenera_si_el_mp3_es_mas_reciente(self):
+        self.api.llamar("picos", {"audio": "audio/S.mp3"})
+        destino = os.path.join(self.d, "audio", "S.picos")
+        mp3 = os.path.join(self.d, "audio", "S.mp3")
+        viejo = os.path.getmtime(destino) - 100
+        os.utime(destino, (viejo, viejo))
+        with mock.patch.object(picos, "generar", wraps=picos.generar) as g:
+            self.assertEqual(self.api.llamar("picos", {"audio": "audio/S.mp3"})[0], 200)
+        self.assertEqual(g.call_count, 1)
+        self.assertGreaterEqual(os.path.getmtime(destino), os.path.getmtime(mp3))
+
+    def test_picos_corrupto_se_regenera(self):
+        destino = os.path.join(self.d, "audio", "S.picos")
+        with open(destino, "wb") as f:
+            f.write(b"PICOS1\xc8\x00\xff\xff\x00\x00abc")      # más reciente que el mp3, pero no cuadra
+        self.assertEqual(self.api.llamar("picos", {"audio": "audio/S.mp3"})[0], 200)
+        self.assertTrue(picos.valido(destino))
+
+    def test_fallo_se_recuerda_hasta_que_cambia_el_mp3(self):
+        mp3 = os.path.join(self.d, "audio", "R.mp3")
+        with open(mp3, "wb") as f:
+            f.write(b"basura")
+        with mock.patch.object(picos, "generar", side_effect=RuntimeError("roto")) as g:
+            for _ in range(3):
+                self.assertEqual(self.api.llamar("picos", {"audio": "audio/R.mp3"})[0], 422)
+            self.assertEqual(g.call_count, 1)
+            os.utime(mp3, (os.path.getmtime(mp3) + 10,) * 2)       # el mp3 cambia: se reintenta
+            self.assertEqual(self.api.llamar("picos", {"audio": "audio/R.mp3"})[0], 422)
+            self.assertEqual(g.call_count, 2)
 
     def test_rechaza_rutas_fuera_de_audio(self):
         for a in ("../S.mp3", "audio/../proyecto.json", "proyecto.json", "audio/sub/S.mp3", "/etc/passwd",

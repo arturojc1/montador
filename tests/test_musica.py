@@ -448,6 +448,14 @@ class TestMusicaProyecto(unittest.TestCase):
         with open(picos, "rb") as f:
             self.assertEqual(f.read(6), b"PICOS1")
 
+    def test_fallo_de_picos_es_un_aviso_no_un_error(self):
+        a = self._carpeta("Música A", "Canción de prueba.wav")
+        d = proyecto.nuevo("Sin picos", [self.material], carpetas_musica=[a])
+        with mock.patch.object(musica.picos, "generar", side_effect=ValueError("roto")):
+            canc, errores, avisos = musica.analizar_proyecto(d)
+        self.assertEqual((len(canc), errores), (1, []))
+        self.assertTrue(any("picos" in x for x in avisos), avisos)
+
     def test_carpeta_movida_conserva_los_ajustes(self):
         a = self._carpeta("Música A", "Canción de prueba.wav")
         d = proyecto.nuevo("Movida", [self.material], carpetas_musica=[a])

@@ -741,9 +741,9 @@ def analizar_proyecto(d, rehacer=False, progreso=None):
                 _copia_ligera(ruta, destino)
             try:
                 picos_de = picos.ruta_de(destino)
-                if not os.path.exists(picos_de) or os.path.getmtime(picos_de) < os.path.getmtime(destino):
+                if not picos.al_dia(picos_de, destino):
                     picos.generar(destino, picos_de)
-            except (RuntimeError, OSError) as err:      # sin picos la Línea dibuja la energía: no es un fallo de la canción
+            except Exception as err:       # noqa: BLE001 — los picos son accesorios      # sin picos la Línea dibuja la energía: no es un fallo de la canción
                 avisos.append(f"no se pudieron calcular los picos de onda de {os.path.basename(ruta)}: {err}")
             canciones.append(e)
         except (RuntimeError, ValueError, OSError, subprocess.CalledProcessError) as err:
