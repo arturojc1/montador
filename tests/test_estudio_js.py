@@ -2930,6 +2930,7 @@ function U() {
 class El {
   constructor() { this.checked = false; this.disabled = false; this.hidden = false; this.value = ""; this.textContent = ""; this.oyentes = {};
     this.abierto = false; this.opciones = []; this.classList = { toggle() {}, add() {}, remove() {} }; this.style = {}; }
+  setAttribute(k, v) { this["attr_" + k] = v; } getAttribute(k) { return this["attr_" + k]; }
   addEventListener(t, f) { (this.oyentes[t] = this.oyentes[t] || []).push(f); }
   showModal() { this.abierto = true; } close() { this.abierto = false; }
   replaceChildren(...hijos) { this.opciones = hijos; } append(...hijos) { this.opciones.push(...hijos); }
@@ -2941,7 +2942,7 @@ const document = U();
 document.querySelector = sel => els[sel] || (els[sel] = U());
 document.createElement = tag => { const e = new El(); e.tag = tag; return e; };
 const IDS = ["#compilar-boton", "#compilar-previa", "#compilar-exportar", "#compilar-cancelar", "#compilar-carpeta", "#compilar-fin-cerrar",
-  "#compilar-fin", "#compilar-fin-texto", "#compilar-fin-detalle", "#compilar-barra", "#compilar-texto", "#compilar-relleno",
+  "#compilar-fin", "#compilar-fin-texto", "#compilar-fin-detalle", "#compilar-barra", "#compilar-texto", "#compilar-pista", "#compilar-relleno", "#compilar-registro", "#compilar-ver-registro", "#compilar-registro-ver", "#registro-cabecera", "#registro-lineas", "#registro-cola",
   "#exportar", "#exp-ok", "#exp-cancelar", "#exp-estimacion", "#exp-segmento", "#exp-tramo-texto",
   "#exp-perfil-4k", "#exp-perfil-1080", "#exp-alcance-todo", "#exp-alcance-segmento", "#exp-alcance-tramo",
   ...["copia1080", "previa", "movil", "mlt", "capitulos", "miniaturas"].map(x => "#exp-extra-" + x)];
@@ -3166,8 +3167,8 @@ class TestExportar(unittest.TestCase):
         self.assertGreaterEqual(self.r["pidio_tiempos"], 1)
 
     def test_progreso_de_los_pasos_nuevos_y_fin(self):
-        self.assertRegex(self.r["paso_copia"], r"^Compilando: copia 1080p · \d+ %$")
-        self.assertRegex(self.r["paso_miniaturas"], r"^Compilando: miniaturas · \d+ %$")
+        self.assertRegex(self.r["paso_copia"], r"^▸ Compilando: copia 1080p · \d+ %$")
+        self.assertRegex(self.r["paso_miniaturas"], r"^▸ Compilando: miniaturas · \d+ %$")
         self.assertEqual(self.r["fin_texto"], "Exportación lista: Picos v1.mp4")
         self.assertEqual(self.r["fin_detalle"], "Archivos escritos:\n  Picos v1.mp4\n  Picos v1 (1080p).mp4\n  Picos v1 – capítulos.txt\n"
                                                 "  Picos v1 – miniatura 1.jpg\n  Picos v1 – miniatura 2.jpg\n"
