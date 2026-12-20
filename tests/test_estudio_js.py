@@ -6124,10 +6124,17 @@ const res = {};
   res.fichas = fs1.map(info);
 
   // cruzar a d2 pide d2; volver a d1 no repite
-  run(`buscarLinea(10)`); await pausa();
+  els["#cajon-lista"].scrollLeft = 77;
+  run(`buscarLinea(10)`);
+  res.primera_visita = { archivos: fichasEn().map(f => f.dataset.archivo), estado: els["#cajon-estado"].textContent,
+                         atenuada: els["#cajon-lista"].classList.contains("cargando"), scroll: els["#cajon-lista"].scrollLeft };
+  await pausa();
+  res.tras_visita = { estado: els["#cajon-estado"].textContent, atenuada: els["#cajon-lista"].classList.contains("cargando") };
   res.tras_d2 = pedidosMaterial.slice();
   res.archivos_d2 = fichasEn().map(f => f.dataset.archivo);
+  els["#cajon-lista"].scrollLeft = 40;
   run(`buscarLinea(2)`); await pausa();
+  res.scroll_al_volver = els["#cajon-lista"].scrollLeft;
   res.tras_volver = pedidosMaterial.slice();
   res.archivos_vuelta = fichasEn().map(f => f.dataset.archivo);
   // segmento de fotos: no pide
@@ -6140,10 +6147,26 @@ const res = {};
   await run(`cargarLinea(null, st.seqNav)`); await pausa();
   res.tras_recarga = pedidosMaterial.slice();
 
+  // recargar no parpadea: las fichas y el desplazamiento se quedan mientras llega la respuesta, y luego se repintan
+  els["#cajon-lista"].scrollLeft = 55;
+  const antes = fichasEn().map(f => f.dataset.archivo);
+  datosMaterial.d1 = datosMaterial.d1.map(v => (v.archivo === "B.mp4" ? { ...v, rangos: [R(0, 5, "elegido")] } : v));
+  run(`invalidarCajon()`);
+  res.swr_durante = { archivos: fichasEn().map(f => f.dataset.archivo), antes, estado: els["#cajon-estado"].textContent,
+                      scroll: els["#cajon-lista"].scrollLeft, atenuada: els["#cajon-lista"].classList.contains("cargando"),
+                      activas: fichasEn().filter(f => f.classList.contains("en-montaje")).length };
+  await pausa();
+  res.swr_despues = { archivos: fichasEn().map(f => f.dataset.archivo), estado: els["#cajon-estado"].textContent, scroll: els["#cajon-lista"].scrollLeft,
+                      atenuada: els["#cajon-lista"].classList.contains("cargando"), activas: fichasEn().filter(f => f.classList.contains("en-montaje")).length };
+  els["#cajon-lista"].scrollLeft = 0;
+
   // previsualizar: clic en la ficha de C (propuesto 0-8) y en la de A (primer hueco libre: 0)
   const vm = els["#lin-vm"];
   fichasEn()[2].oy.click(); await pausa();
-  res.previa = { src: vm.src, oculto: vm.hidden, t: vm.currentTime, activa: fichasEn()[2].classList.contains("activa"), aviso: els["#lin-aviso"].textContent };
+  res.previa = { src: vm.src, oculto: vm.hidden, t: vm.currentTime, activa: fichasEn()[2].classList.contains("activa"), aviso: els["#lin-aviso"].textContent,
+            clave: run(`CJ.previa`), titulo: els["#cajon-titulo"].textContent };
+  els["#cajon-lista"].scrollLeft = 0; run(`pintarCajon()`);
+  res.previa_tras_repintar = fichasEn().filter(f => f.classList.contains("activa")).map(f => f.dataset.archivo);
   run(`buscarLinea(3)`); await pausa();
   res.previa_cerrada = { oculto: vm.hidden, pausado: vm.paused, activa: fichasEn()[2].classList.contains("activa") };
   fichasEn()[0].oy.click(); await pausa();
@@ -6172,11 +6195,14 @@ const res = {};
   res.virt_ancho = els["#cajon-lienzo"].style.width;
   res.virt_primera = fichasEn()[0].dataset.archivo;
   els["#cajon-lista"].scrollLeft = 138 * 150;
-  els["#cajon-lista"].oy.scroll();
+  rafs.length = 0;
+  for (let k = 0; k < 5; k++) els["#cajon-lista"].oy.scroll();
+  res.virt_rafs = rafs.length;                       // cinco eventos de scroll, un solo repintado
+  fotograma();
   res.virt_n2 = fichasEn().length;
   res.virt_primera2 = fichasEn()[0].dataset.archivo;
   res.virt_quitadas = els["#cajon-lienzo"].children.filter(c => c.quitado).length > 0;
-  els["#cajon-lista"].scrollLeft = 0; els["#cajon-lista"].oy.scroll();
+  els["#cajon-lista"].scrollLeft = 0; els["#cajon-lista"].oy.scroll(); fotograma();
 
   // un error del motor se dice, sin romper
   datosMaterial = {}; run(`CJ.cache.clear()`); run(`alternarCajon(false)`); run(`alternarCajon(true)`); await pausa();
@@ -6259,6 +6285,21 @@ console.log(JSON.stringify([vm.runInContext('rutaAOp("GET", "/api/material?sid=d
         self.assertEqual(self.r["tras_volver"], ["d1", "d2"])
         self.assertEqual(self.r["archivos_vuelta"], ["A.mp4", "B.mp4", "C.mp4", "E.mp4"])
 
+    def test_primera_visita_no_vacia_bruscamente(self):
+        p = self.r["primera_visita"]
+        self.assertEqual(p["archivos"], ["A.mp4", "B.mp4", "C.mp4", "E.mp4"])        # la lista de antes se queda a la vista...
+        self.assertEqual((p["estado"], p["atenuada"]), ("Cargando…", True))          # ...atenuada y con «Cargando…» en la cabecera
+        self.assertEqual(self.r["tras_visita"], {"estado": "1 vídeo", "atenuada": False})
+        self.assertEqual(self.r["scroll_al_volver"], 0)                              # otro segmento: la lista empieza por el principio
+
+    def test_recargar_no_parpadea(self):
+        d = self.r["swr_durante"]
+        self.assertEqual(d["archivos"], d["antes"])                                   # las fichas siguen ahí mientras llega la respuesta
+        self.assertEqual((d["scroll"], d["estado"], d["atenuada"], d["activas"]), (55, "Actualizando…", True, 1))
+        h = self.r["swr_despues"]
+        self.assertEqual(h["archivos"], d["antes"])
+        self.assertEqual((h["scroll"], h["estado"], h["atenuada"], h["activas"]), (55, "4 vídeos", False, 2))   # se repinta con lo nuevo (B ya está en el montaje)
+
     def test_segmento_de_fotos_no_pide(self):
         self.assertEqual(self.r["fotos_pedidos"], 2)
         self.assertIn("fotos", self.r["fotos_texto"])
@@ -6273,6 +6314,8 @@ console.log(JSON.stringify([vm.runInContext('rutaAOp("GET", "/api/material?sid=d
         self.assertEqual(p["t"], 0)           # su propuesto empieza en 0
         self.assertTrue(p["activa"])
         self.assertIn("C.mp4", p["aviso"])
+        self.assertEqual(p["clave"], "C.mp4")                                  # la previa se guarda por archivo, no por referencia
+        self.assertIn("C.mp4", p["titulo"])                                    # y el nombre entero va en la cabecera del cajón
         self.assertEqual(self.r["previa_a"], 0)
 
     def test_mover_el_cabezal_o_reproducir_cierra_la_previa(self):
@@ -6286,6 +6329,7 @@ console.log(JSON.stringify([vm.runInContext('rutaAOp("GET", "/api/material?sid=d
         self.assertLess(self.r["virt_n"], 40)
         self.assertEqual(self.r["virt_ancho"], f"{300 * 138}px")
         self.assertEqual(self.r["virt_primera"], "V0.mp4")
+        self.assertEqual(self.r["virt_rafs"], 1)
         self.assertLess(self.r["virt_n2"], 40)
         self.assertEqual(self.r["virt_primera2"], "V147.mp4")
         self.assertTrue(self.r["virt_quitadas"])

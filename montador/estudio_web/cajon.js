@@ -10,9 +10,10 @@ const CJ = {
   abierto: false, sid: null,
   cache: new Map(),          // sid -> { estado: "cargando" | "listo" | "error", fichas: [...], error }
   els: new Map(),            // índice de ficha -> su elemento (solo las del tramo visible)
-  previa: null,              // la ficha que se previsualiza en el monitor, o null
+  previa: null,              // el archivo (clave de la ficha) que se previsualiza en el monitor, o null
   resaltadas: new Set(),     // archivos resaltados como alternativas (Tarea 3)
   peticiones: 0,
+  raf: 0,                    // repintado pendiente del tramo visible (0 = ninguno)
 };
 
 function guardarCajon() { try { localStorage.setItem(CLAVE_CAJON, CJ.abierto ? "1" : "0"); } catch (e) { /* sin almacenamiento */ } }
@@ -38,6 +39,7 @@ function actualizarCajon(x) {
   if (s.id === CJ.sid) return;
   CJ.sid = s.id;
   CJ.segmento = s;
+  $("#cajon-lista").scrollLeft = 0;           // otro segmento: la lista empieza por el principio
   $("#cajon-titulo").textContent = `Material · ${s.titulo || s.id}`;
   if (s.tipo !== "clips") { vaciarCajon("Segmento de fotos: sin vídeos."); return; }
   const c = CJ.cache.get(s.id);
@@ -45,18 +47,23 @@ function actualizarCajon(x) {
   cargarMaterial(s.id);
 }
 
-/** Tras recargar la Línea el material puede haber cambiado (estados, elegidos): se olvida y se vuelve a pedir el del segmento actual. */
+/** Tras recargar la Línea el material puede haber cambiado (estados, elegidos): se vuelve a pedir el del segmento actual
+ * sin vaciar el cajón. Las fichas y el desplazamiento se quedan hasta que llega la respuesta (y se repinta). */
 function invalidarCajon() {
-  CJ.cache.clear();
+  const viejo = CJ.cache;
+  CJ.cache = new Map();
   if (!CJ.abierto || CJ.sid === null) return;
   const sid = CJ.sid;
-  CJ.sid = null;
   const x = L.items.find(i => i.seg.id === sid) || null;
-  if (x) actualizarCajon(x); else vaciarCajon("");
+  if (!x) { CJ.sid = null; vaciarCajon(""); return; }
+  CJ.segmento = x.seg;
+  if (x.seg.tipo !== "clips") return;
+  const previo = viejo.get(sid);
+  cargarMaterial(sid, previo && previo.estado !== "error" ? previo.fichas : []);
 }
 
-async function cargarMaterial(sid) {
-  const c = { estado: "cargando", fichas: [], error: "" };
+async function cargarMaterial(sid, previas = []) {
+  const c = { estado: "cargando", fichas: previas, error: "" };      // `previas`: las fichas de antes, que siguen a la vista mientras llega lo nuevo
   CJ.cache.set(sid, c);
   pintarCajon();
   CJ.peticiones++;
@@ -64,32 +71,39 @@ async function cargarMaterial(sid) {
   if (CJ.cache.get(sid) !== c) return;                     // la Línea se recargó mientras tanto
   const lista = Array.isArray(d) ? d : d && Array.isArray(d.material) ? d.material : null;   // el motor responde {sid, material: [...]}
   if (status === 200 && lista) { c.estado = "listo"; c.fichas = lista; }
-  else { c.estado = "error"; c.error = errores(d, status).join(" · "); }
+  else { c.estado = "error"; c.error = errores(d, status).join(" · "); c.fichas = []; }
   if (CJ.sid === sid) pintarCajon();
 }
 
 function vaciarCajon(texto) {
   CJ.pintadoDe = null;
+  $("#cajon-lista").classList.remove("cargando");
   for (const e of CJ.els.values()) e.remove();
   CJ.els.clear();
   $("#cajon-lienzo").style.width = "0px";
   $("#cajon-estado").textContent = texto;
 }
 
+/** Las fichas del segmento actual; mientras se vuelve a pedir, las de antes. */
 function fichasActuales() {
   const c = CJ.cache.get(CJ.sid);
-  return c && c.estado === "listo" ? c.fichas : [];
+  return c && c.estado !== "error" ? c.fichas : [];
 }
 
 /** Pinta el estado del segmento actual y las fichas del tramo visible. */
 function pintarCajon() {
   const c = CJ.cache.get(CJ.sid);
   if (!c) return vaciarCajon("");
-  if (c.estado === "cargando") return vaciarCajon("Cargando…");
+  $("#cajon-lista").classList.toggle("cargando", c.estado === "cargando");     // atenuada y sin gestos mientras llega lo nuevo
+  if (c.estado === "cargando" && !c.fichas.length) {
+    $("#cajon-estado").textContent = "Cargando…";           // primera visita: la lista de antes (de otro segmento) se queda atenuada
+    return;
+  }
+  if (c.estado === "cargando") $("#cajon-estado").textContent = "Actualizando…";
   if (c.estado === "error") return vaciarCajon(`No se pudo cargar el material: ${c.error}`);
   if (!c.fichas.length) return vaciarCajon("Este segmento no tiene vídeos.");
-  if (CJ.pintadoDe !== c) { for (const e of CJ.els.values()) e.remove(); CJ.els.clear(); CJ.pintadoDe = c; }   // otro segmento (o recargado): fichas nuevas
-  $("#cajon-estado").textContent = `${c.fichas.length} vídeo${c.fichas.length === 1 ? "" : "s"}`;
+  if (CJ.pintadoDe !== c.fichas) { for (const e of CJ.els.values()) e.remove(); CJ.els.clear(); CJ.pintadoDe = c.fichas; }   // otra lista (otro segmento o recién llegada): fichas nuevas
+  if (c.estado === "listo") $("#cajon-estado").textContent = `${c.fichas.length} vídeo${c.fichas.length === 1 ? "" : "s"}`;
   $("#cajon-lienzo").style.width = `${c.fichas.length * FICHA_PASO}px`;
   pintarFichasVisibles();
 }
@@ -131,7 +145,7 @@ function crearFicha(v, i) {
   b.title = [v.archivo, v.descripcion].filter(Boolean).join(" · ");
   b.classList.toggle("en-montaje", enMontaje(v));
   b.classList.toggle("alternativa", CJ.resaltadas.has(v.archivo));
-  b.classList.toggle("activa", CJ.previa === v);
+  b.classList.toggle("activa", CJ.previa === v.archivo);
   // miniatura perezosa (solo existe mientras la ficha está en el tramo visible): el fotograma de la hoja que cae en el
   // trozo que se previsualizaría; sin hoja, el primer fotograma del proxy
   const m = document.createElement("div");
@@ -203,7 +217,7 @@ function previsualizarFicha(v, desde = inicioDePrevia(v)) {
   if (!v.proxy) { const a = $("#lin-aviso"); if (a) { a.textContent = `${v.archivo}: sin proxy`; a.hidden = false; } return; }
   pausarLinea();
   const vm = videoPrevia(), src = url(v.proxy);
-  CJ.previa = v;
+  CJ.previa = v.archivo;                  // por clave: sigue marcada la ficha aunque la lista se recargue
   marcarActiva();
   if (vm.dataset.src !== src) { vm.dataset.src = src; vm.src = src; }
   vm.muted = false; vm.loop = false;
@@ -211,7 +225,9 @@ function previsualizarFicha(v, desde = inicioDePrevia(v)) {
   if (vm.readyState >= 1) ir(); else vm.addEventListener("loadedmetadata", ir, { once: true });
   vm.hidden = false;
   const a = $("#lin-aviso");
-  if (a) { a.textContent = `Material: ${v.archivo}`; a.hidden = false; }
+  if (a) { a.textContent = v.archivo; a.title = `Material: ${v.archivo}`; a.hidden = false; }
+  const t = $("#cajon-titulo");
+  if (t) t.textContent = `Material · ${v.archivo}`;            // el nombre entero, aunque el aviso del monitor se recorte
 }
 
 /** Quita la previsualización del material (al mover el cabezal, reproducir o cerrar el cajón). */
@@ -220,13 +236,14 @@ function cerrarPrevia() {
   CJ.previa = null;
   const vm = videoPrevia();
   vm.pause(); vm.hidden = true;
+  if (CJ.segmento) $("#cajon-titulo").textContent = `Material · ${CJ.segmento.titulo || CJ.segmento.id}`;
   const a = $("#lin-aviso");
   if (a) { a.textContent = ""; a.hidden = true; }
   marcarActiva();
 }
 
 function marcarActiva() {
-  for (const e of CJ.els.values()) e.classList.toggle("activa", CJ.previa !== null && fichasActuales()[Number(e.dataset.i)] === CJ.previa);
+  for (const e of CJ.els.values()) e.classList.toggle("activa", CJ.previa !== null && e.dataset.archivo === CJ.previa);
 }
 
 /** Resalta (como alternativas) las fichas de estos archivos; la Tarea 3 lo llama con el clip elegido. */
@@ -239,7 +256,12 @@ function iniciarCajon() {
   const b = $("#tl-cajon"), lista = $("#cajon-lista");
   if (!b || !lista) return;
   b.addEventListener("click", () => alternarCajon());
-  lista.addEventListener("scroll", () => { if (CJ.abierto) pintarFichasVisibles(); });
+  const repintar = () => {                    // un solo repintado por fotograma, aunque lleguen muchos eventos
+    if (!CJ.abierto || CJ.raf) return;
+    CJ.raf = requestAnimationFrame(() => { CJ.raf = 0; if (CJ.abierto) pintarFichasVisibles(); });
+  };
+  lista.addEventListener("scroll", repintar);
+  window.addEventListener("resize", repintar);
   alternarCajon(leerCajon(), false);
 }
 iniciarCajon();
