@@ -2246,6 +2246,170 @@ class TestBordesDeClipYTextoCentrado(unittest.TestCase):
         self.assertRegex(self.css, r"button \{ padding-block: calc\(3px \+ var\(--trim\)\); \}")   # la altura no cambia
 
 
+ARNES_ONDA = r"""
+const fs = require("fs"), vm = require("vm");
+function U() {
+  const guardado = {};
+  return new Proxy(function () {}, {
+    get(t, k) {
+      if (k in guardado) return guardado[k];
+      if (k === Symbol.toPrimitive) return () => 0;
+      if (k === Symbol.iterator) return function* () {};
+      if (k === "then") return undefined;
+      if (k === "length") return 0;
+      return (guardado[k] = U());
+    },
+    set(t, k, v) { guardado[k] = v; return true; },
+    apply() { return U(); },
+    construct() { return U(); },
+  });
+}
+const peticiones = [], dibujos = [];
+let estadoPicos = 200, binario = null;
+async function fetch(ruta) {
+  peticiones.push(ruta);
+  if (ruta.startsWith("/api/picos")) return { status: estadoPicos, ok: estadoPicos === 200, json: async () => estadoPicos === 200 ? { picos: "audio/c.picos" } : { errores: ["no"] } };
+  return { status: 200, ok: true, arrayBuffer: async () => binario, json: async () => ({}) };
+}
+function lienzo(ancho) {
+  const rects = [], trazos = [];
+  const g = { scale() {}, translate() {}, beginPath() {}, stroke() {}, fill() {}, closePath() {}, save() {}, restore() {},
+    moveTo(x, y) { trazos.push(["m", x, y]); }, lineTo(x, y) { trazos.push(["l", x, y]); },
+    fillRect(x, y, w, h) { rects.push({ x, y, w, h, alfa: g.globalAlpha }); }, clearRect() {}, globalAlpha: 1 };
+  return { clientHeight: 52, clientWidth: ancho, style: {}, rects, trazos, getContext: () => g };
+}
+const sc = new Proxy({ scrollLeft: 0, clientWidth: 400 }, { get: (t, k) => k in t ? t[k] : U() });
+const els = { "#tl-scroll": sc };
+const document = U();
+document.querySelector = sel => els[sel] || U();
+const window = U();
+window.__TAURI__ = undefined; window.__MONTADOR_MEDIOS__ = undefined; window.devicePixelRatio = 1;
+const ctx = vm.createContext({
+  document, window, location: { hash: "" }, fetch, confirm: () => true, URLSearchParams,
+  setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 0, console, performance, Date, Math, JSON, Promise, Map, Set, Array, Object,
+  Number, String, Infinity, Symbol, decodeURIComponent, encodeURIComponent, RegExp, Int8Array, Float32Array, Uint8Array, ArrayBuffer, DataView, Error,
+});
+vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
+const run = code => vm.runInContext(code, ctx);
+const esperar = () => new Promise(r => setImmediate(r));
+function fichero(pares, porSeg = 200, cuantos = pares.length) {
+  const b = new Uint8Array(12 + 2 * pares.length);
+  b.set([80, 73, 67, 79, 83, 49]);
+  const dv = new DataView(b.buffer);
+  dv.setUint16(6, porSeg, true); dv.setUint32(8, cuantos, true);
+  pares.forEach(([a, c], i) => { b[12 + 2 * i] = a & 255; b[13 + 2 * i] = c & 255; });
+  return b.buffer;
+}
+ctx.fichero = fichero; ctx.lienzo = lienzo; ctx.sc = sc; ctx.dibujos = dibujos;
+(async () => {
+  for (let k = 0; k < 20; k++) await esperar();
+  const res = {};
+  peticiones.length = 0;
+  const buenos = [[-10, 20], [-30, 5], [0, 0], [-127, 127]];
+  ctx.buf = fichero(buenos);
+  res.leer = run(`(() => { const p = leerPicos(buf); return { porSeg: p.porSeg, min: Array.from(p.min), max: Array.from(p.max) }; })()`);
+  ctx.malaMagia = (() => { const b = new Uint8Array(fichero(buenos)); b[0] = 88; return b.buffer; })();
+  ctx.corto = fichero(buenos, 200, 5);
+  ctx.largo = new Uint8Array(fichero(buenos).byteLength + 2).buffer;
+  res.invalidos = run(`[leerPicos(malaMagia), leerPicos(corto), leerPicos(new ArrayBuffer(4)), leerPicos(null)]`);
+  // reducción por píxel: 8 pares a 2 por segundo "lógico" (porSeg=4): 2 s visibles en 2 px = 4 pares por píxel
+  ctx.p8 = fichero([[-1, 1], [-5, 2], [-2, 9], [-3, 3], [-4, 4], [-8, 1], [0, 2], [-6, 7]], 4);
+  res.columnas = run(`(() => { const p = leerPicos(p8); const c = columnasOnda(p, 0, 2, 2); return { linea: c.linea, mn: Array.from(c.mn), mx: Array.from(c.mx) }; })()`);
+  // mucho zoom: 4 pares en 40 px -> línea interpolada, sin saltos
+  res.zoom = run(`(() => { const p = leerPicos(p8); const c = columnasOnda(p, 0, 2, 40); return { linea: c.linea, mx: Array.from(c.mx) }; })()`);
+  // dibujo con picos: tramo de 10 s a 20 px/s = 200 px, visible entero; 200 pares/s
+  const pares = []; for (let i = 0; i < 2000; i++) pares.push([-Math.round(60 * Math.abs(Math.sin(i / 30))), Math.round(60 * Math.abs(Math.sin(i / 30)))]);
+  ctx.pares = fichero(pares);
+  run(`L.pps = 20; L.items = [];`);
+  ctx.s = { inicio_s: 0, apertura_s: 0, musica: { audio: "audio/c.mp3", desde_s: 0, duracion_s: 10, energia: [{ t: 0, rms: 0.5 }, { t: 5, rms: 1 }], compases: [2, 4] } };
+  ctx.cv1 = lienzo(200);
+  run(`dibujarOndaLinea(cv1, s)`);
+  res.sin_picos = { rects: ctx.cv1.rects.filter(r => r.alfa === 0.75).map(r => r.w) };
+  binario = ctx.pares;
+  await run(`pedirPicos("audio/c.mp3")`);
+  await run(`pedirPicos("audio/c.mp3")`);
+  res.peticiones_ok = peticiones.slice();
+  ctx.cv2 = lienzo(200);
+  run(`dibujarOndaLinea(cv2, s)`);
+  res.con_picos = { rects: ctx.cv2.rects.map(r => ({ x: r.x, w: r.w, h: r.h, alfa: r.alfa })), ancho: ctx.cv2.style.width, izq: ctx.cv2.style.left };
+  // a mucho zoom: 20 s de tramo a 600 px/s -> 12000 px de bloque, ventana de 400 px: el canvas es solo lo visible
+  ctx.s2 = { inicio_s: 0, apertura_s: 0, musica: { audio: "audio/c.mp3", desde_s: 0, duracion_s: 10, energia: [], compases: [] } };
+  run(`L.pps = 600`);
+  sc.scrollLeft = 3000;
+  ctx.cv3 = lienzo(6000);
+  run(`dibujarOndaLinea(cv3, s2)`);
+  res.visible = { izq: ctx.cv3.style.left, ancho: ctx.cv3.style.width, n: ctx.cv3.rects.length, trazos: ctx.cv3.trazos.length };
+  // un 422: una sola petición y a la energía
+  peticiones.length = 0; estadoPicos = 422;
+  await run(`pedirPicos("audio/mala.mp3")`);
+  await run(`pedirPicos("audio/mala.mp3")`);
+  res.peticiones_422 = peticiones.slice();
+  res.estado_422 = run(`PICOS.get("audio/mala.mp3").estado`);
+  res.ruta = run(`[rutaAOp("GET", "/api/picos?audio=audio%2Fc%20d.mp3"), rutaAOp("GET", "/api/picos")]`);
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestOndaConPicos(unittest.TestCase):
+    """Tarea 3 del pulido: onda de la música con picos (mín/máx por píxel), línea a mucho zoom, caída a la energía."""
+    @classmethod
+    def setUpClass(cls):
+        import json
+        r = subprocess.run([NODE, "-e", ARNES_ONDA, "--", JS], capture_output=True, text=True, timeout=60,
+                           stdin=subprocess.DEVNULL)
+        if r.returncode != 0:
+            raise AssertionError(r.stderr)
+        cls.res = json.loads(r.stdout.strip().splitlines()[-1])
+
+    def test_leer_picos(self):
+        r = self.res["leer"]
+        self.assertEqual(r["porSeg"], 200)
+        self.assertEqual(r["min"], [-10, -30, 0, -127])
+        self.assertEqual(r["max"], [20, 5, 0, 127])
+
+    def test_leer_picos_valida(self):
+        self.assertEqual(self.res["invalidos"], [None, None, None, None])      # magia, longitud, corto y nulo
+
+    def test_reduccion_por_pixel_da_min_y_max(self):
+        c = self.res["columnas"]
+        self.assertFalse(c["linea"])
+        self.assertEqual([round(x * 127) for x in c["mn"]], [-5, -8])          # pares 0-3 y 4-7
+        self.assertEqual([round(x * 127) for x in c["mx"]], [9, 7])
+
+    def test_mucho_zoom_es_linea_interpolada(self):
+        z = self.res["zoom"]
+        self.assertTrue(z["linea"])
+        saltos = [abs(b - a) for a, b in zip(z["mx"], z["mx"][1:])]
+        self.assertLess(max(saltos), 0.1)                                       # continua, sin escalones de bloque
+
+    def test_sin_picos_cae_a_la_energia(self):
+        self.assertTrue(self.res["sin_picos"]["rects"])                         # los rectángulos de energía de siempre
+
+    def test_con_picos_columnas_de_1_px(self):
+        c = self.res["con_picos"]
+        rs = [r for r in c["rects"] if r["alfa"] == 0.75]
+        self.assertGreater(len(rs), 150)
+        self.assertLessEqual(max(r["w"] for r in rs), 1)                        # nada de bloques anchos
+        self.assertGreaterEqual(min(r["h"] for r in rs), 1)
+
+    def test_canvas_solo_lo_visible(self):
+        v = self.res["visible"]
+        self.assertLessEqual(float(v["ancho"][:-2]), 400 + 2 * 120)             # ventana más margen, no los 6000 px del bloque
+        self.assertGreater(float(v["izq"][:-2]), 2000)                          # desplazado a la parte visible
+        self.assertEqual(v["n"], 0)                                             # a 600 px/s (< 1 par por píxel) es línea, no rectángulos
+        self.assertGreater(v["trazos"], 600)
+
+    def test_una_sola_peticion_por_cancion(self):
+        self.assertEqual(self.res["peticiones_ok"], ["/api/picos?audio=audio%2Fc.mp3", "/audio/c.picos"])
+        self.assertEqual(self.res["peticiones_422"], ["/api/picos?audio=audio%2Fmala.mp3"])    # un 422 no se reintenta
+        self.assertEqual(self.res["estado_422"], "fallo")
+
+    def test_ruta_de_la_app(self):
+        self.assertEqual(self.res["ruta"], [{"op": "picos", "args": {"audio": "audio/c d.mp3"}}, None])
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -122,6 +122,10 @@ function rutaAOp(metodo, ruta, cuerpo) {
     if (post && area === "editar") return { op: "editar", args: c };
     if (post && area === "deshacer") return { op: "deshacer", args: c };
     if (post && area === "rehacer") return { op: "rehacer", args: c };
+    if (get && area === "picos") {
+      const audio = new URLSearchParams(consulta).get("audio");
+      return audio == null ? null : { op: "picos", args: { audio } };
+    }
     if (get && area === "frases") {
       const segmento = new URLSearchParams(consulta).get("segmento");
       return segmento == null ? null : { op: "frases", args: { segmento } };
@@ -2323,6 +2327,7 @@ function pintarPista() {
   pintarMarcas(regla);
 
   const pista = cls => { const p = document.createElement("div"); p.className = `tl-pista ${cls}`; lienzo.append(p); return p; };
+  ONDAS.length = 0;
   const pSeg = pista("tl-p-seg"), pVid = pista("tl-p-video"), pVoz = pista("tl-p-voz"), pMus = pista("tl-p-musica");
 
   L.datos.segmentos.forEach((s, k) => {
@@ -2341,7 +2346,9 @@ function pintarPista() {
       mb.append(cv);
       etiqueta(mb, m.cancion);
       pMus.append(mb);
+      ONDAS.push({ cv, s });
       requestAnimationFrame(() => dibujarOndaLinea(cv, s));
+      pedirPicos(m.audio);
     }
   });
 
@@ -2452,18 +2459,98 @@ function pintarFotosVisibles() {
 
 function colorVar(nombre) { return getComputedStyle(document.documentElement).getPropertyValue(nombre).trim() || "#888"; }
 
-/** Onda del tramo (energía), compases, fundidos y bajadas bajo las voces, en el canvas de su bloque de música. */
+// --- onda de la música: picos precalculados por el motor (`audio/<f>.picos`), como Audacity o Premiere ------------------
+
+/** Los picos de cada canción por su ruta `audio/<f>.mp3`: {estado: "cargando" | "listo" | "fallo", datos}. Una sola
+ * petición por canción y sesión: un fallo (404, 422, fichero raro) no se reintenta; entonces se pinta la energía. */
+const PICOS = new Map();
+const MARGEN_ONDA = 120;                    // px a cada lado de lo visible que ya se dejan pintados al desplazarse
+
+/** Lee un `.picos` (little-endian): «PICOS1», uint16 pares/s, uint32 nº de pares y int8 [mín, máx] intercalados desde el
+ * byte 12. Devuelve {porSeg, min, max} o null si la magia o la longitud (12 + 2n) no cuadran. */
+function leerPicos(buffer) {
+  if (!buffer || typeof buffer.byteLength !== "number" || buffer.byteLength < 12) return null;
+  const b = new Uint8Array(buffer), dv = new DataView(buffer);
+  if ("PICOS1".split("").some((c, k) => b[k] !== c.charCodeAt(0))) return null;
+  const porSeg = dv.getUint16(6, true), n = dv.getUint32(8, true);
+  if (!porSeg || buffer.byteLength !== 12 + 2 * n) return null;
+  const datos = new Int8Array(buffer, 12, 2 * n), min = new Int8Array(n), max = new Int8Array(n);
+  for (let i = 0; i < n; i++) { min[i] = datos[2 * i]; max[i] = datos[2 * i + 1]; }
+  return { porSeg, min, max };
+}
+
+/** Por cada uno de los `w` píxeles entre los instantes `t0` y `t1` de la canción, el mínimo y el máximo (en -1…1) de los
+ * pares que caen en él: la envolvente rellena. Si un píxel abarca menos de un par (mucho zoom) no hay bloques: `linea` es
+ * true y los valores van interpolados entre los pares vecinos. */
+function columnasOnda(picos, t0, t1, w) {
+  const n = picos.min.length, mn = new Float32Array(w), mx = new Float32Array(w);
+  const dt = t1 - t0, linea = dt * picos.porSeg / w < 1;
+  for (let i = 0; i < w; i++) {
+    if (linea) {
+      const q = (t0 + (i + 0.5) / w * dt) * picos.porSeg - 0.5, k = Math.floor(q), f = q - k;
+      const a = Math.min(Math.max(k, 0), n - 1), c = Math.min(Math.max(k + 1, 0), n - 1);
+      if (n && q > -1 && q < n) {
+        mn[i] = (picos.min[a] * (1 - f) + picos.min[c] * f) / 127;
+        mx[i] = (picos.max[a] * (1 - f) + picos.max[c] * f) / 127;
+      }
+      continue;
+    }
+    const a = Math.max(Math.floor((t0 + i / w * dt) * picos.porSeg), 0);
+    const b = Math.min(Math.max(Math.floor((t0 + (i + 1) / w * dt) * picos.porSeg), a + 1), n);
+    let lo = 127, hi = -127;
+    for (let k = a; k < b; k++) { if (picos.min[k] < lo) lo = picos.min[k]; if (picos.max[k] > hi) hi = picos.max[k]; }
+    if (a < b) { mn[i] = lo / 127; mx[i] = hi / 127; }
+  }
+  return { mn, mx, linea };
+}
+
+/** Pide los picos de una canción (la op `picos` los genera si faltan) y los descarga como el mp3; después repinta. */
+async function pedirPicos(audio) {
+  if (!audio || PICOS.has(audio)) return;
+  PICOS.set(audio, { estado: "cargando" });
+  try {
+    const r = await pedirSeguro("GET", `/api/picos?audio=${encodeURIComponent(audio)}`);
+    if (r.status !== 200 || !r.d || typeof r.d.picos !== "string") throw new Error("sin picos");
+    const resp = await fetch(url(r.d.picos));
+    if (!resp.ok) throw new Error("sin picos");
+    const datos = leerPicos(await resp.arrayBuffer());
+    if (!datos) throw new Error("picos no válidos");
+    PICOS.set(audio, { estado: "listo", datos });
+  } catch (e) {
+    PICOS.set(audio, { estado: "fallo" });
+    return;
+  }
+  programarOndas();
+}
+
+const ONDAS = [];                           // {cv, s} de los bloques de música de la pista actual
+let rafOndas = 0;
+
+/** Repinta las ondas visibles en el próximo fotograma (una vez, aunque se pida muchas): zoom, desplazamiento o datos nuevos. */
+function programarOndas() {
+  if (rafOndas || typeof requestAnimationFrame !== "function") return;
+  rafOndas = requestAnimationFrame(() => { rafOndas = 0; for (const o of ONDAS) dibujarOndaLinea(o.cv, o.s); });
+}
+
+/** Onda del tramo, compases, fundidos y bajadas bajo las voces, en el canvas de su bloque de música. El canvas solo cubre
+ * la parte visible del bloque (más un margen): a mucho zoom el bloque mide miles de píxeles y no cabría en un canvas. */
 function dibujarOndaLinea(cv, s) {
-  const m = s.musica, w = cv.clientWidth, h = cv.clientHeight;
-  if (!w || !h) return;
+  const m = s.musica, h = cv.clientHeight;
+  const bw = m.duracion_s * L.pps, bx = x_(s.inicio_s + s.apertura_s);     // el bloque, en el lienzo
+  const sc = $("#tl-scroll"), vi = sc.scrollLeft || 0, vf = vi + (sc.clientWidth || bw);
+  const x0 = Math.max(bx, vi - MARGEN_ONDA), x1 = Math.min(bx + bw, vf + MARGEN_ONDA);
+  const off = Math.floor(x0 - bx), w = Math.ceil(x1 - bx) - off;
+  if (!h || w <= 0 || bw < 1) return;
   const dpr = window.devicePixelRatio || 1;
+  cv.style.left = `${off}px`; cv.style.right = "auto"; cv.style.width = `${w}px`;
   cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
   const g = cv.getContext("2d");
   g.scale(dpr, dpr);
-  const px = t => t / m.duracion_s * w;
+  g.translate(-off, 0);                                                    // abajo, x es la del bloque entero
+  const px = t => t / m.duracion_s * bw;
   // compases
   g.fillStyle = colorVar("--compas");
-  for (const c of m.compases || []) g.fillRect(Math.round(px(c)), 0, 1, h);
+  for (const c of m.compases || []) { const x = Math.round(px(c)); if (x >= off && x < off + w) g.fillRect(x, 0, 1, h); }
   // envolvente de volumen: fundidos y voces (en tiempo de la canción)
   const voces = [];
   for (const x of L.items) {
@@ -2473,18 +2560,39 @@ function dibujarOndaLinea(cv, s) {
   }
   const env = t => Math.max(0, Math.min(1, t / FUNDIDO_ENTRADA, (m.duracion_s - t) / FUNDIDO_SALIDA))
     * (voces.find(([a, b]) => t >= a && t <= b) || [0, 0, 1])[2];
-  const en = m.energia || [], max = Math.max(...en.map(p => p.rms), 1e-6), mid = h / 2;
+  const mid = h / 2, alto = h / 2 - 3, pk = m.audio ? PICOS.get(m.audio) : null;
   g.fillStyle = colorVar("--onda-tramo");
   g.globalAlpha = 0.75;
-  for (let i = 0; i < en.length; i++) {
-    const p = en[i], sig = en[i + 1], x0 = px(p.t), x1 = sig ? px(sig.t) : px(p.t) + 2;
-    const a = Math.sqrt(p.rms / max) * (h / 2 - 3) * env(p.t);
-    g.fillRect(x0, mid - a, Math.max(x1 - x0 - 0.5, 1), Math.max(a * 2, 1));
+  if (pk && pk.estado === "listo") {
+    // por píxel, de mín a máx (realce raíz); la envolvente de volumen multiplica la amplitud
+    const t0 = (m.desde_s || 0) + off / bw * m.duracion_s, t1 = (m.desde_s || 0) + (off + w) / bw * m.duracion_s;
+    const c = columnasOnda(pk.datos, t0, t1, w), raiz = v => v >= 0 ? Math.sqrt(v) : -Math.sqrt(-v);
+    const arriba = new Float32Array(w), abajo = new Float32Array(w);
+    for (let i = 0; i < w; i++) {
+      const e = env((off + i + 0.5) / bw * m.duracion_s) * alto;
+      arriba[i] = mid - raiz(c.mx[i]) * e; abajo[i] = mid - raiz(c.mn[i]) * e;
+    }
+    if (c.linea) {                                                          // mucho zoom: contorno continuo, relleno entre mín y máx
+      g.beginPath();
+      for (let i = 0; i < w; i++) i ? g.lineTo(off + i + 0.5, arriba[i]) : g.moveTo(off + 0.5, arriba[i]);
+      for (let i = w - 1; i >= 0; i--) g.lineTo(off + i + 0.5, Math.max(abajo[i], arriba[i] + 1));
+      g.closePath(); g.fill();
+    } else {
+      for (let i = 0; i < w; i++) g.fillRect(off + i, arriba[i], 1, Math.max(abajo[i] - arriba[i], 1));
+    }
+  } else {                                                                  // sin picos (aún o nunca): la energía de siempre
+    const en = m.energia || [], max = Math.max(...en.map(p => p.rms), 1e-6);
+    for (let i = 0; i < en.length; i++) {
+      const p = en[i], sig = en[i + 1], xa = px(p.t), xb = sig ? px(sig.t) : px(p.t) + 2;
+      if (xb < off || xa > off + w) continue;
+      const a = Math.sqrt(p.rms / max) * alto * env(p.t);
+      g.fillRect(xa, mid - a, Math.max(xb - xa - 0.5, 1), Math.max(a * 2, 1));
+    }
   }
   g.globalAlpha = 1;
   // línea de volumen
   g.strokeStyle = colorVar("--texto"); g.globalAlpha = 0.55; g.lineWidth = 1; g.beginPath();
-  for (let xx = 0; xx <= w; xx += 2) { const y = 3 + (1 - env(xx / w * m.duracion_s)) * (h - 6); xx ? g.lineTo(xx, y) : g.moveTo(xx, y); }
+  for (let xx = off; xx <= off + w; xx += 2) { const y = 3 + (1 - env(xx / bw * m.duracion_s)) * (h - 6); xx > off ? g.lineTo(xx, y) : g.moveTo(xx, y); }
   g.stroke(); g.globalAlpha = 1;
 }
 
@@ -4121,7 +4229,7 @@ async function iniciar() {
   });
   sc.addEventListener("pointerup", ev => { if (typeof marcaSoltar === "function") marcaSoltar(); if (typeof edicionSoltar === "function") edicionSoltar(ev); L.arrastrando = false; });
   sc.addEventListener("pointercancel", () => { if (typeof marcaSoltar === "function") marcaSoltar(); if (typeof edicionCancelar === "function") edicionCancelar(); L.arrastrando = false; });
-  sc.addEventListener("scroll", () => { programarMinis(); if (typeof cerrarMenuFoto === "function") cerrarMenuFoto(); });
+  sc.addEventListener("scroll", () => { programarMinis(); programarOndas(); if (typeof cerrarMenuFoto === "function") cerrarMenuFoto(); });
   sc.addEventListener("contextmenu", ev => {
     const clip = clipDe(ev);
     if (clip && typeof menuFotoAbrir === "function" && menuFotoAbrir(ev, clip)) ev.preventDefault();
