@@ -327,13 +327,16 @@ fn leer_linea_texto_accion_fin() {
     assert_eq!(l.coste, Some(0.0123));
     assert_eq!(l.pasos, 0);
 
-    // acciones: la orden y las primeras 300 letras del resultado
+    // acciones: primero «empieza» con la orden; luego la orden, su resultado (entero si cabe) y sus datos
     let mut l = Lector::default();
     let ev: Vec<Evento> = grabar("acciones").iter().flat_map(|x| l.leer_linea(x)).collect();
-    let Evento::Accion { orden, resultado } = &ev[0] else { panic!("{ev:?}") };
+    assert_eq!(ev[0], Evento::Empieza { orden: "montador trozo duracion dia1/GX011147.MP4@11.9 2 --json".into() });
+    let Evento::Accion { orden, resultado, datos } = &ev[1] else { panic!("{ev:?}") };
     assert_eq!(orden, "montador trozo duracion dia1/GX011147.MP4@11.9 2 --json");
-    assert_eq!(resultado.chars().count(), 300);
+    assert!(resultado.chars().count() > 400 && resultado.chars().count() <= 2000);
     assert!(resultado.starts_with("{\"ref\": \"dia1/GX011147.MP4@11.9\""));
+    assert_eq!(datos["tipo"], json!("trozo duracion"));
+    assert_eq!(datos["ok"], json!(true));
     assert_eq!(l.pasos, 1);
     assert!(matches!(ev.last(), Some(Evento::Fin { ok: true, .. })));
 
@@ -345,7 +348,15 @@ fn leer_linea_texto_accion_fin() {
     ev.extend(l.leer_linea(uso));
     ev.extend(l.leer_linea(&delta("Ya la veo")));
     ev.extend(l.leer_linea(&delta(".")));
-    assert_eq!(ev, vec![Evento::Texto("Miro la línea.".into()), Evento::Texto("\n\nYa la veo".into()), Evento::Texto(".".into())]);
+    assert_eq!(
+        ev,
+        vec![
+            Evento::Texto("Miro la línea.".into()),
+            Evento::Empieza { orden: "montador linea --json".into() },
+            Evento::Texto("\n\nYa la veo".into()),
+            Evento::Texto(".".into())
+        ]
+    );
 
     // un mensaje sin text_delta (sin --include-partial-messages) sí da el texto
     let mut l = Lector::default();
@@ -543,11 +554,11 @@ fn deshacer_avisa_si_pisa_y_deja_la_nota_para_el_siguiente_encargo() {
     // aunque la app se hubiera lanzado desde una terminal encerrada, el botón no hereda el encierro de Claude
     std::env::set_var("MONTADOR_SIN_FORZAR", "1");
     std::env::set_var("MONTADOR_PROYECTO_FIJO", "/otro/montaje");
-    let r = b.claude.deshacer(false).unwrap();
+    let r = b.claude.deshacer(false, None).unwrap();
     assert!(r["errores"][0].as_str().unwrap().contains("usa forzar"), "{r}");
     assert_eq!(r["necesita_forzar"], json!(true));
     assert!(b.d.join("A/montaje/.cache/deshacer").join(&lote).is_dir());
-    let r = b.claude.deshacer(true).unwrap();
+    let r = b.claude.deshacer(true, None).unwrap();
     std::env::remove_var("MONTADOR_SIN_FORZAR");
     std::env::remove_var("MONTADOR_PROYECTO_FIJO");
     assert_eq!(r["lote"], json!(lote));
@@ -563,12 +574,86 @@ fn deshacer_avisa_si_pisa_y_deja_la_nota_para_el_siguiente_encargo() {
     assert!(ll[2]["stdin"].as_str().unwrap().starts_with("<seleccion>"));
     // nada que deshacer (los encargos de después también editaron: se quitan sus lotes): errores, sin forzar
     fs::remove_dir_all(b.d.join("A/montaje/.cache/deshacer")).unwrap();
-    let r = b.claude.deshacer(false).unwrap();
+    let r = b.claude.deshacer(false, None).unwrap();
     assert_eq!(r["errores"][0], json!("no hay nada que deshacer"));
     assert_eq!(r["necesita_forzar"], json!(false));
     // historial: la nota de deshacer queda anotada
     let h = b.claude.historial();
     assert!(h.as_array().unwrap().iter().any(|e| e["rol"] == json!("app") && e["texto"].as_str().unwrap().contains(&lote)));
+}
+
+#[test]
+fn datos_de_ordenes() {
+    let d = claude::datos_de(
+        "montador trozo ajustar a/B.MP4@1.0 --salida 3 --json",
+        r#"{"lote":"x","cambios":[{"ref_antes":"a/B.MP4@1.0","ref":"a/B.MP4@1.0","campos":{"salida_s":{"antes":5,"despues":3}}}],"avisos":["ojo"]}"#,
+        false,
+    );
+    assert_eq!(d["tipo"], json!("trozo ajustar"));
+    assert_eq!(d["ok"], json!(true));
+    assert_eq!(d["cambios"][0]["campos"]["salida_s"]["despues"], json!(3));
+    assert_eq!(d["avisos"], json!(["ojo"]));
+
+    let d = claude::datos_de("montador trozo ajustar a/B.MP4@1.0 --duracion 9 --json", r#"{"errores":["no cabe"]}"#, false);
+    assert_eq!(d["ok"], json!(false));
+    assert_eq!(d["errores"], json!(["no cabe"]));
+
+    let d = claude::datos_de(
+        "montador segmento comprobar dia1 --json",
+        r#"{"falta_s":0,"sobra_s":1.2,"avisos":["del segmento"],"errores":[],"tomas":[{"entrada_s":1.5,"salida_s":3.5},{"entrada_s":10,"salida_s":13.05}]}"#,
+        false,
+    );
+    assert_eq!(d["tipo"], json!("segmento comprobar"));
+    assert_eq!(d["ok"], json!(true));
+    assert_eq!(d["comprobar"], json!({"sid": "dia1", "falta_s": 0, "sobra_s": 1.2, "errores": [], "duracion_s": 5.05}));
+    assert!(d.get("avisos").is_none());
+
+    let grande = format!(r#"{{"segmentos":[{}]}}"#, vec!["{\"a\":1}"; 500].join(","));
+    assert_eq!(claude::datos_de("montador linea --json", &grande, false), json!({"tipo": "linea", "ok": true}));
+    assert_eq!(
+        claude::datos_de("montador trozo ver a/B.MP4@1.0 --json", "{}", false),
+        json!({"tipo": "trozo ver", "ok": true})
+    );
+
+    let d = claude::datos_de("montador trozo voz x on --json", "Permission denied: no está permitido", true);
+    assert_eq!(d["ok"], json!(false));
+    assert!(d["errores"][0].as_str().unwrap().starts_with("Permission"));
+
+    let d = claude::datos_de("montador trozo voz a/B.MP4@1.0 off --json", r#"{"lote":"x","cambios":[],"avisos":[]}"#, true);
+    assert_eq!(d["ok"], json!(false));
+
+    let d = claude::datos_de("montador deshacer --json", r#"{"lote":"x","ficheros":[],"pisados":[]}"#, false);
+    assert_eq!(d["tipo"], json!("deshacer"));
+}
+
+#[test]
+fn deshacer_un_lote_concreto_lo_marca_deshecho() {
+    let b = banco("deshacer-lote", "--modo acciones", 25);
+    b.enviar("uno").unwrap();
+    let l1 = b.fin(1)["lote"].as_str().unwrap().to_string();
+    b.enviar("dos").unwrap();
+    let l2 = b.fin(2)["lote"].as_str().unwrap().to_string();
+    b.enviar("tres").unwrap();
+    let l3 = b.fin(3)["lote"].as_str().unwrap().to_string();
+    let deshecho = |lote: &str| -> Value {
+        let h = b.claude.historial();
+        h.as_array().unwrap().iter().find(|e| e["rol"] == json!("claude") && e["lote"] == json!(lote)).unwrap()["deshecho"].clone()
+    };
+    assert_eq!(deshecho(&l1), json!(false));
+    // sin forzar: solo ese encargo
+    let r = b.claude.deshacer(false, Some(l2.clone())).unwrap();
+    assert_eq!(r["lote"], json!(l2));
+    assert!(!b.d.join("A/montaje/.cache/deshacer").join(&l2).exists());
+    assert!(b.d.join("A/montaje/.cache/deshacer").join(&l3).is_dir());
+    assert_eq!((deshecho(&l1), deshecho(&l2), deshecho(&l3)), (json!(false), json!(true), json!(false)));
+    // forzado: ese y todos los de después
+    fs::write(b.d.join("A/montaje/pisado"), "").unwrap();
+    let r = b.claude.deshacer(false, Some(l1.clone())).unwrap();
+    assert_eq!(r["necesita_forzar"], json!(true));
+    assert_eq!(deshecho(&l1), json!(false));
+    let r = b.claude.deshacer(true, Some(l1.clone())).unwrap();
+    assert_eq!(r["lote"], json!(l1));
+    assert_eq!((deshecho(&l1), deshecho(&l2), deshecho(&l3)), (json!(true), json!(true), json!(true)));
 }
 
 /// Prueba a mano con el `claude` de verdad (gasta de la suscripción: solo cuando se pide).
@@ -588,7 +673,7 @@ fn claude_de_verdad() {
     puente.cambiar(Cambio::Proyecto(proyecto.clone()));
     let c = Claude::new(puente, ajustes, proyecto.join("../ajustes-prueba.json"));
     if std::env::var_os("MONTADOR_PRUEBA_DESHACER").is_some() {
-        println!("deshacer {}", c.deshacer(false).unwrap());
+        println!("deshacer {}", c.deshacer(false, None).unwrap());
         return;
     }
     let encargo = std::env::var("MONTADOR_PRUEBA_ENCARGO").unwrap();

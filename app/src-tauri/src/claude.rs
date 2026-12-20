@@ -31,7 +31,7 @@ terminal se cerró antes de empezar)";
 /// Lo que escribe `claude` cuando `--resume` apunta a una sesión que no tiene.
 const SIN_SESION: &str = "No conversation found with session ID";
 /// Letras del resultado de una acción que llegan a la página.
-const LETRAS_RESULTADO: usize = 300;
+const LETRAS_RESULTADO: usize = 2000;
 /// Tras SIGTERM, lo que se espera antes de SIGKILL.
 const ESPERA_TERM: Duration = Duration::from_secs(2);
 
@@ -218,8 +218,71 @@ pub fn uuid_nuevo() -> String {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Evento {
     Texto(String),
-    Accion { orden: String, resultado: String },
+    /// Claude va a ejecutar `orden` (para el estado en vivo del panel).
+    Empieza { orden: String },
+    /// `datos`: lo que la orden hizo, estructurado (ver `datos_de`).
+    Accion { orden: String, resultado: String, datos: Value },
     Fin { ok: bool, ediciones: bool, mensaje: Option<String> },
+}
+
+/// El tipo de una orden `montador …`: sus dos primeros términos sin opciones («trozo ajustar», «segmento comprobar»);
+/// las órdenes de un término («linea», «deshacer») lo dan solo. Para otra cosa, su primer término.
+fn tipo_de(orden: &str) -> String {
+    let mut p = orden.split_whitespace();
+    let primero = p.next().unwrap_or_default();
+    if primero != "montador" {
+        return primero.to_string();
+    }
+    let t: Vec<&str> = p.filter(|x| !x.starts_with("--")).take(2).collect();
+    match t.as_slice() {
+        [a, b] if matches!(*a, "trozo" | "segmento" | "foto") => format!("{a} {b}"),
+        [a, ..] => a.to_string(),
+        [] => "montador".into(),
+    }
+}
+
+/// Lo que una orden hizo, a partir de su salida `--json`: `{tipo, ok, cambios?, avisos?, errores?, comprobar?}`.
+/// `linea` y `trozo ver` solo leen: `{tipo, ok}` (su salida no se guarda). Una salida que no es JSON (orden denegada,
+/// error de la shell) es un error con su texto. `es_error`: el `is_error` del `tool_result`.
+pub fn datos_de(orden: &str, contenido: &str, es_error: bool) -> Value {
+    let tipo = tipo_de(orden);
+    let Ok(v) = serde_json::from_str::<Value>(contenido.trim()) else {
+        let e: String = contenido.trim().chars().take(300).collect();
+        return json!({"tipo": tipo, "ok": false, "errores": [e]});
+    };
+    let lista = |k: &str| v[k].as_array().cloned().unwrap_or_default();
+    // `comprobar` describe el segmento entero: sus avisos no son de este encargo (siguen en `resultado`)
+    if tipo == "segmento comprobar" {
+        let sid = orden.split_whitespace().skip(3).find(|x| !x.starts_with("--")).unwrap_or_default();
+        let tomas = lista("tomas");
+        let duracion = if tomas.is_empty() {
+            Value::Null
+        } else {
+            // cada toma ya cuadrada a compases: su duración en el segmento es salida − entrada
+            let d: f64 = tomas.iter().filter_map(|t| Some(t["salida_s"].as_f64()? - t["entrada_s"].as_f64()?)).sum();
+            json!((d * 1000.0).round() / 1000.0)
+        };
+        return json!({"tipo": tipo, "ok": !es_error, "comprobar": {"sid": sid, "falta_s": v["falta_s"],
+                      "sobra_s": v["sobra_s"], "errores": lista("errores"), "duracion_s": duracion}});
+    }
+    let errores = lista("errores");
+    let ok = !es_error && errores.is_empty();
+    if tipo == "linea" || tipo == "trozo ver" {
+        return json!({"tipo": tipo, "ok": ok});
+    }
+    let mut d = json!({"tipo": tipo, "ok": ok});
+    for k in ["cambios", "avisos"] {
+        if v[k].is_array() {
+            d[k] = v[k].clone();
+        }
+    }
+    if !errores.is_empty() {
+        d["errores"] = json!(errores);
+    }
+    if tipo == "deshacer" {
+        d["lote"] = v["lote"].clone();
+    }
+    d
 }
 
 /// Lee el stream-json de `claude -p --output-format stream-json --verbose --include-partial-messages`.
@@ -299,8 +362,9 @@ impl Lector {
                                 .map(String::from)
                                 .unwrap_or_else(|| b["name"].as_str().unwrap_or("?").to_string());
                             self.separar = self.hay_texto;
-                            if self.ordenes.insert(id, orden).is_none() {
+                            if self.ordenes.insert(id, orden.clone()).is_none() {
                                 self.pasos += 1;
+                                ev.push(Evento::Empieza { orden });
                             }
                         }
                         _ => {}
@@ -313,8 +377,10 @@ impl Lector {
                         continue;
                     }
                     let Some(orden) = b["tool_use_id"].as_str().and_then(|id| self.ordenes.get(id)) else { continue };
-                    let resultado: String = texto_de(&b["content"]).chars().take(LETRAS_RESULTADO).collect();
-                    ev.push(Evento::Accion { orden: orden.clone(), resultado });
+                    let completo = texto_de(&b["content"]);
+                    let datos = datos_de(orden, &completo, b["is_error"] == true);
+                    let resultado: String = completo.chars().take(LETRAS_RESULTADO).collect();
+                    ev.push(Evento::Accion { orden: orden.clone(), resultado, datos });
                 }
             }
             Some("result") => {
@@ -533,7 +599,7 @@ impl Claude {
             yo.anotar(
                 &montaje,
                 json!({"rol": "claude", "texto": texto, "acciones": r.acciones, "fecha": fecha(), "ok": ok,
-                       "mensaje": mensaje, "lote": lote}),
+                       "mensaje": mensaje, "lote": lote, "deshecho": false}),
             );
             {
                 let mut en_curso = yo.en_curso.lock().unwrap();
@@ -658,8 +724,9 @@ impl Claude {
                         r.texto.push_str(&t);
                         emitir("claude-texto", json!({"texto": t}));
                     }
-                    Evento::Accion { orden, resultado } => {
-                        let a = json!({"orden": orden, "resultado": resultado});
+                    Evento::Empieza { orden } => emitir("claude-empieza", json!({"orden": orden})),
+                    Evento::Accion { orden, resultado, datos } => {
+                        let a = json!({"orden": orden, "resultado": resultado, "datos": datos});
                         r.acciones.push(a.clone());
                         emitir("claude-accion", a);
                     }
@@ -728,7 +795,7 @@ impl Claude {
     /// Deshace el último lote con `montador deshacer --json`. Devuelve lo que dice el CLI: `{"lote", "ficheros",
     /// "pisados"}` si se deshizo, o `{"errores", "necesita_forzar"}` si no (con `necesita_forzar`, la página
     /// pregunta y repite con `forzar`). Deja la nota «se deshizo el lote …» para el siguiente encargo.
-    pub fn deshacer(&self, forzar: bool) -> Result<Value, String> {
+    pub fn deshacer(&self, forzar: bool, lote: Option<String>) -> Result<Value, String> {
         if self.en_curso.lock().unwrap().is_some() {
             return Err(EN_CURSO.to_string());
         }
@@ -743,6 +810,9 @@ impl Claude {
         if forzar {
             c.arg("--forzar");
         }
+        if let Some(l) = &lote {
+            c.args(["--lote", l]);
+        }
         let salida = {
             let _propia = Propia::new(&self.puente.escrituras);
             c.output().map_err(|e| format!("no se pudo lanzar {}: {e}", montador.join("bin/montador").display()))?
@@ -756,6 +826,7 @@ impl Claude {
                     None => format!("se deshizo el lote {lote}"),
                 };
                 self.notas.lock().unwrap().entry(montaje.clone()).or_default().push(nota.clone());
+                self.marcar_deshecho(&montaje, &lote, forzar);
                 self.anotar(&montaje, json!({"rol": "app", "texto": nota, "acciones": [], "fecha": fecha(), "lote": lote}));
                 Ok(v)
             }
@@ -795,17 +866,36 @@ impl Claude {
         let _g = self.historial.lock().unwrap();
         let mut h = Self::leer_historial(montaje);
         h.push(entrada);
+        Self::escribir_historial(montaje, &h);
+    }
+
+    /// Escribe el historial entero (atómico). Quien llama tiene el cerrojo `historial`.
+    fn escribir_historial(montaje: &Path, h: &[Value]) {
         let ruta = Self::ruta_historial(montaje);
         let r = (|| -> std::io::Result<()> {
             let carpeta = ruta.parent().unwrap();
             fs::create_dir_all(carpeta)?;
             let tmp = carpeta.join(format!(".historial.json.{}.tmp", std::process::id()));
-            fs::write(&tmp, serde_json::to_vec_pretty(&h).map_err(std::io::Error::other)?)?;
+            fs::write(&tmp, serde_json::to_vec_pretty(h).map_err(std::io::Error::other)?)?;
             fs::rename(&tmp, &ruta)
         })();
         if let Err(e) = r {
             eprintln!("[claude] no se pudo guardar el historial en {}: {e}", ruta.display());
         }
+    }
+
+    /// Marca `deshecho` la respuesta de Claude que hizo `lote` y, si se forzó (se pisaron cambios de después), también
+    /// las posteriores con lote: sus cambios se fueron con él.
+    fn marcar_deshecho(&self, montaje: &Path, lote: &str, forzar: bool) {
+        let _g = self.historial.lock().unwrap();
+        let mut h = Self::leer_historial(montaje);
+        let Some(i) = h.iter().rposition(|e| e["rol"] == "claude" && e["lote"] == lote) else { return };
+        for (j, e) in h.iter_mut().enumerate().skip(i) {
+            if j == i || (forzar && e["rol"] == "claude" && e["lote"].is_string()) {
+                e["deshecho"] = json!(true);
+            }
+        }
+        Self::escribir_historial(montaje, &h);
     }
 
     /// El texto del encargo que hizo `lote` (la entrada de Arturo de antes de la respuesta con ese lote).

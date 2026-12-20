@@ -585,10 +585,53 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .claude-msg.arturo { align-self: flex-end; background: var(--elegido-fondo); }
 .claude-msg.app { align-self: center; color: var(--suave); font-size: .92em; background: transparent; }
 .claude-msg.error, .claude-error { color: var(--acento); }
-.claude-msg.pensando .claude-texto:empty::before { content: "…"; color: var(--suave); }
+.claude-msg.pensando .claude-texto:empty::before { content: attr(data-estado); color: var(--suave); }
+.claude-msg.pensando .claude-texto:not([data-estado]):empty::before { content: "…"; }
 .claude-texto { white-space: pre-wrap; overflow-wrap: anywhere; }
-.claude-accion { margin-top: 4px; padding-top: 3px; border-top: 1px solid var(--hilo); font-family: var(--dato); font-size: .85em; color: var(--suave);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.claude-msg.claude { max-width: 94%; }
+/* el Markdown de Claude: compacto, sin márgenes de documento */
+.claude-texto.md { white-space: normal; line-height: 1.4; }
+.claude-texto.md > :first-child { margin-top: 0; }
+.claude-texto.md > :last-child { margin-bottom: 0; }
+.claude-texto.md p { margin: 0 0 .45em; }
+.claude-texto.md ul, .claude-texto.md ol { margin: 0 0 .45em; padding-left: 1.3em; }
+.claude-texto.md li { margin: .1em 0; }
+.claude-texto.md h4 { margin: .5em 0 .25em; font-size: 1em; font-weight: 600; }
+.claude-texto.md strong { font-weight: 600; }
+.claude-texto.md code { font-family: var(--dato); font-size: .92em; padding: 0 3px; border-radius: 3px; background: var(--tarjeta); }
+.claude-texto.md table { border-collapse: collapse; margin: 0 0 .45em; font-variant-numeric: tabular-nums; }
+.claude-texto.md th, .claude-texto.md td { padding: 2px 8px 2px 0; text-align: left; border-bottom: 1px solid var(--hilo); }
+.claude-texto.md th { font-weight: 600; color: var(--suave); }
+/* bajo la respuesta: lo que cambió el encargo */
+.claude-encargo { margin-top: 6px; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.claude-cambios { align-self: stretch; padding: 4px 6px; border-radius: var(--radio); background: var(--tarjeta); }
+.claude-cambios-cab { display: flex; align-items: center; gap: 8px; margin-bottom: 2px; }
+.claude-cambios-titulo { font-weight: 600; color: var(--suave); font-size: .92em; }
+.claude-deshacer { margin-left: auto; padding: 0 8px; }
+.claude-fila { display: flex; flex-direction: column; width: 100%; box-sizing: border-box; padding: 3px 4px; text-align: left;
+  border: 0; border-top: 1px solid var(--hilo); border-radius: 0; background: transparent; color: var(--texto); font: inherit; }
+button.claude-fila { cursor: pointer; }
+button.claude-fila:hover { background: var(--boton); }
+.claude-fila-nombre { font-weight: 600; font-variant-numeric: tabular-nums; }
+.claude-fila-cambios { color: var(--suave); font-variant-numeric: tabular-nums; }
+.claude-cambios.deshecho .claude-fila { text-decoration: line-through; color: var(--suave); }
+.claude-comprobado { color: var(--suave); font-variant-numeric: tabular-nums; }
+.claude-avisos { margin: 0; padding: 3px 6px 3px 1.4em; border-radius: var(--radio); background: var(--aviso-fondo); color: var(--aviso); }
+.claude-avisos-plegados { align-self: stretch; color: var(--aviso); font-size: .92em; }
+.claude-avisos-plegados summary { cursor: pointer; }
+.claude-avisos-plegados .claude-avisos { margin-top: 3px; }
+.claude-ordenes { align-self: stretch; color: var(--suave); font-size: .9em; }
+.claude-ordenes summary { cursor: pointer; }
+.claude-orden { margin-top: 3px; }
+.claude-orden-txt { font-family: var(--dato); overflow-wrap: anywhere; }
+.claude-orden.fallo .claude-orden-txt { color: var(--error); }
+.claude-orden-res { margin: 2px 0 0; padding: 3px 5px; max-height: 8em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-family: var(--dato); font-size: .95em; border-radius: 3px; background: var(--tarjeta); }
+.claude-reintentar, .claude-previa { padding: 1px 8px; }
+.claude-rapidas { display: flex; flex-wrap: wrap; gap: 4px; }
+.claude-rapidas:empty { display: none; }
+.claude-rapida { padding: 0 7px; border-color: transparent; background: var(--boton); color: var(--suave); font-size: .92em; }
+.claude-rapida:hover { color: var(--texto); background: var(--boton-hover); }
 .claude-entrada { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--borde); }
 .claude-entrada textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; color: var(--texto); background: var(--fondo);
   border: 1px solid var(--borde); border-radius: var(--radio); padding: 5px 7px; }

@@ -641,11 +641,11 @@ fn claude_terminal(claude: State<'_, Arc<Claude>>) -> Result<(), String> {
     claude.abrir_terminal()
 }
 
-/// Deshacer el último lote. Con `{"errores", "necesita_forzar": true}` la página pregunta y repite con `forzar`.
+/// Deshacer el último lote (o `lote`, el de un encargo concreto). Con `{"errores", "necesita_forzar": true}` la página pregunta y repite con `forzar`.
 #[tauri::command]
-async fn claude_deshacer(forzar: bool, claude: State<'_, Arc<Claude>>) -> Result<Value, String> {
+async fn claude_deshacer(forzar: bool, lote: Option<String>, claude: State<'_, Arc<Claude>>) -> Result<Value, String> {
     let c = claude.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || c.deshacer(forzar)).await.map_err(|e| format!("error interno: {e}"))?
+    tauri::async_runtime::spawn_blocking(move || c.deshacer(forzar, lote)).await.map_err(|e| format!("error interno: {e}"))?
 }
 
 /// El historial del panel del proyecto abierto.
