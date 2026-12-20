@@ -166,22 +166,61 @@ def _deshechos(d):
     return sorted(res)
 
 
-def hay_deshacer(d):
-    return bool(_lotes(d))
+PILA_JSON = "pila.json"     # {hay_deshacer, hay_rehacer}: lo lee el sondeo sin recorrer los lotes
 
 
-def hay_rehacer(d):
-    return bool(_deshechos(d))
+def _escribir_pila(d):
+    """Recalcula la pila recorriendo los lotes y la guarda (atómico) en .cache/deshacer/pila.json. -> la pila."""
+    pila = {"hay_deshacer": bool(_lotes(d)), "hay_rehacer": bool(_deshechos(d))}
+    base = os.path.join(d, DIR_DESHACER)
+    try:
+        os.makedirs(base, exist_ok=True)
+        _escribir_atomico(os.path.join(base, PILA_JSON), json.dumps(pila).encode("utf-8"))
+    except OSError:
+        pass
+    return pila
 
 
 def _pila(d):
-    return {"hay_deshacer": hay_deshacer(d), "hay_rehacer": hay_rehacer(d)}
+    try:
+        with open(os.path.join(d, DIR_DESHACER, PILA_JSON), encoding="utf-8") as f:
+            p = json.load(f)
+        if isinstance(p, dict) and isinstance(p.get("hay_deshacer"), bool) and isinstance(p.get("hay_rehacer"), bool):
+            return {"hay_deshacer": p["hay_deshacer"], "hay_rehacer": p["hay_rehacer"]}
+    except (OSError, ValueError):
+        pass
+    return _escribir_pila(d)
+
+
+def hay_deshacer(d):
+    return _pila(d)["hay_deshacer"]
+
+
+def hay_rehacer(d):
+    return _pila(d)["hay_rehacer"]
 
 
 def _leer_lote_vivo(carpeta):
     """Como `_leer_lote`, pero un lote deshecho cuenta como inexistente (una edición nueva lo sustituye)."""
     datos = _leer_lote(carpeta)
     return None if datos is None or "deshecho_ns" in datos else datos
+
+
+def _aparcar(carpeta):
+    """Si `carpeta` es un lote deshecho (el mismo id que una edición nueva), lo aparta a «<id>~deshecho» para que la
+    edición no lo pise: si sale mal vuelve (`_desaparcar`); si sale bien, `_vaciar_rehacer` lo borra con los demás."""
+    if _leer_lote(carpeta) is None or _leer_lote_vivo(carpeta) is not None:
+        return None
+    aparte = carpeta + "~deshecho"
+    shutil.rmtree(aparte, ignore_errors=True)
+    os.replace(carpeta, aparte)
+    return aparte
+
+
+def _desaparcar(carpeta, aparte):
+    if aparte is not None:
+        shutil.rmtree(carpeta, ignore_errors=True)
+        os.replace(aparte, carpeta)
 
 
 def _vaciar_rehacer(d):
@@ -193,9 +232,6 @@ def _instantanea(d, lote, ficheros):
     """Antes de escribir `ficheros` (rutas relativas a `d`): copia los que el lote aún no tiene. Idempotente."""
     carpeta = _dir_lote(d, lote)
     datos = _leer_lote(carpeta)
-    if datos is not None and "deshecho_ns" in datos:
-        shutil.rmtree(carpeta, ignore_errors=True)      # mismo id que un lote deshecho: empieza de cero
-        datos = None
     if datos is None:
         datos = {"creado_ns": time.time_ns(), "ficheros": {}}
     for rel in ficheros:
@@ -213,8 +249,11 @@ def _instantanea(d, lote, ficheros):
 def _podar(d, conservar):
     """Deja los MAX_LOTES lotes más nuevos (nunca borra `conservar`)."""
     viejos = [n for _, n in _lotes(d) if n != conservar]
-    for n in viejos[:max(0, len(viejos) + 1 - MAX_LOTES)]:
+    sobran = viejos[:max(0, len(viejos) + 1 - MAX_LOTES)]
+    for n in sobran:
         shutil.rmtree(os.path.join(d, DIR_DESHACER, n), ignore_errors=True)
+    if sobran:
+        _escribir_pila(d)
 
 
 def _escribir_atomico(destino, contenido):
@@ -229,14 +268,16 @@ def _escribir_atomico(destino, contenido):
         raise
 
 
-def _anotar_despues(d, lote, ficheros):
+def _anotar_despues(d, lote, ficheros, vaciar=True):
     """Tras escribir `ficheros`: anota su hash en el lote."""
     carpeta = _dir_lote(d, lote)
     datos = _leer_lote(carpeta)
     for rel in ficheros:
         datos["ficheros"][rel]["despues"] = _hash(os.path.join(d, rel))
     elecciones._escribir_json(os.path.join(carpeta, LOTE_JSON), datos)
-    _vaciar_rehacer(d)      # una edición de verdad: lo deshecho ya no se puede rehacer
+    if vaciar:                  # (`_editar` lo hace una vez al final: si falla a medias, no se ha editado nada)
+        _vaciar_rehacer(d)      # una edición de verdad: lo deshecho ya no se puede rehacer
+        _escribir_pila(d)
 
 
 def _revertir_lote(carpeta, previo, ficheros):
@@ -261,6 +302,7 @@ def con_lote(d, ficheros, fn, lote=None):
     quien llama ya lo ha dado a conocer."""
     lote = lote or lote_actual()
     carpeta = _dir_lote(d, lote)
+    aparte = _aparcar(carpeta)
     previo = _leer_lote_vivo(carpeta)
     contenido = {}
     for rel in ficheros:
@@ -275,6 +317,7 @@ def con_lote(d, ficheros, fn, lote=None):
         r = fn()
         if all(_hash(os.path.join(d, rel)) == hashes[rel] for rel in ficheros):
             _revertir_lote(carpeta, previo, ficheros)
+            _desaparcar(carpeta, aparte)
             return r
         _anotar_despues(d, lote, ficheros)
     except BaseException:
@@ -286,6 +329,7 @@ def con_lote(d, ficheros, fn, lote=None):
                 else:
                     _escribir_atomico(ruta, contenido[rel])
         _revertir_lote(carpeta, previo, ficheros)
+        _desaparcar(carpeta, aparte)
         raise
     _podar(d, lote)
     return r
@@ -339,7 +383,7 @@ def deshacer(d, lote=None, forzar=False):
         _poner(d, carpeta, "ficheros", rel, h["antes"])
     datos["deshecho_ns"] = time.time_ns()
     elecciones._escribir_json(os.path.join(carpeta, LOTE_JSON), datos)
-    return {"lote": lote, "ficheros": sorted(datos["ficheros"]), "pisados": sorted(pisados), **_pila(d)}
+    return {"lote": lote, "ficheros": sorted(datos["ficheros"]), "pisados": sorted(pisados), **_escribir_pila(d)}
 
 
 @con_cerrojo
@@ -362,7 +406,7 @@ def rehacer(d, forzar=False):
     datos.pop("deshecho_ns")
     shutil.rmtree(os.path.join(carpeta, "rehacer"), ignore_errors=True)
     elecciones._escribir_json(os.path.join(carpeta, LOTE_JSON), datos)
-    return {"lote": lote, "ficheros": sorted(datos["ficheros"]), "pisados": sorted(pisados), **_pila(d)}
+    return {"lote": lote, "ficheros": sorted(datos["ficheros"]), "pisados": sorted(pisados), **_escribir_pila(d)}
 
 
 # --- edición -------------------------------------------------------------------------------------------------------
@@ -479,6 +523,7 @@ def _editar(d, refs, mutar, anadir=None):
         avisos += [x for x in v_despues.get("avisos", ()) if x not in previos]
     ficheros = [_rel(sid) for sid in cambios]
     carpeta = _dir_lote(d, lote)
+    aparte = _aparcar(carpeta)
     lote_previo = _leer_lote_vivo(carpeta)
     contenido = {}
     for rel in ficheros:
@@ -492,13 +537,16 @@ def _editar(d, refs, mutar, anadir=None):
             if estado != 200:
                 raise ErrorEdicion(cuerpo.get("errores") or [f"error {estado}"])
             escritos.append(_rel(sid))
-            _anotar_despues(d, lote, [_rel(sid)])
+            _anotar_despues(d, lote, [_rel(sid)], vaciar=False)
     except BaseException:
         # todo o nada: lo ya escrito vuelve a como estaba y el lote queda como antes de esta llamada
         for rel in escritos:
             _escribir_atomico(os.path.join(d, rel), contenido[rel])
         _revertir_lote(carpeta, lote_previo, ficheros)
+        _desaparcar(carpeta, aparte)
         raise
+    _vaciar_rehacer(d)
+    _escribir_pila(d)
     _podar(d, lote)
     return {"lote": lote, "cambios": resultado, "avisos": avisos}
 
