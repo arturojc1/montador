@@ -466,7 +466,11 @@ def _editar(d, refs, mutar, anadir=None, sids=(), retocar=None, agregar=None):
         ctx.append((sid, n, datos[sid][n]))
     for sid in sids:
         if sid not in datos:
-            antes[sid] = _trozos(d, sid)
+            try:
+                previo = elecciones.cargar(d, sid)
+            except (ValueError, OSError) as x:
+                raise ErrorEdicion(str(x)) from None
+            antes[sid] = previo if previo is not None else []      # sin estudio/<sid>.json: parte de uno vacío
             datos[sid] = json.loads(json.dumps(antes[sid]))
     # a qué trozo apunta cada `tras` (en el estado de antes)
     destinos = {}
@@ -555,8 +559,11 @@ def _editar(d, refs, mutar, anadir=None, sids=(), retocar=None, agregar=None):
     lote_previo = _leer_lote_vivo(carpeta)
     contenido = {}
     for rel in ficheros:
-        with open(os.path.join(d, rel), "rb") as f:
-            contenido[rel] = f.read()
+        try:
+            with open(os.path.join(d, rel), "rb") as f:
+                contenido[rel] = f.read()
+        except FileNotFoundError:
+            contenido[rel] = None       # un segmento sin estudio aún: si falla, se quita lo escrito
     aparte = _aparcar(carpeta)
     escritos = []
     try:
@@ -570,7 +577,11 @@ def _editar(d, refs, mutar, anadir=None, sids=(), retocar=None, agregar=None):
     except BaseException:
         # todo o nada: lo ya escrito vuelve a como estaba y el lote queda como antes de esta llamada
         for rel in escritos:
-            _escribir_atomico(os.path.join(d, rel), contenido[rel])
+            if contenido[rel] is None:
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(os.path.join(d, rel))
+            else:
+                _escribir_atomico(os.path.join(d, rel), contenido[rel])
         _revertir_lote(carpeta, lote_previo, ficheros)
         _desaparcar(carpeta, aparte)
         raise
@@ -806,13 +817,15 @@ def material(d, sid):
 
 def _largo_compases(tramo, n):
     """Lo que dura un trozo de `n` compases en cualquier punto del tramo (como `maxCompases` + MARGEN_2C de la
-    página: cuadra a n compases donde caiga). Sin tramo, 4 s. ErrorEdicion si el tramo no tiene n compases."""
+    página: cuadra a n compases donde caiga). Sin tramo, 4 s. Si el tramo tiene menos de n compases, el tramo entero.
+    -> (segundos, aviso o None)."""
     if tramo is None:
-        return 4.0
-    m = elecciones._max_tramo(tramo, n)
-    if m == float("inf"):
-        raise ErrorEdicion(f"el tramo del segmento tiene {elecciones._compases(tramo)} compases: no caben {n}")
-    return round(m + elecciones.MARGEN_2C, 3)
+        return 4.0, None
+    total = elecciones._compases(tramo)
+    if n > total:
+        return (round(elecciones._t(tramo, total) - elecciones._t(tramo, 0) + elecciones.MARGEN_2C, 3),
+                f"el tramo del segmento solo tiene {total} compases y se pidieron {n}: se usa el tramo entero")
+    return round(elecciones._max_tramo(tramo, n) + elecciones.MARGEN_2C, 3), None
 
 
 def _del_material(d, sid, archivo):
@@ -869,14 +882,20 @@ def nuevo(d, sid, archivo, entrada_s, salida_s=None, duracion_s=None, compases=N
     """Añade al segmento un trozo `elegido` (origen «añadido») del vídeo `archivo`, que ha de estar en el material del
     segmento. El final, con una de: `salida_s`, `duracion_s` o `compases` (lo que ocupan n compases en cualquier punto
     del tramo, más MARGEN_2C; sin tramo, 4 s). Sin `tras` (una ref) ni `inicio`, va en su hora. Rechaza un rango fuera del
-    vídeo o que solape con otro trozo elegido del mismo vídeo. El trozo nuevo sale en `cambios` con `ref_antes` null."""
+    vídeo o que solape con otro trozo elegido del mismo vídeo. Si el segmento aún no tiene `estudio/<sid>.json`, parte de
+    uno vacío y lo crea (deshacer lo quita). El trozo nuevo sale en `cambios` con `ref_antes` null."""
+    avisos_nuevo = []
     if sum(x is not None for x in (salida_s, duracion_s, compases)) != 1:
         raise ErrorEdicion("da una de salida_s, duracion_s o compases")
     if tras and inicio:
         raise ErrorEdicion("da tras o inicio, no los dos")
     entrada = round(_num(entrada_s, "entrada_s"), 3)
     clave, e = _del_material(d, sid, archivo)
-    trozos = _trozos(d, sid)
+    try:
+        trozos = elecciones.cargar(d, sid)
+    except (ValueError, OSError) as x:
+        raise ErrorEdicion(str(x)) from None
+    trozos = [] if trozos is None else trozos
     if salida_s is not None:
         salida = _num(salida_s, "salida_s")
     elif duracion_s is not None:
@@ -886,7 +905,10 @@ def nuevo(d, sid, archivo, entrada_s, salida_s=None, duracion_s=None, compases=N
     else:
         if isinstance(compases, bool) or not isinstance(compases, int) or compases < 1:
             raise ErrorEdicion("compases debe ser un entero de 1 en adelante")
-        salida = entrada + _largo_compases(Api(d)._tramo(sid)[0], compases)
+        largo, aviso = _largo_compases(Api(d)._tramo(sid)[0], compases)
+        salida = entrada + largo
+        if aviso:
+            avisos_nuevo.append(aviso)
     salida = round(salida, 3)
     _rango_valido(clave, e, entrada, salida)
     _solapa(sid, trozos, clave, entrada, salida)
@@ -903,7 +925,9 @@ def nuevo(d, sid, archivo, entrada_s, salida_s=None, duracion_s=None, compases=N
                "voz": bool(voz), "origen": "añadido"}
     if marca is not None:
         nuevo_t["tras"] = marca
-    return _editar(d, [], None, sids=(sid,), agregar=lambda datos: [(sid, nuevo_t)])
+    r = _editar(d, [], None, sids=(sid,), agregar=lambda datos: [(sid, nuevo_t)])
+    r["avisos"] = avisos_nuevo + r["avisos"]
+    return r
 
 
 def sustituir(d, ref, por_ref=None, por_archivo=None, entrada_s=None):
@@ -918,7 +942,6 @@ def sustituir(d, ref, por_ref=None, por_archivo=None, entrada_s=None):
     k = _buscar(trozos, ref, sid, archivo, entrada)
     viejo = trozos[k]
     largo = viejo["salida_s"] - viejo["entrada_s"]
-    clave_viejo = {"archivo": viejo["archivo"], "entrada_s": viejo["entrada_s"]}
     deps = _dependientes(trozos, k)
     idx_cat = elecciones.indice(cat.cargar(d))
     avisos = []
@@ -995,8 +1018,9 @@ def sustituir(d, ref, por_ref=None, por_archivo=None, entrada_s=None):
 
     def retocar(datos):
         for j in deps:
-            if datos[sid][j].get("tras") == clave_viejo:
-                datos[sid][j]["tras"] = dict(nueva_clave)
+            if por_ref is not None and trozos[j] is otro:       # el propio sustituto ya hereda el `tras` del viejo
+                continue
+            datos[sid][j]["tras"] = dict(nueva_clave)
 
     return _editar(d, refs, mutar, retocar=retocar, **anadir_args)
 

@@ -839,6 +839,8 @@ class Api:
                 return 400, {"errores": ["dividir: da exactamente una ref"]}
             r = edicion.dividir(self.d, ref, a.get("en_s"))
         elif accion == "nuevo":
+            if refs:
+                return 400, {"errores": ["nuevo: no lleva refs (da sid, archivo y entrada_s; para ir tras un trozo, «tras»)"]}
             r = edicion.nuevo(self.d, a.get("sid"), a.get("archivo"), a.get("entrada_s"), salida_s=a.get("salida_s"),
                               duracion_s=a.get("duracion_s"), compases=a.get("compases"), voz=bool(a.get("voz")),
                               tras=a.get("tras"), inicio=bool(a.get("inicio")))

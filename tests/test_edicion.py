@@ -630,7 +630,31 @@ class TestMaterial(te.Base):
     def test_nuevo_con_compases_sin_tramo_son_4_s(self):
         te.escribir(os.path.join(self.d, "estudio", "musica.json"), {"segmentos": {}})
         # sin tramo no se puede componer: el segmento no se guarda, pero el cálculo cae a 4 s
-        self.assertEqual(edicion._largo_compases(None, 2), 4.0)
+        self.assertEqual(edicion._largo_compases(None, 2), (4.0, None))
+
+    def test_nuevo_con_mas_compases_que_el_tramo_usa_el_tramo_entero_con_aviso(self):
+        r = edicion.nuevo(self.d, "s1", "B.MP4", 5.0, compases=50)
+        t = [x for x in self.trozos() if x["archivo"] == "B.MP4"][0]
+        self.assertAlmostEqual(t["salida_s"] - t["entrada_s"], 20.05, places=3)
+        self.assertTrue(any("10 compases" in a and "50" in a for a in r["avisos"]), r["avisos"])
+
+    def test_nuevo_en_segmento_lleno_avisa_de_lo_que_sobra(self):
+        self.poner([te.trozo("B.MP4", 5.0, 9.05), te.trozo("A.MP4", 10.0, 14.05), te.trozo("Móvil/C.MP4", 5.0, 9.05),
+                    te.trozo("B.MP4", 20.0, 24.05), te.trozo("A.MP4", 30.0, 34.05)])
+        r = edicion.nuevo(self.d, "s1", "Móvil/C.MP4", 20.0, compases=2)
+        self.assertTrue(any("sobra material" in a for a in r["avisos"]), r["avisos"])   # el aviso del motor, que no se pierde
+        self.assertEqual(len(self.trozos()), 6)
+
+    def test_nuevo_sin_estudio_lo_crea_y_deshacer_lo_quita(self):
+        os.unlink(self.fichero("s1"))
+        r = edicion.nuevo(self.d, "s1", "B.MP4", 5.0, duracion_s=4.0)
+        self.assertEqual([c["ref"] for c in r["cambios"]], ["s1/B.MP4@5.0"])
+        self.assertEqual(len(self.trozos()), 1)
+        despues = self.bytes()
+        edicion.deshacer(self.d)
+        self.assertFalse(os.path.exists(self.fichero("s1")))
+        edicion.rehacer(self.d)
+        self.assertEqual(self.bytes(), despues)
 
     def test_nuevo_tras_y_al_inicio(self):
         edicion.nuevo(self.d, "s1", "B.MP4", 5.0, duracion_s=4.0, tras="s1/A.MP4@10.0")
@@ -653,7 +677,7 @@ class TestMaterial(te.Base):
             (dict(archivo="B.MP4", entrada_s=5.0), "una de"),                            # sin fin
             (dict(archivo="B.MP4", entrada_s=5.0, salida_s=9.0, duracion_s=4.0), "una de"),
             (dict(archivo="B.MP4", entrada_s=5.0, salida_s=4.0), "salida"),
-            (dict(archivo="B.MP4", entrada_s=5.0, compases=50), "compases"),
+            (dict(archivo="B.MP4", entrada_s=5.0, compases=0), "compases"),
             (dict(archivo="B.MP4", entrada_s=5.0, duracion_s=4.0, tras="s1/Q.MP4@1.0"), "Q.MP4"),
         ]
         for kw, texto in casos:
@@ -695,6 +719,25 @@ class TestMaterial(te.Base):
         # lo que iba tras el viejo va ahora tras el nuevo
         self.assertEqual(ts[("B.MP4", 5.0)]["tras"], {"archivo": "Móvil/C.MP4", "entrada_s": 20.0})
         self.assertIn("s1/Móvil/C.MP4@20.0", [c["ref"] for c in r["cambios"]])
+
+    def test_sustituir_reencadena_dependientes_con_tras_aproximado(self):
+        dep = te.trozo("B.MP4", 5.0, 9.0)
+        dep["tras"] = {"archivo": "A.MP4", "entrada_s": 10.04}          # apunta al viejo por cercanía
+        self.poner([te.trozo("A.MP4", 10.0, 18.0), dep])
+        edicion.sustituir(self.d, "s1/A.MP4@10.0", por_archivo="Móvil/C.MP4", entrada_s=20.0)
+        b = [x for x in self.trozos() if x["archivo"] == "B.MP4"][0]
+        self.assertEqual(b["tras"], {"archivo": "Móvil/C.MP4", "entrada_s": 20.0})
+
+    def test_sustituir_por_ref_reencadena_dependientes_menos_el_sustituto(self):
+        dep = te.trozo("Móvil/C.MP4", 5.0, 9.0)
+        dep["tras"] = {"archivo": "A.MP4", "entrada_s": 10.04}
+        sust = te.trozo("B.MP4", 5.0, 9.0, estado="propuesto")
+        sust["tras"] = {"archivo": "A.MP4", "entrada_s": 10.0}
+        self.poner([te.trozo("A.MP4", 10.0, 18.0), dep, sust])
+        edicion.sustituir(self.d, "s1/A.MP4@10.0", por_ref="s1/B.MP4@5.0")
+        ts = {x["archivo"]: x for x in self.trozos()}
+        self.assertEqual(ts["Móvil/C.MP4"]["tras"], {"archivo": "B.MP4", "entrada_s": 5.0})
+        self.assertNotIn("tras", ts["B.MP4"])       # hereda el del viejo: ninguno
 
     def test_sustituir_por_ref_reutiliza_el_propuesto(self):
         self.poner([te.trozo("A.MP4", 10.0, 18.0), te.trozo("B.MP4", 5.0, 9.0, estado="propuesto")])
@@ -763,6 +806,10 @@ class TestMaterial(te.Base):
                                    "duracion_s": 4.0})
         self.assertEqual(s, 400)
         self.assertIn("material", r["errores"][0])
+        s, r = a.llamar("editar", {"accion": "nuevo", "refs": ["s1/A.MP4@10.0"], "sid": "s1", "archivo": "B.MP4",
+                                   "entrada_s": 40.0, "duracion_s": 4.0})
+        self.assertEqual(s, 400)
+        self.assertIn("no lleva refs", r["errores"][0])
         s, r = a.llamar("editar", {"accion": "sustituir", "refs": [], "por_ref": "s1/A.MP4@10.0"})
         self.assertEqual(s, 400)
         s, r = a.llamar("editar", {"accion": "nuevo", "archivo": "B.MP4", "entrada_s": 1.0, "duracion_s": 4.0})
