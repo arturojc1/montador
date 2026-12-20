@@ -148,11 +148,13 @@ function filaCola(item) {
     fila.replaceChildren(texto, pregunta);
   };
   const preguntar = () => {
+    const otraAbierta = !!COMP.quitando && COMP.quitando.id !== item.id;
     cerrarPreguntaQuitar();                       // solo una pregunta abierta a la vez
     const q = { id: item.id, t: null };
     q.t = setTimeout(() => { if (COMP.quitando === q) { COMP.quitando = null; pintarCola(); } }, ESPERA_QUITAR_MS);
     COMP.quitando = q;
-    pintarPregunta();
+    if (otraAbierta) pintarCola();                // la fila de la pregunta anterior vuelve a su ×
+    else pintarPregunta();
   };
   if (COMP.quitando && COMP.quitando.id === item.id) pintarPregunta(); else normal();
   return fila;
