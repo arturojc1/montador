@@ -256,6 +256,8 @@ body:has(#p-linea:not([hidden])) { min-width: 1000px; }   /* la Línea se adapta
 .seg-sel { display: flex; align-items: center; gap: 6px; font-weight: 600; }
 .seg-sel[hidden] { display: none; }
 .seg-sel select { min-width: 22em; max-width: 40em; }
+/* WebKitGTK cuenta el texto de las opciones como desbordamiento de la etiqueta (la página ganaba 34 px de barra horizontal a 1366) */
+.seg-sel { overflow: clip; }
 .panel[hidden] { display: none; }
 .pestanas[hidden] { display: none; }
 
@@ -429,10 +431,10 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
   .lin-ico { min-width: 26px; padding: 0 4px; }
   .lin-tiempo { font-size: 12px; }
 }
-.lin-ayuda { position: absolute; right: 12px; bottom: 52px; z-index: 5; max-width: calc(100% - 24px); padding: 8px 12px;
+.lin-ayuda { position: absolute; right: 12px; bottom: 52px; z-index: 5; max-width: calc(100% - 24px); max-height: calc(100% - 60px); overflow-y: auto; padding: 8px 12px;   /* a poca altura se desplaza en vez de salirse por arriba */
   background: var(--tarjeta); border: 1px solid var(--borde); border-radius: var(--radio); box-shadow: 0 2px 8px rgba(0, 0, 0, .18); }
 .lin-ayuda[hidden] { display: none; }
-.lin-ayuda-cab { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 6px; }
+.lin-ayuda-cab { position: sticky; top: -8px; padding-top: 8px; margin-top: -8px; background: var(--tarjeta); display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 6px; }
 .lin-ayuda ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 12.5px; }
 .lin-ayuda kbd { font-family: var(--dato); font-size: 11.5px; padding: 0 5px; background: var(--boton); border: 1px solid var(--borde); border-radius: var(--radio); }
 .lin-tiempo { font-family: var(--dato); font-variant-numeric: tabular-nums; font-size: 14px; white-space: nowrap; }
@@ -517,6 +519,7 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .tl-tick.mayor { height: 10px; opacity: 1; }
 .tl-tick span { position: absolute; bottom: 10px; left: 3px; font-size: 11px; color: var(--suave); white-space: nowrap;
   font-variant-numeric: tabular-nums; }
+.tl-tick.fin span { left: auto; right: 3px; }   /* la última marca no se sale por la derecha del lienzo */
 .tl-pista { position: relative; border-bottom: 1px solid var(--borde); }
 .tl-p-seg { height: var(--tl-seg); }
 .tl-p-video { height: var(--tl-video); background: var(--video); }
@@ -670,7 +673,9 @@ button.claude-fila:hover { background: var(--boton); }
 .compilar-pista { height: 6px; border-radius: 3px; background: var(--boton); overflow: hidden; }
 .compilar-relleno { height: 100%; width: 0; background: var(--elegido); transition: width .3s; }
 .compilar-texto { display: block; margin: 2px 0 0; padding: 0; font: inherit; font-size: 12px; white-space: nowrap; text-align: left;
-  color: inherit; background: transparent; border: 0; cursor: pointer; }
+  color: inherit; background: transparent; border: 0; cursor: pointer;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis;      /* un nombre largo no pasa de la barra (el texto completo va en el title) */
+  padding-block: .3em; margin-block: calc(2px - .3em) -.3em; }   /* el relleno evita que overflow recorte rabillos y tildes */
 .compilar-texto:hover { color: var(--suave); }
 .compilar-registro { position: absolute; right: 0; top: 100%; margin-top: 4px; z-index: 29; width: 420px; max-width: calc(100vw - 16px); box-sizing: border-box;
   padding: 6px 8px; background: var(--papel); color: var(--texto); border: 1px solid var(--borde); border-radius: var(--radio); font-size: 12px; }

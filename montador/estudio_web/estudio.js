@@ -2320,7 +2320,7 @@ function pintarPista() {
     const tk = document.createElement("div");
     tk.className = mayor ? "tl-tick mayor" : "tl-tick";
     tk.style.left = `${x_(t)}px`;
-    if (mayor) { const l = document.createElement("span"); l.textContent = mmss(t); tk.append(l); }
+    if (mayor) { const l = document.createElement("span"); l.textContent = mmss(t); tk.append(l); if (x_(t) > W - 48) tk.classList.add("fin"); }
     regla.append(tk);
   }
   lienzo.append(regla);

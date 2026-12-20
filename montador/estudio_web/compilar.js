@@ -218,6 +218,7 @@ function pintarCompilar() {
     const t = textoProgreso(COMP.paso, COMP.hecho, COMP.enCurso);
     if (COMP.registro) COMP.registro.pct = t.pct;
     $("#compilar-texto").textContent = `${registroAbierto() ? "▾" : "▸"} ${t.texto}`;
+    $("#compilar-texto").title = t.texto;
     $("#compilar-relleno").style.width = t.pct + "%";
     $("#compilar-pista").setAttribute("aria-valuenow", String(t.pct));
   }
