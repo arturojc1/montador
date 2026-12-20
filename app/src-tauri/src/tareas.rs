@@ -447,6 +447,10 @@ impl Tareas {
             }
             validar_opciones(o)?;
         }
+        // los ligeros no cuentan como tarea en curso para la página: detrás de ellos nada se encola (ni se pregunta)
+        if tipo != "ligeros" && self.en_curso().as_deref() == Some("ligeros") {
+            return Err(YA_HAY.to_string());
+        }
         if tipo == "final" {
             // OJO: `delante` se calcula antes del diálogo, que puede quedarse abierto mucho rato: el texto puede quedar
             // desfasado y la cola llenarse mientras tanto (`encolar` lo vuelve a comprobar y da `COLA_LLENA`).
@@ -507,6 +511,10 @@ impl Tareas {
             let mut cola = self.cola.lock().unwrap();
             if self.parada_activa() {
                 return Err("se está cambiando de proyecto".to_string());
+            }
+            // el diálogo de la final pudo tardar y haber arrancado unos ligeros entretanto
+            if self.en_curso().as_deref() == Some("ligeros") {
+                return Err(YA_HAY.to_string());
             }
             // una previa ya esperando vale para la que llega: no se duplica
             if tipo == "previa" && cola.iter().any(|e| e.tipo == "previa") {

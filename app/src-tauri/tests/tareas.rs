@@ -722,6 +722,22 @@ fn los_ligeros_no_se_encolan() {
 }
 
 #[test]
+fn con_ligeros_en_curso_la_previa_y_la_final_no_se_encolan_ni_preguntan() {
+    let b = banco("cola-tras-ligeros", "lento");
+    b.lanzar("ligeros").unwrap();
+    assert_eq!(b.encolar("previa").unwrap_err(), "ya hay una tarea en curso");
+    let preguntado = Mutex::new(false);
+    let r = b.tareas.iniciar_confirmado(b.emisor(), "final", "Picos", false, None, &|_| {
+        *preguntado.lock().unwrap() = true;
+        true
+    });
+    assert_eq!(r.unwrap_err(), "ya hay una tarea en curso");
+    assert!(!*preguntado.lock().unwrap(), "no debe mostrar el diálogo");
+    assert!(b.tareas.cola().is_empty());
+    assert!(b.de("tarea-cola").is_empty());
+}
+
+#[test]
 fn al_acabar_arranca_la_siguiente_en_orden() {
     let b = banco("cola-fifo", "lento");
     b.lanzar("previa").unwrap();
