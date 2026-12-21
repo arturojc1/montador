@@ -364,7 +364,7 @@ def cmd_trozo_estado(args):
 
 def cmd_trozo_mover(args):
     _editar(args, lambda d: edicion.mover(d, args.refs, tras=args.tras, inicio=args.inicio,
-                                          en_su_hora=args.en_su_hora))
+                                          en_su_hora=args.en_su_hora, elegir=args.elegir))
 
 
 def cmd_trozo_dividir(args):
@@ -589,6 +589,7 @@ def construir_parser():
     g.add_argument("--tras", metavar="REF", help="colócalo(s) tras este trozo")
     g.add_argument("--inicio", action="store_true", help="al principio del segmento")
     g.add_argument("--en-su-hora", action="store_true", help="vuelve al orden por hora de rodaje")
+    q.add_argument("--elegir", action="store_true", help="además los pasa a «elegido» (un propuesto entra en el montaje de una vez)")
     q.set_defaults(func=cmd_trozo_mover)
     q = comun(st.add_parser("dividir", help="parte un trozo en dos en un instante del original"))
     q.add_argument("ref", metavar="REF")

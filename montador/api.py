@@ -833,7 +833,7 @@ class Api:
                                 duracion=a.get("duracion"), anclar=a.get("anclar", "inicio"))
         elif accion == "mover":
             r = edicion.mover(self.d, refs, tras=a.get("tras"), inicio=bool(a.get("inicio")),
-                              en_su_hora=bool(a.get("en_su_hora")))
+                              en_su_hora=bool(a.get("en_su_hora")), elegir=bool(a.get("elegir")))
         elif accion == "dividir":
             if ref is None:
                 return 400, {"errores": ["dividir: da exactamente una ref"]}

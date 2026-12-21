@@ -89,6 +89,15 @@ class TestCliEdicion(te.Base):
             self.assertEqual(self.run_cli("deshacer", "--json").returncode, 0)
         self.assertEqual(self.bytes_s1(), antes)
 
+    def test_cli_trozo_mover_elegir(self):
+        r = self.run_cli("trozo", "estado", REF, "propuesto", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = self.run_cli("trozo", "mover", REF, "--inicio", "--elegir", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        c = [x for x in json.loads(r.stdout)["cambios"] if x["ref"] == REF][0]
+        self.assertEqual(c["campos"]["estado"], {"antes": "propuesto", "despues": "elegido"})
+        self.assertEqual(c["campos"]["tras"]["despues"], "inicio")
+
     def run_encerrado(self, *args, proyecto=None, cwd=None, sin_forzar=False):
         """Como el Claude de la app: con MONTADOR_PROYECTO_FIJO (y, si se pide, MONTADOR_SIN_FORZAR)."""
         env = dict(os.environ, MONTADOR_PYTHON=sys.executable, MONTADOR_PROYECTO_FIJO=os.path.realpath(self.d))

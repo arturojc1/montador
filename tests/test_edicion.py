@@ -645,6 +645,39 @@ class TestMaterial(te.Base):
         self.assertTrue(any("sobra material" in a for a in r["avisos"]), r["avisos"])   # el aviso del motor, que no se pierde
         self.assertEqual(len(self.trozos()), 6)
 
+    def test_mover_con_elegir_es_atomico(self):
+        # un propuesto entra en el montaje (estado + sitio) en un solo lote, con los avisos del motor
+        self.poner([te.trozo("B.MP4", 5.0, 9.05), te.trozo("A.MP4", 10.0, 14.05), te.trozo("Móvil/C.MP4", 5.0, 9.05),
+                    te.trozo("B.MP4", 20.0, 24.05), te.trozo("A.MP4", 40.0, 44.05),
+                    te.trozo("A.MP4", 30.0, 34.05, estado="propuesto")])
+        previo = self.bytes()
+        r = edicion.mover(self.d, ["s1/A.MP4@30.0"], tras="s1/B.MP4@5.0", elegir=True)
+        t = [x for x in self.trozos() if x["entrada_s"] == 30.0][0]
+        self.assertEqual((t["estado"], t["tras"]), ("elegido", {"archivo": "B.MP4", "entrada_s": 5.0}))
+        self.assertTrue(any("sobra material" in a for a in r["avisos"]), r["avisos"])
+        self.assertEqual(len([c for c in r["cambios"] if c["ref"] == "s1/A.MP4@30.0"]), 1)
+        edicion.deshacer(self.d)                                    # un solo deshacer lo devuelve todo
+        self.assertEqual(self.bytes(), previo)
+        edicion.rehacer(self.d)                                     # y un solo rehacer
+        self.assertEqual([x["estado"] for x in self.trozos() if x["entrada_s"] == 30.0], ["elegido"])
+
+    def test_mover_con_elegir_invalido_no_deja_nada_a_medias(self):
+        self.poner([te.trozo("A.MP4", 10.0, 18.0), te.trozo("B.MP4", 5.0, 9.0, estado="propuesto")])
+        previo = self.bytes()
+        with self.assertRaises(ErrorEdicion):
+            edicion.mover(self.d, ["s1/B.MP4@5.0"], tras="s1/B.MP4@5.0", elegir=True)       # tras sí mismo
+        with self.assertRaises(ErrorEdicion):
+            edicion.mover(self.d, ["s1/B.MP4@5.0"], elegir=True)                             # sin destino
+        self.assertEqual(self.bytes(), previo)
+        self.assertEqual([x["estado"] for x in self.trozos()], ["elegido", "propuesto"])
+
+    def test_mover_elegir_por_la_api(self):
+        self.poner([te.trozo("A.MP4", 10.0, 18.0), te.trozo("B.MP4", 5.0, 9.0, estado="propuesto")])
+        s, r = Api(self.d).llamar("editar", {"accion": "mover", "refs": ["s1/B.MP4@5.0"], "inicio": True, "elegir": True})
+        self.assertEqual(s, 200, r)
+        b = [x for x in self.trozos() if x["archivo"] == "B.MP4"][0]
+        self.assertEqual((b["estado"], b["tras"]), ("elegido", "inicio"))
+
     def test_nuevo_sin_estudio_pide_proponer_antes(self):
         # crear estudio/<sid>.json haría que `montador proponer` no tocase ese segmento («ya tiene estudio»)
         os.unlink(self.fichero("s1"))

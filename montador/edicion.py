@@ -1043,8 +1043,9 @@ def fijar_estado(d, refs, estado):
                    else {"estado": estado})
 
 
-def mover(d, refs, tras=None, inicio=False, en_su_hora=False):
-    """Pone los trozos, encadenados en el orden dado, tras `tras` (una ref), al principio (`inicio`) o en su hora."""
+def mover(d, refs, tras=None, inicio=False, en_su_hora=False, elegir=False):
+    """Pone los trozos, encadenados en el orden dado, tras `tras` (una ref), al principio (`inicio`) o en su hora.
+    Con `elegir`, en el mismo lote los pasa a `elegido` (para meter un propuesto en el montaje de una vez)."""
     if sum(bool(x) for x in (tras, inicio, en_su_hora)) != 1:
         raise ErrorEdicion("mover: da exactamente una de tras, inicio o en_su_hora")
     destino = None
@@ -1060,9 +1061,11 @@ def mover(d, refs, tras=None, inicio=False, en_su_hora=False):
             raise ErrorEdicion(f"{tras}: no puede ir tras sí mismo")
         destino_t = trozos_t[j]
 
+    extra = {"estado": "elegido"} if elegir else {}
+
     def mutar(k, t, ctx, avisos):
         if en_su_hora:
-            return {"tras": None}
+            return {"tras": None, **extra}
         if k > 0:
             ant = ctx[k - 1][2]
             nuevo = {"archivo": ant["archivo"], "entrada_s": ant["entrada_s"]}
@@ -1072,7 +1075,7 @@ def mover(d, refs, tras=None, inicio=False, en_su_hora=False):
             nuevo = {"archivo": destino_t["archivo"], "entrada_s": destino_t["entrada_s"]}
         if t.get("ancla"):
             avisos.append(f"{ref_de(ctx[k][0], t)}: está anclado ({t['ancla']}); el «tras» no se aplica")
-        return {"tras": nuevo}
+        return {"tras": nuevo, **extra}
 
     return _editar(d, refs, mutar)
 
