@@ -37,7 +37,7 @@ function teclaDe(ev) {
 }
 
 const SELECTOR_CAMPO = "input:not([type=checkbox]), textarea, select";   // el checkbox queda fuera a propósito: Espacio reproduce aunque el foco esté en «Seguir el cabezal»
-const SELECTOR_PROPIO = '[role="separator"], [role="listbox"], #lin-segs, ul[tabindex], ol[tabindex]';   // controles que usan las flechas, Inicio y Fin
+const SELECTOR_PROPIO = '[role="separator"], [role="slider"], [role="listbox"], #lin-segs, ul[tabindex], ol[tabindex]';   // controles que usan las flechas, Inicio y Fin
 
 /** ¿El foco está en un campo donde se escribe? (Sin `instanceof`: este fichero va antes que nada.) */
 function enCampo(el) {
