@@ -44,7 +44,8 @@ REV_FRASES = ["frases.json"]
 
 OPS_CON_REV = ("guardar", "guardar_fotos", "frase", "tramo", "ajustar")   # aceptan rev_base y forzar
 
-ACCIONES_FOTOS = ("fotos_orden", "foto_estado", "foto_giro", "foto_final", "fotos_compases")
+ACCIONES_FOTOS = ("fotos_orden", "foto_estado", "foto_giro", "foto_final", "fotos_compases", "foto_zoom",
+                  "foto_fundido_imagen")
 
 
 class ErrorApi(Exception):
@@ -71,6 +72,12 @@ def _num(x):
 
 
 SONIDO_POR_DEFECTO = {"volumen_db": 0, "duck_db": -14, "fundido_entrada_s": 0, "fundido_salida_s": 0}
+# efectos de una toma de la Línea cuando el trozo no dice otra cosa (`sonido` se calcula aparte: depende de `voz`)
+EFECTOS_POR_DEFECTO = {"nivel_db": elecciones.NIVEL_DEFECTO_DB, "zoom": "ninguno",
+                       "zoom_pct": elecciones.ZOOM_PCT_DEFECTO, "fundido_img_entrada_s": 0, "fundido_img_salida_s": 0}
+# y los de una foto: sin `zoom`, el zoom lento de siempre (None)
+EFECTOS_FOTO_POR_DEFECTO = dict(EFECTOS_POR_DEFECTO, zoom=None)
+EFECTOS_FOTO_POR_DEFECTO.pop("nivel_db")
 
 
 def _limpiar(trozos):
@@ -576,9 +583,12 @@ class Api:
                     for tm in r["tomas"]:
                         c = idx.get(tm["archivo"]) or {}
                         w, h = _dimensiones_catalogo(c)
-                        x["tomas"].append(dict(SONIDO_POR_DEFECTO, **tm, proxy=elecciones._proxy(self.d, c), proxy_ligero=proxies.ruta_ligero(self.d, c) if c else None, aspecto=(w / h if w and h else None),
-                                               hoja=self._hoja(c), duracion_clip_s=c.get("duracion_s"),
-                                               descripcion=c.get("descripcion", "")))
+                        x["tomas"].append({**SONIDO_POR_DEFECTO, **EFECTOS_POR_DEFECTO, **tm,
+                                           "sonido": elecciones.sonido_de(tm), "proxy": elecciones._proxy(self.d, c),
+                                           "proxy_ligero": proxies.ruta_ligero(self.d, c) if c else None,
+                                           "aspecto": (w / h if w and h else None), "hoja": self._hoja(c),
+                                           "duracion_clip_s": c.get("duracion_s"),
+                                           "descripcion": c.get("descripcion", "")})
                     if r["falta_s"] or r["sobra_s"]:
                         x["errores"].append(("falta" if r["falta_s"] else "sobra") +
                                             f" material: {round(r['falta_s'] or r['sobra_s'], 1)} s")
@@ -592,6 +602,7 @@ class Api:
                         cel = celdas.get(c.get("ruta"))
                         x["fotos"].append({"archivo": f["archivo"], "id": c.get("id"), "t_segmento_s": f["t_segmento_s"],
                                            "dur_s": f["dur_s"], "giro": f.get("giro", 0),
+                                           **EFECTOS_FOTO_POR_DEFECTO, **{k: f[k] for k in elecciones.IMAGEN if k in f},
                                            "final": f["archivo"] == datos.get("final"),
                                            "descripcion": c.get("descripcion", ""),
                                            "hoja": cel["hoja"] if cel else None,
@@ -668,7 +679,8 @@ class Api:
         datos = datos or {}
         eleccion = {"fotos": list(datos.get("fotos") or []), "final": datos.get("final"),
                     "compases_por_foto": datos.get("compases_por_foto") or seg.get("compases_por_foto")
-                    or propuesta.COMPASES_POR_FOTO, "giros": dict(datos.get("giros") or {})}
+                    or propuesta.COMPASES_POR_FOTO, "giros": dict(datos.get("giros") or {}),
+                    "efectos": elecciones.efectos_limpios(datos)}
         celdas = self._celdas()
         material = propuesta.material(seg, entradas, "foto")
         candidatas = [dict(self._ficha(e, idx, celdas), en_material=True) for e in material]
@@ -691,7 +703,9 @@ class Api:
     def guardar_fotos(self, sid, cuerpo, rev_base=None, forzar=False):
         p = self._proyecto()
         self._segmento(sid, "fotos", p)
-        datos = {k: cuerpo.get(k) for k in ("fotos", "final", "compases_por_foto", "giros")}
+        datos = {k: cuerpo.get(k) for k in ("fotos", "final", "compases_por_foto", "giros", "efectos")}
+        if "efectos" not in cuerpo:      # quien no habla de efectos (la página de las fotos) no los borra
+            datos["efectos"] = (self._leer_estudio(sid, "fotos") or {}).get("efectos")
         errores = elecciones.validar_fotos(datos)
         entradas = catalogo.cargar(self.d)
         if not errores:
@@ -859,6 +873,12 @@ class Api:
             r = edicion.fijar_duck(self.d, refs, a.get("db"))
         elif accion == "fundidos":
             r = edicion.fijar_fundidos(self.d, refs, entrada_s=a.get("entrada_s"), salida_s=a.get("salida_s"))
+        elif accion == "sonido":
+            r = edicion.sonido(self.d, refs, a.get("modo"), nivel_db=a.get("nivel_db"))
+        elif accion == "zoom":
+            r = edicion.zoom(self.d, refs, a.get("modo"), pct=a.get("pct"))
+        elif accion == "fundido_imagen":
+            r = edicion.fundido_imagen(self.d, refs, entrada_s=a.get("entrada_s"), salida_s=a.get("salida_s"))
         elif accion in ("ancla", "comentario"):
             if ref is None:
                 return 400, {"errores": [f"{accion}: da exactamente una ref"]}
@@ -875,6 +895,8 @@ class Api:
         sid, archivo = a.get("sid"), a.get("archivo")
         if len(refs) == 1 and "/" in refs[0] and (sid is None or archivo is None):
             sid, archivo = refs[0].split("/", 1)
+        elif len(refs) > 1 and sid is None and "/" in refs[0]:
+            sid = refs[0].split("/", 1)[0]
         if not isinstance(sid, str) or not sid:
             raise edicion.ErrorEdicion("falta «sid» (o una ref <sid>/<archivo>)")
         if accion == "fotos_orden":
@@ -887,6 +909,20 @@ class Api:
             return edicion.foto_estado(self.d, sid, archivo, a["elegida"])
         if accion == "foto_giro":
             return edicion.foto_girar(self.d, sid, archivo, a.get("grados"))
+        if accion in ("foto_zoom", "foto_fundido_imagen"):
+            # varias fotos del mismo segmento en un solo cambio: `archivos`, o todas las refs <sid>/<archivo>
+            archivos = a.get("archivos")
+            if archivos is None and len(refs) > 1:
+                partes = [r.split("/", 1) for r in refs]
+                if any(len(x) != 2 or x[0] != sid for x in partes):
+                    raise edicion.ErrorEdicion("las refs de fotos deben ser <sid>/<archivo> del mismo segmento")
+                archivos = [x[1] for x in partes]
+            if archivos is None:
+                archivos = archivo
+            if accion == "foto_zoom":
+                return edicion.foto_zoom(self.d, sid, archivos, a.get("modo"), pct=a.get("pct"))
+            return edicion.foto_fundido_imagen(self.d, sid, archivos, entrada_s=a.get("entrada_s"),
+                                               salida_s=a.get("salida_s"))
         return edicion.foto_final(self.d, sid, archivo)
 
     def deshacer(self, a):

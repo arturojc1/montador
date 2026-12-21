@@ -17,6 +17,12 @@ y, opcionales (OPCIONALES):
   volumen_db           volumen del sonido propio del clip, de −30 a 0 dB (sin campo: 0, sin cambio)
   duck_db              cuánto baja la música cuando suena su voz: −20, −14 (por defecto) o 0
   fundido_entrada_s, fundido_salida_s   fundido del sonido propio al entrar y al salir, de 0 a 1 s (sin campo: el de siempre)
+  sonido               "mudo" | "ambiente" | "voz": qué se oye del clip. Sin campo se deduce de `voz` (voz → "voz", si
+                       no "mudo"); un valor igual al deducido no se guarda
+  nivel_db             nivel del sonido «ambiente» respecto a la música, de −30 a 0 dB (sin campo: −12)
+  zoom                 "ninguno" | "acercar" | "alejar": zoom lento de la imagen a lo largo de la toma (sin campo: ninguno)
+  zoom_pct             de 2 a 20: cuánto cambia la escala entre el principio y el final de la toma (sin campo: 8)
+  fundido_img_entrada_s, fundido_img_salida_s   fundido de la imagen desde y hacia negro, de 0 a 1 s (sin campo: 0)
   tras                 dónde va, fuera del orden cronológico: "inicio" (abre el segmento) o {archivo, entrada_s} (justo
                        después de ese trozo elegido; se busca el del mismo archivo con la entrada más cercana). Sin él,
                        o si ese trozo ya no está elegido, va en su hora. No se aplica a los anclados.
@@ -42,8 +48,16 @@ TIEMPOS_COMPAS = 4       # pulsos por compás si el tramo no lo dice
 
 Trozo = dict
 CAMPOS = ("archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen")
-SONIDO = ("volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s")   # el sonido propio del clip
-OPCIONALES = ("comentario", "tras") + SONIDO
+SONIDO = ("volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s", "sonido", "nivel_db")   # el sonido propio del clip
+IMAGEN = ("zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s")   # zoom y fundidos de la imagen
+EFECTOS = SONIDO + IMAGEN
+OPCIONALES = ("comentario", "tras") + EFECTOS
+SONIDOS = ("mudo", "ambiente", "voz")   # qué se oye del clip
+NIVEL_DEFECTO_DB = -12.0   # nivel del sonido «ambiente» (respecto a la música) si el trozo no dice otro
+NIVEL_MIN_DB = -30.0       # y su rango: de −30 a 0 dB
+ZOOMS = ("ninguno", "acercar", "alejar")
+ZOOM_PCT_MIN, ZOOM_PCT_MAX, ZOOM_PCT_DEFECTO = 2.0, 20.0, 8.0   # escala final respecto a la inicial, en %
+FUNDIDO_IMG_MAX_S = 1.0    # fundido de la imagen desde y hacia negro: de 0 a 1 s
 VOLUMEN_MIN_DB = -30.0     # volumen del clip: de −30 a 0 dB (solo atenúa)
 DUCKS_DB = (-20, -14, 0)   # música bajo el clip: más baja, normal (el ducking de siempre) o sin bajar
 FUNDIDO_MAX_S = 1.0        # fundido del sonido del clip, al entrar y al salir: de 0 a 1 s
@@ -237,8 +251,29 @@ def _num_finito(x):
     return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
 
 
+def sonido_de(t):
+    """El sonido efectivo de un trozo: su campo `sonido` o, sin él, el que sale de `voz`."""
+    return t.get("sonido") or ("voz" if t.get("voz") else "mudo")
+
+
+def _imagen_invalida(t):
+    """Texto del error si algún campo de imagen (zoom, fundidos) de un trozo o de una foto no vale, o None."""
+    if "zoom" in t and not (isinstance(t["zoom"], str) and t["zoom"] in ZOOMS):
+        return f"zoom debe ser uno de {', '.join(ZOOMS)}"
+    if "zoom_pct" in t and not (_num_finito(t["zoom_pct"]) and ZOOM_PCT_MIN <= t["zoom_pct"] <= ZOOM_PCT_MAX):
+        return f"zoom_pct debe ser un número entre {ZOOM_PCT_MIN:g} y {ZOOM_PCT_MAX:g}"
+    for k in ("fundido_img_entrada_s", "fundido_img_salida_s"):
+        if k in t and not (_num_finito(t[k]) and 0 <= t[k] <= FUNDIDO_IMG_MAX_S):
+            return f"{k}: el fundido de imagen debe ser un número entre 0 y {FUNDIDO_IMG_MAX_S:g} s"
+    return None
+
+
 def _sonido_invalido(t):
-    """Texto del error si algún campo de sonido del trozo no vale, o None."""
+    """Texto del error si algún campo de sonido o de imagen del trozo no vale, o None."""
+    if "sonido" in t and not (isinstance(t["sonido"], str) and t["sonido"] in SONIDOS):
+        return f"sonido debe ser uno de {', '.join(SONIDOS)}"
+    if "nivel_db" in t and not (_num_finito(t["nivel_db"]) and NIVEL_MIN_DB <= t["nivel_db"] <= 0):
+        return f"nivel_db debe ser un número entre {NIVEL_MIN_DB:g} y 0 dB"
     if "volumen_db" in t and not (_num_finito(t["volumen_db"]) and VOLUMEN_MIN_DB <= t["volumen_db"] <= 0):
         return f"el volumen debe ser un número entre {VOLUMEN_MIN_DB:g} y 0 dB"
     if "duck_db" in t and not (_num_finito(t["duck_db"]) and t["duck_db"] in DUCKS_DB):
@@ -246,7 +281,7 @@ def _sonido_invalido(t):
     for k in ("fundido_entrada_s", "fundido_salida_s"):
         if k in t and not (_num_finito(t[k]) and 0 <= t[k] <= FUNDIDO_MAX_S):
             return f"{k}: el fundido debe ser un número entre 0 y {FUNDIDO_MAX_S:g} s"
-    return None
+    return _imagen_invalida(t)
 
 
 def validar(trozos, tramo, voces=()):
@@ -411,7 +446,7 @@ def limpiar(trozos):
         x = {k: (round(float(t[k]), 3) if k in ("entrada_s", "salida_s") else t[k]) for k in CAMPOS}
         if (t.get("comentario") or "").strip():
             x["comentario"] = t["comentario"].strip()
-        for k in SONIDO:
+        for k in EFECTOS:
             if k in t:
                 x[k] = t[k]
         if t.get("tras") == "inicio":
@@ -485,6 +520,19 @@ def validar_fotos(datos):
             _archivo_valido(k) and isinstance(v, int) and not isinstance(v, bool) and v in GIROS
             for k, v in giros.items())):
         errores.append("«giros» debe ser {foto: 0, 90, 180 o 270}")
+    efectos = datos.get("efectos")
+    if efectos is not None:
+        if not (isinstance(efectos, dict) and all(_archivo_valido(k) and isinstance(v, dict)
+                                                  for k, v in efectos.items())):
+            errores.append("«efectos» debe ser {foto: {zoom, zoom_pct, fundido_img_entrada_s, fundido_img_salida_s}}")
+        else:
+            for k, v in efectos.items():
+                if set(v) - set(IMAGEN):
+                    errores.append(f"«efectos» de {k}: campos {sorted(v)}; se esperan {', '.join(IMAGEN)}")
+                    continue
+                err = _imagen_invalida(v)
+                if err:
+                    errores.append(f"«efectos» de {k}: {err}")
     return errores
 
 
@@ -493,15 +541,38 @@ def giros_limpios(datos):
     return {k: v for k, v in sorted((datos.get("giros") or {}).items()) if v}
 
 
+def efectos_limpios(datos):
+    """Los efectos de imagen de las fotos ({foto: {zoom, zoom_pct, fundido_img_*}}) sin lo que no dice nada: un
+    `zoom_pct` de 8 (el de por defecto) o un fundido de 0 se quitan, y una foto sin ningún campo no aparece. A
+    diferencia de un vídeo, una foto con `zoom: "ninguno"` lo conserva: sin `zoom` hace el zoom lento de siempre."""
+    res = {}
+    for foto, v in sorted((datos.get("efectos") or {}).items()):
+        x = {}
+        for k in IMAGEN:
+            if k not in v:
+                continue
+            if k == "zoom_pct" and v[k] == ZOOM_PCT_DEFECTO:
+                continue
+            if k.startswith("fundido_img") and not v[k]:
+                continue
+            x[k] = v[k]
+        if x:
+            res[foto] = x
+    return res
+
+
 def guardar_fotos(d, segmento_id, datos):
     """Valida y escribe estudio/<id>.json de un segmento `fotos`: {"fotos": [...], "final", "compases_por_foto"} y,
-    si hay alguna girada, "giros" ({foto: grados}; también de fotos aún no elegidas)."""
+    si hay alguna girada, "giros" ({foto: grados}; también de fotos aún no elegidas) y, si alguna tiene efectos de
+    imagen, "efectos" ({foto: {zoom, zoom_pct, fundido_img_entrada_s, fundido_img_salida_s}})."""
     errores = validar_fotos(datos)
     if errores: raise ValueError("; ".join(errores))
     res = {"segmento": segmento_id, "fotos": list(datos["fotos"]), "final": datos.get("final"),
            "compases_por_foto": datos["compases_por_foto"]}
     if giros_limpios(datos):
         res["giros"] = giros_limpios(datos)
+    if efectos_limpios(datos):
+        res["efectos"] = efectos_limpios(datos)
     _escribir_json(_ruta(d, segmento_id), res)
 
 
@@ -621,7 +692,7 @@ def componer(trozos, tramo, catalogo, voces):
             toma["tras"] = c["tras"]
         if c.get("comentario"):
             toma["comentario"] = c["comentario"]
-        toma.update({k: c[k] for k in SONIDO if k in c})
+        toma.update({k: c[k] for k in EFECTOS if k in c})
         if f:
             vs = f[1]
             # la voz nunca sale de la toma: si la toma corta la frase, se oye solo lo que cae dentro
@@ -656,7 +727,7 @@ def componer(trozos, tramo, catalogo, voces):
                          "trozo_entrada_s": round(t["entrada_s"], 3),
                          "trozo_salida_s": round(t["salida_s"], 3),
                          **({"comentario": t["comentario"]} if t.get("comentario") else {}),
-                         **{k: t[k] for k in SONIDO if k in t}})
+                         **{k: t[k] for k in EFECTOS if k in t}})
     return {"tomas": tomas, "avisos": avisos, "falta_s": falta, "sobra_s": sobra, "apertura_s": apertura_s}
 
 

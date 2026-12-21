@@ -250,6 +250,63 @@ class TestCliEdicion(te.Base):
         self.assertEqual((d["fotos"], d["final"], d["compases_por_foto"]), (["F2.jpg"], "F2.jpg", 3))
         self.assertNotEqual(self.run_cli("foto", "girar", "fotos/F1.jpg", "45", "--json").returncode, 0)
 
+    def test_cli_sonido_zoom_fundido_imagen(self):
+        te.escribir(self.fichero("s1"), {"segmento": "s1", "trozos": [te.trozo("A.MP4", 10.0, 18.0),
+                                                                    te.trozo("A.MP4", 30.0, 36.0)]})
+        refs = [REF, "s1/A.MP4@30.0"]
+        antes = self.bytes_s1()
+        r = self.run_cli("trozo", "sonido", *refs, "ambiente", "--nivel-db", "-6", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        j = json.loads(r.stdout)
+        self.assertEqual(len(j["cambios"]), 2)
+        self.assertEqual(j["cambios"][0]["campos"]["sonido"], {"antes": None, "despues": "ambiente"})
+        self.assertEqual([(t["sonido"], t["nivel_db"]) for t in self.leer("estudio/s1.json")["trozos"]],
+                         [("ambiente", -6)] * 2)
+        r = self.run_cli("trozo", "zoom", REF, "acercar", "--pct", "12", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        t = self.leer("estudio/s1.json")["trozos"][0]
+        self.assertEqual((t["zoom"], t["zoom_pct"]), ("acercar", 12))
+        r = self.run_cli("trozo", "fundido-imagen", *refs, "--entrada", "0.5", "--salida", "1", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        t = self.leer("estudio/s1.json")["trozos"][1]
+        self.assertEqual((t["fundido_img_entrada_s"], t["fundido_img_salida_s"]), (0.5, 1))
+        for _ in range(3):
+            self.assertEqual(self.run_cli("deshacer", "--json").returncode, 0)
+        self.assertEqual(self.bytes_s1(), antes)
+        # texto (sin --json) y errores: código 2 y no se escribe nada
+        r = self.run_cli("trozo", "zoom", REF, "alejar")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("zoom: None -> alejar", r.stdout)
+        despues = self.bytes_s1()
+        for args in (("trozo", "sonido", REF, "ruido"), ("trozo", "sonido", REF, "voz", "--nivel-db", "-6"),
+                     ("trozo", "sonido", REF, "ambiente", "--nivel-db", "-40"), ("trozo", "sonido", "ambiente"),
+                     ("trozo", "zoom", REF, "dentro"), ("trozo", "zoom", REF, "acercar", "--pct", "50"),
+                     ("trozo", "zoom", REF, "ninguno", "--pct", "5"), ("trozo", "fundido-imagen", REF),
+                     ("trozo", "fundido-imagen", REF, "--entrada", "2")):
+            r = self.run_cli(*args, "--json")
+            self.assertEqual(r.returncode, 2, (args, r.stdout, r.stderr))
+            self.assertTrue(json.loads(r.stdout)["errores"], args)
+        self.assertEqual(self.bytes_s1(), despues)
+
+    def test_cli_foto_zoom_y_fundido_imagen(self):
+        te.escribir(self.fichero("fotos"), {"segmento": "fotos", "fotos": ["F1.jpg", "F2.jpg"], "final": "F2.jpg",
+                                            "compases_por_foto": 2})
+        r = self.run_cli("foto", "zoom", "fotos/F1.jpg", "fotos/F2.jpg", "acercar", "--pct", "10", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual([c["ref"] for c in json.loads(r.stdout)["cambios"]], ["fotos/F1.jpg", "fotos/F2.jpg"])
+        r = self.run_cli("foto", "fundido-imagen", "fotos/F1.jpg", "--salida", "0.5", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.leer("estudio/fotos.json")["efectos"], {
+            "F1.jpg": {"zoom": "acercar", "zoom_pct": 10, "fundido_img_salida_s": 0.5},
+            "F2.jpg": {"zoom": "acercar", "zoom_pct": 10}})
+        for args in (("foto", "zoom", "fotos/F1.jpg", "dentro"), ("foto", "zoom", "fotos/NO.jpg", "acercar"),
+                     ("foto", "zoom", "F1.jpg", "acercar"), ("foto", "zoom", "fotos/F1.jpg", "s1/F2.jpg", "acercar"),
+                     ("foto", "fundido-imagen", "fotos/F1.jpg"), ("foto", "fundido-imagen", "fotos/F1.jpg", "--entrada", "3")):
+            r = self.run_cli(*args, "--json")
+            self.assertEqual(r.returncode, 2, (args, r.stdout, r.stderr))
+        self.assertEqual(self.run_cli("deshacer", "--json").returncode, 0)
+        self.assertNotIn("fundido_img_salida_s", self.leer("estudio/fotos.json")["efectos"]["F1.jpg"])
+
     def test_render_no_existe_en_trozo(self):
         r = self.run_cli("trozo", "montar")
         self.assertNotEqual(r.returncode, 0)
@@ -265,7 +322,10 @@ class TestCliEdicion(te.Base):
                       "montador segmento material", "montador trozo nuevo", "montador trozo sustituir",
                       "montador trozo comentario", "montador segmento comprobar", "montador deshacer", "montador rehacer",
                       "montador foto orden", "montador foto estado", "montador foto girar",
-                      "montador foto final", "montador foto compases"):
+                      "montador foto final", "montador foto compases",
+                      "montador trozo volumen", "montador trozo duck", "montador trozo fundidos",
+                      "montador trozo sonido", "montador trozo zoom", "montador trozo fundido-imagen",
+                      "montador foto zoom", "montador foto fundido-imagen"):
             self.assertIn(orden, md)
 
 

@@ -488,7 +488,7 @@ def _editar(d, refs, mutar, anadir=None, sids=(), retocar=None, agregar=None):
         t = datos[sid][i]
         nuevos = mutar(k, t, ctx, avisos) or {}
         for campo, v in nuevos.items():
-            if v is None and campo in ("tras", "comentario", *elecciones.SONIDO):
+            if v is None and campo in ("tras", "comentario", *elecciones.EFECTOS):
                 t.pop(campo, None)
             else:
                 t[campo] = v
@@ -597,7 +597,7 @@ def _editar(d, refs, mutar, anadir=None, sids=(), retocar=None, agregar=None):
 
 @con_cerrojo
 def _editar_fotos(d, sid, mutar):
-    """Aplica `mutar(datos, idx)` a la elección de fotos de `sid` ({fotos, final, compases_por_foto, giros}), la
+    """Aplica `mutar(datos, idx)` a la elección de fotos de `sid` ({fotos, final, compases_por_foto, giros, efectos}), la
     guarda con la misma validación que `Api.guardar_fotos` y devuelve {lote, cambios, avisos}. Una foto se nombra
     por su ref `<sid>/<archivo>`."""
     api = Api(d)
@@ -607,22 +607,26 @@ def _editar_fotos(d, sid, mutar):
     except ErrorApi as x:
         raise ErrorEdicion(str(x)) from None
     antes = {"fotos": list(actual["fotos"]), "final": actual["final"],
-             "compases_por_foto": actual["compases_por_foto"], "giros": dict(actual.get("giros") or {})}
+             "compases_por_foto": actual["compases_por_foto"], "giros": dict(actual.get("giros") or {}),
+             "efectos": elecciones.efectos_limpios(actual)}
     datos = json.loads(json.dumps(antes))
     idx = elecciones.indice(cat.cargar(d))
     mutar(datos, idx)
     datos["giros"] = elecciones.giros_limpios(datos)
+    datos["efectos"] = elecciones.efectos_limpios(datos)
     lote = lote_actual()
     cambios = []
     todas = sorted((set(antes["fotos"]) | set(datos["fotos"]) | set(antes["giros"]) | set(datos["giros"])
-                    | {antes["final"], datos["final"]}) - {None})
+                    | set(antes["efectos"]) | set(datos["efectos"]) | {antes["final"], datos["final"]}) - {None})
     for f in todas:
         campos = {}
         for campo, a, n in (("orden", antes["fotos"].index(f) if f in antes["fotos"] else None,
                              datos["fotos"].index(f) if f in datos["fotos"] else None),
                             ("elegida", f in antes["fotos"], f in datos["fotos"]),
                             ("giro", antes["giros"].get(f, 0), datos["giros"].get(f, 0)),
-                            ("final", f == antes["final"], f == datos["final"])):
+                            ("final", f == antes["final"], f == datos["final"]),
+                            *((c, antes["efectos"].get(f, {}).get(c), datos["efectos"].get(f, {}).get(c))
+                              for c in elecciones.IMAGEN)):
             if a != n:
                 campos[campo] = {"antes": a, "despues": n}
         if campos:
@@ -689,6 +693,47 @@ def foto_girar(d, sid, archivo, grados):
         _foto_del_catalogo(idx, archivo)
         datos["giros"][archivo] = (datos["giros"].get(archivo, 0) + grados) % 360
     return _editar_fotos(d, sid, mutar)
+
+
+def _fotos_de(d, sid, archivos, idx):
+    """Los nombres de las fotos (uno o varios, sin repetir) como lista; error si alguna no es una foto del catálogo."""
+    if isinstance(archivos, str):
+        archivos = [archivos]
+    if not isinstance(archivos, list) or not archivos:
+        raise ErrorEdicion("da al menos una foto")
+    if len(set(archivos)) != len(archivos):
+        raise ErrorEdicion("hay fotos repetidas en la lista")
+    for a in archivos:
+        _foto_del_catalogo(idx, a)
+    return archivos
+
+
+def _efectos_de_fotos(d, sid, archivos, campos):
+    """Pone `campos` ({campo: valor, o None para quitarlo}) en los efectos de imagen de esas fotos."""
+    def mutar(datos, idx):
+        for a in _fotos_de(d, sid, archivos, idx):
+            actual = dict(datos["efectos"].get(a) or {})
+            for c, v in campos.items():
+                if v is None:
+                    actual.pop(c, None)
+                else:
+                    actual[c] = v
+            datos["efectos"][a] = actual
+    return _editar_fotos(d, sid, mutar)
+
+
+def foto_zoom(d, sid, archivos, modo, pct=None):
+    """Zoom de una o varias fotos del segmento: «ninguno», «acercar» o «alejar» (con `pct`, de 2 a 20, por defecto 8).
+    Una foto sin ningún zoom guardado hace el zoom lento de siempre; con uno explícito (también «ninguno») hace ese."""
+    return _efectos_de_fotos(d, sid, archivos, _zoom_campos(modo, pct, False))
+
+
+def foto_fundido_imagen(d, sid, archivos, entrada_s=None, salida_s=None):
+    """Fundido de la imagen de una o varias fotos desde y hacia negro, de 0 a 1 s (0 quita el campo). Lo que no se
+    da no se toca."""
+    return _efectos_de_fotos(d, sid, archivos, _fundidos(
+        (("fundido_img_entrada_s", entrada_s), ("fundido_img_salida_s", salida_s)),
+        elecciones.FUNDIDO_IMG_MAX_S, "fundido de imagen"))
 
 
 def foto_final(d, sid, archivo):
@@ -782,8 +827,9 @@ def dividir(d, ref, en_s):
         if minimo is not None and min(en_s - t["entrada_s"], t["salida_s"] - en_s) < minimo - elecciones.EPS:
             raise ErrorEdicion(f"{nombre}: cada mitad necesita al menos {_arriba(minimo)}")
         cambio = {"salida_s": en_s}
-        if "fundido_salida_s" in t:
-            cambio["fundido_salida_s"] = None
+        for c in ("fundido_salida_s", "fundido_img_salida_s"):
+            if c in t:
+                cambio[c] = None
         if original.get("ancla") == "final":
             cambio["ancla"] = None          # el cierre es la segunda mitad
             avisos.append(f"{nombre}: el ancla «final» pasa a la segunda mitad; la primera va en su hora")
@@ -798,7 +844,8 @@ def dividir(d, ref, en_s):
                  "voz": primera.get("voz", False)}
         if not original.get("ancla"):      # un trozo con ancla no entra en el orden por `tras`
             nuevo["tras"] = {"archivo": primera["archivo"], "entrada_s": primera["entrada_s"]}
-        for c in ("origen", "volumen_db", "duck_db", "fundido_salida_s"):
+        for c in ("origen", "volumen_db", "duck_db", "fundido_salida_s", "sonido", "nivel_db", "zoom", "zoom_pct",
+                  "fundido_img_salida_s"):
             if c in original:
                 nuevo[c] = original[c]
         return nuevo
@@ -1048,7 +1095,10 @@ def _a_propuesto(t):
 
 
 def fijar_voz(d, refs, on):
-    return _editar(d, refs, lambda k, t, c, a: {"voz": bool(on)})
+    """Con o sin voz. Quita el `sonido` explícito del trozo (p. ej. «ambiente»): el interruptor manda y el sonido
+    vuelve a deducirse de `voz`."""
+    return _editar(d, refs, lambda k, t, c, a: {"voz": bool(on), "sonido": None} if "sonido" in t
+                   else {"voz": bool(on)})
 
 
 def fijar_estado(d, refs, estado):
@@ -1154,16 +1204,90 @@ def fijar_duck(d, refs, db):
 def fijar_fundidos(d, refs, entrada_s=None, salida_s=None):
     """Fundido del sonido propio al entrar y/o al salir, de 0 a 1 s (0 = el de siempre: se quita el campo).
     Lo que no se da no se toca."""
-    if entrada_s is None and salida_s is None:
-        raise ErrorEdicion("fundidos: da entrada_s, salida_s o los dos")
+    nuevos = _fundidos((("fundido_entrada_s", entrada_s), ("fundido_salida_s", salida_s)),
+                       elecciones.FUNDIDO_MAX_S, "fundidos")
+    return _editar(d, refs, lambda k, t, c, a: dict(nuevos))
+
+
+def _fundidos(nuevos_por_campo, maximo, que):
+    """{campo: valor redondeado o None si es 0}, con cada valor entre 0 y `maximo` s. Lo que es None no se toca."""
     nuevos = {}
-    for campo, v in (("fundido_entrada_s", entrada_s), ("fundido_salida_s", salida_s)):
+    for campo, v in nuevos_por_campo:
         if v is None:
             continue
         v = _numero(v, campo)
-        if not 0 <= v <= elecciones.FUNDIDO_MAX_S:
-            raise ErrorEdicion(f"{campo}: {v:g} s fuera de rango (de 0 a {elecciones.FUNDIDO_MAX_S:g})")
+        if not 0 <= v <= maximo:
+            raise ErrorEdicion(f"{campo}: {v:g} s fuera de rango (de 0 a {maximo:g})")
         nuevos[campo] = round(v, 3) or None
+    if not nuevos:
+        raise ErrorEdicion(f"{que}: da entrada_s, salida_s o los dos")
+    return nuevos
+
+
+def _nivel(nivel_db):
+    nivel_db = _numero(nivel_db, "nivel_db")
+    if not elecciones.NIVEL_MIN_DB <= nivel_db <= 0:
+        raise ErrorEdicion(f"nivel_db: {nivel_db:g} dB fuera de rango (de {elecciones.NIVEL_MIN_DB:g} a 0)")
+    return nivel_db
+
+
+def sonido(d, refs, modo, nivel_db=None):
+    """Qué se oye del clip: «mudo», «ambiente» (el audio de la toma entera, a `nivel_db` de la música; por defecto
+    −12) o «voz» (la frase con el ducking de siempre). «voz» y «mudo» son el interruptor `voz` (activado o no) y no
+    dejan campo `sonido`; «ambiente» deja `sonido: "ambiente"` con `voz` apagada, y `nivel_db` solo si no es el de
+    por defecto. `nivel_db` solo vale con «ambiente»."""
+    if modo not in elecciones.SONIDOS:
+        raise ErrorEdicion(f"sonido no válido: {modo!r} ({', '.join(elecciones.SONIDOS)})")
+    if nivel_db is not None and modo != "ambiente":
+        raise ErrorEdicion("nivel_db solo vale con el sonido «ambiente»")
+    if nivel_db is not None:
+        nivel_db = _nivel(nivel_db)
+
+    def mutar(k, t, ctx, avisos):
+        nuevos = {"voz": modo == "voz", "sonido": "ambiente" if modo == "ambiente" else None}
+        if nivel_db is not None:
+            nuevos["nivel_db"] = None if nivel_db == elecciones.NIVEL_DEFECTO_DB else nivel_db
+        return nuevos
+    return _editar(d, refs, mutar)
+
+
+def _zoom_pct(pct):
+    pct = _numero(pct, "pct")
+    if not elecciones.ZOOM_PCT_MIN <= pct <= elecciones.ZOOM_PCT_MAX:
+        raise ErrorEdicion(f"pct: {pct:g} % fuera de rango (de {elecciones.ZOOM_PCT_MIN:g} a "
+                           f"{elecciones.ZOOM_PCT_MAX:g})")
+    return round(pct, 3)
+
+
+def _zoom_campos(modo, pct, ninguno_es_nada):
+    """{zoom, zoom_pct} que deja la orden de zoom (None = se quita el campo). En un vídeo «ninguno» es el de por
+    defecto y se quita; en una foto no (sin `zoom` hace el zoom lento de siempre)."""
+    if modo not in elecciones.ZOOMS:
+        raise ErrorEdicion(f"zoom no válido: {modo!r} ({', '.join(elecciones.ZOOMS)})")
+    if pct is not None and modo == "ninguno":
+        raise ErrorEdicion("pct solo vale con acercar o alejar")
+    campos = {"zoom": None if modo == "ninguno" and ninguno_es_nada else modo}
+    if modo == "ninguno":
+        campos["zoom_pct"] = None
+    elif pct is not None:
+        pct = _zoom_pct(pct)
+        campos["zoom_pct"] = None if pct == elecciones.ZOOM_PCT_DEFECTO else pct
+    return campos
+
+
+def zoom(d, refs, modo, pct=None):
+    """Zoom lento de la imagen del clip: «ninguno» (se quitan `zoom` y `zoom_pct`), «acercar» o «alejar», con `pct`
+    (de 2 a 20, por defecto 8): lo que cambia la escala entre el principio y el final de la toma. Sin `pct` se
+    respeta el que tuviera el trozo."""
+    campos = _zoom_campos(modo, pct, True)
+    return _editar(d, refs, lambda k, t, c, a: dict(campos))
+
+
+def fundido_imagen(d, refs, entrada_s=None, salida_s=None):
+    """Fundido de la imagen del clip desde negro al entrar y/o hacia negro al salir, de 0 a 1 s (0 quita el campo).
+    Lo que no se da no se toca."""
+    nuevos = _fundidos((("fundido_img_entrada_s", entrada_s), ("fundido_img_salida_s", salida_s)),
+                       elecciones.FUNDIDO_IMG_MAX_S, "fundido de imagen")
     return _editar(d, refs, lambda k, t, c, a: dict(nuevos))
 
 
@@ -1180,6 +1304,23 @@ def _descripcion_corta(idx, archivo):
     """La descripción del catálogo del clip, recortada (con «…») a LETRAS_DESCRIPCION; vacía si no hay."""
     t = ((idx.get(archivo) or {}).get("descripcion") or "").strip()
     return t if len(t) <= LETRAS_DESCRIPCION else t[:LETRAS_DESCRIPCION - 1].rstrip() + "…"
+
+
+def _efectos_visibles(x, foto=False):
+    """Los efectos de imagen (y el nivel del sonido ambiente) de una toma o una foto de la Línea que no son los de
+    por defecto: lo que el ayudante necesita saber. En una foto, «ninguno» no es el de por defecto (sin zoom hace el
+    zoom lento de siempre)."""
+    res = {}
+    if x.get("zoom") and (foto or x["zoom"] != "ninguno"):
+        res["zoom"] = x["zoom"]
+        if x["zoom"] != "ninguno":
+            res["zoom_pct"] = x.get("zoom_pct", elecciones.ZOOM_PCT_DEFECTO)
+    if x.get("sonido") == "ambiente":
+        res["nivel_db"] = x.get("nivel_db", elecciones.NIVEL_DEFECTO_DB)
+    for k in ("fundido_img_entrada_s", "fundido_img_salida_s"):
+        if x.get(k):
+            res[k] = x[k]
+    return res
 
 
 def resumen_linea(d):
@@ -1200,10 +1341,11 @@ def resumen_linea(d):
         if s.get("tipo") == "clips":
             x["tomas"] = [{"ref": _ref_toma(s["id"], tm), "archivo": tm["archivo"], "t_segmento_s": tm["t_segmento_s"],
                            "entrada_s": tm["entrada_s"], "salida_s": tm["salida_s"], "voz": tm["voz"],
-                           "ancla": tm.get("ancla"), "descripcion": _descripcion_corta(idx, tm["archivo"])} for tm in s.get("tomas", ())]
+                           "ancla": tm.get("ancla"), "sonido": tm.get("sonido"), **_efectos_visibles(tm),
+                           "descripcion": _descripcion_corta(idx, tm["archivo"])} for tm in s.get("tomas", ())]
         else:
             x["fotos"] = [{"ref": f"{s['id']}/{f['archivo']}", "archivo": f["archivo"], "t_segmento_s": f["t_segmento_s"], "dur_s": f["dur_s"],
-                           "descripcion": _descripcion_corta(idx, f["archivo"])}
+                           **_efectos_visibles(f, foto=True), "descripcion": _descripcion_corta(idx, f["archivo"])}
                           for f in s.get("fotos", ())]
         segmentos.append(x)
     return {"titulo": cuerpo.get("titulo", ""), "duracion_s": cuerpo.get("duracion_s"), "segmentos": segmentos}

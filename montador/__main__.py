@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 
-from . import catalogo, edicion, estudio, montaje, musica, propuesta, proxies, proyecto, render, rpc, voces
+from . import catalogo, edicion, elecciones, estudio, montaje, musica, propuesta, proxies, proyecto, render, rpc, voces
 
 
 def cmd_nuevo(args):
@@ -405,6 +405,20 @@ def cmd_trozo_fundidos(args):
     _editar(args, lambda d: edicion.fijar_fundidos(d, args.refs, entrada_s=args.entrada, salida_s=args.salida))
 
 
+def cmd_trozo_sonido(args):
+    refs, modo = _refs_y_valor(args, elecciones.SONIDOS)
+    _editar(args, lambda d: edicion.sonido(d, refs, modo, nivel_db=args.nivel_db))
+
+
+def cmd_trozo_zoom(args):
+    refs, modo = _refs_y_valor(args, elecciones.ZOOMS)
+    _editar(args, lambda d: edicion.zoom(d, refs, modo, pct=args.pct))
+
+
+def cmd_trozo_fundido_imagen(args):
+    _editar(args, lambda d: edicion.fundido_imagen(d, args.refs, entrada_s=args.entrada, salida_s=args.salida))
+
+
 def cmd_segmento_comprobar(args):
     r = edicion.comprobar(_dir_proyecto(args), args.sid)
     lineas = [f"{args.sid}: falta {_s(r['falta_s'])}, sobra {_s(r['sobra_s'])}"]
@@ -442,6 +456,26 @@ def cmd_foto_estado(args):
 def cmd_foto_girar(args):
     sid, archivo = _foto_de_ref(args.ref)
     _editar(args, lambda d: edicion.foto_girar(d, sid, archivo, args.grados))
+
+
+def _fotos_de_refs(refs):
+    """(sid, [archivos]) de refs <sid>/<archivo> que han de ser del mismo segmento."""
+    partes = [_foto_de_ref(r) for r in refs]
+    if len({sid for sid, _ in partes}) != 1:
+        raise edicion.ErrorEdicion("las fotos deben ser del mismo segmento")
+    return partes[0][0], [a for _, a in partes]
+
+
+def cmd_foto_zoom(args):
+    refs, modo = _refs_y_valor(args, elecciones.ZOOMS)
+    sid, archivos = _fotos_de_refs(refs)
+    _editar(args, lambda d: edicion.foto_zoom(d, sid, archivos, modo, pct=args.pct))
+
+
+def cmd_foto_fundido_imagen(args):
+    sid, archivos = _fotos_de_refs(args.refs)
+    _editar(args, lambda d: edicion.foto_fundido_imagen(d, sid, archivos, entrada_s=args.entrada,
+                                                       salida_s=args.salida))
 
 
 def cmd_foto_final(args):
@@ -636,6 +670,20 @@ def construir_parser():
     q.add_argument("--entrada", type=float, metavar="S")
     q.add_argument("--salida", type=float, metavar="S")
     q.set_defaults(func=cmd_trozo_fundidos)
+    q = comun(st.add_parser("sonido", help="qué se oye del clip: mudo, ambiente (todo el rango, a --nivel-db) o voz"))
+    q.add_argument("refs_y_valor", nargs="+", metavar="REF… mudo|ambiente|voz")
+    q.add_argument("--nivel-db", type=float, metavar="DB",
+                   help="solo con ambiente: de -30 a 0 dB respecto a la música (por defecto -12)")
+    q.set_defaults(func=cmd_trozo_sonido)
+    q = comun(st.add_parser("zoom", help="zoom lento de la imagen: ninguno, acercar o alejar"))
+    q.add_argument("refs_y_valor", nargs="+", metavar="REF… ninguno|acercar|alejar")
+    q.add_argument("--pct", type=float, metavar="N", help="de 2 a 20: cuánto cambia la escala en la toma (por defecto 8)")
+    q.set_defaults(func=cmd_trozo_zoom)
+    q = comun(st.add_parser("fundido-imagen", help="fundido de la imagen desde y hacia negro (0 a 1 s)"))
+    q.add_argument("refs", nargs="+", metavar="REF")
+    q.add_argument("--entrada", type=float, metavar="S")
+    q.add_argument("--salida", type=float, metavar="S")
+    q.set_defaults(func=cmd_trozo_fundido_imagen)
 
     p = sub.add_parser("foto", help="editar las fotos de un segmento de fotos (ref <sid>/<archivo>)")
     st = p.add_subparsers(dest="accion", required=True, metavar="accion")
@@ -651,6 +699,15 @@ def construir_parser():
     q.add_argument("ref", metavar="REF")
     q.add_argument("grados", type=int, choices=[-90, 90])
     q.set_defaults(func=cmd_foto_girar)
+    q = comun(st.add_parser("zoom", help="zoom de la foto: ninguno, acercar o alejar (sin él, el zoom lento de siempre)"))
+    q.add_argument("refs_y_valor", nargs="+", metavar="REF… ninguno|acercar|alejar")
+    q.add_argument("--pct", type=float, metavar="N", help="de 2 a 20: cuánto cambia la escala (por defecto 8)")
+    q.set_defaults(func=cmd_foto_zoom)
+    q = comun(st.add_parser("fundido-imagen", help="fundido de la foto desde y hacia negro (0 a 1 s)"))
+    q.add_argument("refs", nargs="+", metavar="REF")
+    q.add_argument("--entrada", type=float, metavar="S")
+    q.add_argument("--salida", type=float, metavar="S")
+    q.set_defaults(func=cmd_foto_fundido_imagen)
     q = comun(st.add_parser("final", help="la foto del cierre"))
     q.add_argument("ref", metavar="REF")
     q.set_defaults(func=cmd_foto_final)

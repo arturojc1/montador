@@ -121,6 +121,54 @@ def crear_proyecto(base):
     return fx, d
 
 
+class TestHuellaSinEfectos(unittest.TestCase):
+    """La huella de un segmento sin campos de efectos es la de antes de que existieran (los valores esperados salen de
+    calcularla con el código anterior): ningún montaje ya renderizado se vuelve a renderizar."""
+    TRAMO = {"ruta": "/x/c.wav", "pulsos": [0.0, 0.5, 1.0, 1.5, 2.0]}
+    TOMAS = [{"archivo": "A.MP4", "entrada_s": 1.0, "salida_s": 5.0, "t_segmento_s": 0.0, "voz": True, "ancla": None,
+              "compases": 2, "trozo_entrada_s": 0.5, "trozo_salida_s": 5.5, "volumen_db": -6, "ruta": "/x/A.MP4",
+              "voz_inicio_s": 1.5, "voz_fin_s": 3.0, "voz_texto": "hola"},
+             {"archivo": "B.MP4", "entrada_s": 2.0, "salida_s": 6.0, "t_segmento_s": 4.0, "voz": False,
+              "ancla": "final", "compases": 2, "trozo_entrada_s": 2.0, "trozo_salida_s": 6.0, "ruta": "/x/B.MP4"}]
+    FOTOS = [{"archivo": "F1.jpg", "ruta": "/x/F1.jpg", "t_segmento_s": 0.0, "dur_s": 4.0},
+             {"archivo": "F2.jpg", "ruta": "/x/F2.jpg", "t_segmento_s": 4.0, "dur_s": 8.0, "giro": 90}]
+    ESPERADA = {("clips", 540, 0): "f000e0c285dd899451b597e43b9414ccf6e33bc0522e0d47ae09779b169ecf72",
+                ("clips", 1080, 12): "21708ae214c7956dcb515ad67136dd8664e1f9557cf973626a2343a5d8399f73",
+                ("fotos", 540, 0): "e8f00db780beaa37c17a8ceed01d368afa6308532555e210ad25a24b1a8e02f1",
+                ("fotos", 1080, 12): "2d08d6ce29e9534ba5ec294e0263eb387e672540aab3f40d92dc82db73316a1d"}
+
+    def setUp(self):
+        for pa in (mock.patch.object(montaje, "_fuentes", lambda x: {"/x/c.wav": [1, 2]}),
+                   mock.patch.object(render, "VERSION_RENDER", 6)):     # la del código con el que se calcularon
+            pa.start()
+            self.addCleanup(pa.stop)
+
+    def x(self, tipo):
+        edl = ({"segmento": "dia1", "tipo": "clips", "titulo": "t", "frames": 200, "tomas": json.loads(json.dumps(self.TOMAS)),
+                "avisos": [], "apertura_s": 0.0} if tipo == "clips" else
+               {"segmento": "fotos", "tipo": "fotos", "titulo": "t", "frames": 300,
+                "fotos": json.loads(json.dumps(self.FOTOS)), "avisos": []})
+        return {"tramo": self.TRAMO, "edl": edl}
+
+    def test_huella_de_antes(self):
+        for (tipo, alto, hueco), esperada in self.ESPERADA.items():
+            self.assertEqual(montaje.huella(self.x(tipo), alto, hueco), esperada, (tipo, alto, hueco))
+
+    def test_cada_campo_nuevo_cambia_la_huella(self):
+        base = montaje.huella(self.x("clips"), 540)
+        for campo, valor in (("sonido", "ambiente"), ("nivel_db", -6), ("zoom", "acercar"), ("zoom_pct", 12),
+                             ("fundido_img_entrada_s", 0.5), ("fundido_img_salida_s", 0.5)):
+            x = self.x("clips")
+            x["edl"]["tomas"][1][campo] = valor
+            self.assertNotEqual(montaje.huella(x, 540), base, campo)
+        base = montaje.huella(self.x("fotos"), 540)
+        for campo, valor in (("zoom", "ninguno"), ("zoom_pct", 12), ("fundido_img_entrada_s", 0.5),
+                             ("fundido_img_salida_s", 0.5)):
+            x = self.x("fotos")
+            x["edl"]["fotos"][0][campo] = valor
+            self.assertNotEqual(montaje.huella(x, 540), base, campo)
+
+
 class TestMontaje(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -823,6 +871,38 @@ class TestMontaje(unittest.TestCase):
         self.assertEqual(h0, montaje.huella(x, 540))
         x["edl"]["tomas"][0]["volumen_db"] = -6
         self.assertNotEqual(h0, montaje.huella(x, 540))
+
+    def test_efectos_llegan_al_edl_y_a_la_huella(self):
+        """Los campos de efectos del trozo y de la foto salen en el EDL del segmento y cambian su huella; sin ellos,
+        el EDL es el de siempre."""
+        d2 = os.path.join(self.tmp, "copia efectos")
+        shutil.copytree(self.d, d2, ignore=shutil.ignore_patterns("previas", ".cache"))
+        antes_c, antes_f = (next(x for x in montaje.preparar(d2) if x["seg"]["id"] == s) for s in ("dia1", "fotos"))
+        for t in antes_c["edl"]["tomas"]:
+            self.assertFalse(set(elecciones.EFECTOS) & set(t), t)
+        for f in antes_f["edl"]["fotos"]:
+            self.assertFalse(set(elecciones.IMAGEN) & set(f), f)
+        trozos = elecciones.cargar(d2, "dia1")
+        trozos[0].update(sonido="ambiente", nivel_db=-6, zoom="acercar", zoom_pct=12, fundido_img_entrada_s=0.5)
+        trozos[0]["voz"] = False
+        trozos[1].update(fundido_img_salida_s=1.0)
+        elecciones.guardar(d2, "dia1", trozos)
+        fotos_ = elecciones.cargar_estudio(d2, "fotos")
+        fotos_["efectos"] = {fotos_["fotos"][0]: {"zoom": "alejar", "zoom_pct": 5, "fundido_img_salida_s": 0.5}}
+        elecciones.guardar_fotos(d2, "fotos", fotos_)
+        xs = {x["seg"]["id"]: x for x in montaje.preparar(d2)}
+        t0, t1 = xs["dia1"]["edl"]["tomas"]
+        self.assertEqual((t0["sonido"], t0["nivel_db"], t0["zoom"], t0["zoom_pct"], t0["fundido_img_entrada_s"]),
+                         ("ambiente", -6, "acercar", 12, 0.5))
+        self.assertEqual(t1["fundido_img_salida_s"], 1.0)
+        self.assertFalse({"sonido", "zoom", "fundido_img_entrada_s"} & set(t1))
+        f0, f1 = xs["fotos"]["edl"]["fotos"]
+        self.assertEqual((f0["zoom"], f0["zoom_pct"], f0["fundido_img_salida_s"]), ("alejar", 5, 0.5))
+        self.assertFalse(set(elecciones.IMAGEN) & set(f1), f1)
+        with open(os.path.join(d2, "edl", "dia1.json"), encoding="utf-8") as f:       # y el EDL escrito
+            self.assertEqual(json.load(f)["tomas"][0]["sonido"], "ambiente")
+        self.assertNotEqual(montaje.huella(antes_c, 540), montaje.huella(xs["dia1"], 540))
+        self.assertNotEqual(montaje.huella(antes_f, 540), montaje.huella(xs["fotos"], 540))
 
     def test_volumen_y_fundidos_en_filtros(self):
         t = self.tomas_base()

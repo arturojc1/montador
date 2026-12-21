@@ -73,6 +73,8 @@ def plan(eleccion, tramo, catalogo, que="segmento"):
         f = {"archivo": nombre, "ruta": e.get("ruta"), "t_segmento_s": round(t0, 3), "dur_s": round(t1 - t0, 3)}
         if (eleccion.get("giros") or {}).get(nombre):
             f["giro"] = eleccion["giros"][nombre]
+        # zoom y fundidos de imagen de la foto (solo los que dice el autor; sin `zoom`, el zoom lento de siempre)
+        f.update((eleccion.get("efectos") or {}).get(nombre) or {})
         fotos.append(f)
     dur_final = fotos[-1]["dur_s"]
     if not AVISO_FINAL_S[0] <= dur_final <= AVISO_FINAL_S[1]:

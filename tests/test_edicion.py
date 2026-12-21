@@ -50,6 +50,137 @@ class TestEdicion(te.Base):
         edicion.deshacer(self.d)
         self.assertNotIn("volumen_db", self.trozos()[0])
 
+    # --- sonido, zoom y fundidos de imagen -----------------------------------------------------------------------------
+
+    def test_sonido_ambiente_con_varios_refs_y_deshacer(self):
+        self.poner([te.trozo("A.MP4", 10.0, 18.0), te.trozo("B.MP4", 5.0, 9.0, voz=True)])
+        antes = self.bytes()
+        r = edicion.sonido(self.d, ["s1/A.MP4@10.0", "s1/B.MP4@5.0"], "ambiente")
+        a, b = self.trozos()
+        self.assertEqual((a["sonido"], b["sonido"], a["voz"], b["voz"]), ("ambiente", "ambiente", False, False))
+        self.assertNotIn("nivel_db", a)                  # el nivel por defecto (-12) no se escribe
+        self.assertEqual(len(r["cambios"]), 2)
+        self.assertEqual(r["cambios"][1]["campos"]["voz"], {"antes": True, "despues": False})
+        despues = self.bytes()
+        edicion.deshacer(self.d)
+        self.assertEqual(self.bytes(), antes)
+        edicion.rehacer(self.d)
+        self.assertEqual(self.bytes(), despues)
+
+    def test_sonido_nivel_y_valor_por_defecto(self):
+        edicion.sonido(self.d, ["s1/A.MP4@10.0"], "ambiente", nivel_db=-6)
+        self.assertEqual(self.trozos()[0]["nivel_db"], -6)
+        edicion.sonido(self.d, ["s1/A.MP4@10.0"], "ambiente", nivel_db=-12)       # el de por defecto: se quita
+        self.assertNotIn("nivel_db", self.trozos()[0])
+        edicion.sonido(self.d, ["s1/A.MP4@10.0"], "ambiente", nivel_db=0)
+        self.assertEqual(self.trozos()[0]["nivel_db"], 0)
+        edicion.sonido(self.d, ["s1/A.MP4@10.0"], "ambiente")                       # sin nivel: se respeta el que había
+        self.assertEqual(self.trozos()[0]["nivel_db"], 0)
+
+    def test_sonido_voz_y_mudo_son_el_interruptor_de_voz(self):
+        edicion.sonido(self.d, ["s1/A.MP4@10.0"], "voz")
+        t = self.trozos()[0]
+        self.assertEqual((t["voz"], "sonido" in t), (True, False))
+        edicion.sonido(self.d, ["s1/A.MP4@10.0"], "ambiente")
+        self.assertEqual(self.trozos()[0]["sonido"], "ambiente")
+        edicion.sonido(self.d, ["s1/A.MP4@10.0"], "mudo")
+        t = self.trozos()[0]
+        self.assertEqual((t["voz"], "sonido" in t), (False, False))
+        edicion.sonido(self.d, ["s1/A.MP4@10.0"], "ambiente")
+        edicion.sonido(self.d, ["s1/A.MP4@10.0"], "voz")
+        t = self.trozos()[0]
+        self.assertEqual((t["voz"], "sonido" in t), (True, False))
+
+    def test_sonido_errores_no_escriben(self):
+        antes = self.bytes()
+        for args in (("ruido", None), ("ambiente", -31), ("ambiente", 1), ("ambiente", "x"), ("voz", -6), ("mudo", -6),
+                     (None, None)):
+            with self.assertRaises(ErrorEdicion, msg=args):
+                edicion.sonido(self.d, ["s1/A.MP4@10.0"], args[0], nivel_db=args[1])
+        self.assertEqual(self.bytes(), antes)
+
+    def test_voz_on_off_quita_el_sonido_ambiente(self):
+        edicion.sonido(self.d, ["s1/A.MP4@10.0"], "ambiente", nivel_db=-6)
+        edicion.fijar_voz(self.d, ["s1/A.MP4@10.0"], True)
+        t = self.trozos()[0]
+        self.assertEqual((t["voz"], "sonido" in t), (True, False))
+
+    def test_zoom_con_varios_refs_y_deshacer(self):
+        self.poner([te.trozo("A.MP4", 10.0, 18.0), te.trozo("B.MP4", 5.0, 9.0)])
+        antes = self.bytes()
+        r = edicion.zoom(self.d, ["s1/A.MP4@10.0", "s1/B.MP4@5.0"], "acercar", pct=12)
+        self.assertEqual([(t["zoom"], t["zoom_pct"]) for t in self.trozos()], [("acercar", 12)] * 2)
+        self.assertEqual(r["cambios"][0]["campos"]["zoom"], {"antes": None, "despues": "acercar"})
+        edicion.zoom(self.d, ["s1/A.MP4@10.0"], "alejar")                 # sin pct: se queda el 12
+        self.assertEqual((self.trozos()[0]["zoom"], self.trozos()[0]["zoom_pct"]), ("alejar", 12))
+        edicion.zoom(self.d, ["s1/A.MP4@10.0"], "acercar", pct=8)         # el de por defecto: se quita
+        self.assertNotIn("zoom_pct", self.trozos()[0])
+        edicion.deshacer(self.d)
+        edicion.deshacer(self.d)
+        edicion.deshacer(self.d)
+        self.assertEqual(self.bytes(), antes)
+
+    def test_zoom_ninguno_quita_los_campos(self):
+        edicion.zoom(self.d, ["s1/A.MP4@10.0"], "acercar", pct=15)
+        edicion.zoom(self.d, ["s1/A.MP4@10.0"], "ninguno")
+        t = self.trozos()[0]
+        self.assertFalse({"zoom", "zoom_pct"} & set(t), t)
+
+    def test_zoom_errores_no_escriben(self):
+        antes = self.bytes()
+        for modo, pct in (("dentro", None), (None, None), ("acercar", 1.9), ("acercar", 20.1), ("alejar", "x"),
+                          ("acercar", True), ("ninguno", 8)):
+            with self.assertRaises(ErrorEdicion, msg=(modo, pct)):
+                edicion.zoom(self.d, ["s1/A.MP4@10.0"], modo, pct=pct)
+        self.assertEqual(self.bytes(), antes)
+
+    def test_fundido_imagen_parciales_y_cero_lo_quita(self):
+        self.poner([te.trozo("A.MP4", 10.0, 18.0), te.trozo("B.MP4", 5.0, 9.0)])
+        edicion.fundido_imagen(self.d, ["s1/A.MP4@10.0", "s1/B.MP4@5.0"], entrada_s=0.5)
+        self.assertEqual([t["fundido_img_entrada_s"] for t in self.trozos()], [0.5, 0.5])
+        edicion.fundido_imagen(self.d, ["s1/A.MP4@10.0"], salida_s=0.25)
+        t = self.trozos()[0]
+        self.assertEqual((t["fundido_img_entrada_s"], t["fundido_img_salida_s"]), (0.5, 0.25))
+        edicion.fundido_imagen(self.d, ["s1/A.MP4@10.0"], entrada_s=0)
+        t = self.trozos()[0]
+        self.assertEqual(("fundido_img_entrada_s" in t, t["fundido_img_salida_s"]), (False, 0.25))
+        edicion.deshacer(self.d)
+        self.assertEqual(self.trozos()[0]["fundido_img_entrada_s"], 0.5)
+
+    def test_fundido_imagen_errores(self):
+        antes = self.bytes()
+        for kw in ({}, {"entrada_s": 1.1}, {"salida_s": -0.1}, {"entrada_s": "x"}, {"entrada_s": True}):
+            with self.assertRaises(ErrorEdicion, msg=kw):
+                edicion.fundido_imagen(self.d, ["s1/A.MP4@10.0"], **kw)
+        self.assertEqual(self.bytes(), antes)
+
+    def test_dividir_reparte_los_efectos(self):
+        t = te.trozo("A.MP4", 10.0, 18.0)
+        t.update(sonido="ambiente", nivel_db=-6, zoom="acercar", zoom_pct=12, fundido_img_entrada_s=0.5,
+                 fundido_img_salida_s=0.25)
+        self.poner([t])
+        edicion.dividir(self.d, "s1/A.MP4@10.0", 14.0)
+        a, b = self.trozos()
+        for x in (a, b):
+            self.assertEqual((x["sonido"], x["nivel_db"], x["zoom"], x["zoom_pct"]), ("ambiente", -6, "acercar", 12))
+        self.assertEqual((a.get("fundido_img_entrada_s"), a.get("fundido_img_salida_s")), (0.5, None))
+        self.assertEqual((b.get("fundido_img_entrada_s"), b.get("fundido_img_salida_s")), (None, 0.25))
+
+    def test_resumen_linea_sin_efectos_no_los_trae(self):
+        tm = next(s for s in edicion.resumen_linea(self.d)["segmentos"] if s["id"] == "s1")["tomas"][0]
+        self.assertFalse((set(elecciones.IMAGEN) | {"nivel_db"}) & set(tm), tm)
+        self.assertEqual(tm["sonido"], "mudo")
+
+    def test_resumen_linea_cuenta_los_efectos(self):
+        edicion.zoom(self.d, ["s1/A.MP4@10.0"], "acercar", pct=12)
+        edicion.sonido(self.d, ["s1/A.MP4@10.0"], "ambiente", nivel_db=-6)
+        edicion.fundido_imagen(self.d, ["s1/A.MP4@10.0"], salida_s=0.5)
+        tm = next(s for s in edicion.resumen_linea(self.d)["segmentos"] if s["id"] == "s1")["tomas"][0]
+        self.assertEqual((tm["sonido"], tm["nivel_db"], tm["zoom"], tm["zoom_pct"], tm["fundido_img_salida_s"]),
+                         ("ambiente", -6, "acercar", 12, 0.5))
+        self.assertNotIn("fundido_img_entrada_s", tm)
+
+
     def test_rehacer_devuelve_el_estado_de_despues(self):
         edicion.fijar_volumen(self.d, ["s1/A.MP4@10.0"], -12)
         despues = self.bytes()
@@ -1002,6 +1133,10 @@ class TestFotos(te.Base):
     def datos(self):
         return self.leer("estudio/fotos.json")
 
+    def bytes_fotos(self):
+        with open(self.fichero("fotos"), "rb") as f:
+            return f.read()
+
     def test_ordenar_y_deshacer(self):
         antes = self.datos()
         r = edicion.fotos_ordenar(self.d, "fotos", ["F3.jpg", "F1.jpg", "F2.jpg"])
@@ -1032,6 +1167,58 @@ class TestFotos(te.Base):
         self.assertEqual(self.datos()["giros"], {"F2.jpg": 270})
         with self.assertRaises(ErrorEdicion):
             edicion.foto_girar(self.d, "fotos", "F1.jpg", 45)
+
+    def test_zoom_de_fotos_varias_y_deshacer(self):
+        antes = self.bytes_fotos()
+        r = edicion.foto_zoom(self.d, "fotos", ["F1.jpg", "F2.jpg"], "acercar", pct=12)
+        self.assertEqual(self.datos()["efectos"], {"F1.jpg": {"zoom": "acercar", "zoom_pct": 12},
+                                                   "F2.jpg": {"zoom": "acercar", "zoom_pct": 12}})
+        self.assertEqual([c["ref"] for c in r["cambios"]], ["fotos/F1.jpg", "fotos/F2.jpg"])
+        self.assertEqual(r["cambios"][0]["campos"]["zoom"], {"antes": None, "despues": "acercar"})
+        edicion.foto_zoom(self.d, "fotos", "F1.jpg", "alejar")             # una sola, por nombre; respeta el pct
+        self.assertEqual(self.datos()["efectos"]["F1.jpg"], {"zoom": "alejar", "zoom_pct": 12})
+        edicion.foto_zoom(self.d, "fotos", "F1.jpg", "acercar", pct=8)
+        self.assertEqual(self.datos()["efectos"]["F1.jpg"], {"zoom": "acercar"})
+        for _ in range(3):
+            edicion.deshacer(self.d)
+        self.assertEqual(self.bytes_fotos(), antes)
+        self.assertNotIn("efectos", self.datos())
+
+    def test_zoom_ninguno_de_una_foto_se_conserva(self):
+        edicion.foto_zoom(self.d, "fotos", "F1.jpg", "acercar", pct=15)
+        edicion.foto_zoom(self.d, "fotos", "F1.jpg", "ninguno")
+        self.assertEqual(self.datos()["efectos"], {"F1.jpg": {"zoom": "ninguno"}})   # sin zoom sería el lento de siempre
+
+    def test_fundido_imagen_de_fotos(self):
+        edicion.foto_fundido_imagen(self.d, "fotos", ["F1.jpg", "F3.jpg"], entrada_s=0.5)
+        edicion.foto_fundido_imagen(self.d, "fotos", ["F3.jpg"], salida_s=1)
+        self.assertEqual(self.datos()["efectos"], {"F1.jpg": {"fundido_img_entrada_s": 0.5},
+                                                   "F3.jpg": {"fundido_img_entrada_s": 0.5, "fundido_img_salida_s": 1}})
+        edicion.foto_fundido_imagen(self.d, "fotos", ["F1.jpg", "F3.jpg"], entrada_s=0)
+        self.assertEqual(self.datos()["efectos"], {"F3.jpg": {"fundido_img_salida_s": 1}})
+
+    def test_efectos_de_fotos_errores_y_no_tocan_nada(self):
+        antes = self.bytes_fotos()
+        for f in (lambda: edicion.foto_zoom(self.d, "fotos", ["F1.jpg"], "dentro"),
+                  lambda: edicion.foto_zoom(self.d, "fotos", ["F1.jpg"], "acercar", pct=30),
+                  lambda: edicion.foto_zoom(self.d, "fotos", ["F1.jpg"], "ninguno", pct=8),
+                  lambda: edicion.foto_zoom(self.d, "fotos", ["NO.jpg"], "acercar"),
+                  lambda: edicion.foto_zoom(self.d, "fotos", ["A.MP4"], "acercar"),
+                  lambda: edicion.foto_zoom(self.d, "fotos", ["F1.jpg", "F1.jpg"], "acercar"),
+                  lambda: edicion.foto_zoom(self.d, "fotos", [], "acercar"),
+                  lambda: edicion.foto_fundido_imagen(self.d, "fotos", ["F1.jpg"]),
+                  lambda: edicion.foto_fundido_imagen(self.d, "fotos", ["F1.jpg"], entrada_s=2),
+                  lambda: edicion.foto_fundido_imagen(self.d, "fotos", ["NO.jpg"], entrada_s=0.5)):
+            with self.assertRaises(ErrorEdicion):
+                f()
+        self.assertEqual(self.bytes_fotos(), antes)
+
+    def test_las_demas_ordenes_de_fotos_conservan_los_efectos(self):
+        edicion.foto_zoom(self.d, "fotos", "F1.jpg", "acercar", pct=12)
+        edicion.foto_girar(self.d, "fotos", "F1.jpg", 90)
+        edicion.foto_estado(self.d, "fotos", "F1.jpg", False)       # quitada del montaje: sus efectos se guardan
+        edicion.fotos_compases(self.d, "fotos", 1)
+        self.assertEqual(self.datos()["efectos"], {"F1.jpg": {"zoom": "acercar", "zoom_pct": 12}})
 
     def test_final_unica(self):
         edicion.foto_final(self.d, "fotos", "F1.jpg")
