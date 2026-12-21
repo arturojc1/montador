@@ -6885,6 +6885,38 @@ class TestCajonFragmento(unittest.TestCase):
         self.assertNotRegex(tramo, r"outline")
 
 
+# --- el autoguardado de Escenas conserva los campos de efectos del trozo --------------------------------------------------------
+ARNES_CAMPOS = ARNES_EDICION.split("// 2 segmentos de 120 bpm")[0] + r"""
+(async () => {
+  for (let k = 0; k < 40; k++) await esperar();
+  const EFECTOS = { sonido: "ambiente", nivel_db: -9, zoom: "acercar", zoom_pct: 12, fundido_img_entrada_s: 0.5, fundido_img_salida_s: 0.25 };
+  ctx.__trozos = [
+    { archivo: "A.mp4", entrada_s: 1, salida_s: 5, estado: "elegido", ancla: null, voz: false, origen: "propuesta", ...EFECTOS, _id: 1, _el: null, fecha: "x" },
+    { archivo: "B.mp4", entrada_s: 2, salida_s: 6, estado: "elegido", ancla: null, voz: true, origen: "propuesta", volumen_db: -3, _id: 2 }];
+  run(`st.esc.trozos = __trozos`);
+  run(`ajustar(st.esc.trozos[0], "salida_s", 7, false, false)`);             // se edita otra cosa
+  console.log(JSON.stringify({ cuerpo: run(`paraServidor()`), efectos: EFECTOS }));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestAutoguardadoConservaEfectos(unittest.TestCase):
+    def test_los_campos_de_efectos_viajan_en_el_guardado(self):
+        import json
+        r = subprocess.run([NODE, "-e", ARNES_CAMPOS, "--", JS], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        d = json.loads(r.stdout.strip().splitlines()[-1])
+        a, b = d["cuerpo"]
+        self.assertEqual(a["salida_s"], 7)
+        for k, v in d["efectos"].items():
+            self.assertEqual(a[k], v, k)                                   # mover un asa no borra sonido, zoom ni fundidos de imagen
+        self.assertNotIn("sonido", json.dumps(b))                          # y un trozo sin efectos no inventa ninguno
+        self.assertEqual(b["volumen_db"], -3)
+        with open(os.path.join(WEB, "estudio.js"), encoding="utf-8") as f:
+            self.assertIn("E.trozos = d.trozos.map(t => ({ ...t, _id: st.sigId++ }))", f.read())   # al cargar se conserva todo lo que trae el trozo
+
+
 @unittest.skipUnless(NODE, "no hay node")
 class TestCajonMaterial(unittest.TestCase):
     @classmethod
