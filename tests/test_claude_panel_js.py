@@ -117,6 +117,23 @@ class TestResumen(unittest.TestCase):
         self.assertEqual(len(r["filas"]), 1, r)
         self.assertEqual(r["filas"][0]["cambios"], ["movido tras GX011190", "dividido en 0:15,4"])
 
+    def test_trozo_nuevo_sale_como_anadido(self):
+        nuevo = {"ref_antes": None, "ref": "dia1/GX011150.MP4@5.0", "campos": {"entrada_s": {"antes": None, "despues": 5.0},
+                                                                               "salida_s": {"antes": None, "despues": 9.05}}}
+        r = resumen([accion("n", "trozo nuevo", [nuevo])])
+        self.assertEqual([(f["nombre"], f["cambios"]) for f in r["filas"]], [("GX011150", ["añadido 0:05,0–0:09,1"])])
+
+    def test_sustituir_por_archivo_muestra_lo_nuevo_y_no_es_un_dividir(self):
+        # el viejo (mismo vídeo que lo nuevo) pasa a propuesto: no es la madre de nada
+        viejo = cambio(self.R, self.R, estado=("elegido", "propuesto"))
+        nuevo = {"ref_antes": None, "ref": "dia1/GX011193.MP4@40.0", "campos": {"entrada_s": {"antes": None, "despues": 40.0},
+                                                                                "salida_s": {"antes": None, "despues": 46.0}}}
+        r = resumen([accion("s", "trozo sustituir", [viejo, nuevo])])
+        textos = [t for f in r["filas"] for t in f["cambios"]]
+        self.assertTrue(any(t.startswith("añadido 0:40,0") for t in textos), r)
+        self.assertFalse(any("dividido" in t for t in textos), r)
+        self.assertEqual(len(r["filas"]), 2)
+
     def test_fotos(self):
         r = resumen([accion("g", "foto girar", [cambio("fotos/IMG_1.jpg", "fotos/IMG_1.jpg", giro=(0, 90))]),
                      accion("o", "foto orden", [cambio("fotos/A.jpg", "fotos/A.jpg", orden=(0, 1)),
@@ -156,8 +173,12 @@ class TestEstadoYPeticiones(unittest.TestCase):
         self.assertEqual(evaluar('estadoDeOrden("montador trozo ajustar dia1/GX011193.MP4@11.9 --salida 3 --json")',
                                  'estadoDeOrden("montador segmento comprobar dia1 --json")',
                                  'estadoDeOrden("montador linea --json")',
-                                 'estadoDeOrden("ls -la")'),
-                         ["Ajustando GX011193…", "Comprobando dia1…", "Leyendo la línea…", "Trabajando…"])
+                                 'estadoDeOrden("ls -la")',
+                                 'estadoDeOrden("montador trozo nuevo dia1 GX011150.MP4 --entrada 5 --compases 2 --json")',
+                                 'estadoDeOrden("montador trozo sustituir dia1/GX011193.MP4@11.9 --por dia1/GX011150.MP4@5 --json")',
+                                 'estadoDeOrden("montador segmento material dia1 --json")'),
+                         ["Ajustando GX011193…", "Comprobando dia1…", "Leyendo la línea…", "Trabajando…", "Añadiendo GX011150…",
+                          "Sustituyendo GX011193…", "Mirando el material de dia1…"])
 
     def test_peticiones(self):
         self.assertEqual(evaluar('peticionesRapidas([])', 'peticionesRapidas([{tipo: "video"}])',

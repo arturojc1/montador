@@ -678,6 +678,46 @@ class TestMaterial(te.Base):
         b = [x for x in self.trozos() if x["archivo"] == "B.MP4"][0]
         self.assertEqual((b["estado"], b["tras"]), ("elegido", "inicio"))
 
+    def orden(self):
+        """Los trozos elegidos del segmento en el orden en que sonarán (la regla del estudio: `_claves_orden`)."""
+        ts = [t for t in self.trozos() if t["estado"] == "elegido"]
+        cs = [dict(t, _i=i, _inicio={"B.MP4": 0, "A.MP4": 100, "Móvil/C.MP4": 200}[t["archivo"]] + t["entrada_s"])
+              for i, t in enumerate(ts)]
+        claves, _ = elecciones._claves_orden(cs)
+        return [f'{t["archivo"].split("/")[-1][0]}{t["entrada_s"]:g}' for _, t in sorted(zip((claves[c["_i"]] for c in cs), ts), key=lambda x: x[0])]
+
+    def test_nuevo_en_el_mismo_hueco_dos_veces_queda_donde_se_soltó(self):
+        self.poner([te.trozo("B.MP4", 5.0, 9.05), te.trozo("A.MP4", 10.0, 14.05)])
+        edicion.nuevo(self.d, "s1", "Móvil/C.MP4", 3.0, duracion_s=4, tras="s1/B.MP4@5.0")
+        self.assertEqual(self.orden(), ["B5", "C3", "A10"])
+        edicion.nuevo(self.d, "s1", "B.MP4", 30.0, duracion_s=4, tras="s1/B.MP4@5.0")      # otra vez en el hueco B|…
+        self.assertEqual(self.orden(), ["B5", "B30", "C3", "A10"])                          # justo tras B, no tras M
+        edicion.deshacer(self.d)
+        self.assertEqual(self.orden(), ["B5", "C3", "A10"])
+
+    def test_nuevo_dos_veces_al_principio_la_ultima_va_la_primera(self):
+        self.poner([te.trozo("B.MP4", 5.0, 9.05), te.trozo("A.MP4", 10.0, 14.05)])
+        edicion.nuevo(self.d, "s1", "Móvil/C.MP4", 3.0, duracion_s=4, inicio=True)
+        edicion.nuevo(self.d, "s1", "B.MP4", 30.0, duracion_s=4, inicio=True)
+        self.assertEqual(self.orden(), ["B30", "C3", "B5", "A10"])
+
+    def test_mover_elegir_en_el_mismo_hueco_dos_veces_y_al_principio(self):
+        self.poner([te.trozo("B.MP4", 5.0, 9.05), te.trozo("A.MP4", 10.0, 14.05),
+                    te.trozo("Móvil/C.MP4", 3.0, 7.05, estado="propuesto"), te.trozo("Móvil/C.MP4", 30.0, 34.05, estado="propuesto")])
+        edicion.mover(self.d, ["s1/Móvil/C.MP4@3.0"], tras="s1/B.MP4@5.0", elegir=True)
+        edicion.mover(self.d, ["s1/Móvil/C.MP4@30.0"], tras="s1/B.MP4@5.0", elegir=True)
+        self.assertEqual(self.orden(), ["B5", "C30", "C3", "A10"])
+        edicion.mover(self.d, ["s1/A.MP4@10.0"], inicio=True)
+        edicion.mover(self.d, ["s1/B.MP4@5.0"], inicio=True)
+        self.assertEqual(self.orden(), ["B5", "A10", "C30", "C3"])                           # lo que iba al principio sigue tras lo último movido
+
+    def test_mover_varios_y_los_que_iban_tras_el_destino_pasan_tras_el_ultimo(self):
+        self.poner([te.trozo("B.MP4", 5.0, 9.05), te.trozo("A.MP4", 10.0, 14.05),
+                    te.trozo("Móvil/C.MP4", 3.0, 7.05), te.trozo("Móvil/C.MP4", 30.0, 34.05)])
+        edicion.mover(self.d, ["s1/Móvil/C.MP4@3.0"], tras="s1/B.MP4@5.0")
+        edicion.mover(self.d, ["s1/Móvil/C.MP4@30.0", "s1/A.MP4@10.0"], tras="s1/B.MP4@5.0")
+        self.assertEqual(self.orden(), ["B5", "C30", "A10", "C3"])
+
     def test_nuevo_sin_estudio_pide_proponer_antes(self):
         # crear estudio/<sid>.json haría que `montador proponer` no tocase ese segmento («ya tiene estudio»)
         os.unlink(self.fichero("s1"))

@@ -6532,8 +6532,10 @@ class TestCajonGestos(unittest.TestCase):
         tramo = self.css[i:]
         self.assertNotIn("acento", tramo)
         self.assertNotRegex(tramo, r"border(?!-radius|: none)")
-        self.assertRegex(tramo, r"\.ficha \{[^}]*touch-action: none")
+        self.assertRegex(tramo, r"\.cajon-lienzo > \.ficha \{[^}]*touch-action: none")
         self.assertIn(".tl-insercion", self.css)
+        # las fichas de Claude (`span.ficha` del panel) no heredan nada del cajón: sus reglas llevan siempre el ámbito del cajón
+        self.assertIsNone(re.search(r"^\.ficha(?:\.[\w-]+)*(?::\w+)? \{[^}]*(position: absolute|height: 62px|touch-action)", self.css, re.M))
 
 
 @unittest.skipUnless(NODE, "no hay node")

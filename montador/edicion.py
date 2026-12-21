@@ -470,7 +470,9 @@ def _editar(d, refs, mutar, anadir=None, sids=(), retocar=None, agregar=None):
                 previo = elecciones.cargar(d, sid)
             except (ValueError, OSError) as x:
                 raise ErrorEdicion(str(x)) from None
-            antes[sid] = previo if previo is not None else []      # sin estudio/<sid>.json: parte de uno vacío
+            if previo is None:
+                raise ErrorEdicion(f"el segmento {sid} aún no tiene propuesta (créala antes con `montador proponer`; la app no tiene botón para ello)")
+            antes[sid] = previo
             datos[sid] = json.loads(json.dumps(antes[sid]))
     # a qué trozo apunta cada `tras` (en el estado de antes)
     destinos = {}
@@ -563,7 +565,7 @@ def _editar(d, refs, mutar, anadir=None, sids=(), retocar=None, agregar=None):
             with open(os.path.join(d, rel), "rb") as f:
                 contenido[rel] = f.read()
         except FileNotFoundError:
-            contenido[rel] = None       # un segmento sin estudio aún: si falla, se quita lo escrito
+            contenido[rel] = None       # hoy no ocurre (ninguna edición crea un estudio nuevo), pero es inocuo: si falla, se quita lo escrito
     aparte = _aparcar(carpeta)
     escritos = []
     try:
@@ -882,8 +884,8 @@ def nuevo(d, sid, archivo, entrada_s, salida_s=None, duracion_s=None, compases=N
     """Añade al segmento un trozo `elegido` (origen «añadido») del vídeo `archivo`, que ha de estar en el material del
     segmento. El final, con una de: `salida_s`, `duracion_s` o `compases` (lo que ocupan n compases en cualquier punto
     del tramo, más MARGEN_2C; sin tramo, 4 s). Sin `tras` (una ref) ni `inicio`, va en su hora. Rechaza un rango fuera del
-    vídeo o que solape con otro trozo elegido del mismo vídeo. Si el segmento aún no tiene `estudio/<sid>.json`, parte de
-    uno vacío y lo crea (deshacer lo quita). El trozo nuevo sale en `cambios` con `ref_antes` null."""
+    vídeo o que solape con otro trozo elegido del mismo vídeo. Si el segmento aún no tiene `estudio/<sid>.json`, lo rechaza
+    (crearlo haría que `proponer` lo diera por hecho). El trozo nuevo sale en `cambios` con `ref_antes` null."""
     avisos_nuevo = []
     if sum(x is not None for x in (salida_s, duracion_s, compases)) != 1:
         raise ErrorEdicion("da una de salida_s, duracion_s o compases")
@@ -897,7 +899,7 @@ def nuevo(d, sid, archivo, entrada_s, salida_s=None, duracion_s=None, compases=N
         raise ErrorEdicion(str(x)) from None
     if trozos is None:
         # crearlo haría que `montador proponer` dejase de proponer en este segmento («ya tiene estudio»)
-        raise ErrorEdicion(f"el segmento {sid} aún no tiene propuesta: lanza `montador proponer` antes de añadir material")
+        raise ErrorEdicion(f"el segmento {sid} aún no tiene propuesta (créala antes con `montador proponer`; la app no tiene botón para ello)")
     if salida_s is not None:
         salida = _num(salida_s, "salida_s")
     elif duracion_s is not None:
@@ -927,7 +929,19 @@ def nuevo(d, sid, archivo, entrada_s, salida_s=None, duracion_s=None, compases=N
                "voz": bool(voz), "origen": "añadido"}
     if marca is not None:
         nuevo_t["tras"] = marca
-    r = _editar(d, [], None, sids=(sid,), agregar=lambda datos: [(sid, nuevo_t)])
+    # lo que ya iba tras ese trozo (o al principio) pasa a ir tras el nuevo: queda justo detrás del destino, no un sitio a la derecha
+    if marca == "inicio":
+        hijos = [i for i, t in enumerate(trozos) if t.get("tras") == "inicio"]
+    elif marca is not None:
+        hijos = _dependientes(trozos, _buscar(trozos, tras, *_partir(tras)))
+    else:
+        hijos = []
+
+    def retocar(datos):
+        for i in hijos:
+            datos[sid][i]["tras"] = {"archivo": clave, "entrada_s": entrada}
+
+    r = _editar(d, [], None, sids=(sid,), agregar=lambda datos: [(sid, nuevo_t)], retocar=retocar)
     r["avisos"] = avisos_nuevo + r["avisos"]
     return r
 
@@ -1062,6 +1076,25 @@ def mover(d, refs, tras=None, inicio=False, en_su_hora=False, elegir=False):
         destino_t = trozos_t[j]
 
     extra = {"estado": "elegido"} if elegir else {}
+    # lo que ya iba tras el destino (o al principio) pasa a ir tras el último de los movidos: lo movido queda justo detrás
+    # del destino (el desempate por orden del fichero lo dejaría un sitio a la derecha de lo que ya iba allí)
+    reapuntar = {}
+    if not en_su_hora:
+        movidos = [resolver_ref(d, r) for r in refs]
+        for sid_m in dict.fromkeys(m[0] for m in movidos):
+            if tras and sid_m != destino[0]:
+                continue
+            ts = _trozos(d, sid_m)
+            propios = [i for s_, i in movidos if s_ == sid_m]
+            hijos = _dependientes(ts, destino[1]) if tras else [i for i, t in enumerate(ts) if t.get("tras") == "inicio"]
+            ultimo = ts[propios[-1]]
+            reapuntar[sid_m] = ([i for i in hijos if i not in propios],
+                                {"archivo": ultimo["archivo"], "entrada_s": ultimo["entrada_s"]})
+
+    def retocar(datos):
+        for sid_m, (hijos, clave_u) in reapuntar.items():
+            for i in hijos:
+                datos[sid_m][i]["tras"] = dict(clave_u)
 
     def mutar(k, t, ctx, avisos):
         if en_su_hora:
@@ -1077,7 +1110,7 @@ def mover(d, refs, tras=None, inicio=False, en_su_hora=False, elegir=False):
             avisos.append(f"{ref_de(ctx[k][0], t)}: está anclado ({t['ancla']}); el «tras» no se aplica")
         return {"tras": nuevo, **extra}
 
-    return _editar(d, refs, mutar)
+    return _editar(d, refs, mutar, retocar=retocar)
 
 
 def fijar_ancla(d, ref, ancla):
