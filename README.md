@@ -54,7 +54,13 @@ Un 4K gasta bastante memoria: la app lanza la final con un tope (ver [app/README
 tú igual, con `systemd-run --user --scope -p MemoryMax=<~60 % de la RAM> -p MemorySwapMax=0 -p OOMPolicy=continue nice -n 10 bin/montador final --confirmado …`.
 
 `bin/montador --help` lista todas, también las de edición (`linea`, `trozo`, `segmento`, `foto`, `deshacer` y `rehacer`), que son las
-que usa el Claude de la app.
+que usa el Claude de la app. Para el material que ya está grabado: `segmento material SID` lista los vídeos del segmento con sus
+rangos, `trozo nuevo SID ARCHIVO --entrada S (--salida S | --duracion S | --compases N) [--tras REF | --inicio]` añade un trozo y
+`trozo sustituir REF --por REF2` (o `--por ARCHIVO --entrada S`) cambia un clip por otro.
+
+El estudio tiene además un **cajón de material** en la Línea (botón «Material»): los vídeos del segmento que suena, con lo ya usado;
+se arrastran a un hueco entre clips (insertar) o sobre un clip (sustituir) y con un clip elegido se pueden probar las alternativas
+(ver la [guía](docs/GUIA.md#el-cajón-de-material)).
 
 ## App de escritorio
 

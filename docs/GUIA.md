@@ -152,6 +152,24 @@ a los compases). Puedes **escuchar el tramo**, o escucharlo **con metrónomo** p
 Con **Mayúsculas + clic** marcas dónde empieza el estribillo (vale para todos los segmentos con esa canción).
 Si sale el aviso **«Revisar»**, el ritmo detectado es dudoso: escúchalo con el metrónomo y díselo a Claude.
 
+### El cajón de material
+El botón **Material** de la barra de la Línea abre una franja con los vídeos grabados del segmento que suena (el del
+cabezal), uno por ficha y en orden de grabación. Cada ficha lleva su miniatura, la hora, la duración y una barra con el vídeo
+entero y sus rangos (verde: en el montaje; gris: descartado; el color de «propuesto» para lo que el motor sugirió). Las
+fichas atenuadas ya están en el montaje; «sin usar» marca las que no tienen ningún trozo. Un clic en una ficha la reproduce
+en el monitor.
+
+- **Insertar:** arrastra una ficha a un hueco entre dos clips del segmento (la línea blanca marca el sitio). Si el vídeo
+  tiene un trozo propuesto, se elige y se mueve ahí; si no, se crea un trozo nuevo de 2 compases desde el principio de su
+  primera parte sin usar.
+- **Sustituir:** suelta la ficha sobre un clip. El clip viejo pasa a propuesto y lo nuevo hereda su sitio y su duración.
+- **Alternativas:** con un clip elegido se resaltan las fichas de su mismo vídeo y las grabadas a menos de 2 minutos. Cada
+  una tiene **Probar**: se reproduce en bucle en el monitor, durante lo que dura el clip, con la música de la Línea en ese
+  tramo. No se cambia nada hasta pulsar **Usar aquí** (sustituye el clip elegido). **Parar**, Esc o mover el cabezal lo dejan.
+- Nada se edita hasta soltar; Esc cancela el arrastre. Insertar hace sobrar material y el motor acorta otros clips: el
+  aviso sale en la barra de estado. Todo se deshace con ↶. Por la línea de órdenes: `segmento material`, `trozo nuevo` y
+  `trozo sustituir` (ver el README).
+
 ### Guardar
 Todo se guarda solo: los clics, al momento; lo que escribes, 400 ms después del último cambio, y un recorte
 arrastrado, al soltarlo. Cada pestaña dice «Guardado», «Guardando…» o «No guardado: motivo». Si un guardado se

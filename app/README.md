@@ -128,6 +128,10 @@ al analizar la música o al abrir la Línea; si falta, la Línea dibuja la energ
   `--progreso`). La CLI a mano no lleva tope: se pone igual, a mano (ver el README).
 - **Edición directa:** recortar y reordenar tomas en la línea llaman a las operaciones `editar` y `deshacer` de la
   API (las mismas que usa Claude), y todo cambio se puede deshacer.
+- **Cajón de material (0.6.0):** la operación `material {sid}` da los vídeos del segmento con sus rangos, y `editar` admite
+  las acciones `nuevo` y `sustituir`. Arrastrar una ficha a un hueco o sobre un clip, y «Usar aquí» tras «Probar», las usan
+  (sustituir; insertar con `nuevo`, o `estado` + `mover` si hay un trozo propuesto). Los gestos usan `pointer` events, no con
+  arrastrar y soltar de HTML, que en WebKitGTK es poco fiable.
 - **Calidad de previsualización** (Ver ›): `calidad_previa` en los ajustes, `"normal"` o `"ligera"`; el menú manda
   el evento `calidad-previa` a la página. Los proxies ligeros (426×240, `crf 30`, sin B-frames, un keyframe cada
   12 fotogramas) están en `.cache/proxies-240/` y se generan al elegir «Ligera» (comando `generar_ligeros`, eventos
