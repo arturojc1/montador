@@ -833,12 +833,12 @@ input[type=text] { padding-block: calc(3px + .145em) calc(3px - .145em); }
 /* el cuerpo del cajón: las fichas a la izquierda y, al elegir una, el panel «Fragmento» a la derecha */
 .cajon-cuerpo { flex: 1 1 0; min-height: 0; display: flex; }
 .cajon-lista { min-width: 0; }
-.frag { flex: 0 1 560px; min-width: 400px; display: flex; flex-direction: column; gap: 3px; padding: 1px 8px 3px; border-left: 1px solid var(--borde); font-size: 12px; }
+.frag { flex: 0 1 560px; min-width: 260px; overflow-x: hidden; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; padding: 1px 8px 3px; border-left: 1px solid var(--borde); font-size: 12px; }
 .frag[hidden] { display: none; }
 .frag.ocupado { opacity: .5; pointer-events: none; }                      /* una edición en curso: se ve, atenuado y sin gestos */
 .frag-cab { flex: none; height: 20px; display: flex; align-items: center; gap: 8px; min-width: 0; }
 .frag-cab .rotulo { font-weight: 700; flex: none; }
-.frag-trozo { flex: none; height: 20px; max-width: 230px; padding-block: 0; padding-inline: 4px; font-size: 11px; }
+.frag-trozo { flex: 0 1 230px; min-width: 60px; height: 20px; padding-block: 0; padding-inline: 4px; font-size: 11px; }
 .frag-tiempos { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--suave); font-family: var(--dato); font-size: 11px; }
 .frag-cab button { flex: none; height: 18px; padding: 0 8px; font-size: 11px; line-height: 16px; }
 .frag-barra { position: relative; flex: none; height: 14px; margin: 2px 6px; background: var(--hilo); border-radius: 1px; cursor: pointer; touch-action: none; -webkit-user-select: none; user-select: none; }
@@ -852,14 +852,14 @@ input[type=text] { padding-block: calc(3px + .145em) calc(3px - .145em); }
 .frag-rango.borrador { background: var(--toma); opacity: .7; }
 .frag-asa { position: absolute; top: -3px; bottom: -3px; width: 8px; margin-left: -4px; border-radius: var(--radio); background: var(--tinta); cursor: ew-resize; touch-action: none; }
 .frag-asa::before { content: ""; position: absolute; inset: -2px -6px; }      /* zona de agarre más ancha que el asa */
-.frag-fila { flex: none; height: 24px; display: flex; align-items: center; gap: 10px; min-width: 0; }
+.frag-fila { flex: none; min-height: 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 3px 10px; min-width: 0; }      /* a anchos pequeños la fila envuelve y el panel se desplaza, no desborda */
 .frag-fila .grupo { margin: 0; gap: 2px; flex: none; }
 .frag-fila .grupo button { height: 22px; padding: 0 7px; font-size: 11px; line-height: 20px; }
 .frag-fila .casilla { flex: none; font-size: 11px; }
-.frag-orden { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 4px; font-size: 11px; }
+.frag-orden { flex: 1 1 150px; min-width: 0; display: flex; align-items: center; gap: 4px; font-size: 11px; }
 .frag-orden .etq { flex: none; color: var(--suave); }
 .frag-orden select { flex: 1 1 0; min-width: 0; height: 22px; padding-block: 0; padding-inline: 4px; font-size: 11px; }
-.frag-comentario { flex: 1 1 0; min-width: 60px; height: 22px; padding-block: 0; padding-inline: 5px; font-size: 11px; background: var(--tarjeta); border: 1px solid var(--borde); border-radius: var(--radio); }
+.frag-comentario { flex: 1 1 110px; min-width: 60px; height: 22px; padding-block: 0; padding-inline: 5px; font-size: 11px; background: var(--tarjeta); border: 1px solid var(--borde); border-radius: var(--radio); }
 .frag-fila :disabled { opacity: .45; cursor: default; }
 
 /* arrastrar una ficha del cajón a la Línea y probarla */

@@ -37,7 +37,7 @@ function teclaDe(ev) {
 }
 
 const SELECTOR_CAMPO = "input:not([type=checkbox]), textarea, select";   // el checkbox queda fuera a propósito: Espacio reproduce aunque el foco esté en «Seguir el cabezal»
-const SELECTOR_PROPIO = '[role="separator"], [role="slider"], [role="listbox"], #lin-segs, ul[tabindex], ol[tabindex]';   // controles que usan las flechas, Inicio y Fin
+const SELECTOR_PROPIO = '[role="separator"], [role="listbox"], #lin-segs, ul[tabindex], ol[tabindex]';   // controles que usan las flechas, Inicio y Fin
 
 /** ¿El foco está en un campo donde se escribe? (Sin `instanceof`: este fichero va antes que nada.) */
 function enCampo(el) {
@@ -49,9 +49,16 @@ function enControlPropio(el) {
   return !!el && typeof el.closest === "function" && !!el.closest(SELECTOR_PROPIO);
 }
 
+/** ¿Es una tecla propia de un control deslizante (← → Inicio Fin) con el foco en uno? El resto (Espacio, Ctrl+Z…) sigue siendo de la Línea. */
+function teclaDeDeslizador(ev) {
+  const el = ev.target;
+  return !!el && typeof el.closest === "function" && !!el.closest('[role="slider"]') && !(ev.ctrlKey || ev.metaKey || ev.altKey)
+    && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(ev.key);
+}
+
 /** Ejecuta la orden de `zona` (o global) cuyo atajo es el del evento. Devuelve si hubo una; el que llama hace `preventDefault`. */
 function despachar(ev, zona) {
-  if (enCampo(ev.target) || enControlPropio(ev.target)) return false;
+  if (enCampo(ev.target) || enControlPropio(ev.target) || teclaDeDeslizador(ev)) return false;
   const k = teclaDe(ev);
   if (!k) return false;
   const o = ORDENES.find(x => (x.zona === zona || x.zona === "global") && x.teclas.includes(k) && (!x.disponible || x.disponible()));

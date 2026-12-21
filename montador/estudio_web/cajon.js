@@ -92,7 +92,12 @@ function vaciarCajon(texto) {
   CJ.els.clear();
   $("#cajon-lienzo").style.width = "0px";
   $("#cajon-estado").textContent = texto;
-  if (CJ.frag) pintarFragmento();             // sin fichas no hay nada que editar: el panel se cierra
+  if (CJ.previa !== null) {                   // sin fichas no hay nada que previsualizar ni editar: se cierra todo, también el monitor
+    const c = CJ.conservar;
+    CJ.conservar = false;
+    cerrarPrevia();
+    CJ.conservar = c;
+  }
 }
 
 /** Las fichas del segmento actual; mientras se vuelve a pedir, las de antes. */
@@ -633,6 +638,7 @@ function datosDelTrozo(r) {
 }
 
 function abrirFragmento(v) {
+  cambiarComentarioFragmento();                  // un comentario tecleado y sin confirmar no se pierde al cambiar de ficha
   const r = trozoInicial(v);
   CJ.frag = { archivo: v.archivo, entrada: r ? r.entrada_s : null, borrador: null, otros: [] };
   pintarFragmento();
@@ -640,6 +646,7 @@ function abrirFragmento(v) {
 
 function ocultarFragmento() {
   cancelarAsa();
+  cambiarComentarioFragmento();                  // ni al cerrar el panel (mover el cabezal cierra antes de que el campo pierda el foco)
   CJ.frag = null;
   const p = $("#frag");
   if (p) p.hidden = true;
@@ -653,7 +660,10 @@ function situarFragmento(entrada, salida, dur) {
   const e = pct(entrada, dur), s = pct(salida, dur);
   rg.style.left = e; rg.style.width = `${(Math.max(0, (salida - entrada) / (dur || 1)) * 100).toFixed(2)}%`;
   a1.style.left = e; a2.style.left = s;
-  a1.setAttribute("aria-valuenow", String(entrada)); a2.setAttribute("aria-valuenow", String(salida));
+  for (const [a, v] of [[a1, entrada], [a2, salida]]) {
+    a.setAttribute("aria-valuemin", "0"); a.setAttribute("aria-valuemax", String(dur));
+    a.setAttribute("aria-valuenow", String(v)); a.setAttribute("aria-valuetext", seg(v, 2));
+  }
   $("#frag-tiempos").textContent = `${num(entrada, 2)} – ${num(salida, 2)} s · Rango ${seg(salida - entrada, 2)}`;
 }
 
@@ -731,6 +741,7 @@ function pintarFragmento() {
   for (const est of FRAG_ESTADOS) {
     const b = $(`#frag-estado-${est}`);
     b.classList.toggle("activo", !!r && r.estado === est);
+    b.setAttribute("aria-pressed", String(!!r && r.estado === est));
     b.disabled = !r;
     b.title = r ? "" : "Añade el rango al montaje para darle un estado";
   }
@@ -747,13 +758,16 @@ function pintarFragmento() {
 /** Manda una edición del panel por la op `editar` y recarga la Línea; mientras tanto, la previsualización se queda. Si el motor la
  * rechaza, el mensaje sale en la barra de estado de la Línea (lo dice `aplicarEdicion`) y el panel vuelve a lo que hay. */
 async function editarFragmento(cuerpo, entrada = null) {
-  if (!CJ.frag || (typeof EDL !== "undefined" && EDL.ocupado)) return false;
-  if (entrada != null) CJ.frag.entrada = entrada;
+  const f = CJ.frag;
+  if (!f || (typeof EDL !== "undefined" && EDL.ocupado)) return false;
+  const antes = f.entrada;
+  if (entrada != null) f.entrada = entrada;          // por adelantado: el material nuevo puede llegar enseguida y ha de encontrar el trozo; si el motor no acepta, vuelve
   CJ.conservar = true;
   $("#frag").classList.add("ocupado");
   let ok = false;
   try { ok = await aplicarEdicion(cuerpo, cuerpo.refs || []); }
   finally { CJ.conservar = false; }
+  if (!ok && entrada != null && CJ.frag === f) f.entrada = antes;
   if (CJ.frag) pintarFragmento();          // rechazado: lo de antes; aceptado: lo de antes hasta que llegue el material nuevo
   return ok;
 }
@@ -817,17 +831,30 @@ function anadirFragmento() {
 // --- las asas ---------------------------------------------------------------------------------------------------------------
 /** Entre qué valores se mueve el asa: el inicio no pasa del fin menos el mínimo, y el fin no baja del inicio más el mínimo (ni del vídeo). */
 function limitesDeAsa(lado, e) {
-  return lado === "entrada" ? [0, Math.max(0, e.salida - e.min)] : [Math.min(e.dur, e.entrada + e.min), e.dur];
+  const [lo, hi] = lado === "entrada" ? [0, Math.max(0, e.salida - e.min)] : [Math.min(e.dur, e.entrada + e.min), e.dur];
+  return [Math.ceil(lo * 100 - 1e-6) / 100, Math.floor(hi * 100 + 1e-6) / 100];       // las centésimas hacia dentro: ni menos del mínimo ni más allá del vídeo
 }
 
 const aCentesimas = t => Math.round(t * 100) / 100;
+
+/** Dónde estaba el monitor (y si sonaba), para devolverlo ahí si el gesto se cancela o el motor lo rechaza. */
+function monitorAhora() {
+  const vm = videoPrevia();
+  return { t: vm.currentTime, sonando: !vm.paused };
+}
+
+function restaurarMonitor(m) {
+  const vm = videoPrevia();
+  vm.currentTime = m.t;
+  if (m.sonando) vm.play().catch(() => {}); else vm.pause();
+}
 
 function asaPulsar(ev, lado) {
   if (ev.button !== 0 || CJ.asa || (typeof EDL !== "undefined" && EDL.ocupado)) return;
   const e = estadoFragmento();
   if (!e || !e.dur) return;
   const el = $(`#frag-asa-${lado}`), r = $("#frag-barra").getBoundingClientRect();
-  const g = { lado, el, e, sid: CJ.sid, archivo: e.v.archivo, x0: ev.clientX, ancho: r.width || 1, ini: lado === "entrada" ? e.entrada : e.salida, t: null, activo: false, id: ev.pointerId, raf: 0 };
+  const g = { lado, el, e, sid: CJ.sid, archivo: e.v.archivo, x0: ev.clientX, ancho: r.width || 1, ini: lado === "entrada" ? e.entrada : e.salida, t: null, activo: false, id: ev.pointerId, raf: 0, previo: monitorAhora() };
   g.mover = x => asaMover(g, x);
   g.soltar = x => asaSoltar(g, x);
   g.cancelar = () => { if (CJ.asa === g) cancelarAsa(); };
@@ -870,6 +897,7 @@ function limpiarAsa(g) {
   if (g.raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(g.raf);
   g.raf = 0;
   try { if (g.el && typeof g.el.releasePointerCapture === "function") g.el.releasePointerCapture(g.id); } catch (x) { /* ya soltada */ }
+  if (g.el && typeof g.el.blur === "function") g.el.blur();       // el foco es para el teclado: tras arrastrar con el puntero, Espacio y Ctrl+Z vuelven a la Línea
   if (CJ.asa === g) CJ.asa = null;
 }
 
@@ -878,7 +906,7 @@ function cancelarAsa() {
   const g = CJ.asa;
   if (!g) return false;
   limpiarAsa(g);
-  if (g.activo) pintarFragmento();
+  if (g.activo) { restaurarMonitor(g.previo); pintarFragmento(); }
   return true;
 }
 
@@ -888,13 +916,16 @@ function asaSoltar(g, ev) {
   const mismo = CJ.sid === g.sid && CJ.previa === g.archivo;
   limpiarAsa(g);
   CJ.finAsa = performance.now();
-  if (!g.activo || !mismo || Math.abs(g.t - g.ini) < 0.005) { if (g.activo) pintarFragmento(); return; }      // sin moverse o sin cambio: nada que mandar
-  confirmarAsa(g.lado, g.t);
+  if (!g.activo || !mismo || Math.abs(g.t - g.ini) < 0.005) {                    // sin moverse o sin cambio: nada que mandar
+    if (g.activo) { if (mismo) restaurarMonitor(g.previo); pintarFragmento(); }
+    return;
+  }
+  confirmarAsa(g.lado, g.t, g.previo);
 }
 
 /** Aplica un valor nuevo de inicio o fin: un `ajustar` (una sola edición) o, sin trozos, el borrador. El monitor enseña el cambio:
  * el principio del rango, o el último segundo y medio antes del fin (como Escenas). */
-function confirmarAsa(lado, t) {
+async function confirmarAsa(lado, t, previo = monitorAhora()) {
   const e = estadoFragmento();
   if (!e) return false;
   const ent = lado === "entrada" ? t : e.entrada, sal = lado === "salida" ? t : e.salida;
@@ -904,18 +935,20 @@ function confirmarAsa(lado, t) {
     pintarFragmento();
     return true;
   }
-  return editarFragmento({ accion: "ajustar", refs: [e.r.ref], [lado]: t }, ent);
+  const ok = await editarFragmento({ accion: "ajustar", refs: [e.r.ref], [lado]: t }, ent);
+  if (!ok && CJ.previa !== null) restaurarMonitor(previo);               // el motor no lo acepta: el monitor vuelve a donde estaba
+  return ok;
 }
 
-/** ← y → con el asa enfocada: 0,1 s (con Mayús, 1 s). Cada pulsación es una edición. */
+/** ← y → con el asa enfocada: 0,1 s (con Mayús, 1 s); Inicio y Fin, hasta el límite. Cada pulsación es una edición. */
 function asaTecla(ev, lado) {
-  const d = ev.key === "ArrowLeft" ? -1 : ev.key === "ArrowRight" ? 1 : 0;
-  if (!d || CJ.asa || (typeof EDL !== "undefined" && EDL.ocupado)) return;
+  const d = ev.key === "ArrowLeft" ? -1 : ev.key === "ArrowRight" ? 1 : 0, extremo = ev.key === "Home" ? 0 : ev.key === "End" ? 1 : -1;
+  if ((!d && extremo < 0) || CJ.asa || ev.ctrlKey || ev.metaKey || ev.altKey || (typeof EDL !== "undefined" && EDL.ocupado)) return;
   const e = estadoFragmento();
   if (!e || !e.dur) return;
   if (typeof ev.preventDefault === "function") ev.preventDefault();
   const [lo, hi] = limitesDeAsa(lado, e), actual = lado === "entrada" ? e.entrada : e.salida;
-  const t = aCentesimas(limitar(actual + d * (ev.shiftKey ? FRAG_PASO_GRANDE_S : FRAG_PASO_S), lo, hi));
+  const t = extremo >= 0 ? (extremo ? hi : lo) : aCentesimas(limitar(actual + d * (ev.shiftKey ? FRAG_PASO_GRANDE_S : FRAG_PASO_S), lo, hi));
   if (Math.abs(t - actual) >= 0.005) confirmarAsa(lado, t);
 }
 
