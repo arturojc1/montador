@@ -139,7 +139,7 @@ class TestHuellaSinEfectos(unittest.TestCase):
 
     def setUp(self):
         for pa in (mock.patch.object(montaje, "_fuentes", lambda x: {"/x/c.wav": [1, 2]}),
-                   mock.patch.object(render, "VERSION_RENDER", 6)):     # la del código con el que se calcularon
+                   mock.patch.object(render, "VERSION_RENDER", 6)):     # la del código con el que se calcularon (la actual es otra: 7)
             pa.start()
             self.addCleanup(pa.stop)
 
@@ -640,6 +640,112 @@ class TestMontaje(unittest.TestCase):
         self.assertNotIn("volume=-30", voz)
         t[i].update(volumen_db=-29)
         self.assertIn("volume=-29dB", "".join(self.grafo(t)))
+
+    # --- sonido ambiente ------------------------------------------------------------------------------------------
+
+    GRAFO_DE_ANTES = [
+        "[1:a]aresample=48000,aformat=channel_layouts=stereo,volume=4.00dB,apad,atrim=duration=8.000,"
+        "afade=t=in:st=0:d=0.4,afade=t=out:st=5.000:d=3.000,"
+        "volume='(1-0.80047*min(clip((t-0.800)/0.15,0,1),clip((2.600-t)/0.15,0,1)))':eval=frame[mus]",
+        "[2:a]aresample=48000,aformat=channel_layouts=stereo,volume=4.00dB,afade=t=in:st=0:d=0.05,"
+        "afade=t=out:st=1.450:d=0.05,adelay=950|950[voz0]",
+        "[mus][voz0]amix=inputs=2:normalize=0:duration=first,atrim=duration=8.000,"
+        "alimiter=limit=0.708:level=0:attack=1:release=50:latency=1[aout]"]
+
+    def orden(self, tomas, audio=True, lufs=-20.0):
+        """(cmd, partes) del paso de audio de `segmento_clips`, sin codificar; sonoridad fija y `audio` para todos."""
+        x = self.preparado("dia1")
+        capturado = []
+        with mock.patch.object(render, "audio_sobre_video",
+                               lambda cmd, partes, *a, **k: capturado.append((list(cmd), list(partes)))), \
+                mock.patch.object(render, "_tanda_video", lambda *a, **k: ("x.mp4", 10)), \
+                mock.patch.object(render, "sonoridad_lufs", lambda *a, **k: lufs), \
+                mock.patch.object(render, "tiene_audio", lambda ruta: audio):
+            render.segmento_clips(self.d, x["seg"], tomas, x["tramo"], os.path.join(self.tmp, "g", "g.mp4"), 540)
+        return capturado[0]
+
+    def test_sin_campos_el_grafo_de_audio_es_el_de_antes(self):
+        cmd, partes = self.orden(self.tomas_base())
+        self.assertEqual(partes, self.GRAFO_DE_ANTES)
+        self.assertEqual(cmd.count("-i"), 3)                              # tandas, canción y la voz
+        # campos de sonido explícitos que equivalen a lo de siempre no cambian nada
+        t = self.tomas_base()
+        t[0]["sonido"], t[1]["sonido"] = "voz", "mudo"
+        self.assertEqual(self.orden(t)[1], self.GRAFO_DE_ANTES)
+
+    def test_ambiente_mezcla_el_clip_entero_sin_ducking(self):
+        t = self.tomas_base()
+        t[1]["sonido"] = "ambiente"
+        cmd, partes = self.orden(t)
+        # el clip entero (4 s desde su entrada) como una entrada más tras la voz; la música igual que antes
+        self.assertEqual(cmd[-6:], ["-ss", "0.550", "-t", "4.000", "-i", t[1]["ruta"]])
+        self.assertEqual(cmd.count("-i"), 4)
+        self.assertEqual(partes[0], self.GRAFO_DE_ANTES[0])
+        self.assertEqual(partes[1], self.GRAFO_DE_ANTES[1])
+        # −12 dB bajo la música (que queda en −16 LUFS): el clip medido en −20 LUFS baja a −28: −8 dB; fundidos de 0,2 s
+        # en su sitio del segmento (4 s)
+        self.assertEqual(partes[2], "[3:a]aresample=48000,aformat=channel_layouts=stereo,volume=-8.00dB,"
+                                    "afade=t=in:st=0:d=0.2,afade=t=out:st=3.800:d=0.2,adelay=4000|4000[amb0]")
+        self.assertTrue(partes[3].startswith("[mus][voz0][amb0]amix=inputs=3:normalize=0:duration=first,"))
+        self.assertEqual(sum("duck" in p or "eval=frame" in p for p in partes), 1)        # solo el de la voz de la toma 0
+
+    def test_ambiente_respeta_nivel_y_fundidos_propios(self):
+        t = self.tomas_base()
+        t[1].update(sonido="ambiente", nivel_db=-6.0, fundido_entrada_s=0.5)
+        _, partes = self.orden(t)
+        self.assertIn("volume=-2.00dB,afade=t=in:d=0.5,afade=t=out:st=3.800:d=0.2,adelay=4000|4000[amb0]", partes[2])
+        t[1]["nivel_db"] = -30.0
+        self.assertIn("volume=-30.00dB", self.orden(t, lufs=-10.0)[1][2])      # el tope de la ganancia (−30 dB)
+
+    def test_ambiente_sin_pista_de_audio_es_silencio(self):
+        t = self.tomas_base()
+        t[1]["sonido"] = "ambiente"
+        cmd, partes = self.orden(t, audio=False)
+        self.assertNotIn("[amb0]", "".join(partes))
+        self.assertEqual(cmd.count("-i"), 3)                  # tandas, canción y la voz (sin entrada de la toma ambiente)
+        self.assertEqual(partes, self.GRAFO_DE_ANTES)
+
+    def test_ambiente_no_baja_la_musica_ni_duplica_la_voz(self):
+        # una toma sin voz y con ambiente: ni ducking ni voz de frase, y entra desde el principio del segmento
+        t = self.tomas_base()
+        t[0].update(voz=False, sonido="ambiente")
+        _, partes = self.orden(t)
+        self.assertNotIn("eval=frame", partes[0])
+        self.assertNotIn("[voz0]", "".join(partes))
+        self.assertIn("adelay=0|0[amb0]", "".join(partes))
+        # con `voz` true manda la voz (como en `elecciones.sonido_de`): sigue el ducking y no hay ambiente
+        t = self.tomas_base()
+        t[0]["sonido"] = "ambiente"
+        self.assertEqual(self.orden(t)[1], self.GRAFO_DE_ANTES)
+
+    def test_muchas_tomas_ambiente_se_agrupan(self):
+        # con más de TANDA_AMBIENTE tomas, la orden de audio del segmento no abre una entrada por toma: cada grupo se
+        # mezcla antes en un fichero y el paso final solo abre ese
+        x = self.preparado("dia1")
+        t0 = self.tomas_base()[1]
+        n = render.TANDA_AMBIENTE * 2 + 1
+        tomas = [dict(t0, sonido="ambiente", entrada_s=0.5 + k, salida_s=1.5 + k, t_segmento_s=k * 0.4,
+                      voz=False, archivo=f"v{k}") for k in range(n)]
+        mezclas = []
+
+        def falso(args, que="ffmpeg", progreso=None):
+            mezclas.append(list(args))
+            if "-filter_complex_script" in args:
+                with open(args[args.index("-filter_complex_script") + 1], encoding="utf-8") as f:
+                    mezclas[-1] = args + ["GRAFO", f.read()]
+            open(args[-1], "wb").close()
+        capturado = []
+        with mock.patch.object(render, "audio_sobre_video", lambda cmd, partes, *a, **k: capturado.append((list(cmd), list(partes)))), \
+                mock.patch.object(render, "_tanda_video", lambda *a, **k: ("x.mp4", 10)), \
+                mock.patch.object(render, "sonoridad_lufs", lambda *a, **k: -20.0), \
+                mock.patch.object(render, "tiene_audio", lambda r: True), \
+                mock.patch.object(render, "ffmpeg", falso):
+            render.segmento_clips(self.d, x["seg"], tomas, x["tramo"], os.path.join(self.tmp, "g2", "g.mp4"), 540)
+        cmd, partes = capturado[0]
+        self.assertEqual(len(mezclas), 3)                     # 8 + 8 + 1
+        self.assertEqual([m.count("-i") for m in mezclas], [8, 8, 1])
+        self.assertEqual(cmd.count("-i"), 2 + 3)              # tandas, canción y un fichero por grupo
+        self.assertEqual(sum(f"[amb{k}]" in "".join(partes) for k in range(3)), 3)
 
     # --- unión por fragmentos: transición horneada, copia y tandas ------------------------------------------------
 

@@ -30,6 +30,10 @@ OBJETIVO_MUSICA_LUFS = -16.0
 OBJETIVO_VOZ_LUFS = -16.0
 GANANCIA_MUSICA_DB = (-12.0, 12.0)
 GANANCIA_VOZ_DB = (-6.0, 15.0)
+# Sonido «ambiente» de una toma: su nivel (`nivel_db`, −12 por defecto) es relativo a la música, que queda en
+# OBJETIVO_MUSICA_LUFS; la ganancia del clip para llegar ahí tiene más margen que la de las voces (−30 dB: nivel mínimo).
+GANANCIA_AMBIENTE_DB = (-30.0, 20.0)
+FUNDIDO_AMBIENTE_S = 0.2
 ALTOS = (540, 1080, 2160)
 # Codificación de los segmentos y de la unión según el alto (los tests la abrevian con mock.patch.dict).
 CODIFICACION = {540: ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"],
@@ -52,8 +56,11 @@ HILOS_TANDA = {2160: {"entrada": 1, "salida": 4}}
 # Tomas que como mucho junta una orden de ffmpeg al componer un segmento (valor por medida: ver el informe; el pico
 # crece unos 0,23 GB por entrada en 4K sobre una base de 1,9 GB del codificador).
 TANDA_TOMAS = 4
+# Tomas con sonido ambiente que como mucho abre a la vez el paso de audio del segmento: si hay más, cada grupo se mezcla
+# antes en un fichero aparte (solo audio) y el paso final abre ese.
+TANDA_AMBIENTE = 8
 INTERMEDIA_CRF = {540: "16", 1080: "10", 2160: "12"}   # tomas sueltas antes de unirlas: casi sin pérdida
-VERSION_RENDER = 6         # súbela si cambia el render: invalida las huellas de los segmentos (6: transición, techo y color horneados, tandas)
+VERSION_RENDER = 7         # súbela si cambia el render: invalida las huellas de los segmentos (7: sonido ambiente; 6: transición, techo y color horneados, tandas)
 HORIZONTAL_MIN = 1.2       # w/h desde el que una toma no 16:9 se recorta para llenar el cuadro (4:3 = 1,33)
 
 
@@ -612,6 +619,74 @@ def lista_concat(rutas, destino):
             f.write("file '" + os.path.abspath(r).replace("'", "'\\''") + "'\n")
 
 
+def _tomas_ambiente(edl, inicios, desde):
+    """[(i, toma, inicio_s, dur_s)] de las tomas con sonido «ambiente» que tienen pista de audio (sin ella no suena
+    nada y no se abre entrada), desde la `desde`-ésima (la apertura, si la hay, lleva su sonido aparte). Inicio y
+    duración salen de los fotogramas del vídeo, para que el audio caiga justo bajo su imagen."""
+    res = []
+    for i in range(desde, len(edl)):
+        c = edl[i]
+        if elecciones.sonido_de(c) == "ambiente" and tiene_audio(c["ruta"]):
+            res.append((i, c, inicios[i] / FPS, (inicios[i + 1] - inicios[i]) / FPS))
+    return res
+
+
+def _cadena_ambiente(idx, c, inicio_s, dur, etiqueta, origen_s=0.0):
+    """[idx:a] -> [etiqueta]: el clip entero (`dur` s desde su entrada) a `nivel_db` bajo la música, con fundidos de
+    0,2 s, colocado en `inicio_s` - `origen_s` del audio resultante. Sin ducking de la música."""
+    nivel = c.get("nivel_db")
+    nivel = elecciones.NIVEL_DEFECTO_DB if nivel is None else nivel
+    g = ganancia_db(sonoridad_lufs(c["ruta"], c["entrada_s"], dur), OBJETIVO_MUSICA_LUFS + nivel, GANANCIA_AMBIENTE_DB)
+    f = min(FUNDIDO_AMBIENTE_S, dur / 2)
+    ms = int(round((inicio_s - origen_s) * 1000))
+    return (f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f}dB,"
+            f"{_sonido_toma(c, dur, f, (f, f))}adelay={ms}|{ms}[{etiqueta}]")
+
+
+def _entrada_ambiente(c, dur):
+    return ["-ss", f"{c['entrada_s']:.3f}", "-t", f"{dur:.3f}", "-i", c["ruta"]]
+
+
+def _mezcla_ambiente(grupo, k, tomas_dir, que):
+    """Mezcla en un WAV (solo audio, float) las tomas ambiente de `grupo` y devuelve (ruta, inicio_s del WAV en el
+    segmento): el paso final abre ese fichero en vez de una entrada por toma."""
+    origen = grupo[0][2]
+    cmd, partes, etiquetas = [], [], []
+    for j, (i, c, inicio, dur) in enumerate(grupo):
+        cmd += _entrada_ambiente(c, dur)
+        partes.append(_cadena_ambiente(j, c, inicio, dur, f"a{j}", origen))
+        etiquetas.append(f"[a{j}]")
+    partes.append("".join(etiquetas) + f"amix=inputs={len(grupo)}:normalize=0:duration=longest[aamb]")
+    ruta = os.path.join(tomas_dir, f"ambiente{k:03d}.wav")
+    script = _escribir_grafo(partes, tomas_dir)
+    try:
+        ffmpeg(cmd + ["-filter_complex_script", script, "-map", "[aamb]", "-c:a", "pcm_f32le", ruta],
+               f"{que}, sonido ambiente {k + 1}")
+    finally:
+        os.unlink(script)
+    return ruta, origen
+
+
+def _audio_ambiente(ambientes, primera, cmd, partes, mezcla, tomas_dir, que):
+    """Añade el sonido ambiente de las tomas a la orden de audio del segmento (`cmd`, `partes`, `mezcla`, que se
+    modifican); `primera` es el índice de la próxima entrada. Hasta TANDA_AMBIENTE tomas se abren directamente; con
+    más, por grupos (ver _mezcla_ambiente)."""
+    if len(ambientes) <= TANDA_AMBIENTE:
+        for k, (i, c, inicio, dur) in enumerate(ambientes):
+            cmd += _entrada_ambiente(c, dur)
+            partes.append(_cadena_ambiente(primera + k, c, inicio, dur, f"amb{k}"))
+            mezcla.append(f"[amb{k}]")
+        return
+    for k in range(0, len(ambientes), TANDA_AMBIENTE):
+        grupo = ambientes[k:k + TANDA_AMBIENTE]
+        ruta, origen = _mezcla_ambiente(grupo, k // TANDA_AMBIENTE, tomas_dir, que)
+        n = k // TANDA_AMBIENTE
+        cmd += ["-i", ruta]
+        ms = int(round(origen * 1000))
+        partes.append(f"[{primera + n}:a]adelay={ms}|{ms}[amb{n}]")
+        mezcla.append(f"[amb{n}]")
+
+
 def _segmento_clips(seg, edl, tramo, salida, alto, que, W, H, total, n_total, inicios, tomas_dir, total_mus,
                     ap_s=0.0, hueco_f=0):
     # 1. el vídeo, por tandas de pocas tomas, cada una un fragmento con la codificación final
@@ -657,6 +732,9 @@ def _segmento_clips(seg, edl, tramo, salida, alto, que, W, H, total, n_total, in
                       f"{_sonido_toma(c, b - a, 0.05, (0.05, 0.05))}"
                       f"adelay={ms}|{ms}[voz{k}]")
         mezcla.append(f"[voz{k}]")
+    # el sonido ambiente de las tomas que lo piden (todo su rango, sin tocar la música)
+    _audio_ambiente(_tomas_ambiente(edl, inicios, 1 if ap_s else 0), 2 + extra + len(rangos), cmd, partes, mezcla,
+                    tomas_dir, que)
     partes.append("".join(mezcla) + f"amix=inputs={len(mezcla)}:normalize=0:duration=first," + limitador(total))
     audio_sobre_video(cmd, partes, salida, n_total, que, hueco_f)
 
