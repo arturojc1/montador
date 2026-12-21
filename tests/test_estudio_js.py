@@ -6064,8 +6064,12 @@ _PREFIJO_CAJON = _PREFIJO_CAJON.replace(
     r"""const almacen = {};
 const pedidosMaterial = [];
 let datosMaterial = {}, datosLinea2 = null;
-for (const id of ["#cajon", "#cajon-lista", "#cajon-lienzo", "#cajon-titulo", "#cajon-estado", "#tl-cajon", "#lin-vm", "#lin-aviso"]) els[id] = new El();
+for (const id of ["#cajon", "#cajon-lista", "#cajon-lienzo", "#cajon-titulo", "#cajon-estado", "#tl-cajon", "#lin-vm", "#lin-aviso", "#cajon-usar", "#cajon-parar", "#lin-audio"]) els[id] = new El();
 els["#cajon"].hidden = true;
+els["#cajon-usar"].hidden = true; els["#cajon-parar"].hidden = true;
+els["#lin-audio"].paused = true; els["#lin-audio"].playes = 0;
+els["#lin-audio"].play = () => { els["#lin-audio"].paused = false; els["#lin-audio"].playes++; return Promise.resolve(); };
+els["#lin-audio"].pause = () => { els["#lin-audio"].paused = true; };
 els["#lin-vm"].readyState = 1; els["#lin-vm"].hidden = true; els["#lin-vm"].paused = true;
 els["#lin-vm"].play = () => { els["#lin-vm"].paused = false; return Promise.resolve(); };
 els["#lin-vm"].pause = () => { els["#lin-vm"].paused = true; };
@@ -6212,6 +6216,174 @@ const res = {};
 """
 
 
+ARNES_CAJON_GESTOS = _PREFIJO_CAJON + r"""
+const docOy = {};
+document.addEventListener = (t, f) => { (docOy[t] = docOy[t] || []).push(f); };
+document.removeEventListener = (t, f) => { docOy[t] = (docOy[t] || []).filter(g => g !== f); };
+const timers = [];
+ctx.setTimeout = (f, ms) => { timers.push({ f, ms }); return timers.length; };
+ctx.clearTimeout = n => { if (timers[n - 1]) timers[n - 1].f = null; };
+els[".tl-p-video"].getBoundingClientRect = () => ({ top: 0, bottom: 50, left: 0 });
+const clipsEl = {};
+els["#tl-scroll"].querySelector = () => null;
+const baseQ = document.querySelector;
+document.querySelector = sel => (sel.startsWith(".tl-clip[") ? (clipsEl[sel] = clipsEl[sel] || new El()) : baseQ(sel));
+const claseEn = clave => (clipsEl[`.tl-clip[data-clave="${clave}"]`] || new El()).classList.contains("destino-sustituir");
+
+const toma = (archivo, t, compases) => ({ archivo, entrada_s: 20, salida_s: 20 + compases * 2, trozo_entrada_s: 20, t_segmento_s: t,
+  compases, duracion_clip_s: 60, trozo_salida_s: 30, voz: false, ancla: null, proxy: "proxies/" + archivo });
+const MUS = { audio: "musica/x.mp3", desde_s: 10, duracion_s: 8, ganancia_db: 0, compases: [0, 2, 4, 6, 8] };
+const lineaG = () => ({ titulo: "P", duracion_s: 12, segmentos: [
+  { id: "d1", tipo: "clips", titulo: "Día 1", inicio_s: 0, duracion_s: 8, apertura_s: 0, musica: MUS, tomas: [toma("A.mp4", 0, 2), toma("B.mp4", 4, 2)], fotos: [], errores: [] },
+  { id: "d2", tipo: "clips", titulo: "Día 2", inicio_s: 8, duracion_s: 4, apertura_s: 0, musica: null, tomas: [toma("D.mp4", 0, 2)], fotos: [], errores: [] }] });
+const vid = (archivo, fecha, dur, rangos) => ({ archivo, proxy: "proxies/" + archivo, duracion_s: dur, fecha: "2026-11-10T" + fecha, hora: fecha.slice(0, 5), descripcion: "", dia: 1, rangos });
+const R = (ref, ent, sal, estado) => ({ ref, entrada_s: ent, salida_s: sal, estado });
+const A = "d1/A.mp4@20.0", B = "d1/B.mp4@20.0", C = "d1/C.mp4@5.0";
+const fichasEn = () => els["#cajon-lienzo"].children.filter(c => !c.quitado);
+const ficha = archivo => fichasEn().find(f => f.dataset.archivo === archivo);
+const editar = () => fetches.filter(f => f.ruta.includes("/api/editar")).map(f => f.body);
+const alts = () => fichasEn().filter(f => f.classList.contains("alternativa")).map(f => f.dataset.archivo);
+const probar = f => f.children[0].children.find(c => c.className === "ficha-probar" && !c.quitado);
+const ev = (x, y, extra = {}) => ({ button: 0, pointerId: 1, clientX: x, clientY: y, target: { closest: () => null }, ...extra });
+const arrastrar = async (archivo, x, y, extra) => {          // pulsa la ficha, la mueve 40 veces hacia (x, y) y suelta
+  ficha(archivo).oy.pointerdown(ev(300, 300));
+  for (let k = 1; k <= 40; k++) for (const f of docOy.pointermove || []) f(ev(300 + (x - 300) * k / 40, 300 + (y - 300) * k / 40));
+  fotograma();
+  for (const f of docOy.pointerup || []) f(ev(x, y, extra));
+  await pausa();
+};
+const res = {};
+(async () => {
+  run(`buscarLinea = () => {}; pintarPista = () => {}; pintarListaSegmentos = () => {}; pintarFichas = () => {};`);
+  run(`st.pestana = "linea"; st.proyecto = { titulo: "P" }; L.pps = 10;`);
+  datosLinea = lineaG();
+  datosMaterial = {
+    d1: [vid("A.mp4", "09:00:00", 100, [R(A, 20, 30, "elegido")]), vid("F.mp4", "09:00:30", 30, []), vid("B.mp4", "09:01:00", 40, [R(B, 20, 30, "elegido")]),
+         vid("C.mp4", "09:02:30", 80, [R(C, 5, 9, "propuesto")]), vid("E.mp4", "09:30:00", 20, [])],
+    d2: [vid("D.mp4", "10:00:00", 50, [])],
+  };
+  await run(`cargarLinea(null, st.seqNav)`); await pausa();
+  run(`alternarCajon(true)`); await pausa();
+  res.archivos = fichasEn().map(f => f.dataset.archivo);
+
+  // --- destinos: funciones puras sobre la geometría del segmento (A 0-4 s, B 4-8 s, a 10 px/s) ---
+  run(`CJ.segmento = L.items[0].seg`);
+  ctx.__geo = run(`geometriaDeArrastre()`);
+  res.geo = run(`__geo.huecos.map(h => [h.x, h.trasRef, h.tol])`);
+  const dest = (px, py = 10) => { ctx.__p = [px, py]; return run(`(() => { const d = destinoDeArrastre(__geo, __p[0], __p[1]); return d && { tipo: d.tipo, trasRef: d.trasRef, x: d.x, ref: d.ref }; })()`); };
+  res.destinos = { inicio: dest(2), entre: dest(41), clip_a: dest(20), clip_b: dest(60), final: dest(79), fuera_x: dest(95), antes: dest(-5), fuera_y: dest(40, 80), cerca_pero_clip: dest(55) };
+
+  // --- arrastrar a un hueco: sin llamadas ni más de un fotograma mientras se mueve ---
+  fetches.length = 0; rafs.length = 0; run(`EDL.pinturas = 0`);
+  ficha("C.mp4").oy.pointerdown(ev(300, 300));
+  for (let k = 1; k <= 40; k++) for (const f of docOy.pointermove || []) f(ev(300 - k * 5, 300 - k * 7));
+  res.mov = { llamadas: fetches.length, rafs: rafs.length, pinturas: run(`EDL.pinturas`) };
+  for (const f of docOy.pointermove || []) f(ev(140, 10));
+  fotograma();
+  const lineaIns = els[".tl-p-video"].children.find(c => c.className === "tl-fantasma");
+  res.insercion = { left: lineaIns.children[0].style.left, display: lineaIns.children[0].style.display, pinturas: run(`EDL.pinturas`),
+                    que: run(`CJ.gesto.que.textContent`) };
+  const fan = run(`CJ.gesto.fan`);
+  // sobre un clip: se marca el clip y se apaga la línea
+  for (const f of docOy.pointermove || []) f(ev(120, 10));
+  fotograma();
+  res.sobre_clip = { linea: lineaIns.children[0].style.display, clase: claseEn("d1#0"), que: run(`CJ.gesto.que.textContent`) };
+  for (const f of docOy.pointermove || []) f(ev(140, 10));
+  fotograma();
+  res.sin_clase = claseEn("d1#0");
+  fetches.length = 0;
+  respEditar = { status: 200, d: { lote: "L1", cambios: [] } };
+  for (const f of docOy.pointerup || []) f(ev(140, 10));
+  await pausa();
+  res.hueco_propuesto = editar();
+  res.limpio = { fan: fan.quitado === true, capa: lineaIns.quitado === true, claseEn: claseEn("d1#0"), oyentes: [(docOy.pointermove || []).length, (docOy.pointerup || []).length, (docOy.pointercancel || []).length], gesto: run(`CJ.gesto`) };
+  res.recarga_invalida = pedidosMaterial.length;
+
+  // --- hueco sin propuesto: trozo nuevo de 2 compases desde la primera parte libre; al principio y al final ---
+  fetches.length = 0; await arrastrar("F.mp4", 140, 10); res.nuevo_tras_a = editar();
+  fetches.length = 0; await arrastrar("F.mp4", 100, 10); res.nuevo_inicio = editar();
+  fetches.length = 0; await arrastrar("E.mp4", 180, 10); res.nuevo_final = editar();
+  fetches.length = 0; await arrastrar("A.mp4", 140, 10); res.nuevo_de_ficha_usada = editar();   // sus huecos libres: tras el trozo elegido (30)
+
+  // --- soltar sobre un clip: sustituir con el mismo criterio ---
+  fetches.length = 0; await arrastrar("F.mp4", 120, 10); res.sustituir_archivo = editar();
+  fetches.length = 0; await arrastrar("C.mp4", 160, 10); res.sustituir_ref = editar();
+
+  // --- nada se edita: fuera del segmento, fuera de la pista, Escape, un clic ---
+  fetches.length = 0;
+  await arrastrar("F.mp4", 400, 10); await arrastrar("F.mp4", 140, 90);
+  res.fuera = editar(); res.fuera_aviso = els["#lin-estado"].textContent;
+  ficha("F.mp4").oy.pointerdown(ev(300, 300)); for (const f of docOy.pointermove || []) f(ev(140, 10)); fotograma();
+  res.escape = run(`cancelarGestoCajon()`);
+  res.escape_sin_gesto = run(`cancelarGestoCajon()`);
+  for (const f of docOy.pointerup || []) f(ev(140, 10)); await pausa();
+  res.tras_escape = editar();
+  const vm = els["#lin-vm"];
+  ficha("F.mp4").oy.pointerdown(ev(300, 300)); for (const f of docOy.pointerup || []) f(ev(302, 300));
+  res.clic_sin_mover = { editar: editar().length, oyentes: (docOy.pointerup || []).length };
+  // el clic que llega tras arrastrar no previsualiza
+  await arrastrar("F.mp4", 400, 10);
+  ficha("F.mp4").oy.click(); res.clic_tras_arrastre = vm.hidden;
+  // botón derecho o el botón Probar no arrastran
+  ficha("F.mp4").oy.pointerdown(ev(300, 300, { button: 2 })); res.boton_derecho = run(`CJ.gesto`);
+  ficha("F.mp4").oy.pointerdown(ev(300, 300, { target: { closest: s => (s === ".ficha-probar" ? {} : null) } })); res.sobre_probar = run(`CJ.gesto`);
+
+  // --- alternativas con un clip elegido ---
+  res.alt_sin = alts();
+  run(`seleccionar("d1#0")`);
+  res.alt_a = alts(); res.probar_en = fichasEn().filter(f => probar(f)).map(f => f.dataset.archivo);
+  run(`seleccionar("d1#1")`);
+  res.alt_b = alts();
+  run(`seleccionar("d1#0"); seleccionar("d1#1", { aditivo: true })`);
+  res.alt_dos = alts(); res.probar_dos = fichasEn().filter(f => probar(f)).length;
+  run(`limpiarSeleccion()`);
+  res.alt_limpio = alts();
+
+  // --- probar: el candidato en bucle con la música; nada se edita hasta «Usar aquí» ---
+  run(`seleccionar("d1#0")`);
+  fetches.length = 0; timers.length = 0;
+  probar(ficha("F.mp4")).oy.click({ stopPropagation() {} });
+  const au = els["#lin-audio"];
+  res.probar = { src: vm.src, t: vm.currentTime, oculto: vm.hidden, silenciado: vm.muted, audio_t: au.currentTime, audio_suena: !au.paused, audio_src: au.src,
+                 usar: els["#cajon-usar"].hidden, parar: els["#cajon-parar"].hidden, titulo: els["#cajon-titulo"].textContent, aviso: els["#lin-aviso"].textContent,
+                 timer_ms: timers[timers.length - 1].ms, editar: editar().length, activa: ficha("F.mp4").classList.contains("activa") };
+  vm.currentTime = 3.9; au.currentTime = 99;
+  timers[timers.length - 1].f();                                                 // vence el temporizador: vuelve al principio
+  res.vuelta = { t: vm.currentTime, audio_t: au.currentTime, otro_timer: timers.length, editar: editar().length };
+  // otra ficha con propuesto: empieza en él, dur = lo que dura el clip
+  run(`seleccionar("d1#1")`);
+  probar(ficha("C.mp4")).oy.click({ stopPropagation() {} });
+  res.probar_c = { src: vm.src, t: vm.currentTime, timer_ms: timers[timers.length - 1].ms };
+  // elegir otro clip cierra la prueba
+  run(`seleccionar("d1#0")`);
+  probar(ficha("F.mp4")).oy.click({ stopPropagation() {} });
+  run(`seleccionar("d1#1")`);
+  res.cierra_al_elegir = { oculto: vm.hidden, usar: els["#cajon-usar"].hidden, audio_pausado: au.paused, editar: editar().length };
+  run(`seleccionar("d1#0")`);
+  probar(ficha("F.mp4")).oy.click({ stopPropagation() {} });
+  els["#cajon-parar"].oy.click();
+  res.parar = { oculto: vm.hidden, usar: els["#cajon-usar"].hidden, audio_pausado: au.paused, editar: editar().length };
+  probar(ficha("F.mp4")).oy.click({ stopPropagation() {} });
+  res.cancelar_prueba_con_esc = run(`cancelarGestoCajon()`); res.tras_esc = vm.hidden;
+  probar(ficha("F.mp4")).oy.click({ stopPropagation() {} });
+  respEditar = { status: 200, d: { lote: "L2", cambios: [] } };
+  fetches.length = 0;
+  els["#cajon-usar"].oy.click(); await pausa();
+  res.usar = editar();
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+def _cajon_gestos():
+    import json
+    r = subprocess.run([NODE, "-e", ARNES_CAJON_GESTOS, "--", JS + "|" + JS_EDICION + "|" + JS_CAJON], capture_output=True, text=True, timeout=60,
+                       stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
 def _cajon():
     import json
     r = subprocess.run([NODE, "-e", ARNES_CAJON, "--", JS + "|" + JS_CAJON], capture_output=True, text=True, timeout=60,
@@ -6219,6 +6391,100 @@ def _cajon():
     if r.returncode != 0:
         raise AssertionError(r.stderr)
     return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestCajonGestos(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.r = _cajon_gestos()
+        with open(os.path.join(WEB, "estudio.css"), encoding="utf-8") as f:
+            cls.css = f.read()
+
+    def test_destinos_hueco_clip_o_nada(self):
+        r = self.r
+        self.assertEqual(r["geo"], [[0, None, 10], [40, "d1/A.mp4@20.0", 10], [80, "d1/B.mp4@20.0", 10]])     # cortes del segmento, con su tolerancia
+        d = r["destinos"]
+        self.assertEqual(d["inicio"], {"tipo": "hueco", "trasRef": None, "x": 0})
+        self.assertEqual(d["entre"]["trasRef"], "d1/A.mp4@20.0")
+        self.assertEqual(d["final"]["trasRef"], "d1/B.mp4@20.0")
+        self.assertEqual((d["clip_a"]["tipo"], d["clip_a"]["ref"]), ("clip", "d1/A.mp4@20.0"))
+        self.assertEqual(d["cerca_pero_clip"]["tipo"], "clip")                                              # a 15 px del corte ya es el clip
+        for k in ("fuera_x", "antes", "fuera_y"):
+            self.assertIsNone(d[k])
+
+    def test_arrastrar_no_llama_y_pinta_un_fotograma(self):
+        r = self.r
+        self.assertEqual(r["mov"], {"llamadas": 0, "rafs": 1, "pinturas": 0})         # 40 movimientos: ni una llamada, un fotograma pendiente
+        self.assertEqual(r["insercion"], {"left": "40px", "display": "block", "pinturas": 1, "que": "Insertar aquí"})
+        self.assertEqual(r["sobre_clip"], {"linea": "none", "clase": True, "que": "Sustituir este clip"})
+        self.assertFalse(r["sin_clase"])
+        self.assertEqual(r["limpio"], {"fan": True, "capa": True, "claseEn": False, "oyentes": [0, 0, 0], "gesto": None})
+
+    def test_hueco_con_propuesto_elige_y_mueve(self):
+        self.assertEqual(self.r["hueco_propuesto"], [
+            {"accion": "estado", "refs": ["d1/C.mp4@5.0"], "estado": "elegido"},
+            {"accion": "mover", "refs": ["d1/C.mp4@5.0"], "tras": "d1/A.mp4@20.0"}])
+        self.assertGreaterEqual(self.r["recarga_invalida"], 3)                         # tras editar se recarga la Línea y el cajón
+
+    def test_hueco_sin_propuesto_crea_trozo_nuevo_de_2_compases(self):
+        r = self.r
+        base = {"accion": "nuevo", "sid": "d1", "compases": 2, "entrada_s": 0}
+        self.assertEqual(r["nuevo_tras_a"], [{**base, "archivo": "F.mp4", "tras": "d1/A.mp4@20.0"}])
+        self.assertEqual(r["nuevo_inicio"], [{**base, "archivo": "F.mp4", "inicio": True}])
+        self.assertEqual(r["nuevo_final"], [{**base, "archivo": "E.mp4", "tras": "d1/B.mp4@20.0"}])
+        self.assertEqual(r["nuevo_de_ficha_usada"][0]["entrada_s"], 0)                 # el primer hueco libre del vídeo
+
+    def test_soltar_sobre_clip_sustituye(self):
+        r = self.r
+        self.assertEqual(r["sustituir_archivo"], [{"accion": "sustituir", "refs": ["d1/A.mp4@20.0"], "por_archivo": "F.mp4", "entrada_s": 0}])
+        self.assertEqual(r["sustituir_ref"], [{"accion": "sustituir", "refs": ["d1/B.mp4@20.0"], "por_ref": "d1/C.mp4@5.0"}])
+
+    def test_sin_efecto_no_edita(self):
+        r = self.r
+        self.assertEqual(r["fuera"], [])
+        self.assertIn("Suelta la ficha", r["fuera_aviso"])
+        self.assertIs(r["escape"], True)
+        self.assertIs(r["escape_sin_gesto"], False)
+        self.assertEqual(r["tras_escape"], [])
+        self.assertEqual(r["clic_sin_mover"], {"editar": 0, "oyentes": 0})
+        self.assertIs(r["clic_tras_arrastre"], True)                                   # el clic de después de arrastrar no previsualiza
+        self.assertIsNone(r["boton_derecho"])
+        self.assertIsNone(r["sobre_probar"])
+
+    def test_alternativas_con_un_clip_elegido(self):
+        r = self.r
+        self.assertEqual(r["alt_sin"], [])
+        self.assertEqual(r["alt_a"], ["A.mp4", "F.mp4", "B.mp4"])                      # su vídeo y los grabados a menos de 2 min
+        self.assertEqual(r["alt_b"], ["A.mp4", "F.mp4", "B.mp4", "C.mp4"])
+        self.assertEqual((r["alt_dos"], r["probar_dos"], r["alt_limpio"]), ([], 0, []))     # con dos o ninguno elegido, nada
+        self.assertEqual(r["probar_en"], r["alt_a"])                                   # «Probar» solo en las resaltadas
+
+    def test_probar_en_bucle_con_musica_sin_editar(self):
+        r = self.r
+        p = r["probar"]
+        self.assertTrue(p["src"].endswith("/proxies/F.mp4"))
+        self.assertEqual((p["t"], p["oculto"], p["editar"], p["timer_ms"]), (0, False, 0, 4000))     # dura lo que el clip elegido
+        self.assertEqual((p["silenciado"], p["audio_suena"], p["audio_t"]), (True, True, 10))       # la música de la Línea desde su sitio (desde_s + 0)
+        self.assertTrue(p["audio_src"].endswith("/musica/x.mp3"))
+        self.assertEqual((p["usar"], p["parar"], p["activa"]), (False, False, True))
+        self.assertIn("F.mp4", p["titulo"]); self.assertEqual(p["aviso"], "F.mp4")
+        self.assertEqual(r["vuelta"], {"t": 0, "audio_t": 10, "otro_timer": 2, "editar": 0})        # cada vuelta, al principio y rearmado
+        self.assertEqual(r["probar_c"], {"src": "/proxies/C.mp4", "t": 5, "timer_ms": 4000})          # empieza en su propuesto
+        for k in ("cierra_al_elegir", "parar"):
+            self.assertEqual(r[k], {"oculto": True, "usar": True, "audio_pausado": True, "editar": 0})
+        self.assertTrue(r["cancelar_prueba_con_esc"] and r["tras_esc"])
+
+    def test_usar_aqui_sustituye(self):
+        self.assertEqual(self.r["usar"], [{"accion": "sustituir", "refs": ["d1/A.mp4@20.0"], "por_archivo": "F.mp4", "entrada_s": 0}])
+
+    def test_css_sin_bordes_de_acento(self):
+        i = self.css.index("arrastrar una ficha del cajón")
+        tramo = self.css[i:]
+        self.assertNotIn("acento", tramo)
+        self.assertNotRegex(tramo, r"border(?!-radius)")
+        self.assertRegex(tramo, r"\.ficha \{[^}]*touch-action: none")
+        self.assertIn(".tl-insercion", self.css)
 
 
 @unittest.skipUnless(NODE, "no hay node")

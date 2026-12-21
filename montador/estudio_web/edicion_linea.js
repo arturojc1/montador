@@ -404,7 +404,8 @@ async function aplicarEdicion(cuerpo, refsAElegir) {
     const { status, d } = await pedirSeguro("POST", "/api/editar", cuerpo);
     if (status !== 200) { estadoLinea(errores(d, status).join(" · "), true); return false; }
     const nuevas = new Set(refsAElegir.map(r => { const c = (d.cambios || []).find(x => x.ref_antes === r); return c ? c.ref : r; }));
-    if (cuerpo.accion === "dividir") {           // se queda elegida la segunda mitad: la única entrada nueva
+    if (cuerpo.accion === "dividir" || cuerpo.accion === "nuevo" || (cuerpo.accion === "sustituir" && cuerpo.por_archivo)) {
+      // se queda elegido lo nuevo (la segunda mitad, el trozo insertado, el que sustituye): la única entrada sin ref previa
       const nueva = (d.cambios || []).find(x => x.ref_antes == null);
       nuevas.clear(); if (nueva) nuevas.add(nueva.ref);
     }

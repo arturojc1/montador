@@ -2985,6 +2985,7 @@ document.addEventListener("keydown", ev => {
   if (sola && ev.key === "Escape" && !$("#lin-ayuda").hidden) { ayudaLinea(false); ev.preventDefault(); ev.stopPropagation(); return; }   // también desde un campo
   if (sola && !enCampo(ev.target) && ev.key === "Escape") {
     if (typeof MENU_FOTO !== "undefined" && MENU_FOTO.el) { cerrarMenuFoto(); return; }
+    if (typeof cancelarGestoCajon === "function" && cancelarGestoCajon()) return;
     if (typeof edicionCancelar === "function" && edicionCancelar()) return;
     limpiarSeleccion(); return;
   }
@@ -3032,6 +3033,7 @@ function pintarSeleccion() {
   for (const b of $$(".tl-clip")) marcarSel(b, nums);
   pintarFichas();
   if (typeof pintarInspector === "function") pintarInspector();
+  if (typeof alternativasCajon === "function") alternativasCajon();      // cajon.js carga después: resalta las alternativas del clip elegido
 }
 
 function itemsSeleccionados() { return L.items.filter(x => L.seleccion.has(x.clave)); }
