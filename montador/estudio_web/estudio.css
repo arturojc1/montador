@@ -812,6 +812,8 @@ input[type=text] { padding-block: calc(3px + .145em) calc(3px - .145em); }
 .ficha { position: absolute; top: 2px; height: 62px; box-sizing: border-box; padding: 0; display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 3px;
   background: var(--tarjeta); border: 1px solid var(--borde); border-radius: var(--radio); overflow: hidden; text-align: left; cursor: pointer; font: inherit; color: var(--texto); }
 .ficha:hover { background: var(--boton); }
+.ficha-abrir { position: absolute; inset: 0; z-index: 1; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.ficha-abrir:focus-visible { outline: 2px solid var(--texto); outline-offset: -2px; }
 .ficha.en-montaje .ficha-mini, .ficha.en-montaje .ficha-datos { opacity: .45; }       /* ya está en el montaje: atenuada */
 .ficha.alternativa { background: var(--boton-hover); }
 .ficha.activa { background: var(--boton-hover); outline: 2px solid var(--hilo-f); outline-offset: -2px; }
@@ -830,7 +832,8 @@ input[type=text] { padding-block: calc(3px + .145em) calc(3px - .145em); }
 
 /* arrastrar una ficha del cajón a la Línea y probarla */
 .ficha { touch-action: none; -webkit-user-select: none; user-select: none; }
-.ficha-probar { position: absolute; right: 3px; top: 3px; padding: 0 5px; font-size: 10px; line-height: 14px; border-radius: var(--radio); background: var(--tinta); color: var(--papel); cursor: pointer; }
+.ficha-probar { position: absolute; right: 3px; top: 3px; z-index: 2; height: auto; min-width: 0; padding: 0 5px; font-size: 10px; line-height: 14px; border: none; border-radius: var(--radio); background: var(--tinta); color: var(--papel); cursor: pointer; }
+.ficha-probar:focus-visible { outline: 2px solid var(--texto); outline-offset: 1px; }
 .ficha-probar:hover { filter: brightness(1.25); }
 .cajon-cab button { height: 18px; padding: 0 8px; font-size: 11px; line-height: 16px; }
 .cajon-cab #cajon-usar { margin-left: auto; }

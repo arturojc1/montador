@@ -6220,6 +6220,7 @@ ARNES_CAJON_GESTOS = _PREFIJO_CAJON + r"""
 const docOy = {};
 document.addEventListener = (t, f) => { (docOy[t] = docOy[t] || []).push(f); };
 document.removeEventListener = (t, f) => { docOy[t] = (docOy[t] || []).filter(g => g !== f); };
+document.createElement = tag => Object.assign(new El(), { tag });
 const timers = [];
 ctx.setTimeout = (f, ms) => { timers.push({ f, ms }); return timers.length; };
 ctx.clearTimeout = n => { if (timers[n - 1]) timers[n - 1].f = null; };
@@ -6228,6 +6229,8 @@ const clipsEl = {};
 els["#tl-scroll"].querySelector = () => null;
 const baseQ = document.querySelector;
 document.querySelector = sel => (sel.startsWith(".tl-clip[") ? (clipsEl[sel] = clipsEl[sel] || new El()) : baseQ(sel));
+const vmOy = [];
+els["#lin-vm"].addEventListener = (t, f) => { if (t === "loadedmetadata") vmOy.push(f); };
 const claseEn = clave => (clipsEl[`.tl-clip[data-clave="${clave}"]`] || new El()).classList.contains("destino-sustituir");
 
 const toma = (archivo, t, compases) => ({ archivo, entrada_s: 20, salida_s: 20 + compases * 2, trozo_entrada_s: 20, t_segmento_s: t,
@@ -6318,6 +6321,28 @@ const res = {};
   res.escape_sin_gesto = run(`cancelarGestoCajon()`);
   for (const f of docOy.pointerup || []) f(ev(140, 10)); await pausa();
   res.tras_escape = editar();
+  // Esc con la ficha pulsada y sin mover: cancela el gesto (y el Esc de la Línea no borra la selección)
+  ficha("F.mp4").oy.pointerdown(ev(300, 300));
+  res.esc_pulsada = [run(`cancelarGestoCajon()`), run(`CJ.gesto`)];
+  // pointercancel, pérdida de captura, botón soltado fuera y cambio de segmento a mitad: se cancela sin editar
+  const arrancar = () => { ficha("F.mp4").oy.pointerdown(ev(300, 300)); for (const f of docOy.pointermove || []) f(ev(140, 10)); fotograma(); };
+  arrancar(); const fan1 = run(`CJ.gesto.fan`);
+  for (const f of docOy.pointercancel || []) f();
+  res.cancel = { gesto: run(`CJ.gesto`), fan: fan1.quitado === true, oyentes: (docOy.pointermove || []).length };
+  arrancar(); ficha("F.mp4").oy.lostpointercapture(); res.perdida = run(`CJ.gesto`);
+  ficha("F.mp4").oy.pointerdown(ev(300, 300)); for (const f of docOy.pointermove || []) f(ev(140, 10)); fotograma();
+  for (const f of docOy.pointermove || []) f(ev(150, 10, { buttons: 0 })); res.sin_boton = run(`CJ.gesto`);
+  arrancar(); run(`CJ.sid = "d2"`); for (const f of docOy.pointerup || []) f(ev(140, 10)); await pausa();
+  res.otro_segmento = { gesto: run(`CJ.gesto`), editar: editar().length }; run(`CJ.sid = "d1"`);
+  // el motor lo rechaza: el mensaje sale en la barra de estado y la Línea no se recarga
+  respEditar = { status: 400, d: { errores: ["rechazado por el motor"] } };
+  const lin0 = fetches.filter(f => f.ruta.includes("/api/linea")).length;
+  await arrastrar("F.mp4", 140, 10);
+  res.rechazo = { texto: els["#lin-estado"].textContent, error: els["#lin-estado"].classList.contains("error"), editar: editar().length,
+                  recargas: fetches.filter(f => f.ruta.includes("/api/linea")).length - lin0 };
+  respEditar = { status: 200, d: { lote: "L1", cambios: [] } };
+  fetches.length = 0;
+  res.tags = { ficha: ficha("A.mp4").tag, abrir: ficha("A.mp4").children.find(c => c.className === "ficha-abrir").tag };
   const vm = els["#lin-vm"];
   ficha("F.mp4").oy.pointerdown(ev(300, 300)); for (const f of docOy.pointerup || []) f(ev(302, 300));
   res.clic_sin_mover = { editar: editar().length, oyentes: (docOy.pointerup || []).length };
@@ -6365,10 +6390,21 @@ const res = {};
   res.parar = { oculto: vm.hidden, usar: els["#cajon-usar"].hidden, audio_pausado: au.paused, editar: editar().length };
   probar(ficha("F.mp4")).oy.click({ stopPropagation() {} });
   res.cancelar_prueba_con_esc = run(`cancelarGestoCajon()`); res.tras_esc = vm.hidden;
+  // una prueba vieja (metadatos que llegan tarde) no arma el temporizador de la nueva
+  run(`seleccionar("d1#0")`);
+  vm.readyState = 0; vmOy.length = 0; timers.length = 0;
+  probar(ficha("F.mp4")).oy.click({ stopPropagation() {} });
+  probar(ficha("B.mp4")).oy.click({ stopPropagation() {} });
+  vmOy[0](); res.vieja = timers.filter(t => t.f).length;
+  vmOy[1](); res.nueva = timers.filter(t => t.f).length;
+  vm.readyState = 1;
+  res.tags.probar = probar(ficha("F.mp4")).tag;
   probar(ficha("F.mp4")).oy.click({ stopPropagation() {} });
   respEditar = { status: 200, d: { lote: "L2", cambios: [] } };
   fetches.length = 0;
-  els["#cajon-usar"].oy.click(); await pausa();
+  run(`EDL.ocupado = true`); els["#cajon-usar"].oy.click(); await pausa();
+  res.usar_ocupado = editar().length; run(`EDL.ocupado = false`);
+  els["#cajon-usar"].oy.click(); els["#cajon-usar"].oy.click(); await pausa();
   res.usar = editar();
   console.log(JSON.stringify(res));
 })().catch(e => { console.error(e && e.stack || e); process.exit(1); });
@@ -6422,10 +6458,9 @@ class TestCajonGestos(unittest.TestCase):
         self.assertEqual(r["limpio"], {"fan": True, "capa": True, "claseEn": False, "oyentes": [0, 0, 0], "gesto": None})
 
     def test_hueco_con_propuesto_elige_y_mueve(self):
-        self.assertEqual(self.r["hueco_propuesto"], [
-            {"accion": "estado", "refs": ["d1/C.mp4@5.0"], "estado": "elegido"},
-            {"accion": "mover", "refs": ["d1/C.mp4@5.0"], "tras": "d1/A.mp4@20.0"}])
-        self.assertGreaterEqual(self.r["recarga_invalida"], 3)                         # tras editar se recarga la Línea y el cajón
+        self.assertEqual(self.r["hueco_propuesto"], [       # una sola edición del motor: un lote, un deshacer, avisos intactos
+            {"accion": "mover", "refs": ["d1/C.mp4@5.0"], "elegir": True, "tras": "d1/A.mp4@20.0"}])
+        self.assertGreaterEqual(self.r["recarga_invalida"], 2)                         # tras editar se recarga la Línea y el cajón
 
     def test_hueco_sin_propuesto_crea_trozo_nuevo_de_2_compases(self):
         r = self.r
@@ -6451,6 +6486,20 @@ class TestCajonGestos(unittest.TestCase):
         self.assertIs(r["clic_tras_arrastre"], True)                                   # el clic de después de arrastrar no previsualiza
         self.assertIsNone(r["boton_derecho"])
         self.assertIsNone(r["sobre_probar"])
+
+    def test_gestos_cancelados_y_rechazados(self):
+        r = self.r
+        self.assertEqual(r["esc_pulsada"], [True, None])                              # Esc con la ficha pulsada: gesto cancelado y la selección queda
+        self.assertEqual(r["cancel"], {"gesto": None, "fan": True, "oyentes": 0})     # pointercancel
+        self.assertIsNone(r["perdida"])                                              # lostpointercapture
+        self.assertIsNone(r["sin_boton"])                                            # buttons === 0
+        self.assertEqual(r["otro_segmento"], {"gesto": None, "editar": 0})           # el cabezal cambió de segmento antes de soltar
+        self.assertEqual(r["rechazo"], {"texto": "rechazado por el motor", "error": True, "editar": 1, "recargas": 0})
+        self.assertEqual(r["vieja"], 0)                                              # la prueba vieja no arma nada
+        self.assertEqual(r["nueva"], 1)
+        self.assertEqual(r["usar_ocupado"], 0)                                       # con una edición en curso, «Usar aquí» no manda nada
+        self.assertEqual(len(r["usar"]), 1)                                          # y un doble clic manda una sola
+        self.assertEqual(r["tags"], {"ficha": "div", "abrir": "button", "probar": "button"})   # sin botones anidados
 
     def test_alternativas_con_un_clip_elegido(self):
         r = self.r
@@ -6482,7 +6531,7 @@ class TestCajonGestos(unittest.TestCase):
         i = self.css.index("arrastrar una ficha del cajón")
         tramo = self.css[i:]
         self.assertNotIn("acento", tramo)
-        self.assertNotRegex(tramo, r"border(?!-radius)")
+        self.assertNotRegex(tramo, r"border(?!-radius|: none)")
         self.assertRegex(tramo, r"\.ficha \{[^}]*touch-action: none")
         self.assertIn(".tl-insercion", self.css)
 

@@ -15,6 +15,7 @@ const CJ = {
   peticiones: 0,
   finArrastre: -1e9,         // cuándo acabó el último arrastre de una ficha (para que su clic no previsualice)
   clipClave: null,           // el clip elegido de la Línea del que se resaltan alternativas
+  token: 0,                  // cada previsualización lleva el suyo; cerrarla o cambiarla invalida a las anteriores
   gesto: null,               // el arrastre de una ficha en curso
   prueba: null,              // la prueba en el monitor: {clave del clip, archivo, s0, dur}
   timer: 0,                  // el bucle de la prueba
@@ -141,8 +142,7 @@ function enMontaje(v) { return (v.rangos || []).some(r => r.estado === "elegido"
 function sinUsar(v) { return !(v.rangos || []).length; }
 
 function crearFicha(v, i) {
-  const b = document.createElement("button");
-  b.type = "button";
+  const b = document.createElement("div");       // no es un botón: dentro lleva dos (abrir y Probar) y no se anidan
   b.className = "ficha";
   b.dataset.archivo = v.archivo;
   b.dataset.i = String(i);
@@ -180,6 +180,9 @@ function crearFicha(v, i) {
   datos.append(h, d);
   b.append(datos);
   b.append(barraDeRangos(v));
+  const abrir = document.createElement("button");        // cubre la ficha: foco, Intro y Espacio previsualizan
+  abrir.type = "button"; abrir.className = "ficha-abrir"; abrir.setAttribute("aria-label", `Previsualizar ${v.archivo}`);
+  b.append(abrir);
   if (CJ.resaltadas.has(v.archivo)) ponerProbar(b, true);
   b.addEventListener("click", () => { if (performance.now() - CJ.finArrastre > 150) previsualizarFicha(v); });   // soltar tras arrastrar no previsualiza
   b.addEventListener("pointerdown", ev => fichaPulsar(ev, v, b));
@@ -226,12 +229,14 @@ function previsualizarFicha(v, desde = inicioDePrevia(v), prueba = null) {
   pausarLinea();
   const vm = videoPrevia(), src = url(v.proxy);
   detenerPrueba();
+  const mia = ++CJ.token;                 // una llamada vieja (metadatos que llegan tarde) no toca lo de la nueva
   CJ.previa = v.archivo;                  // por clave: sigue marcada la ficha aunque la lista se recargue
   CJ.prueba = prueba;
   marcarActiva();
   if (vm.dataset.src !== src) { vm.dataset.src = src; vm.src = src; }
   vm.muted = false; vm.loop = false;
   const ir = () => {
+    if (CJ.token !== mia) return;
     vm.currentTime = desde; vm.play().catch(() => {});
     if (prueba) { if (musicaDeLaPrueba(prueba)) vm.muted = true; armarBucle(prueba); }
   };
@@ -248,6 +253,7 @@ function previsualizarFicha(v, desde = inicioDePrevia(v), prueba = null) {
 function cerrarPrevia() {
   if (!CJ.previa) return;
   CJ.previa = null;
+  CJ.token++;
   detenerPrueba();
   const vm = videoPrevia();
   vm.pause(); vm.hidden = true;
@@ -279,15 +285,15 @@ function resaltarFichas(archivos) {
   }
 }
 
-/** Pone o quita el «Probar» de una ficha (un `span` dentro de la miniatura: una ficha es un botón y no admite otro). */
+/** Pone o quita el «Probar» de una ficha (un `button` dentro de la miniatura, por encima del botón que cubre la ficha). */
 function ponerProbar(e, si) {
   const mini = e.children[0];
   if (!mini) return;
   const hay = Array.from(mini.children).find(c => c.className === "ficha-probar" && !c.quitado);
   if (!si) { if (hay) hay.remove(); return; }
   if (hay) return;
-  const b = document.createElement("span");
-  b.className = "ficha-probar"; b.setAttribute("role", "button"); b.textContent = "Probar";
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "ficha-probar"; b.textContent = "Probar";
   b.title = "Reproduce esta ficha en el monitor, en bucle, con el largo del clip elegido";
   b.addEventListener("click", ev => {
     if (typeof ev.stopPropagation === "function") ev.stopPropagation();
@@ -339,12 +345,11 @@ function rangoDeFicha(v) {
 }
 
 /** Inserta la ficha tras el clip `trasRef` (null: al principio del segmento). Con trozo propuesto: se elige y se mueve ahí
- * (dos ediciones: dos pasos de deshacer); si no, trozo nuevo de 2 compases desde su primera parte libre. */
-async function insertarFicha(v, trasRef) {
+ * (una sola edición: `mover` con `elegir`); si no, trozo nuevo de 2 compases desde su primera parte libre. */
+async function insertarFicha(v, trasRef, sid = CJ.sid) {
   const r = rangoDeFicha(v), pos = trasRef == null ? { inicio: true } : { tras: trasRef };
-  if (!r.ref) return aplicarEdicion({ accion: "nuevo", sid: CJ.sid, archivo: v.archivo, entrada_s: r.entrada_s, compases: 2, ...pos }, []);
-  if (!(await aplicarEdicion({ accion: "estado", refs: [r.ref], estado: "elegido" }, [r.ref]))) return false;
-  return aplicarEdicion({ accion: "mover", refs: [r.ref], ...pos }, [r.ref]);
+  if (!r.ref) return aplicarEdicion({ accion: "nuevo", sid, archivo: v.archivo, entrada_s: r.entrada_s, compases: 2, ...pos }, []);
+  return aplicarEdicion({ accion: "mover", refs: [r.ref], elegir: true, ...pos }, [r.ref]);      // elegir + mover: un lote, un deshacer
 }
 
 /** Sustituye el clip `refViejo` por la ficha (el viejo queda propuesto). */
@@ -400,7 +405,7 @@ function mostrarUsar() {
 
 async function usarAqui() {
   const p = CJ.prueba;
-  if (!p) return false;
+  if (!p || (typeof EDL !== "undefined" && EDL.ocupado)) return false;           // un doble clic no manda dos ediciones
   const v = fichasActuales().find(f => f.archivo === p.archivo), x = L.items.find(i => i.clave === p.clave);
   if (!v || !x) { cerrarPrevia(); return false; }
   return sustituirConFicha(v, refDe(x));
@@ -413,10 +418,12 @@ const HUECO_PX = 12;                  // lo más que se agarra un hueco (px a ca
 function fichaPulsar(ev, v, el) {
   if (ev.button !== 0 || CJ.gesto || (typeof EDL !== "undefined" && EDL.ocupado)) return;
   if (ev.target && typeof ev.target.closest === "function" && ev.target.closest(".ficha-probar")) return;
-  const g = { v, el, x0: ev.clientX, y0: ev.clientY || 0, activo: false, ultimo: ev, id: ev.pointerId, raf: 0 };
+  const g = { v, el, sid: CJ.sid, x0: ev.clientX, y0: ev.clientY || 0, activo: false, ultimo: ev, id: ev.pointerId, raf: 0 };
   g.mover = e => fichaMover(g, e);
   g.soltar = e => fichaSoltar(g, e);
   g.cancelar = () => cancelarGestoCajon();
+  g.perdida = () => { if (CJ.gesto === g) cancelarGestoCajon(); };        // el puntero se perdió (otra ventana, soltado fuera)
+  if (el && typeof el.addEventListener === "function") el.addEventListener("lostpointercapture", g.perdida);
   CJ.gesto = g;
   document.addEventListener("pointermove", g.mover);
   document.addEventListener("pointerup", g.soltar);
@@ -452,6 +459,7 @@ function destinoDeArrastre(geo, px, py) {
 
 function fichaMover(g, ev) {
   if (CJ.gesto !== g) return;
+  if (ev.buttons === 0 || CJ.sid !== g.sid) { cancelarGestoCajon(); return; }     // sin botón pulsado, o el cabezal cambió de segmento
   if (!g.activo) {
     if (Math.hypot(ev.clientX - g.x0, (ev.clientY || 0) - g.y0) < (typeof EDL !== "undefined" ? EDL.UMBRAL_PX : 6)) return;
     g.activo = true;
@@ -510,6 +518,7 @@ function limpiarGestoCajon(g) {
   document.removeEventListener("pointermove", g.mover);
   document.removeEventListener("pointerup", g.soltar);
   document.removeEventListener("pointercancel", g.cancelar);
+  if (g.el && typeof g.el.removeEventListener === "function") g.el.removeEventListener("lostpointercapture", g.perdida);
   if (g.raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(g.raf);
   g.raf = 0;
   if (g.activo) {
@@ -523,23 +532,24 @@ function limpiarGestoCajon(g) {
   if (CJ.gesto === g) CJ.gesto = null;
 }
 
-/** Escape o `pointercancel`: la ficha vuelve al cajón sin llamar a nada. -> true si había un arrastre (o una prueba) que cancelar. */
+/** Escape o `pointercancel`: la ficha vuelve al cajón sin llamar a nada. -> true si había un gesto (aunque no se hubiera movido) o una prueba que cancelar. */
 function cancelarGestoCajon() {
   const g = CJ.gesto;
   if (!g) { if (!CJ.prueba) return false; cerrarPrevia(); return true; }       // sin arrastre, Escape deja de probar
   limpiarGestoCajon(g);
-  return g.activo;
+  return true;
 }
 
 function fichaSoltar(g, ev) {
   if (CJ.gesto !== g) return;
   g.ultimo = ev && ev.clientX != null ? ev : g.ultimo;
+  if (CJ.sid !== g.sid) { cancelarGestoCajon(); return; }
   const activo = g.activo, d = activo ? destinoDeArrastre(g.geo, g.ultimo.clientX - g.origen, g.ultimo.clientY || 0) : null;
   const dentro = activo && (g.ultimo.clientY || 0) >= g.geo.top && (g.ultimo.clientY || 0) <= g.geo.bottom;
   limpiarGestoCajon(g);
   if (!activo) return;                                       // un clic: lo atiende el `click` de la ficha
   if (!d) { if (dentro) estadoLinea("Suelta la ficha en un hueco entre clips (insertar) o sobre un clip (sustituir), dentro del segmento del cajón", true); return; }
-  if (d.tipo === "hueco") insertarFicha(g.v, d.trasRef);
+  if (d.tipo === "hueco") insertarFicha(g.v, d.trasRef, g.sid);
   else sustituirConFicha(g.v, d.ref);
 }
 
