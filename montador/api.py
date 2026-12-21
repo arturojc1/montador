@@ -8,6 +8,7 @@ Operaciones (op: args):
   guardar_fotos: {sid, cuerpo} musica: {}                    ajustar: {cuerpo}          tramo: {sid, cuerpo}
   linea: {}                    vista_foto: {fid} -> {"ruta": "vistas/<fid>.jpg"} (relativa al proyecto)
   picos: {audio: "audio/<f>.mp3"} -> {"picos": "audio/<f>.picos"} (los genera si faltan; ver picos.py)
+  banco_guardar: {corrida, nivel, datos} -> {ruta}   (el modo banco de la página; solo en un proyecto `banco: true`)
   estado: {} -> {ficheros: {rel: rev}, conjuntos: {musica, proyecto}}   (el sondeo del estudio web; no escribe)
 
 Revisión: las lecturas segmento, fotos, musica, frases y proyecto devuelven `rev` (revision.rev_de de los ficheros que
@@ -912,6 +913,27 @@ class Api:
                 return 409, {"errores": x.errores, "necesita_forzar": True}
             return 400, {"errores": x.errores}
 
+    NOMBRE_BANCO = re.compile(r"[A-Za-z0-9_-]{1,60}")
+
+    def banco_guardar(self, a):
+        """Op `banco_guardar` {corrida, nivel, datos}: guarda el resultado de medir un nivel del banco de fluidez (lo manda
+        banco.js) en <proyecto>/.cache/banco/<corrida>-<nivel>.json. Solo en un proyecto de banco (`banco: true` en
+        proyecto.json, el que genera `montador banco crear`); nada más se escribe. -> {"ruta": relativa al proyecto}."""
+        if self._proyecto().get("banco") is not True:
+            raise ErrorApi("este proyecto no es un banco de fluidez (montador banco crear)")
+        corrida, nivel, datos = a.get("corrida"), a.get("nivel"), a.get("datos")
+        for etiqueta, v in (("corrida", corrida), ("nivel", nivel)):
+            if not (isinstance(v, str) and self.NOMBRE_BANCO.fullmatch(v)):
+                raise ErrorApi(f"«{etiqueta}» debe ser un texto de 1 a 60 letras, cifras, «-» o «_»")
+        if not isinstance(datos, dict):
+            raise ErrorApi("«datos» debe ser un objeto JSON")
+        rel = os.path.join(".cache", "banco", f"{corrida}-{nivel}.json")
+        try:
+            elecciones._escribir_json(os.path.join(self.d, rel), datos)
+        except (ValueError, TypeError) as x:
+            raise ErrorApi(f"datos no válidos: {x}") from None
+        return 200, {"ruta": rel.replace(os.sep, "/")}
+
     def previa_al_dia(self):
         """{al_dia, previa}: la previa más reciente de previas/ (vídeos sueltos, sin subcarpetas) es más nueva que lo
         último que se tocó en estudio/*.json y proyecto.json."""
@@ -1049,6 +1071,8 @@ class Api:
             return self.deshacer(a)
         if op == "rehacer":
             return self.rehacer(a)
+        if op == "banco_guardar":
+            return self.banco_guardar(a)
         if op == "previa_al_dia":
             return 200, self.previa_al_dia()
         if op == "tiempos_render":

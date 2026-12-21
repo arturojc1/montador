@@ -841,7 +841,12 @@ fn main() {
     let servidor =
         medios::arrancar(medios_proyecto.clone(), pedir_vista).expect("no se pudo abrir el servidor de medios");
     // `url()` del estudio lee esta base en cada llamada; tiene que estar antes que el código de la página.
-    let base = format!("window.__MONTADOR_MEDIOS__ = {:?};", servidor.base);
+    let mut base = format!("window.__MONTADOR_MEDIOS__ = {:?};", servidor.base);
+    // Modo banco de fluidez (montador/estudio_web/banco.js): `MONTADOR_BANCO` (`1` o `banco=1&corrida=…&etiqueta=…`) lo
+    // activa. Sin la variable, la página no recibe nada y se comporta como siempre.
+    if let Some(banco) = std::env::var("MONTADOR_BANCO").ok().filter(|b| !b.is_empty()) {
+        base.push_str(&format!(" window.__MONTADOR_BANCO__ = {banco:?};"));
+    }
 
     let estado_app_ = Arc::new(Estado {
         ajustes,
