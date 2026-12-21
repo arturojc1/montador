@@ -121,6 +121,19 @@ function insEditar(cuerpo, refs) {
   return p;
 }
 
+/** Varias ediciones seguidas (clips y fotos de una selección mezclada, o fotos de varios segmentos): cada una es un cambio
+ * del motor con su propio «deshacer». Se recarga la línea tras cada una; si una falla, no se manda el resto. */
+function insEditarGrupos(cuerpos, refs) {
+  if (cuerpos.length === 1) return insEditar(cuerpos[0], refs);
+  const p = INS.cadena.then(async () => {
+    for (const c of cuerpos) if (!(await aplicarEdicion(c, refs))) return false;
+    estadoLinea(`Aplicado en ${cuerpos.length === 2 ? "dos" : cuerpos.length} pasos: para deshacerlo hay que deshacer ${cuerpos.length === 2 ? "dos veces" : `${cuerpos.length} veces`}.`, false);
+    return true;
+  });
+  INS.cadena = p.catch(() => {});
+  return p;
+}
+
 /** Un valor de un deslizador: se aplica a la vista previa al momento y se guarda 400 ms después del último movimiento. */
 function insProgramar(campo, valor, refs, construir, restaurar) {
   const f = INS.campos[campo] || (INS.campos[campo] = { volando: false, sucio: false, timer: 0 });
@@ -137,7 +150,10 @@ async function insEnviar(campo) {
   while (f.sucio && !f.timer) {
     f.sucio = false; f.volando = true;
     let ok = false;
-    try { ok = await insEditar(f.construir(f.valor), f.refs); } finally { f.volando = false; }
+    try {
+      const c = f.construir(f.valor);
+      ok = Array.isArray(c) ? await insEditarGrupos(c, f.refs) : await insEditar(c, f.refs);
+    } finally { f.volando = false; }
     if (!ok && !f.sucio) { if (f.restaurar) f.restaurar(); f.restaurar = null; if (!f.timer) pintarInspector(); }
     else if (ok) f.restaurar = null;
   }
@@ -181,12 +197,15 @@ function insRango(campo, { min, max, paso, valor, texto, refs, cuerpo, local }) 
 
 /** Aplica a las tomas en memoria un cambio de `campo` y devuelve la función que lo deshace. */
 function insLocal(xs, campo) {
-  const antes = xs.map(x => x.toma[campo]);
+  const antes = xs.map(x => insDe(x)[campo]);
   return v => {
-    for (const x of xs) x.toma[campo] = v;
-    return () => xs.forEach((x, i) => { if (antes[i] === undefined) delete x.toma[campo]; else x.toma[campo] = antes[i]; });
+    for (const x of xs) insDe(x)[campo] = v;
+    return () => xs.forEach((x, i) => { if (antes[i] === undefined) delete insDe(x)[campo]; else insDe(x)[campo] = antes[i]; });
   };
 }
+
+/** Los datos del clip (la toma) o de la foto de un elemento de la línea. */
+function insDe(x) { return x.tipo === "foto" ? x.foto : x.toma; }
 
 // --- los paneles ---------------------------------------------------------------------------------------------------
 
@@ -222,6 +241,99 @@ function insSonido(xs, refs, unico) {
     const [rs, ts] = insRango("fundido_salida", { min: 0, max: 1, paso: 0.05, valor: t0.fundido_salida_s || 0, texto: textoFundido, refs,
       cuerpo: (v, r) => ({ accion: "fundidos", refs: r, salida_s: v }), local: insLocal(xs, "fundido_salida_s") });
     caja.append(insFila("Fundido al entrar", re, te), insFila("Fundido al salir", rs, ts));
+  }
+  return caja;
+}
+
+// --- Efectos: sonido, zoom y fundidos de imagen ------------------------------------------------------------------------
+
+const INS_ZOOMS = [["ninguno", "Ninguno"], ["acercar", "Acercar"], ["alejar", "Alejar"]];
+const INS_SONIDOS = [["mudo", "Mudo"], ["ambiente", "Ambiente"], ["voz", "Voz"]];
+
+function textoNivel(db) { return `${String(db).replace("-", "−")} dB`; }
+function textoPorcentaje(p) { return `${String(Math.round(p * 10) / 10).replace(".", ",")} %`; }
+function textoFundidoImagen(s) { return s > 0 ? `${textoSegundos(s)} s` : "Sin fundido"; }
+
+/** Lo que suena de un clip: `voz` manda sobre el ambiente (como el motor). */
+function insSonidoDe(x) { const t = x.toma; return t.voz ? "voz" : t.sonido === "ambiente" ? "ambiente" : "mudo"; }
+
+/** El valor común de `f(x)` en todos los elegidos, o undefined si difieren. */
+function insComun(xs, f) { const v = f(xs[0]); return xs.every(x => f(x) === v) ? v : undefined; }
+
+/** Un selector que enseña «Varios» si los elegidos no coinciden (volver a elegir «Varios» no hace nada). */
+function insSelectComun(opciones, comun, alCambiar) {
+  const ops = comun === undefined ? [["", "Varios"], ...opciones] : opciones;
+  return insSelect(ops, comun === undefined ? "" : comun, v => { if (v !== "") alCambiar(v); });
+}
+
+/** Las ediciones de una selección: una para los clips (`hacerClip(refs)`) y una por cada segmento de fotos
+ * (`hacerFoto(sid, archivos)`); sin `hacerFoto`, las fotos se dejan como están. */
+function insCuerpos(xs, hacerClip, hacerFoto) {
+  const cuerpos = [], clips = xs.filter(x => x.tipo !== "foto");
+  if (clips.length) cuerpos.push(hacerClip(clips.map(refDe)));
+  if (!hacerFoto) return cuerpos;
+  const porSegmento = new Map();
+  for (const x of xs) if (x.tipo === "foto") {
+    if (!porSegmento.has(x.seg.id)) porSegmento.set(x.seg.id, []);
+    porSegmento.get(x.seg.id).push(x.foto.archivo);
+  }
+  for (const [sid, archivos] of porSegmento) cuerpos.push(hacerFoto(sid, archivos));
+  return cuerpos;
+}
+
+/** Aplica ya los cuerpos de un selector; si el motor los rechaza, el selector vuelve a lo que había. */
+function insAplicarSelect(cuerpos, refs) {
+  insEditarGrupos(cuerpos, refs).then(ok => { if (!ok) pintarInspector(); }, () => pintarInspector());
+}
+
+/** Efectos de los elegidos (clips, fotos o ambos): sonido (solo los clips), zoom y fundidos de imagen. */
+function insEfectos(xs, refs) {
+  const caja = ins("div", "ins-grupo");
+  const clips = xs.filter(x => x.tipo !== "foto"), fotos = xs.filter(x => x.tipo === "foto");
+  if (clips.length) {
+    const comun = insComun(clips, insSonidoDe);
+    const sel = insSelectComun(INS_SONIDOS, comun, modo => insAplicarSelect(
+      insCuerpos(xs, r => ({ accion: "sonido", refs: r, modo })), refs));
+    sel.title = "Qué se oye del clip: nada, el sonido de fondo bajo la música o la voz de siempre";
+    caja.append(insFila("Sonido del clip", sel));
+    if (comun === "ambiente") {
+      const [rn, tn] = insRango("efecto_nivel", { min: EFECTOS_CONST.NIVEL_MIN_DB, max: 0, paso: 1, texto: textoNivel, refs,
+        valor: clips[0].toma.nivel_db == null ? EFECTOS_CONST.NIVEL_DEFECTO_DB : clips[0].toma.nivel_db,
+        cuerpo: v => insCuerpos(xs, r => ({ accion: "sonido", refs: r, modo: "ambiente", nivel_db: v })),
+        local: insLocal(clips, "nivel_db") });
+      rn.title = "Cuánto suena el clip respecto a la música";
+      caja.append(insFila("Nivel del ambiente", rn, tn));
+    }
+  }
+  // zoom: «Predeterminado» (el lento de siempre) solo existe en las fotos
+  const soloFotos = !clips.length;
+  const modoDe = x => { const z = insDe(x).zoom; return z || (x.tipo === "foto" ? "predeterminado" : "ninguno"); };
+  const modo = insComun(xs, modoDe);
+  const opciones = soloFotos ? [["predeterminado", "Predeterminado (lento)"], ...INS_ZOOMS] : INS_ZOOMS;
+  const zoom = insSelectComun(opciones, modo, m => insAplicarSelect(
+    insCuerpos(xs, r => ({ accion: "zoom", refs: r, modo: m }),
+      (sid, archivos) => ({ accion: "foto_zoom", sid, archivos, modo: m })), refs));
+  zoom.title = "Acerca o aleja la imagen poco a poco durante todo el clip";
+  caja.append(insFila("Zoom", zoom));
+  if (modo === "acercar" || modo === "alejar") {
+    const [rz, tz] = insRango("efecto_zoom_pct", { min: EFECTOS_CONST.ZOOM_PCT_MIN, max: EFECTOS_CONST.ZOOM_PCT_MAX, paso: 1, texto: textoPorcentaje, refs,
+      valor: insDe(xs[0]).zoom_pct == null ? EFECTOS_CONST.ZOOM_PCT_DEFECTO : insDe(xs[0]).zoom_pct,
+      cuerpo: v => insCuerpos(xs, r => ({ accion: "zoom", refs: r, modo, pct: v }),
+        (sid, archivos) => ({ accion: "foto_zoom", sid, archivos, modo, pct: v })),
+      local: insLocal(xs, "zoom_pct") });
+    rz.title = "Cuánto crece (o encoge) la imagen entre el principio y el final";
+    caja.append(insFila("Cantidad de zoom", rz, tz));
+  }
+  // fundidos de imagen: desde y hacia negro
+  for (const [clave, etq, campo, arg] of [["entrada", "Entra desde negro", "fundido_img_entrada_s", "entrada_s"],
+                                         ["salida", "Sale a negro", "fundido_img_salida_s", "salida_s"]]) {
+    const [rf, tf] = insRango(`efecto_fundido_${clave}`, { min: 0, max: EFECTOS_CONST.FUNDIDO_IMG_MAX_S, paso: 0.05, texto: textoFundidoImagen, refs,
+      valor: insDe(xs[0])[campo] || 0,
+      cuerpo: v => insCuerpos(xs, r => ({ accion: "fundido_imagen", refs: r, [arg]: v }),
+        (sid, archivos) => ({ accion: "foto_fundido_imagen", sid, archivos, [arg]: v })),
+      local: insLocal(xs, campo) });
+    rf.title = clave === "entrada" ? "La imagen aparece desde negro al empezar el clip" : "La imagen se funde a negro al acabar el clip";
+    caja.append(insFila(etq, rf, tf));
   }
   return caja;
 }
@@ -274,6 +386,7 @@ function insPanelClip(x) {
   voz.addEventListener("change", () => insEditar({ accion: "voz", refs, on: voz.checked }, refs));
   const lv = ins("label", "casilla"); lv.append(voz);
   caja.append(insSeccion("sonido", "Sonido", insFila("Con sonido", lv), insSonido([x], refs, true)));
+  caja.append(insSeccion("efectos", "Efectos", insEfectos([x], refs)));
   const pos = ins("span", "ins-valor", insPosicion(x.toma));
   pos.title = pos.textContent;
   const com = ins("textarea", "ins-comentario"); com.rows = 2; com.value = tm.comentario || "";
@@ -331,7 +444,8 @@ function insPanelFoto(xs) {
     hijos.push(cab, insFila("En el montaje", ins("span", "ins-valor", seg(x.fin - x.ini))));
   } else hijos.push(ins("div", "ins-cuenta", `${xs.length} fotos elegidas`));
   hijos.push(insAccionesFotos(xs));
-  caja.append(insSeccion("foto", "Foto", ...hijos), insSeccion("segmento", "Segmento", insCompasesPorFoto(xs[0].seg, refs)));
+  caja.append(insSeccion("foto", "Foto", ...hijos), insSeccion("efectos", "Efectos", insEfectos(xs, refs)),
+    insSeccion("segmento", "Segmento", insCompasesPorFoto(xs[0].seg, refs)));
   return caja;
 }
 
@@ -339,7 +453,9 @@ function insPanelVarios(xs) {
   const caja = ins("div", "ins-panel");
   if (xs.every(x => x.tipo === "foto")) return insPanelFoto(xs);
   if (xs.some(x => x.tipo === "foto")) {
-    caja.append(ins("div", "ins-cuenta", `${xs.length} elegidos`), ins("p", "ins-ayuda", "Hay clips y fotos mezclados: elige solo una clase para editarlos a la vez."));
+    caja.append(ins("div", "ins-cuenta", `${xs.length} elegidos`),
+      ins("p", "ins-ayuda", "Hay clips y fotos mezclados: aquí solo se pueden cambiar los efectos; lo demás, eligiendo solo clips o solo fotos."),
+      insSeccion("efectos", "Efectos", insEfectos(xs, xs.map(refDe))));
     return caja;
   }
   const refs = xs.map(refDe);
@@ -349,6 +465,7 @@ function insPanelVarios(xs) {
     botones("Sonido", [["Con sonido", () => insEditar({ accion: "voz", refs, on: true }, refs)],
       ["Sin sonido", () => insEditar({ accion: "voz", refs, on: false }, refs)]]),
     insSonido(xs, refs, false)));
+  caja.append(insSeccion("efectos", "Efectos", insEfectos(xs, refs)));
   caja.append(insSeccion("montaje", "Montaje",
     botones("Estado", [["Elegidos", () => insEditar({ accion: "estado", refs, estado: "elegido" }, refs)],
       ["Descartados", () => insEditar({ accion: "estado", refs, estado: "descartado" }, refs)]]),

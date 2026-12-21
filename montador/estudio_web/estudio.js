@@ -1885,7 +1885,8 @@ const L = { pila: { hay_deshacer: undefined, hay_rehacer: false }, datos: null, 
             marcas: { a: null, b: null },    // entrada y salida sobre la regla (s; siempre a < b); solo la vista previa
             bucle: false,                    // 🔁: al llegar a la marca de salida, vuelve a la de entrada (único mecanismo de bucle de la Línea)
             tPrev: null,                     // el instante del fotograma anterior al reproducir (para detectar que se cruza la salida)
-            medidor: { musica: NaN, voz: NaN } };            // lo último escrito en el medidor (solo se toca el DOM al cambiar)
+            medidor: { musica: NaN, voz: NaN },              // lo último escrito en el medidor (solo se toca el DOM al cambiar)
+            efEl: null, efNegro: 0 };                        // el elemento con zoom/fundido puesto por la vista previa y el negro del fundido
 const DUCK = Math.pow(10, -14 / 20);   // la música baja 14 dB bajo las voces (como el render)
 const FUNDIDO_ENTRADA = 0.4, FUNDIDO_SALIDA = 3.0, DERIVA_MAX = 0.3;
 const DERIVA_VIDEO = 0.5, GRACIA_MS = 1000, CAMBIO_MAX_MS = 1500;   // vídeo: deriva tolerada, arranque sin seeks, tope de espera del cambio
@@ -1915,6 +1916,86 @@ function duckToma(tm) {
   const db = tm.duck_db == null ? -14 : tm.duck_db;
   if (tm._dk !== db) { tm._dk = db; tm._dg = Math.pow(10, db / 20); }
   return tm._dg;
+}
+
+// --- efectos de la vista previa: constantes y fórmulas del motor (montador/elecciones.py, fotos.py y render.py) --------
+// Un test (tests/test_estudio_js.py) lee los valores de Python y comprueba que coinciden con éstos. La vista previa
+// es una aproximación: el render es la referencia.
+const EFECTOS_CONST = {
+  NIVEL_DEFECTO_DB: -12,     // sonido ambiente: nivel respecto a la música si el trozo no dice otro (elecciones.NIVEL_DEFECTO_DB)
+  NIVEL_MIN_DB: -30,         // y su rango, de −30 a 0 dB (elecciones.NIVEL_MIN_DB)
+  FUNDIDO_AMBIENTE_S: 0.2,   // fundido del ambiente al entrar y al salir de la toma (render.FUNDIDO_AMBIENTE_S)
+  ZOOM_PCT_DEFECTO: 8,       // zoom: escala final respecto a la inicial, en % (elecciones.ZOOM_PCT_DEFECTO)
+  ZOOM_PCT_MIN: 2,
+  ZOOM_PCT_MAX: 20,
+  FUNDIDO_IMG_MAX_S: 1,      // fundido de imagen desde y hacia negro: de 0 a 1 s (elecciones.FUNDIDO_IMG_MAX_S)
+  ZOOM_POR_S: 0.008,         // zoom lento de las fotos sin zoom propio (fotos.ZOOM_POR_S)
+};
+
+/** Factor de zoom de la imagen en el instante `t` de una toma de `d` s: acercar 1 → 1 + pct/100, alejar al revés;
+ * «ninguno» (o cualquier otro) deja 1. */
+function factorZoom(modo, pct, t, d) {
+  const p = (pct > 0 ? pct : EFECTOS_CONST.ZOOM_PCT_DEFECTO) / 100, k = d > 0 ? limitar(t / d, 0, 1) : 0;
+  return modo === "acercar" ? 1 + p * k : modo === "alejar" ? 1 + p * (1 - k) : 1;
+}
+
+/** Opacidad (0–1) de la imagen en el instante `t` de una toma de `d` s con fundidos desde y hacia negro: rampas lineales;
+ * si entre los dos superan la toma, se acotan en proporción. */
+function opacidadFundido(t, d, entrada, salida) {
+  let fe = entrada > 0 ? entrada : 0, fs = salida > 0 ? salida : 0;
+  if (fe + fs > d && fe + fs > 0) { const k = Math.max(d, 0) / (fe + fs); fe *= k; fs *= k; }
+  return limitar(Math.min(1, fe > 0 ? t / fe : 1, fs > 0 ? (d - t) / fs : 1), 0, 1);
+}
+
+/** Ganancia lineal (0–1) del sonido «ambiente» en el instante `t` de una toma de `d` s: su nivel (dB respecto a la música,
+ * que aquí vale `refMusica`) con fundidos de 0,2 s al entrar y al salir. */
+function gananciaAmbiente(tm, t, d, refMusica) {
+  const db = tm.nivel_db == null ? EFECTOS_CONST.NIVEL_DEFECTO_DB : tm.nivel_db;
+  const f = Math.min(EFECTOS_CONST.FUNDIDO_AMBIENTE_S, d / 2);
+  const rampa = f > 0 ? Math.min(1, Math.max(0, t / f), Math.max(0, (d - t) / f)) : 1;
+  return limitar(refMusica * Math.pow(10, db / 20) * rampa, 0, 1);
+}
+
+/** El nivel de la música del segmento (lineal, sin sus fundidos ni el ducking): la referencia del ambiente. */
+function nivelMusicaRef(seg) {
+  const m = seg && seg.musica;
+  return m && m.audio ? Math.min(1, Math.pow(10, (m.ganancia_db || 0) / 20)) : 1;
+}
+
+/** Los efectos de imagen de `x` (clip o foto) en el instante `t` de la línea, SOLO si se está reproduciendo y el elemento
+ * los tiene; si no, null (y el resto de la vista previa no hace nada nuevo por fotograma). `z` es null si no hay zoom
+ * propio (un vídeo sin zoom o una foto con el zoom lento de siempre); `op` es la opacidad de la imagen. */
+function efectoImagen(x, t) {
+  if (!L.jugando) return null;
+  const o = x.tipo === "foto" ? x.foto : x.toma;
+  const modo = o.zoom || null;
+  const conZoom = modo === "acercar" || modo === "alejar" || (modo === "ninguno" && x.tipo === "foto");
+  const fe = o.fundido_img_entrada_s > 0 ? o.fundido_img_entrada_s : 0, fs = o.fundido_img_salida_s > 0 ? o.fundido_img_salida_s : 0;
+  if (!conZoom && !fe && !fs) return null;
+  const d = x.fin - x.ini, tt = limitar(t - x.ini, 0, d);
+  return { z: conZoom ? factorZoom(modo, o.zoom_pct, tt, d) : null, op: opacidadFundido(tt, d, fe, fs) };
+}
+
+/** Pone en `el` (el vídeo o la foto de delante) el efecto `ef` (o lo quita si es null): `will-change` solo en el elemento
+ * activo y mientras dura, y el fundido a negro como un velo negro encima (`#lin-negro`) para que no se asome el otro
+ * vídeo del doble búfer. Solo escribe en el DOM lo que cambia. */
+function ponerEfectoLinea(el, ef) {
+  if (!ef) { if (L.efEl) quitarEfectoLinea(); return; }
+  if (L.efEl !== el) {
+    if (L.efEl) quitarEfectoLinea();
+    L.efEl = el; el.style.willChange = "transform";
+    $("#lin-negro").style.willChange = "opacity";
+  }
+  const negro = Math.round((1 - ef.op) * 1000) / 1000;
+  if (negro !== L.efNegro) { L.efNegro = negro; $("#lin-negro").style.opacity = String(negro); }
+}
+
+/** Todo neutro: sin `will-change` y sin velo negro. */
+function quitarEfectoLinea() {
+  if (L.efEl) L.efEl.style.willChange = "";
+  L.efEl = null;
+  const n = $("#lin-negro");
+  n.style.willChange = ""; n.style.opacity = "0"; L.efNegro = 0;
 }
 
 // --- cabeceras de pista: ocultar el vídeo y silenciar voces o música (solo la vista previa, nunca el render) ---------
@@ -2810,7 +2891,9 @@ function pintarLinea() {
     const cambio = L.cambio && L.cambio.v === v ? L.cambio : null;
     const desde = x.toma.entrada_s + (t - x.ini);
     v.hidden = false;
-    v.style.transform = `scale(${escalaToma(x.toma)})`;
+    const ef = efectoImagen(x, t);
+    v.style.transform = `scale(${ef && ef.z != null ? escalaToma(x.toma) * ef.z : escalaToma(x.toma)})`;
+    ponerEfectoLinea(v, ef);
     if (cambio) {
       // el entrante se coloca una sola vez (suele estar ya en su entrada, precargado)
       if (!cambio.alineado && v.readyState >= 1 && !v.seeking) {
@@ -2831,9 +2914,12 @@ function pintarLinea() {
     vozActiva = x.toma.ancla === "apertura"
       || (x.toma.voz && x.toma.voz_inicio_s != null && desde >= x.toma.voz_inicio_s && desde <= x.toma.voz_fin_s);
     const silenciada = L.pistas.a1.silencio;
-    v.muted = !vozActiva || silenciada;
-    if (vozActiva) {
-      const vol = volumenToma(x.toma, desde);
+    // «ambiente»: suena todo el rango de la toma a su nivel bajo la música, sin ducking (vozActiva sigue en false)
+    const ambiente = !vozActiva && !x.toma.voz && x.toma.sonido === "ambiente";
+    v.muted = !(vozActiva || ambiente) || silenciada;
+    if (vozActiva || ambiente) {
+      const vol = vozActiva ? volumenToma(x.toma, desde)
+        : gananciaAmbiente(x.toma, t - x.ini, x.fin - x.ini, nivelMusicaRef(x.seg));
       if (Math.abs(v.volume - vol) > 0.004) v.volume = vol;
       nivelVoz = silenciada ? 0 : vol;
     }
@@ -2863,10 +2949,13 @@ function pintarLinea() {
     if (x && x.tipo === "foto" && x.foto.id) {
       const src = url(`vistas/${x.foto.id}.jpg`);
       if (img.dataset.src !== src) { img.dataset.src = src; img.src = src; }
-      const g = x.foto.giro || 0, zoom = 1 + 0.008 * (t - x.ini);
+      // sin zoom propio, el lento de siempre (fotos.ZOOM_POR_S); con zoom propio, el suyo solo mientras se reproduce
+      const g = x.foto.giro || 0, ef = efectoImagen(x, t);
+      const zoom = x.foto.zoom ? (ef ? ef.z : 1) : 1 + EFECTOS_CONST.ZOOM_POR_S * (t - x.ini);
       img.style.transform = `rotate(${g}deg) scale(${(g % 180 ? 9 / 16 : 1) * zoom})`;
+      ponerEfectoLinea(img, ef);
       img.hidden = false;
-    } else img.hidden = true;
+    } else { img.hidden = true; ponerEfectoLinea(img, null); }
   }
   const nivelMusica = pintarMusicaLinea(t, x, vozActiva);
   pintarMedidorLinea(nivelMusica, nivelVoz);
