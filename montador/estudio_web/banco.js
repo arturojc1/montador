@@ -296,7 +296,7 @@ function bancoCargarInterfaz(seg) {
   const deshacer = () => {
     try { if (typeof alternarCajon === "function") alternarCajon(antes.cajon, false); } catch (e) { /* nada */ }
     try { limpiarSeleccion(); } catch (e) { /* nada */ }
-    try { fijarZoom(antes.pps); } catch (e) { /* nada */ }
+    try { fijarZoom(antes.pps || ppsAjustado()); } catch (e) { /* nada */ }
   };
   return { puesto, deshacer };
 }
