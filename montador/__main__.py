@@ -364,11 +364,25 @@ def cmd_trozo_estado(args):
 
 def cmd_trozo_mover(args):
     _editar(args, lambda d: edicion.mover(d, args.refs, tras=args.tras, inicio=args.inicio,
-                                          en_su_hora=args.en_su_hora))
+                                          en_su_hora=args.en_su_hora, elegir=args.elegir))
 
 
 def cmd_trozo_dividir(args):
     _editar(args, lambda d: edicion.dividir(d, args.ref, args.en))
+
+
+def cmd_trozo_nuevo(args):
+    _editar(args, lambda d: edicion.nuevo(d, args.sid, args.archivo, args.entrada, salida_s=args.salida,
+                                          duracion_s=args.duracion, compases=args.compases, voz=args.voz,
+                                          tras=args.tras, inicio=args.inicio))
+
+
+def cmd_trozo_sustituir(args):
+    # con --entrada, --por es un archivo del material; sin ella, la ref de un trozo existente
+    por_archivo = args.por if args.entrada is not None else None
+    por_ref = None if args.entrada is not None else args.por
+    _editar(args, lambda d: edicion.sustituir(d, args.ref, por_ref=por_ref, por_archivo=por_archivo,
+                                              entrada_s=args.entrada))
 
 
 def cmd_trozo_ancla(args):
@@ -397,6 +411,16 @@ def cmd_segmento_comprobar(args):
     lineas += [f"  AVISO: {a}" for a in r["avisos"]] + [f"  ERROR: {e}" for e in r["errores"]]
     lineas += [f"  {t['ref']}  {_s(t['salida_s'] - t['entrada_s'])}" for t in r["tomas"]]
     _salida(args, r, "\n".join(lineas))
+
+
+def cmd_segmento_material(args):
+    r = edicion.material(_dir_proyecto(args), args.sid)
+    lineas = []
+    for v in r:
+        lineas.append(f"{v['archivo']}  {v['hora']}  {_s(v['duracion_s'])}"
+                      + (f"  {v['descripcion']}" if v.get("descripcion") else "") + ("" if v["rangos"] else "  (sin usar)"))
+        lineas += [f"  {g['ref']}  {_s(g['entrada_s'])}-{_s(g['salida_s'])}  {g['estado']}" for g in v["rangos"]]
+    _salida(args, {"sid": args.sid, "material": r}, "\n".join(lineas))
 
 
 def _foto_de_ref(ref):
@@ -565,11 +589,31 @@ def construir_parser():
     g.add_argument("--tras", metavar="REF", help="colócalo(s) tras este trozo")
     g.add_argument("--inicio", action="store_true", help="al principio del segmento")
     g.add_argument("--en-su-hora", action="store_true", help="vuelve al orden por hora de rodaje")
+    q.add_argument("--elegir", action="store_true", help="además los pasa a «elegido» (un propuesto entra en el montaje de una vez)")
     q.set_defaults(func=cmd_trozo_mover)
     q = comun(st.add_parser("dividir", help="parte un trozo en dos en un instante del original"))
     q.add_argument("ref", metavar="REF")
     q.add_argument("--en", type=float, required=True, metavar="S", help="instante del clip original (dentro del trozo)")
     q.set_defaults(func=cmd_trozo_dividir)
+    q = comun(st.add_parser("nuevo", help="añade al segmento un trozo de un vídeo de su material"))
+    q.add_argument("sid", metavar="SID")
+    q.add_argument("archivo", metavar="ARCHIVO", help="un vídeo del material del segmento (`segmento material`)")
+    q.add_argument("--entrada", type=float, required=True, metavar="S", help="instante del vídeo donde empieza")
+    g = q.add_mutually_exclusive_group(required=True)
+    g.add_argument("--salida", type=float, metavar="S", help="instante del vídeo donde acaba")
+    g.add_argument("--duracion", type=float, metavar="S")
+    g.add_argument("--compases", type=int, metavar="N", help="lo que ocupan N compases del tramo (4 s sin tramo)")
+    q.add_argument("--voz", action="store_true", help="con su voz")
+    g = q.add_mutually_exclusive_group()
+    g.add_argument("--tras", metavar="REF", help="colócalo tras este trozo")
+    g.add_argument("--inicio", action="store_true", help="al principio del segmento")
+    q.set_defaults(func=cmd_trozo_nuevo)
+    q = comun(st.add_parser("sustituir", help="otro rango ocupa el sitio de un trozo (que queda propuesto)"))
+    q.add_argument("ref", metavar="REF")
+    q.add_argument("--por", required=True, metavar="REF2|ARCHIVO",
+                   help="la ref de un trozo existente, o un ARCHIVO del material junto con --entrada")
+    q.add_argument("--entrada", type=float, metavar="S", help="con --por ARCHIVO: dónde empieza")
+    q.set_defaults(func=cmd_trozo_sustituir)
     q = comun(st.add_parser("ancla", help="pone o quita un ancla"))
     q.add_argument("ref", metavar="REF")
     q.add_argument("ancla", choices=["final", "estribillo", "apertura", "ninguna"])
@@ -620,6 +664,9 @@ def construir_parser():
     q = comun(st.add_parser("comprobar", help="falta o sobra material, avisos y tomas"))
     q.add_argument("sid", metavar="SID")
     q.set_defaults(func=cmd_segmento_comprobar)
+    q = comun(st.add_parser("material", help="los vídeos del segmento por hora de rodaje, con lo que ya se usa de cada uno"))
+    q.add_argument("sid", metavar="SID")
+    q.set_defaults(func=cmd_segmento_material)
 
     p = comun(sub.add_parser("deshacer", help="restaura la instantánea del último lote (o de --lote)"))
     p.add_argument("--lote", help="id del lote; por defecto, el último")

@@ -126,6 +126,10 @@ function rutaAOp(metodo, ruta, cuerpo) {
       const audio = new URLSearchParams(consulta).get("audio");
       return audio == null ? null : { op: "picos", args: { audio } };
     }
+    if (get && area === "material") {
+      const sid = new URLSearchParams(consulta).get("sid");
+      return sid == null ? null : { op: "material", args: { sid } };
+    }
     if (get && area === "frases") {
       const segmento = new URLSearchParams(consulta).get("segmento");
       return segmento == null ? null : { op: "frases", args: { segmento } };
@@ -2105,6 +2109,7 @@ async function cargarLinea(sid, nav) {
   pintarListaSegmentos();
   lanzarLigeros();
   refrescarPila();
+  if (typeof invalidarCajon === "function") invalidarCajon();
   const s = d.segmentos.find(x => x.id === sid);
   buscarLinea(s && sid !== d.segmentos[0].id ? s.inicio_s : Math.min(L.t, L.total));
 }
@@ -2867,6 +2872,7 @@ function pintarLinea() {
   pintarMarcoLinea(t, x);
   pintarActualLinea(x);
   moverCabezalLinea(t);
+  if (typeof actualizarCajon === "function") actualizarCajon(x);     // cajon.js carga después
   iconoPlayLinea();
   // en pausa, un cambio de toma pendiente (seek del entrante sin acabar) se resuelve en los fotogramas siguientes; si no,
   // el visor se quedaría con la toma anterior hasta el siguiente gesto. Acaba al resolverse o al vencer CAMBIO_MAX_MS.
@@ -2894,6 +2900,7 @@ function pintarMusicaLinea(t, x, voz) {
 
 function reproducirLinea() {
   if (!L.total) return;
+  if (typeof cerrarPrevia === "function") cerrarPrevia();
   if (L.t >= L.total - 0.05) L.t = 0;
   L.jugando = true; L.t0 = L.t; L.reloj0 = performance.now(); L.gracia = L.reloj0 + GRACIA_MS;
   iconoPlayLinea();
@@ -2923,6 +2930,7 @@ function pausarLinea() {
 function pararLinea() { if (L.jugando) pausarLinea(); }
 
 function buscarLinea(t) {
+  if (typeof cerrarPrevia === "function") cerrarPrevia();
   t = limitar(t, 0, L.total || 0);
   if (L.jugando) { L.t0 = t; L.reloj0 = performance.now(); } else L.t = t;
   L.forzar = true;      // un salto explícito siempre mueve el vídeo, sin la tolerancia del arranque
@@ -2977,6 +2985,7 @@ document.addEventListener("keydown", ev => {
   if (sola && ev.key === "Escape" && !$("#lin-ayuda").hidden) { ayudaLinea(false); ev.preventDefault(); ev.stopPropagation(); return; }   // también desde un campo
   if (sola && !enCampo(ev.target) && ev.key === "Escape") {
     if (typeof MENU_FOTO !== "undefined" && MENU_FOTO.el) { cerrarMenuFoto(); return; }
+    if (typeof cancelarGestoCajon === "function" && cancelarGestoCajon()) return;
     if (typeof edicionCancelar === "function" && edicionCancelar()) return;
     limpiarSeleccion(); return;
   }
@@ -3024,6 +3033,7 @@ function pintarSeleccion() {
   for (const b of $$(".tl-clip")) marcarSel(b, nums);
   pintarFichas();
   if (typeof pintarInspector === "function") pintarInspector();
+  if (typeof alternativasCajon === "function") alternativasCajon();      // cajon.js carga después: resalta las alternativas del clip elegido
 }
 
 function itemsSeleccionados() { return L.items.filter(x => L.seleccion.has(x.clave)); }

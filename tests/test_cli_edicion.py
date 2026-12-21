@@ -57,6 +57,47 @@ class TestCliEdicion(te.Base):
         r = self.run_cli("deshacer", "--json")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_cli_segmento_material_json_y_texto(self):
+        r = self.run_cli("segmento", "material", "s1", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        j = json.loads(r.stdout)
+        self.assertEqual([v["archivo"] for v in j["material"]], ["B.MP4", "A.MP4", "Móvil/C.MP4"])
+        self.assertEqual(j["material"][1]["rangos"][0]["ref"], REF)
+        r = self.run_cli("segmento", "material", "s1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("(sin usar)", r.stdout)
+        self.assertIn(REF, r.stdout)
+        self.assertEqual(self.run_cli("segmento", "material", "nada").returncode, 2)
+
+    def test_cli_trozo_nuevo_y_sustituir_y_deshacer(self):
+        antes = self.bytes_s1()
+        r = self.run_cli("trozo", "nuevo", "s1", "B.MP4", "--entrada", "5", "--compases", "2", "--tras", REF, "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        j = json.loads(r.stdout)
+        self.assertEqual(j["cambios"][0]["ref"], "s1/B.MP4@5.0")
+        r = self.run_cli("trozo", "nuevo", "s1", "Z.MP4", "--entrada", "5", "--duracion", "4", "--json")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("material", json.loads(r.stdout)["errores"][0])
+        r = self.run_cli("trozo", "nuevo", "s1", "B.MP4", "--entrada", "30", "--json")      # sin fin: lo rechaza argparse
+        self.assertNotEqual(r.returncode, 0)
+        r = self.run_cli("trozo", "sustituir", REF, "--por", "Móvil/C.MP4", "--entrada", "3", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("s1/Móvil/C.MP4@3.0", [c["ref"] for c in json.loads(r.stdout)["cambios"]])
+        r = self.run_cli("trozo", "sustituir", "s1/B.MP4@5.0", "--por", REF, "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for _ in range(3):
+            self.assertEqual(self.run_cli("deshacer", "--json").returncode, 0)
+        self.assertEqual(self.bytes_s1(), antes)
+
+    def test_cli_trozo_mover_elegir(self):
+        r = self.run_cli("trozo", "estado", REF, "propuesto", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = self.run_cli("trozo", "mover", REF, "--inicio", "--elegir", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        c = [x for x in json.loads(r.stdout)["cambios"] if x["ref"] == REF][0]
+        self.assertEqual(c["campos"]["estado"], {"antes": "propuesto", "despues": "elegido"})
+        self.assertEqual(c["campos"]["tras"]["despues"], "inicio")
+
     def run_encerrado(self, *args, proyecto=None, cwd=None, sin_forzar=False):
         """Como el Claude de la app: con MONTADOR_PROYECTO_FIJO (y, si se pide, MONTADOR_SIN_FORZAR)."""
         env = dict(os.environ, MONTADOR_PYTHON=sys.executable, MONTADOR_PROYECTO_FIJO=os.path.realpath(self.d))
@@ -221,6 +262,7 @@ class TestCliEdicion(te.Base):
             md = f.read()
         for orden in ("montador linea", "montador trozo ver", "montador trozo ajustar", "montador trozo voz",
                       "montador trozo estado", "montador trozo mover", "montador trozo dividir", "montador trozo ancla",
+                      "montador segmento material", "montador trozo nuevo", "montador trozo sustituir",
                       "montador trozo comentario", "montador segmento comprobar", "montador deshacer", "montador rehacer",
                       "montador foto orden", "montador foto estado", "montador foto girar",
                       "montador foto final", "montador foto compases"):

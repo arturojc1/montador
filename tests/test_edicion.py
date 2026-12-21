@@ -561,6 +561,362 @@ class TestEdicion(te.Base):
         self.assertNotIn("tras", r["tomas"][0])
 
 
+class TestMaterial(te.Base):
+    """Fase C: `material` (cajón), `nuevo` y `sustituir`. s1: vídeos B (09:00), A (10:00) y Móvil/C (11:00), de 60 s,
+    y un tramo de 10 compases de 2 s (dos compases: 4 s, más MARGEN_2C)."""
+    poner, trozos, bytes = TestEdicion.poner, TestEdicion.trozos, TestEdicion.bytes
+
+    def setUp(self):
+        super().setUp()
+        self.antes_env = os.environ.pop("MONTADOR_LOTE", None)
+        self.addCleanup(TestEdicion._env, self)
+        self.poner([te.trozo("A.MP4", 10.0, 18.0)])
+
+    def test_material_por_orden_de_grabacion_con_rangos(self):
+        self.poner([te.trozo("A.MP4", 10.0, 18.0), te.trozo("A.MP4", 30.0, 34.0, estado="propuesto"),
+                    te.trozo("A.MP4", 40.0, 44.0, estado="descartado")])
+        m = edicion.material(self.d, "s1")
+        self.assertEqual([x["archivo"] for x in m], ["B.MP4", "A.MP4", "Móvil/C.MP4"])
+        a = m[1]
+        self.assertEqual(a["rangos"], [
+            {"ref": "s1/A.MP4@10.0", "entrada_s": 10.0, "salida_s": 18.0, "estado": "elegido"},
+            {"ref": "s1/A.MP4@30.0", "entrada_s": 30.0, "salida_s": 34.0, "estado": "propuesto"},
+            {"ref": "s1/A.MP4@40.0", "entrada_s": 40.0, "salida_s": 44.0, "estado": "descartado"}])
+        self.assertEqual((a["duracion_s"], a["hora"], a["dia"], a["descripcion"]), (60.0, "10:00", 1, "clip A.MP4"))
+        self.assertIn("fecha", a)
+        self.assertIn("proxy", a)
+        self.assertEqual(m[0]["rangos"], [])
+        self.assertEqual(m[0]["hora"], "09:00")
+
+    def test_material_sin_estudio_y_segmento_no_de_clips(self):
+        os.unlink(self.fichero("s1"))
+        self.assertEqual([x["rangos"] for x in edicion.material(self.d, "s1")], [[], [], []])
+        with self.assertRaises(ErrorEdicion):
+            edicion.material(self.d, "fotos")
+        with self.assertRaises(ErrorEdicion):
+            edicion.material(self.d, "nada")
+
+    def test_material_en_la_api(self):
+        s, r = Api(self.d).llamar("material", {"sid": "s1"})
+        self.assertEqual(s, 200)
+        self.assertEqual(r["sid"], "s1")
+        self.assertEqual([x["archivo"] for x in r["material"]], ["B.MP4", "A.MP4", "Móvil/C.MP4"])
+        s, r = Api(self.d).llamar("material", {"sid": "fotos"})
+        self.assertEqual(s, 404)
+
+    # --- nuevo ---
+    def test_nuevo_con_salida_en_su_hora(self):
+        r = edicion.nuevo(self.d, "s1", "B.MP4", 5.0, salida_s=9.0)
+        self.assertEqual([c["ref"] for c in r["cambios"]], ["s1/B.MP4@5.0"])
+        self.assertIsNone(r["cambios"][0]["ref_antes"])
+        t = [x for x in self.trozos() if x["archivo"] == "B.MP4"][0]
+        self.assertEqual((t["entrada_s"], t["salida_s"], t["estado"], t["origen"], t["voz"], t["ancla"]),
+                         (5.0, 9.0, "elegido", "añadido", False, None))
+        self.assertNotIn("tras", t)
+
+    def test_nuevo_con_duracion_y_voz(self):
+        edicion.nuevo(self.d, "s1", "B.MP4", 5.0, duracion_s=4.5, voz=True)
+        t = [x for x in self.trozos() if x["archivo"] == "B.MP4"][0]
+        self.assertEqual((t["salida_s"], t["voz"]), (9.5, True))
+
+    def test_nuevo_con_compases_usa_el_maximo_del_tramo_mas_margen(self):
+        edicion.nuevo(self.d, "s1", "B.MP4", 5.0, compases=2)
+        t = [x for x in self.trozos() if x["archivo"] == "B.MP4"][0]
+        self.assertAlmostEqual(t["salida_s"] - t["entrada_s"], 4.05, places=3)
+        edicion.nuevo(self.d, "s1", "Móvil/C.MP4", 5.0, compases=3)
+        t = [x for x in self.trozos() if x["archivo"] == "Móvil/C.MP4"][0]
+        self.assertAlmostEqual(t["salida_s"] - t["entrada_s"], 6.05, places=3)
+
+    def test_nuevo_con_compases_sin_tramo_son_4_s(self):
+        te.escribir(os.path.join(self.d, "estudio", "musica.json"), {"segmentos": {}})
+        # sin tramo no se puede componer: el segmento no se guarda, pero el cálculo cae a 4 s
+        self.assertEqual(edicion._largo_compases(None, 2), (4.0, None))
+
+    def test_nuevo_con_mas_compases_que_el_tramo_usa_el_tramo_entero_con_aviso(self):
+        r = edicion.nuevo(self.d, "s1", "B.MP4", 5.0, compases=50)
+        t = [x for x in self.trozos() if x["archivo"] == "B.MP4"][0]
+        self.assertAlmostEqual(t["salida_s"] - t["entrada_s"], 20.05, places=3)
+        self.assertTrue(any("10 compases" in a and "50" in a for a in r["avisos"]), r["avisos"])
+
+    def test_nuevo_en_segmento_lleno_avisa_de_lo_que_sobra(self):
+        self.poner([te.trozo("B.MP4", 5.0, 9.05), te.trozo("A.MP4", 10.0, 14.05), te.trozo("Móvil/C.MP4", 5.0, 9.05),
+                    te.trozo("B.MP4", 20.0, 24.05), te.trozo("A.MP4", 30.0, 34.05)])
+        r = edicion.nuevo(self.d, "s1", "Móvil/C.MP4", 20.0, compases=2)
+        self.assertTrue(any("sobra material" in a for a in r["avisos"]), r["avisos"])   # el aviso del motor, que no se pierde
+        self.assertEqual(len(self.trozos()), 6)
+
+    def test_mover_con_elegir_es_atomico(self):
+        # un propuesto entra en el montaje (estado + sitio) en un solo lote, con los avisos del motor
+        self.poner([te.trozo("B.MP4", 5.0, 9.05), te.trozo("A.MP4", 10.0, 14.05), te.trozo("Móvil/C.MP4", 5.0, 9.05),
+                    te.trozo("B.MP4", 20.0, 24.05), te.trozo("A.MP4", 40.0, 44.05),
+                    te.trozo("A.MP4", 30.0, 34.05, estado="propuesto")])
+        previo = self.bytes()
+        r = edicion.mover(self.d, ["s1/A.MP4@30.0"], tras="s1/B.MP4@5.0", elegir=True)
+        t = [x for x in self.trozos() if x["entrada_s"] == 30.0][0]
+        self.assertEqual((t["estado"], t["tras"]), ("elegido", {"archivo": "B.MP4", "entrada_s": 5.0}))
+        self.assertTrue(any("sobra material" in a for a in r["avisos"]), r["avisos"])
+        self.assertEqual(len([c for c in r["cambios"] if c["ref"] == "s1/A.MP4@30.0"]), 1)
+        edicion.deshacer(self.d)                                    # un solo deshacer lo devuelve todo
+        self.assertEqual(self.bytes(), previo)
+        edicion.rehacer(self.d)                                     # y un solo rehacer
+        self.assertEqual([x["estado"] for x in self.trozos() if x["entrada_s"] == 30.0], ["elegido"])
+
+    def test_mover_con_elegir_invalido_no_deja_nada_a_medias(self):
+        self.poner([te.trozo("A.MP4", 10.0, 18.0), te.trozo("B.MP4", 5.0, 9.0, estado="propuesto")])
+        previo = self.bytes()
+        with self.assertRaises(ErrorEdicion):
+            edicion.mover(self.d, ["s1/B.MP4@5.0"], tras="s1/B.MP4@5.0", elegir=True)       # tras sí mismo
+        with self.assertRaises(ErrorEdicion):
+            edicion.mover(self.d, ["s1/B.MP4@5.0"], elegir=True)                             # sin destino
+        self.assertEqual(self.bytes(), previo)
+        self.assertEqual([x["estado"] for x in self.trozos()], ["elegido", "propuesto"])
+
+    def test_mover_elegir_por_la_api(self):
+        self.poner([te.trozo("A.MP4", 10.0, 18.0), te.trozo("B.MP4", 5.0, 9.0, estado="propuesto")])
+        s, r = Api(self.d).llamar("editar", {"accion": "mover", "refs": ["s1/B.MP4@5.0"], "inicio": True, "elegir": True})
+        self.assertEqual(s, 200, r)
+        b = [x for x in self.trozos() if x["archivo"] == "B.MP4"][0]
+        self.assertEqual((b["estado"], b["tras"]), ("elegido", "inicio"))
+
+    def orden(self):
+        """Los trozos elegidos del segmento en el orden en que sonarán (la regla del estudio: `_claves_orden`)."""
+        ts = [t for t in self.trozos() if t["estado"] == "elegido"]
+        cs = [dict(t, _i=i, _inicio={"B.MP4": 0, "A.MP4": 100, "Móvil/C.MP4": 200}[t["archivo"]] + t["entrada_s"])
+              for i, t in enumerate(ts)]
+        claves, _ = elecciones._claves_orden(cs)
+        return [f'{t["archivo"].split("/")[-1][0]}{t["entrada_s"]:g}' for _, t in sorted(zip((claves[c["_i"]] for c in cs), ts), key=lambda x: x[0])]
+
+    def test_nuevo_en_el_mismo_hueco_dos_veces_queda_donde_se_soltó(self):
+        self.poner([te.trozo("B.MP4", 5.0, 9.05), te.trozo("A.MP4", 10.0, 14.05)])
+        edicion.nuevo(self.d, "s1", "Móvil/C.MP4", 3.0, duracion_s=4, tras="s1/B.MP4@5.0")
+        self.assertEqual(self.orden(), ["B5", "C3", "A10"])
+        edicion.nuevo(self.d, "s1", "B.MP4", 30.0, duracion_s=4, tras="s1/B.MP4@5.0")      # otra vez en el hueco B|…
+        self.assertEqual(self.orden(), ["B5", "B30", "C3", "A10"])                          # justo tras B, no tras M
+        edicion.deshacer(self.d)
+        self.assertEqual(self.orden(), ["B5", "C3", "A10"])
+
+    def test_nuevo_dos_veces_al_principio_la_ultima_va_la_primera(self):
+        self.poner([te.trozo("B.MP4", 5.0, 9.05), te.trozo("A.MP4", 10.0, 14.05)])
+        edicion.nuevo(self.d, "s1", "Móvil/C.MP4", 3.0, duracion_s=4, inicio=True)
+        edicion.nuevo(self.d, "s1", "B.MP4", 30.0, duracion_s=4, inicio=True)
+        self.assertEqual(self.orden(), ["B30", "C3", "B5", "A10"])
+
+    def test_mover_elegir_en_el_mismo_hueco_dos_veces_y_al_principio(self):
+        self.poner([te.trozo("B.MP4", 5.0, 9.05), te.trozo("A.MP4", 10.0, 14.05),
+                    te.trozo("Móvil/C.MP4", 3.0, 7.05, estado="propuesto"), te.trozo("Móvil/C.MP4", 30.0, 34.05, estado="propuesto")])
+        edicion.mover(self.d, ["s1/Móvil/C.MP4@3.0"], tras="s1/B.MP4@5.0", elegir=True)
+        edicion.mover(self.d, ["s1/Móvil/C.MP4@30.0"], tras="s1/B.MP4@5.0", elegir=True)
+        self.assertEqual(self.orden(), ["B5", "C30", "C3", "A10"])
+        edicion.mover(self.d, ["s1/A.MP4@10.0"], inicio=True)
+        edicion.mover(self.d, ["s1/B.MP4@5.0"], inicio=True)
+        self.assertEqual(self.orden(), ["B5", "A10", "C30", "C3"])                           # lo que iba al principio sigue tras lo último movido
+
+    def test_mover_varios_y_los_que_iban_tras_el_destino_pasan_tras_el_ultimo(self):
+        self.poner([te.trozo("B.MP4", 5.0, 9.05), te.trozo("A.MP4", 10.0, 14.05),
+                    te.trozo("Móvil/C.MP4", 3.0, 7.05), te.trozo("Móvil/C.MP4", 30.0, 34.05)])
+        edicion.mover(self.d, ["s1/Móvil/C.MP4@3.0"], tras="s1/B.MP4@5.0")
+        edicion.mover(self.d, ["s1/Móvil/C.MP4@30.0", "s1/A.MP4@10.0"], tras="s1/B.MP4@5.0")
+        self.assertEqual(self.orden(), ["B5", "C30", "A10", "C3"])
+
+    def test_mover_un_propuesto_sin_elegir_no_toca_a_los_que_iban_tras_el_destino(self):
+        # A iba tras B; mover C (propuesto) tras B sin elegirlo no debe hacer que A pierda su sitio
+        a = te.trozo("A.MP4", 10.0, 14.05)
+        a["tras"] = {"archivo": "B.MP4", "entrada_s": 5.0}
+        self.poner([te.trozo("B.MP4", 5.0, 9.05), a, te.trozo("Móvil/C.MP4", 3.0, 7.05, estado="propuesto")])
+        r = edicion.mover(self.d, ["s1/Móvil/C.MP4@3.0"], tras="s1/B.MP4@5.0")
+        ts = {(t["archivo"], t["entrada_s"]): t for t in self.trozos()}
+        self.assertEqual(ts[("A.MP4", 10.0)]["tras"], {"archivo": "B.MP4", "entrada_s": 5.0})
+        self.assertEqual([c["ref"] for c in r["cambios"]], ["s1/Móvil/C.MP4@3.0"])         # sin ruido en los demás
+        self.assertFalse(any("ya no está elegido" in x for x in r["avisos"]), r["avisos"])
+        self.assertEqual(self.orden(), ["B5", "A10"])
+
+    def test_mover_propuesto_con_otro_elegido_del_mismo_video_no_hace_saltar_a_los_hijos(self):
+        a = te.trozo("A.MP4", 10.0, 14.05)
+        a["tras"] = {"archivo": "B.MP4", "entrada_s": 5.0}
+        self.poner([te.trozo("B.MP4", 5.0, 9.05), a, te.trozo("Móvil/C.MP4", 30.0, 34.05),
+                    te.trozo("Móvil/C.MP4", 3.0, 7.05, estado="propuesto")])
+        edicion.mover(self.d, ["s1/Móvil/C.MP4@3.0"], tras="s1/B.MP4@5.0")
+        ts = {(t["archivo"], t["entrada_s"]): t for t in self.trozos()}
+        self.assertEqual(ts[("A.MP4", 10.0)]["tras"], {"archivo": "B.MP4", "entrada_s": 5.0})
+        self.assertEqual(self.orden(), ["B5", "A10", "C30"])
+
+    def test_reapuntar_solo_a_los_hijos_elegidos(self):
+        p = te.trozo("A.MP4", 40.0, 44.05, estado="propuesto")
+        p["tras"] = {"archivo": "B.MP4", "entrada_s": 5.0}
+        self.poner([te.trozo("B.MP4", 5.0, 9.05), p, te.trozo("Móvil/C.MP4", 3.0, 7.05, estado="propuesto")])
+        r = edicion.mover(self.d, ["s1/Móvil/C.MP4@3.0"], tras="s1/B.MP4@5.0", elegir=True)
+        self.assertEqual([c["ref"] for c in r["cambios"]], ["s1/Móvil/C.MP4@3.0"])         # el propuesto que iba tras B ni se toca
+        r = edicion.nuevo(self.d, "s1", "A.MP4", 10.0, duracion_s=4, tras="s1/B.MP4@5.0")
+        self.assertEqual([c["ref"] for c in r["cambios"] if c["ref_antes"]], ["s1/Móvil/C.MP4@3.0"])    # solo el elegido C pasa tras lo nuevo
+
+    def test_nuevo_sin_estudio_pide_proponer_antes(self):
+        # crear estudio/<sid>.json haría que `montador proponer` no tocase ese segmento («ya tiene estudio»)
+        os.unlink(self.fichero("s1"))
+        with self.assertRaises(ErrorEdicion) as cm:
+            edicion.nuevo(self.d, "s1", "B.MP4", 5.0, duracion_s=4.0)
+        self.assertIn("proponer", str(cm.exception))
+        self.assertFalse(os.path.exists(self.fichero("s1")))
+
+    def test_nuevo_tras_y_al_inicio(self):
+        edicion.nuevo(self.d, "s1", "B.MP4", 5.0, duracion_s=4.0, tras="s1/A.MP4@10.0")
+        t = [x for x in self.trozos() if x["archivo"] == "B.MP4"][0]
+        self.assertEqual(t["tras"], {"archivo": "A.MP4", "entrada_s": 10.0})
+        edicion.nuevo(self.d, "s1", "Móvil/C.MP4", 5.0, duracion_s=4.0, inicio=True)
+        t = [x for x in self.trozos() if x["archivo"] == "Móvil/C.MP4"][0]
+        self.assertEqual(t["tras"], "inicio")
+        with self.assertRaises(ErrorEdicion):
+            edicion.nuevo(self.d, "s1", "B.MP4", 30.0, duracion_s=4.0, tras="s1/A.MP4@10.0", inicio=True)
+
+    def test_nuevo_rechazos(self):
+        antes = self.bytes()
+        casos = [
+            (dict(archivo="Z.MP4", entrada_s=1.0, duracion_s=4.0), "material"),          # de otro día
+            (dict(archivo="NoExiste.MP4", entrada_s=1.0, duracion_s=4.0), "material"),
+            (dict(archivo="B.MP4", entrada_s=58.0, duracion_s=4.0), "vídeo"),            # pasa del final (60 s)
+            (dict(archivo="B.MP4", entrada_s=-1.0, duracion_s=4.0), "vídeo"),
+            (dict(archivo="A.MP4", entrada_s=12.0, duracion_s=4.0), "s1/A.MP4@10.0"),    # solapa con el elegido
+            (dict(archivo="B.MP4", entrada_s=5.0), "una de"),                            # sin fin
+            (dict(archivo="B.MP4", entrada_s=5.0, salida_s=9.0, duracion_s=4.0), "una de"),
+            (dict(archivo="B.MP4", entrada_s=5.0, salida_s=4.0), "salida"),
+            (dict(archivo="B.MP4", entrada_s=5.0, compases=0), "compases"),
+            (dict(archivo="B.MP4", entrada_s=5.0, duracion_s=4.0, tras="s1/Q.MP4@1.0"), "Q.MP4"),
+        ]
+        for kw, texto in casos:
+            with self.subTest(kw=kw):
+                with self.assertRaises(ErrorEdicion) as c:
+                    edicion.nuevo(self.d, "s1", **kw)
+                self.assertIn(texto, str(c.exception))
+        self.assertEqual(self.bytes(), antes)
+
+    def test_nuevo_no_solapa_pero_acepta_junto_a_propuesto_o_descartado(self):
+        self.poner([te.trozo("A.MP4", 10.0, 18.0), te.trozo("A.MP4", 30.0, 38.0, estado="propuesto")])
+        edicion.nuevo(self.d, "s1", "A.MP4", 18.0, duracion_s=4.0)           # pegado al elegido: no solapa
+        edicion.nuevo(self.d, "s1", "A.MP4", 33.0, duracion_s=4.0)           # sobre un propuesto: vale
+        self.assertEqual(len(self.trozos()), 4)
+
+    def test_nuevo_deshacer_y_rehacer(self):
+        antes = self.bytes()
+        edicion.nuevo(self.d, "s1", "B.MP4", 5.0, duracion_s=4.0)
+        despues = self.bytes()
+        edicion.deshacer(self.d)
+        self.assertEqual(self.bytes(), antes)
+        edicion.rehacer(self.d)
+        self.assertEqual(self.bytes(), despues)
+
+    # --- sustituir ---
+    def test_sustituir_por_archivo_conserva_sitio_y_ancla(self):
+        t = te.trozo("A.MP4", 10.0, 18.0, ancla="estribillo")
+        t["tras"] = "inicio"
+        dep = te.trozo("B.MP4", 5.0, 9.0)
+        dep["tras"] = {"archivo": "A.MP4", "entrada_s": 10.0}
+        self.poner([t, dep])
+        r = edicion.sustituir(self.d, "s1/A.MP4@10.0", por_archivo="Móvil/C.MP4", entrada_s=20.0)
+        ts = {(x["archivo"], x["entrada_s"]): x for x in self.trozos()}
+        viejo, nuevo = ts[("A.MP4", 10.0)], ts[("Móvil/C.MP4", 20.0)]
+        self.assertEqual(viejo["estado"], "propuesto")
+        self.assertIsNone(viejo["ancla"])
+        self.assertEqual((nuevo["estado"], nuevo["ancla"], nuevo["tras"], nuevo["salida_s"], nuevo["origen"]),
+                         ("elegido", "estribillo", "inicio", 28.0, "añadido"))
+        # lo que iba tras el viejo va ahora tras el nuevo
+        self.assertEqual(ts[("B.MP4", 5.0)]["tras"], {"archivo": "Móvil/C.MP4", "entrada_s": 20.0})
+        self.assertIn("s1/Móvil/C.MP4@20.0", [c["ref"] for c in r["cambios"]])
+
+    def test_sustituir_reencadena_dependientes_con_tras_aproximado(self):
+        dep = te.trozo("B.MP4", 5.0, 9.0)
+        dep["tras"] = {"archivo": "A.MP4", "entrada_s": 10.04}          # apunta al viejo por cercanía
+        self.poner([te.trozo("A.MP4", 10.0, 18.0), dep])
+        edicion.sustituir(self.d, "s1/A.MP4@10.0", por_archivo="Móvil/C.MP4", entrada_s=20.0)
+        b = [x for x in self.trozos() if x["archivo"] == "B.MP4"][0]
+        self.assertEqual(b["tras"], {"archivo": "Móvil/C.MP4", "entrada_s": 20.0})
+
+    def test_sustituir_por_ref_reencadena_dependientes_menos_el_sustituto(self):
+        dep = te.trozo("Móvil/C.MP4", 5.0, 9.0)
+        dep["tras"] = {"archivo": "A.MP4", "entrada_s": 10.04}
+        sust = te.trozo("B.MP4", 5.0, 9.0, estado="propuesto")
+        sust["tras"] = {"archivo": "A.MP4", "entrada_s": 10.0}
+        self.poner([te.trozo("A.MP4", 10.0, 18.0), dep, sust])
+        edicion.sustituir(self.d, "s1/A.MP4@10.0", por_ref="s1/B.MP4@5.0")
+        ts = {x["archivo"]: x for x in self.trozos()}
+        self.assertEqual(ts["Móvil/C.MP4"]["tras"], {"archivo": "B.MP4", "entrada_s": 5.0})
+        self.assertNotIn("tras", ts["B.MP4"])       # hereda el del viejo: ninguno
+
+    def test_sustituir_por_ref_reutiliza_el_propuesto(self):
+        self.poner([te.trozo("A.MP4", 10.0, 18.0), te.trozo("B.MP4", 5.0, 9.0, estado="propuesto")])
+        edicion.sustituir(self.d, "s1/A.MP4@10.0", por_ref="s1/B.MP4@5.0")
+        ts = {x["archivo"]: x for x in self.trozos()}
+        self.assertEqual(ts["A.MP4"]["estado"], "propuesto")
+        self.assertEqual((ts["B.MP4"]["estado"], ts["B.MP4"]["entrada_s"], ts["B.MP4"]["salida_s"]),
+                         ("elegido", 5.0, 13.0))
+        self.assertEqual(len(ts), 2)
+
+    def test_sustituir_video_corto_da_lo_que_da_con_aviso(self):
+        self.poner([te.trozo("A.MP4", 10.0, 18.0)])
+        r = edicion.sustituir(self.d, "s1/A.MP4@10.0", por_archivo="B.MP4", entrada_s=55.0)
+        nuevo = [x for x in self.trozos() if x["archivo"] == "B.MP4"][0]
+        self.assertEqual(nuevo["salida_s"], 60.0)
+        self.assertTrue(any("B.MP4" in a for a in r["avisos"]))
+
+    def test_sustituir_rechazos(self):
+        self.poner([te.trozo("A.MP4", 10.0, 18.0), te.trozo("B.MP4", 5.0, 9.0),
+                    te.trozo("Móvil/C.MP4", 1.0, 5.0, estado="propuesto")])
+        antes = self.bytes()
+        casos = [
+            (dict(por_archivo="Z.MP4", entrada_s=1.0), "material"),
+            (dict(por_archivo="B.MP4", entrada_s=6.0), "s1/B.MP4@5.0"),          # solapa con un elegido
+            (dict(por_archivo="B.MP4"), "entrada"),
+            (dict(por_archivo="B.MP4", entrada_s=-2.0), "vídeo"),
+            (dict(por_ref="s1/B.MP4@5.0"), "ya está elegido"),
+            (dict(por_ref="s1/A.MP4@10.0"), "sí mismo"),
+            (dict(), "por"),
+            (dict(por_ref="s1/Móvil/C.MP4@1.0", por_archivo="B.MP4", entrada_s=30.0), "una de"),
+        ]
+        for kw, texto in casos:
+            with self.subTest(kw=kw):
+                with self.assertRaises(ErrorEdicion) as c:
+                    edicion.sustituir(self.d, "s1/A.MP4@10.0", **kw)
+                self.assertIn(texto, str(c.exception))
+        self.assertEqual(self.bytes(), antes)
+
+    def test_sustituir_por_otro_rango_del_mismo_video_vale(self):
+        edicion.sustituir(self.d, "s1/A.MP4@10.0", por_archivo="A.MP4", entrada_s=30.0)
+        ts = sorted(self.trozos(), key=lambda x: x["entrada_s"])
+        self.assertEqual([(x["entrada_s"], x["estado"]) for x in ts], [(10.0, "propuesto"), (30.0, "elegido")])
+
+    def test_sustituir_deshacer_y_rehacer(self):
+        antes = self.bytes()
+        edicion.sustituir(self.d, "s1/A.MP4@10.0", por_archivo="B.MP4", entrada_s=5.0)
+        despues = self.bytes()
+        edicion.deshacer(self.d)
+        self.assertEqual(self.bytes(), antes)
+        edicion.rehacer(self.d)
+        self.assertEqual(self.bytes(), despues)
+
+    # --- por la op `editar` ---
+    def test_editar_nuevo_y_sustituir(self):
+        a = Api(self.d)
+        s, r = a.llamar("editar", {"accion": "nuevo", "sid": "s1", "archivo": "B.MP4", "entrada_s": 5.0,
+                                   "compases": 2, "tras": "s1/A.MP4@10.0"})
+        self.assertEqual(s, 200, r)
+        self.assertEqual(r["cambios"][0]["ref"], "s1/B.MP4@5.0")
+        s, r = a.llamar("editar", {"accion": "sustituir", "refs": ["s1/A.MP4@10.0"], "por_archivo": "Móvil/C.MP4",
+                                   "entrada_s": 3.0})
+        self.assertEqual(s, 200, r)
+        s, r = a.llamar("editar", {"accion": "sustituir", "refs": ["s1/B.MP4@5.0"], "por_ref": "s1/A.MP4@10.0"})
+        self.assertEqual(s, 200, r)
+        s, r = a.llamar("editar", {"accion": "nuevo", "sid": "s1", "archivo": "Z.MP4", "entrada_s": 1.0,
+                                   "duracion_s": 4.0})
+        self.assertEqual(s, 400)
+        self.assertIn("material", r["errores"][0])
+        s, r = a.llamar("editar", {"accion": "nuevo", "refs": ["s1/A.MP4@10.0"], "sid": "s1", "archivo": "B.MP4",
+                                   "entrada_s": 40.0, "duracion_s": 4.0})
+        self.assertEqual(s, 400)
+        self.assertIn("no lleva refs", r["errores"][0])
+        s, r = a.llamar("editar", {"accion": "sustituir", "refs": [], "por_ref": "s1/A.MP4@10.0"})
+        self.assertEqual(s, 400)
+        s, r = a.llamar("editar", {"accion": "nuevo", "archivo": "B.MP4", "entrada_s": 1.0, "duracion_s": 4.0})
+        self.assertEqual(s, 400)
+
+
 class TestSegmentoRoto(te.Base):
     """PT-04: un trozo que no se puede montar (aquí, de medio segundo) no bloquea reparar ni mirar el segmento."""
 

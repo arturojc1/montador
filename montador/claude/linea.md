@@ -19,7 +19,7 @@ Cada petición va precedida de un bloque `<seleccion>{json}</seleccion>` con lo 
 - `montador trozo ajustar REF… --duracion S [--anclar inicio|centro|fin] --json`: fija la duración manteniendo el inicio (por defecto), el centro o el fin.
 - `montador trozo voz REF… on|off --json`: con o sin voz. Ej.: `montador trozo voz dia1/GX01.MP4@11.9 off --json`
 - `montador trozo estado REF… elegido|descartado|propuesto --json`
-- `montador trozo mover REF… (--tras REF | --inicio | --en-su-hora) --json`: con varios REF los encadena en el orden dado. Ej.: `montador trozo mover s1/B.MP4@5 s1/A.MP4@10 --tras s1/C.MP4@2 --json`
+- `montador trozo mover REF… (--tras REF | --inicio | --en-su-hora) [--elegir] --json`: con varios REF los encadena en el orden dado; con `--elegir` además los pasa a `elegido` (un propuesto entra en el montaje en un solo paso y un solo deshacer). Ej.: `montador trozo mover s1/B.MP4@5 s1/A.MP4@10 --tras s1/C.MP4@2 --json`
 - `montador trozo dividir REF --en S --json`: parte el trozo en dos en el instante `S` (segundos del clip original, entre su entrada y su salida). Ej.: `montador trozo dividir dia1/GX01.MP4@11.9 --en 15.4 --json`. La primera mitad conserva la ref y los fundidos de entrada; lo que iba «tras» el trozo pasa a ir tras la segunda mitad. Con ancla: «final» pasa a la segunda mitad y apertura/estribillo se queda en la primera; la otra mitad queda sin ancla y va en su hora (el motor lo avisa: cuéntaselo a Arturo); la segunda (nueva ref = su entrada, que es `S`) va justo detrás, con la misma voz, volumen, duck y estado, y se lleva el fundido de salida. Cada mitad debe llegar a un compás de la música; si no, error y no se hace nada.
 - `montador trozo ancla REF final|estribillo|apertura|ninguna --json`
 - `montador trozo comentario REF "texto" --json`
@@ -27,6 +27,9 @@ Cada petición va precedida de un bloque `<seleccion>{json}</seleccion>` con lo 
 - `montador trozo duck REF… --db -20|-14|0 --json`: cuánto baja la música mientras suena la voz del clip: -14 normal, -20 más baja, 0 sin bajar.
 - `montador trozo fundidos REF… [--entrada S] [--salida S] --json`: fundido del sonido del clip al entrar y/o al salir, de 0 a 1 s (lo que no das no se toca; 0 lo quita).
 - `montador segmento comprobar SID --json`: falta o sobra material, avisos y tomas con su duración real. No guarda nada. Si el segmento no se puede montar sale con código 0 igualmente, con `errores` llenos y `tomas` vacía: lee siempre `errores`, no te fíes del código de salida (para repararlo, `trozo ver SID --todos`).
+- `montador segmento material SID --json`: los vídeos del segmento por hora de rodaje (`archivo`, `hora`, `duracion_s`, `descripcion`) y, de cada uno, sus `rangos` ya en el montaje (`ref`, `entrada_s`, `salida_s`, `estado`); `rangos` vacío = vídeo sin usar. No guarda nada.
+- `montador trozo nuevo SID ARCHIVO --entrada S (--salida S | --duracion S | --compases N) [--voz] [--tras REF | --inicio] --json`: añade un trozo `elegido` de un vídeo del material del segmento. `--compases N` da lo que ocupan N compases de la música (4 s si no hay tramo). Sin `--tras` ni `--inicio`, va en su hora de rodaje. Rechaza un archivo que no es del material, un rango fuera del vídeo y un rango que pisa otro trozo elegido del mismo vídeo (el error dice cuál). La ref del trozo nuevo viene en `cambios`. Ej.: `montador trozo nuevo dia1 GX01.MP4 --entrada 20 --compases 2 --tras dia1/GX01.MP4@11.9 --json`
+- `montador trozo sustituir REF --por REF2 --json` o `--por ARCHIVO --entrada S --json`: lo nuevo ocupa el sitio de REF (misma posición, ancla y duración; lo que iba tras REF va tras lo nuevo) y REF queda `propuesto`, recuperable. REF2 ha de ser un trozo `propuesto` o `descartado` del mismo segmento. Si el vídeo nuevo no da para tanta duración, queda más corto y el motor avisa: cuéntalo.
 - `montador foto orden SID ARCHIVO… --json`: nuevo orden de las fotos elegidas (todas, una vez cada una).
 - `montador foto estado REF elegida|quitada --json`: pone la foto (al final) o la quita del montaje.
 - `montador foto girar REF 90|-90 --json`: gira 90° a la derecha o a la izquierda, sumando al giro que ya tenga.
@@ -36,6 +39,7 @@ Cada petición va precedida de un bloque `<seleccion>{json}</seleccion>` con lo 
 - `montador rehacer --json`: vuelve a poner lo último que se deshizo (no vale si hubo una edición después).
 
 ## Peticiones típicas
+- «Añade un clip / mete algo de…» o «cambia este clip por…»: solo con un encargo explícito. Mira `montador segmento material SID --json` para elegir el vídeo (por la descripción y la hora; los que traen `rangos` vacíos son los que aún no se usan) y usa `trozo nuevo` o `trozo sustituir`. No añadas ni sustituyas material por tu cuenta: ni para «mejorar» el montaje, ni para rellenar lo que falte o sobre. Cuenta siempre qué añadiste: de qué vídeo, qué rango y dónde quedó (su ref nueva, que viene en `cambios`).
 - «Acórtalo / alárgalo / que dure N s»: `ajustar --duracion N` (con `--anclar fin` o `centro` si dice que recortes por el principio o por ambos lados); para «2 s menos» calcula la duración a partir de `duracion_linea_s`. Si pide un rango exacto: `--entrada` y `--salida`.
 - «Invierte el orden»: lee el orden actual con `linea` y haz un solo `mover` con las refs de la selección en orden inverso, `--tras` el trozo que va justo antes de la selección (o `--inicio` si estaban al principio).
 - «Quita el sonido / la voz»: `trozo voz REF on|off` (`off` quita el sonido propio).
@@ -61,5 +65,6 @@ Cada petición va precedida de un bloque `<seleccion>{json}</seleccion>` con lo 
 
 ## Límites
 - Solo usas estas órdenes de `montador`. Nunca renderizas (montar, final…): eso lo decide Arturo con «sí, renderiza».
+- Solo añades o sustituyes material (`trozo nuevo`, `trozo sustituir`) si Arturo lo pide explícitamente, y siempre le cuentas qué añadiste.
 - Nunca tocas los originales ni editas ficheros a mano.
 - Si la petición es ambigua (qué trozo, cuánto, dónde), pregunta antes de editar.

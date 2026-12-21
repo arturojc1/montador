@@ -154,12 +154,18 @@ function resumenCambios(acciones, fichas, titulo = s => s) {
     }
     for (const c of cambios) {
       if (c.ref_antes != null) continue;
-      // la segunda mitad de un `dividir`: va en la fila del trozo partido
-      const madre = cambios.find(o => o.ref_antes != null && sinEntrada(o.ref) === sinEntrada(c.ref));
-      if (!madre) continue;
-      const g = grupo(madre.ref_antes, madre.ref);
-      const en = c.campos && c.campos.entrada_s ? c.campos.entrada_s.despues : Number(String(c.ref).split("@").pop());
-      g.extras.push(`dividido en ${tiempoComa(en)}`); g.dividido = true;
+      const campos = c.campos || {};
+      const en = campos.entrada_s ? campos.entrada_s.despues : Number(String(c.ref).split("@").pop());
+      // la segunda mitad de un `dividir`: su madre es el trozo del mismo vídeo cuya salida acaba de pasar a ser su entrada
+      const madre = cambios.find(o => o.ref_antes != null && sinEntrada(o.ref) === sinEntrada(c.ref)
+        && o.campos && o.campos.salida_s && Math.abs(Number(o.campos.salida_s.despues) - Number(en)) < 0.002);
+      if (madre) {
+        const g = grupo(madre.ref_antes, madre.ref);
+        g.extras.push(`dividido en ${tiempoComa(en)}`); g.dividido = true;
+      } else {                                                  // un trozo añadido (`trozo nuevo`, `sustituir --por ARCHIVO`): fila propia
+        const g = grupo(null, c.ref), sal = campos.salida_s ? campos.salida_s.despues : null;
+        g.extras.push(sal != null ? `añadido ${tiempoComa(en)}–${tiempoComa(sal)}` : "añadido");
+      }
     }
     for (const c of cambios) {
       if (c.ref_antes == null) continue;
@@ -212,7 +218,7 @@ const VERBOS_ORDEN = {
   "trozo ajustar": "Ajustando", "trozo voz": "Cambiando la voz de", "trozo estado": "Cambiando el estado de",
   "trozo mover": "Moviendo", "trozo dividir": "Dividiendo", "trozo ancla": "Anclando", "trozo comentario": "Comentando",
   "trozo volumen": "Ajustando el volumen de", "trozo duck": "Ajustando la música bajo", "trozo fundidos": "Ajustando los fundidos de",
-  "trozo ver": "Mirando", "segmento comprobar": "Comprobando", "foto orden": "Ordenando las fotos de",
+  "trozo ver": "Mirando", "trozo nuevo": "Añadiendo", "trozo sustituir": "Sustituyendo", "segmento material": "Mirando el material de", "segmento comprobar": "Comprobando", "foto orden": "Ordenando las fotos de",
   "foto estado": "Cambiando la foto", "foto girar": "Girando", "foto final": "Eligiendo la foto del cierre:",
   "foto compases": "Cambiando los compases por foto de", "linea": "Leyendo la línea", "deshacer": "Deshaciendo el último cambio",
 };
@@ -226,7 +232,7 @@ function estadoDeOrden(orden) {
   const verbo = VERBOS_ORDEN[dos];
   if (!verbo) return "Trabajando…";
   const args = resto.slice(dos.split(" ").length);
-  const ref = args.find(x => x.includes("/")) || args[0];
+  const ref = dos === "trozo nuevo" ? (args[1] || args[0]) : args.find(x => x.includes("/")) || args[0];     // `trozo nuevo SID ARCHIVO`: el archivo
   return `${verbo}${ref && dos !== "linea" && dos !== "deshacer" ? " " + nombreCorto(ref) : ""}…`;
 }
 
