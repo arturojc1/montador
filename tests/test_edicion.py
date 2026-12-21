@@ -718,6 +718,37 @@ class TestMaterial(te.Base):
         edicion.mover(self.d, ["s1/Móvil/C.MP4@30.0", "s1/A.MP4@10.0"], tras="s1/B.MP4@5.0")
         self.assertEqual(self.orden(), ["B5", "C30", "A10", "C3"])
 
+    def test_mover_un_propuesto_sin_elegir_no_toca_a_los_que_iban_tras_el_destino(self):
+        # A iba tras B; mover C (propuesto) tras B sin elegirlo no debe hacer que A pierda su sitio
+        a = te.trozo("A.MP4", 10.0, 14.05)
+        a["tras"] = {"archivo": "B.MP4", "entrada_s": 5.0}
+        self.poner([te.trozo("B.MP4", 5.0, 9.05), a, te.trozo("Móvil/C.MP4", 3.0, 7.05, estado="propuesto")])
+        r = edicion.mover(self.d, ["s1/Móvil/C.MP4@3.0"], tras="s1/B.MP4@5.0")
+        ts = {(t["archivo"], t["entrada_s"]): t for t in self.trozos()}
+        self.assertEqual(ts[("A.MP4", 10.0)]["tras"], {"archivo": "B.MP4", "entrada_s": 5.0})
+        self.assertEqual([c["ref"] for c in r["cambios"]], ["s1/Móvil/C.MP4@3.0"])         # sin ruido en los demás
+        self.assertFalse(any("ya no está elegido" in x for x in r["avisos"]), r["avisos"])
+        self.assertEqual(self.orden(), ["B5", "A10"])
+
+    def test_mover_propuesto_con_otro_elegido_del_mismo_video_no_hace_saltar_a_los_hijos(self):
+        a = te.trozo("A.MP4", 10.0, 14.05)
+        a["tras"] = {"archivo": "B.MP4", "entrada_s": 5.0}
+        self.poner([te.trozo("B.MP4", 5.0, 9.05), a, te.trozo("Móvil/C.MP4", 30.0, 34.05),
+                    te.trozo("Móvil/C.MP4", 3.0, 7.05, estado="propuesto")])
+        edicion.mover(self.d, ["s1/Móvil/C.MP4@3.0"], tras="s1/B.MP4@5.0")
+        ts = {(t["archivo"], t["entrada_s"]): t for t in self.trozos()}
+        self.assertEqual(ts[("A.MP4", 10.0)]["tras"], {"archivo": "B.MP4", "entrada_s": 5.0})
+        self.assertEqual(self.orden(), ["B5", "A10", "C30"])
+
+    def test_reapuntar_solo_a_los_hijos_elegidos(self):
+        p = te.trozo("A.MP4", 40.0, 44.05, estado="propuesto")
+        p["tras"] = {"archivo": "B.MP4", "entrada_s": 5.0}
+        self.poner([te.trozo("B.MP4", 5.0, 9.05), p, te.trozo("Móvil/C.MP4", 3.0, 7.05, estado="propuesto")])
+        r = edicion.mover(self.d, ["s1/Móvil/C.MP4@3.0"], tras="s1/B.MP4@5.0", elegir=True)
+        self.assertEqual([c["ref"] for c in r["cambios"]], ["s1/Móvil/C.MP4@3.0"])         # el propuesto que iba tras B ni se toca
+        r = edicion.nuevo(self.d, "s1", "A.MP4", 10.0, duracion_s=4, tras="s1/B.MP4@5.0")
+        self.assertEqual([c["ref"] for c in r["cambios"] if c["ref_antes"]], ["s1/Móvil/C.MP4@3.0"])    # solo el elegido C pasa tras lo nuevo
+
     def test_nuevo_sin_estudio_pide_proponer_antes(self):
         # crear estudio/<sid>.json haría que `montador proponer` no tocase ese segmento («ya tiene estudio»)
         os.unlink(self.fichero("s1"))

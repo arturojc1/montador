@@ -936,6 +936,7 @@ def nuevo(d, sid, archivo, entrada_s, salida_s=None, duracion_s=None, compases=N
         hijos = _dependientes(trozos, _buscar(trozos, tras, *_partir(tras)))
     else:
         hijos = []
+    hijos = [i for i in hijos if trozos[i].get("estado") == "elegido"]      # solo los que suenan: de los demás no se toca nada
 
     def retocar(datos):
         for i in hijos:
@@ -1088,6 +1089,9 @@ def mover(d, refs, tras=None, inicio=False, en_su_hora=False, elegir=False):
             propios = [i for s_, i in movidos if s_ == sid_m]
             hijos = _dependientes(ts, destino[1]) if tras else [i for i, t in enumerate(ts) if t.get("tras") == "inicio"]
             ultimo = ts[propios[-1]]
+            if not (elegir or ultimo.get("estado") == "elegido"):
+                continue            # lo movido no suena: los que iban tras el destino siguen donde estaban
+            hijos = [i for i in hijos if ts[i].get("estado") == "elegido"]
             reapuntar[sid_m] = ([i for i in hijos if i not in propios],
                                 {"archivo": ultimo["archivo"], "entrada_s": ultimo["entrada_s"]})
 
