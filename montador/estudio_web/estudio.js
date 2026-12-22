@@ -3224,7 +3224,7 @@ function reproducirLinea() {
   L.jugando = true; ponerReloj(L.t); L.gracia = L.reloj0 + GRACIA_MS;
   // el clip siguiente, precargado en pausa justo en su entrada, se recoloca con su adelanto si da tiempo antes del corte
   const x = itemEn(L.t);
-  if (x && x.fin - L.t > 1) for (const v of videosLinea()) if (v !== L.delante) L.cargado.delete(v);
+  if (!L.cambio && x && x.fin - L.t > 1) for (const v of videosLinea()) if (v !== L.delante) L.cargado.delete(v);
   iconoPlayLinea();
   cancelAnimationFrame(L.raf);
   L.raf = requestAnimationFrame(pintarLinea);
