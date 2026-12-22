@@ -2789,7 +2789,7 @@ const quietos = () => ({ delante: [va, vb].filter(v => v.classList.contains("del
   for (let k = 0; k < 20; k++) await esperar();
   run(`L.items = [
     { clave: "d1#0", tipo: "video", seg: ${JSON.stringify(seg)}, ini: 0, fin: 10, toma: ${JSON.stringify(toma("A.mp4", 10))} },
-    { clave: "d1#1", tipo: "video", seg: ${JSON.stringify(seg)}, ini: 10, fin: 20, toma: ${JSON.stringify(toma("B.mp4", 20, { sonido: "ambiente", nivel_db: -6, zoom: "acercar", zoom_pct: 10, fundido_img_entrada_s: 2, fundido_img_salida_s: 2 }))} },
+    { clave: "d1#1", tipo: "video", seg: ${JSON.stringify(seg)}, ini: 10, fin: 20, toma: ${JSON.stringify(toma("B.mp4", 20, { sonido: "ambiente", nivel_db: -6, volumen_db: -30, duck_db: -20, fundido_entrada_s: 1, fundido_salida_s: 1, zoom: "acercar", zoom_pct: 10, fundido_img_entrada_s: 2, fundido_img_salida_s: 2 }))} },
     { clave: "d1#2", tipo: "video", seg: ${JSON.stringify(seg)}, ini: 20, fin: 30, toma: ${JSON.stringify(toma("C.mp4", 40, { voz: true, sonido: "voz", voz_inicio_s: 41, voz_fin_s: 48, zoom: "ninguno" }))} },
     { clave: "f1#0", tipo: "foto", seg: ${JSON.stringify(segF)}, ini: 30, fin: 40, foto: ${JSON.stringify(fot("a.jpg", { zoom: "alejar", zoom_pct: 20, fundido_img_salida_s: 1 }))} },
     { clave: "f1#1", tipo: "foto", seg: ${JSON.stringify(segF)}, ini: 40, fin: 50, foto: ${JSON.stringify(fot("b.jpg", { zoom: null }))} },
@@ -4199,7 +4199,7 @@ const A = "d1/A.mp4@20.0", B = "d1/B.mp4@20.0", C = "d1/C.mp4@20.0";
 
   // sonido
   fetches.length = 0;
-  const cas = fila("Con sonido").children.find(c => c.tag === "label").children[0];
+  const cas = fila("Con voz").children.find(c => c.tag === "label").children[0];
   cas.checked = true; cas.oy.change(); await pausa();
   res.voz = editar();
 
@@ -4286,7 +4286,7 @@ const A = "d1/A.mp4@20.0", B = "d1/B.mp4@20.0", C = "d1/C.mp4@20.0";
   const dv = fila("Música bajo el clip").children[1]; dv.value = "0"; dv.oy.change(); await pausa();
   res.varios_duck = editar();
   sel("d1#0", "d1#2"); fetches.length = 0;
-  boton("Sin sonido").oy.click(); await pausa(); sel("d1#0", "d1#2");
+  boton("Sin voz").oy.click(); await pausa(); sel("d1#0", "d1#2");
   boton("Descartados").oy.click(); await pausa(); sel("d1#0", "d1#2");
   boton("Volver a su hora").oy.click(); await pausa();
   res.varios_comunes = editar();
@@ -4465,6 +4465,12 @@ const A = "d1/A.mp4@20.0", B = "d1/B.mp4@20.0", C = "d1/C.mp4@20.0";
   sel("d1#0", "f1#0"); fetches.length = 0;
   fila("Sonido del clip").children[1].value = "ambiente"; fila("Sonido del clip").children[1].oy.change(); await pausa();
   res.ef_mixta_sonido = editar();
+  // en ambiente los controles de la voz no salen; con voz y ambiente elegidos, solo cambian los de voz
+  await cargarEf({ voz: false, sonido: "ambiente", volumen_db: -30 }); sel("d1#0");
+  res.ef_amb = { etq: etiquetas(), nota: hallar(insp(), e => e.className === "ins-ayuda").map(e => e.textContent) };
+  sel("d1#0", "d1#2"); fetches.length = 0; timers.length = 0;
+  const va_ = rango("Volumen"); res.ef_amb_vol = va_.value; va_.value = "-9"; va_.oy.input(); await disparar();
+  res.ef_amb_varios = { editar: editar(), ambiente: run(`L.items[0].toma.volumen_db`) };
   // si el motor rechaza, el selector vuelve a lo que había
   await cargarEf({}); sel("d1#0"); respEditar = { status: 400, d: { errores: ["no"] } };
   fila("Zoom").children[1].value = "acercar"; fila("Zoom").children[1].oy.change(); await pausa();
@@ -4525,7 +4531,7 @@ class TestInspector(unittest.TestCase):
     def test_filas_de_dos_columnas(self):
         r = self.r
         css = open(os.path.join(RAIZ, "montador", "estudio_web", "estudio.css"), encoding="utf-8").read()
-        for e in ("Entrada", "Salida", "Duración", "En el montaje", "Con sonido", "Volumen", "Estado", "Posición"):
+        for e in ("Entrada", "Salida", "Duración", "En el montaje", "Con voz", "Volumen", "Estado", "Posición"):
             self.assertIn(e, r["etiquetas"])
         self.assertRegex(css, r"\.ins-etq \{[^}]*flex: 0 0 9em")
         self.assertRegex(css, r"\.ins-fila \{[^}]*min-height: 28px")
@@ -4546,7 +4552,7 @@ class TestInspector(unittest.TestCase):
 
     def test_sin_sonido_oculta_controles(self):
         s = self.r["sinsonido"]
-        self.assertEqual(s["etq"], ["Entrada", "Salida", "Duración", "En el montaje", "Con sonido",
+        self.assertEqual(s["etq"], ["Entrada", "Salida", "Duración", "En el montaje", "Con voz",
                                     "Sonido del clip", "Zoom", "Entra desde negro", "Sale a negro", "Estado", "Ancla", "Posición", "Comentario"])
         # Sonido del clip, Zoom, Estado y Ancla; y los dos fundidos de imagen: ni volumen, fundidos de sonido ni música
         self.assertEqual((s["rangos"], s["selects"]), (2, 4))
@@ -4618,6 +4624,18 @@ class TestInspector(unittest.TestCase):
             {"accion": "fundido_imagen", "refs": ["d1/A.mp4@20.0"], "entrada_s": 0.4},
             {"accion": "foto_fundido_imagen", "sid": "f1", "archivos": ["a.jpg"], "entrada_s": 0.4}])
         self.assertEqual(r["ef_mixta_sonido"], [{"accion": "sonido", "refs": ["d1/A.mp4@20.0"], "modo": "ambiente"}])   # el sonido, solo a los clips
+
+    def test_en_ambiente_los_controles_de_voz_no_salen(self):
+        r = self.r
+        for e in ("Volumen", "Música bajo el clip", "Fundido al entrar", "Fundido al salir"):
+            self.assertNotIn(e, r["ef_amb"]["etq"])
+        self.assertIn("Nivel del ambiente", r["ef_amb"]["etq"])
+        self.assertTrue(any("En ambiente solo cuenta su nivel" in n for n in r["ef_amb"]["nota"]))
+
+    def test_voz_y_ambiente_elegidos_el_volumen_solo_va_a_la_voz(self):
+        r = self.r
+        self.assertEqual(r["ef_amb_vol"], "0")                    # el valor es el del clip con voz, no el −30 del ambiente
+        self.assertEqual(r["ef_amb_varios"], {"editar": [{"accion": "volumen", "refs": ["d1/C.mp4@20.0"], "db": -9}], "ambiente": -30})
 
     def test_efectos_rechazados_devuelven_el_selector(self):
         self.assertEqual(self.r["ef_rechazo"], "ninguno")

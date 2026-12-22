@@ -213,24 +213,28 @@ function insAyuda() {
   return ins("p", "ins-ayuda", "Elige un clip o una foto en la línea de tiempo para ver y editar sus datos. Con Ctrl o Mayús eliges varios a la vez.");
 }
 
-/** Volumen, música bajo el clip y (con un solo clip) fundidos: lo que vale para uno o para varios. Un clip que no suena
- * (ni voz ni apertura) no tiene nada de esto que ajustar: solo se dice que no lleva sonido. */
+/** Volumen, música bajo el clip y (con un solo clip) fundidos: son de la voz (y de la apertura). Un clip sin voz no tiene
+ * nada de esto que ajustar: ni el mudo ni el «ambiente», que suena a su nivel (sección Efectos) con fundidos fijos. De varios
+ * elegidos, solo se cambian los que llevan voz (`refs` son todos los elegidos, para que sigan elegidos). */
 function insSonido(xs, refs, unico) {
   const caja = ins("div", "ins-grupo");
-  const t0 = xs[0].toma, localVol = insLocal(xs, "volumen_db");
-  const sinSonido = xs.every(x => !x.toma.voz && x.toma.ancla !== "apertura");
-  if (sinSonido) {
-    caja.append(ins("p", "ins-ayuda", xs.length > 1 ? "Estos clips no llevan sonido" : "Este clip no lleva sonido"));
+  const conVoz = xs.filter(x => x.toma.voz || x.toma.ancla === "apertura");
+  if (!conVoz.length) {
+    const ambiente = xs.every(x => insSonidoDe(x) === "ambiente");
+    caja.append(ins("p", "ins-ayuda", ambiente
+      ? "En ambiente solo cuenta su nivel (en Efectos): el volumen, la música bajo el clip y los fundidos de sonido son de la voz."
+      : xs.length > 1 ? "Estos clips no llevan voz" : "Este clip no lleva sonido"));
     return caja;
   }
+  const t0 = conVoz[0].toma, localVol = insLocal(conVoz, "volumen_db"), refsVoz = conVoz.map(refDe);
   const [rv, tv] = insRango("volumen", { min: -30, max: 0, paso: 1, valor: t0.volumen_db || 0, texto: textoVolumen, refs,
-    cuerpo: (v, r) => ({ accion: "volumen", refs: r, db: v }), local: localVol });
+    cuerpo: v => ({ accion: "volumen", refs: refsVoz, db: v }), local: localVol });
   caja.append(insFila("Volumen", rv, tv));
   const duck = insSelect([[-14, "Normal"], [-20, "Más baja"], [0, "Sin bajar"]], t0.duck_db == null ? -14 : t0.duck_db, v => {
     const db = Number(v);
-    const restaurar = insLocal(xs, "duck_db")(db);
+    const restaurar = insLocal(conVoz, "duck_db")(db);
     // si el motor lo rechaza, el valor local vuelve a lo que había (como los deslizadores)
-    insEditar({ accion: "duck", refs, db }, refs).then(ok => { if (!ok) { restaurar(); pintarInspector(); } },
+    insEditar({ accion: "duck", refs: refsVoz, db }, refs).then(ok => { if (!ok) { restaurar(); pintarInspector(); } },
       () => { restaurar(); pintarInspector(); });
   });
   duck.title = "Cuánto baja la música mientras habla este clip";
@@ -385,7 +389,7 @@ function insPanelClip(x) {
   const voz = ins("input"); voz.type = "checkbox"; voz.checked = !!tm.voz;
   voz.addEventListener("change", () => insEditar({ accion: "voz", refs, on: voz.checked }, refs));
   const lv = ins("label", "casilla"); lv.append(voz);
-  caja.append(insSeccion("sonido", "Sonido", insFila("Con sonido", lv), insSonido([x], refs, true)));
+  caja.append(insSeccion("sonido", "Sonido", insFila("Con voz", lv), insSonido([x], refs, true)));
   caja.append(insSeccion("efectos", "Efectos", insEfectos([x], refs)));
   const pos = ins("span", "ins-valor", insPosicion(x.toma));
   pos.title = pos.textContent;
@@ -462,8 +466,8 @@ function insPanelVarios(xs) {
   caja.append(ins("div", "ins-cuenta", `${xs.length} clips elegidos`));
   const botones = (etq, pares) => { const c = ins("div", "ins-botones"); for (const [t, f] of pares) c.append(insBoton(t, f)); return insFila(etq, c); };
   caja.append(insSeccion("sonido", "Sonido",
-    botones("Sonido", [["Con sonido", () => insEditar({ accion: "voz", refs, on: true }, refs)],
-      ["Sin sonido", () => insEditar({ accion: "voz", refs, on: false }, refs)]]),
+    botones("Voz", [["Con voz", () => insEditar({ accion: "voz", refs, on: true }, refs)],
+      ["Sin voz", () => insEditar({ accion: "voz", refs, on: false }, refs)]]),
     insSonido(xs, refs, false)));
   caja.append(insSeccion("efectos", "Efectos", insEfectos(xs, refs)));
   caja.append(insSeccion("montaje", "Montaje",
