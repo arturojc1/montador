@@ -219,14 +219,17 @@ class TestEfectosImagen(unittest.TestCase):
     def test_fundidos_de_la_toma(self):
         cola = lambda toma, frames=50: self.cadena_de(toma, frames=frames).split("format=yuv420p", 1)[1]
         self.assertEqual(cola({"fundido_img_entrada_s": 0.4}), ",fade=t=in:s=0:n=10[v0]")
-        self.assertEqual(cola({"fundido_img_salida_s": 0.4}), ",fade=t=out:s=40:n=10[v0]")
+        self.assertEqual(cola({"fundido_img_salida_s": 0.4}), ",fade=t=out:s=39:n=10[v0]")
         self.assertEqual(cola({"fundido_img_entrada_s": 0.4, "fundido_img_salida_s": 0.8}),
-                         ",fade=t=in:s=0:n=10,fade=t=out:s=30:n=20[v0]")
+                         ",fade=t=in:s=0:n=10,fade=t=out:s=29:n=20[v0]")
         # no caben (1 + 1 s en 1 s de toma): se acotan en proporción
         self.assertEqual(cola({"fundido_img_entrada_s": 1.0, "fundido_img_salida_s": 1.0}, 25),
-                         ",fade=t=in:s=0:n=13,fade=t=out:s=13:n=12[v0]")
+                         ",fade=t=in:s=0:n=13,fade=t=out:s=12:n=12[v0]")
         self.assertEqual(cola({"fundido_img_entrada_s": 0.75, "fundido_img_salida_s": 0.25}, 20),
-                         ",fade=t=in:s=0:n=15,fade=t=out:s=15:n=5[v0]")
+                         ",fade=t=in:s=0:n=15,fade=t=out:s=14:n=5[v0]")
+        # con un solo fotograma, el de salida es también el primero
+        for campos in ({"fundido_img_salida_s": 0.5}, {"fundido_img_entrada_s": 1.0, "fundido_img_salida_s": 1.0}):
+            self.assertEqual(cola(campos, 1), ",fade=t=in:s=0:n=1[v0]", campos)
 
     def test_efectos_detras_del_realce_y_en_vertical(self):
         cad = self.cadena_de({"zoom": "acercar", "realce_cara": {"cx": 0.5, "cy": 0.4, "rx": 0.25, "ry": 0.45}})
@@ -243,7 +246,7 @@ class TestEfectosImagen(unittest.TestCase):
         self.assertIn("(1-1/(1+0.1*(1-(in-1)/50)))/2", cad)
         self.assertIn("transpose=1,scale=", cad)
         self.assertLess(cad.index("pad="), cad.index("perspective="))
-        self.assertTrue(cad.endswith("trim=end_frame=50,fade=t=in:s=0:n=10,fade=t=out:s=40:n=10,"
+        self.assertTrue(cad.endswith("trim=end_frame=50,fade=t=in:s=0:n=10,fade=t=out:s=39:n=10,"
                                      "setparams=range=tv,format=yuv420p[v0]"), cad)
         quieta = fotos.cadena_foto(0, 50, 960, 540, 1, efectos={"zoom": "ninguno"})
         self.assertNotIn("perspective", quieta)
@@ -285,13 +288,52 @@ class TestEfectosImagen(unittest.TestCase):
                         fundido_img_salida_s=0.4)
         self.assertEqual((len(sin), len(con)), (40, 40))
         self.assertLess(max(con[0]), 18)                               # negro de verdad, no gris
-        self.assertLess(sum(con[-1]) / len(con[-1]), 40)               # casi negro (1/10 de luz)
+        self.assertLess(max(con[-1]), 18)                              # y el último también
         solo = self.toma(ruta, 40, zoom="acercar", zoom_pct=20)
         self.assertEqual(self.ancho(solo[0]), self.ancho(sin[0]))      # empieza en el encuadre normal
         self.assertAlmostEqual(self.ancho(solo[-1]), 192 * (1 + 0.2 * 39 / 40), delta=2)
         lejos = self.toma(ruta, 40, zoom="alejar", zoom_pct=20)
         self.assertAlmostEqual(self.ancho(lejos[0]), 192 * 1.2, delta=2)
         self.assertAlmostEqual(self.ancho(lejos[-1]), 192 * 1.005, delta=2)
+
+    def test_fundidos_en_tomas_de_muy_pocos_fotogramas(self):
+        ruta = self.marco()
+        foto = os.path.join(self.tmp, "f.png")
+        render.ffmpeg(["-f", "lavfi", "-i", "color=white:s=300x500", "-frames:v", "1", foto])
+        destino = os.path.join(self.tmp, "foto.mp4")
+        salida = {"fundido_img_salida_s": 0.4}
+        ambos = {"fundido_img_entrada_s": 1.0, "fundido_img_salida_s": 1.0}
+        desigual = {"fundido_img_entrada_s": 1.0, "fundido_img_salida_s": 0.01}
+        for frames in (1, 2, 3, 5):
+            for campos in (salida, ambos, desigual):
+                render.ffmpeg(["-i", foto, "-filter_complex",
+                               fotos.cadena_foto(0, frames, self.W, self.H, efectos=campos), "-map", "[v0]",
+                               "-r", "25", destino])
+                for cuadros in (self.toma(ruta, frames, **campos), self.grises(destino)):
+                    self.assertEqual(len(cuadros), frames)
+                    self.assertLess(max(cuadros[-1]), 18, (frames, campos))
+                    if "fundido_img_entrada_s" in campos:
+                        self.assertLess(max(cuadros[0]), 18, (frames, campos))
+
+    def test_la_tanda_no_repite_los_efectos(self):
+        toma = {"ruta": "a.mp4", "entrada_s": 0.0, "salida_s": 2.0, "t_segmento_s": 0.0, "zoom": "acercar",
+                "fundido_img_entrada_s": 0.4, "fundido_img_salida_s": 0.4}
+        partes = []
+
+        class Basta(Exception):
+            pass
+
+        def por_tandas(frames_tomas, preparar, *a, **k):
+            partes.append(preparar(0, 0)[1])
+            raise Basta
+
+        with mock.patch.object(render, "_toma_intermedia") as intermedia, \
+                mock.patch.object(render, "video_por_tandas", por_tandas), self.assertRaises(Basta):
+            render._segmento_clips({"id": "s"}, [toma], {}, "s.mp4", 540, "t", 960, 540, 2.0, 50, [0, 50],
+                                   self.tmp, 2.0)
+        self.assertEqual(intermedia.call_args[0][1], toma)            # los efectos van en la intermedia
+        self.assertNotIn("perspective", partes[0])
+        self.assertNotIn("fade", partes[0])
 
     def test_foto_real_con_efectos_dura_lo_mismo(self):
         foto = os.path.join(self.tmp, "f.png")

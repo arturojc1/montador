@@ -379,10 +379,17 @@ def fundidos_imagen(c, frames):
         k = d / (entrada + salida)
         entrada, salida = entrada * k, salida * k
     n_e = min(frames, max(1, int(entrada * FPS + 0.5))) if entrada > 0 else 0
-    n_s = min(frames - n_e, max(1, int(salida * FPS + 0.5))) if salida > 0 else 0
+    n_s = 0
+    if salida > 0:
+        n_e = min(n_e, max(frames - 1, 1))          # que quede al menos un fotograma para la salida
+        n_s = max(1, min(frames - n_e, int(salida * FPS + 0.5)))
+    if frames == 1:                                 # el único fotograma es a la vez el primero y el último
+        return ["fade=t=in:s=0:n=1"] if n_e or n_s else []
     res = [f"fade=t=in:s=0:n={n_e}"] if n_e else []
     if n_s:
-        res.append(f"fade=t=out:s={frames - n_s}:n={n_s}")
+        # ffmpeg llega al negro en el fotograma s+n: tiene que ser el último de la toma (frames-1)
+        n_s = min(n_s, frames - 1)
+        res.append(f"fade=t=out:s={frames - 1 - n_s}:n={n_s}")
     return res
 
 
