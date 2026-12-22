@@ -353,10 +353,10 @@ class TestEjecutor(unittest.TestCase):
         self.registro = os.path.join(self.tmp.name, "registro.jsonl")
         self.informe = os.path.join(self.tmp.name, "informe.md")
 
-    def correr(self, *args, entorno=None, banco=None, timeout=90):
+    def correr(self, *args, entorno=None, banco=None, timeout=90, tools=TOOLS):
         env = {**os.environ, "MONTADOR_APP": self.app, "PRUEBA_REGISTRO": self.registro, "PRUEBA_NIVEL": self.modelo,
                "MONTADOR_PYTHON": sys.executable, **(entorno or {})}
-        return subprocess.run(["bash", os.path.join(TOOLS, "ejecutar.sh"), banco or self.banco, *args], capture_output=True,
+        return subprocess.run(["bash", os.path.join(tools, "ejecutar.sh"), banco or self.banco, *args], capture_output=True,
                               text=True, env=env, timeout=timeout)
 
     def registros(self):
@@ -389,10 +389,12 @@ class TestEjecutor(unittest.TestCase):
         self.assertEqual(self.registros(), [])
 
     def test_sin_app_de_esta_rama_dice_como_compilarla(self):
-        r = self.correr("--si", entorno={"MONTADOR_APP": ""})
-        if not any(os.access(os.path.join(RAIZ, "app", "src-tauri", "target", t, "montador-app"), os.X_OK) for t in ("release", "debug")):
-            self.assertEqual(r.returncode, 1)
-            self.assertIn("MONTADOR_APP", r.stderr)
+        # desde una copia de tools/ sin `app/` al lado: en el repositorio, una app compilada se abriría de verdad
+        tools = os.path.join(self.tmp.name, "raiz", "tools", "banco")
+        shutil.copytree(TOOLS, tools)
+        r = self.correr("--si", entorno={"MONTADOR_APP": ""}, tools=tools)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("MONTADOR_APP", r.stderr)
 
     def test_una_pasada_sin_limite_genera_informe_y_para_la_app(self):
         r = self.correr("--si", "--sin-limite", "--solo", "N0,N1", "--max", "5", "--calidad", "ligera", "--salida", self.informe)

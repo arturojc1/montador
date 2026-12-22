@@ -32,7 +32,8 @@ bin/montador banco crear --desde <copia de montaje/> --destino <carpeta del banc
 - Estudio web: `http://127.0.0.1:<puerto>/?banco=1&corrida=<id>&etiqueta=<texto>` (parámetros opcionales: `solo=N0,N5`,
   `calidad=ligera`, `calentamiento=5`, `max=<s>`). Con `bin/montador estudio --proyecto <banco> --puerto 8799`.
 - App: la variable `MONTADOR_BANCO` (`1`, o `banco=1&corrida=…&etiqueta=…` con los mismos parámetros) y
-  `MONTADOR_PROYECTO=<banco>`. La app tiene que ser una compilada desde esta rama (la página va dentro del binario):
+  `MONTADOR_PROYECTO=<banco>`. La app tiene que llevar el modo banco (la página va dentro del binario): la instalada
+  desde la 0.7.0 (`MONTADOR_APP=/usr/bin/montador-app`) o una compilada de tu rama:
   `cd app && cargo tauri build --no-bundle` (o `--debug --no-bundle`), y `MONTADOR_RAIZ=<esta carpeta>` para que use el motor
   de la rama (lo que escribe `ejecutar.sh`).
 - Sin la marca `banco: true` en `proyecto.json` la op de guardado se niega; sin el flag, la página no cambia.

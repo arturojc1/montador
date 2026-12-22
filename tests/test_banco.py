@@ -214,12 +214,20 @@ class TestCrear(Base):
             self.crear(niveles=["N0"])
 
 
+EFECTOS_NUEVOS = ("sonido", "nivel_db", "zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s")
+SIN_EFECTOS = tuple(k for k in elecciones.OPCIONALES if k not in EFECTOS_NUEVOS)      # un `elecciones` anterior a los efectos
+
+
 class TestEfectos(Base):
     def test_sin_los_campos_de_efecto_se_avisa_y_no_se_escriben(self):
-        """Hoy `elecciones` no tiene zoom ni fundidos de imagen ni sonido ambiente: los niveles con efectos salen sin ellos."""
-        for k in ("zoom", "fundido_img_entrada_s", "sonido"):
-            self.assertNotIn(k, elecciones.OPCIONALES)        # (si algún día existen, este test se reescribe)
-        r = self.crear(niveles=["N0", "N1", "N4", "F1"])
+        """Con un `elecciones` sin zoom, fundidos de imagen ni ambiente, los niveles con efectos salen sin ellos."""
+        imagen = elecciones.IMAGEN
+        with mock.patch.object(elecciones, "OPCIONALES", SIN_EFECTOS):
+            del elecciones.IMAGEN
+            try:
+                r = self.crear(niveles=["N0", "N1", "N4", "F1"])
+            finally:
+                elecciones.IMAGEN = imagen
         self.assertTrue(any("pendientes de la rama efectos" in a for a in r["avisos"]), r["avisos"])
         self.assertTrue(any("pendientes de la rama efectos" in l for l in r["salida"]))
         for nivel in ("N1", "N4"):
@@ -230,10 +238,8 @@ class TestEfectos(Base):
         self.assertEqual(r["niveles"]["N0"]["efectos_pendientes"], [])
 
     def test_con_los_campos_se_escriben_por_nivel(self):
-        extra = ("sonido", "nivel_db", "zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s")
-        with mock.patch.object(elecciones, "OPCIONALES", elecciones.OPCIONALES + extra), \
-                mock.patch.object(elecciones, "IMAGEN", extra[2:], create=True):
-            r = self.crear(niveles=["N0", "N1", "N2", "N3", "N4", "N5", "F0", "F1"])
+        extra = EFECTOS_NUEVOS                                          # los de verdad, sin simular nada
+        r = self.crear(niveles=["N0", "N1", "N2", "N3", "N4", "N5", "F0", "F1"])
         self.assertFalse(any("pendientes" in a for a in r["avisos"]), r["avisos"])
         esperado = {"N0": set(), "N1": {"fundido_img_entrada_s", "fundido_img_salida_s"}, "N2": {"zoom", "zoom_pct"},
                     "N3": {"sonido"}, "N4": {"fundido_img_entrada_s", "fundido_img_salida_s", "zoom", "zoom_pct", "sonido"}}
@@ -254,7 +260,7 @@ class TestEfectos(Base):
         self.assertEqual(set(e), {"zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s"})
 
     def test_con_efectos_a_medias_solo_se_avisa_de_los_que_faltan(self):
-        with mock.patch.object(elecciones, "OPCIONALES", elecciones.OPCIONALES + ("zoom", "zoom_pct")):
+        with mock.patch.object(elecciones, "OPCIONALES", SIN_EFECTOS + ("zoom", "zoom_pct")):
             r = self.crear(niveles=["N1", "N2", "N4"])
         self.assertEqual(r["niveles"]["N4"]["efectos_aplicados"], ["zoom"])
         self.assertEqual(r["niveles"]["N4"]["efectos_pendientes"], ["fundido", "ambiente"])

@@ -26,7 +26,7 @@ Uso: tools/banco/ejecutar.sh PROYECTO_BANCO --si [opciones]
   --sin-informe    no escribe el informe
   --web            no abre la app: arranca el estudio web y dice qué URL abrir en un navegador (sin CPU ni límite)
 
-La app es la de esta rama (la instalada no lleva banco.js): MONTADOR_APP=<binario> la fija; si no, se usa
+La app es la de esta rama (la instalada lleva el modo banco desde la 0.7.0): MONTADOR_APP=<binario> la fija; si no, se usa
 app/src-tauri/target/release/montador-app o .../debug/montador-app. MONTADOR_PYTHON fija el Python (motor e informe).
 FIN
 }
@@ -78,7 +78,7 @@ if [ "$WEB" = 0 ]; then
   fi
   if [ -z "$APP" ] || [ ! -x "$APP" ]; then
     echo "ejecutar.sh: no hay una app de esta rama. Compílala (desde app/: cargo tauri build --no-bundle) o fija MONTADOR_APP=<binario>." >&2
-    echo "             (La instalada en /usr/bin no lleva el modo banco.)" >&2
+    echo "             (La instalada lo lleva desde la 0.7.0: MONTADOR_APP=/usr/bin/montador-app.)" >&2
     exit 1
   fi
 fi

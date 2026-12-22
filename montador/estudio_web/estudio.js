@@ -1890,7 +1890,8 @@ const L = { pila: { hay_deshacer: undefined, hay_rehacer: false }, datos: null, 
             tPrev: null,                     // el instante del fotograma anterior al reproducir (para detectar que se cruza la salida)
             medidor: { musica: NaN, voz: NaN },              // lo último escrito en el medidor (solo se toca el DOM al cambiar)
             efNegro: 0, veloListo: false,                    // el negro puesto en el velo del fundido y si tiene `will-change`
-            xDelante: null, relevo: null, espera: null };    // `espera`: un salto en el clip de delante que aún no tiene su fotograma                  // lo que enseña el elemento de delante, y el cambio a una foto o desde ella que aún carga
+            xDelante: null, relevo: null,                    // lo que enseña el elemento de delante, y el cambio a una foto o desde ella que aún carga
+            espera: null };                                  // un salto en el clip de delante que aún no tiene su fotograma
 const DUCK = Math.pow(10, -14 / 20);   // la música baja 14 dB bajo las voces (como el render)
 const FUNDIDO_ENTRADA = 0.4, FUNDIDO_SALIDA = 3.0, DERIVA_MAX = 0.3;
 const DERIVA_VIDEO = 0.5, GRACIA_MS = 1000, CAMBIO_MAX_MS = 1500;   // vídeo: deriva tolerada, arranque sin seeks, tope de espera del cambio
