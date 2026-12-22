@@ -2227,7 +2227,11 @@ async function cargarLinea(sid, nav) {
   if (typeof invalidarCajon === "function") invalidarCajon();
   // sonando no se busca nada: el reloj sigue y el repintado pone lo que haya ahora bajo el cabezal (si es el mismo clip no se
   // toca ni el vídeo ni la música; si la edición lo ha movido, la música no salta y la imagen cambia sin parpadeo)
-  if (L.jugando) { pintarLinea(); return; }
+  if (L.jugando) {
+    if (tiempoLinea() < L.total) pintarLinea();
+    else { pausarLinea(); buscarLinea(L.total); }      // la edición la ha dejado más corta que por donde iba: se para en su final
+    return;
+  }
   const s = d.segmentos.find(x => x.id === sid);
   buscarLinea(s && sid !== d.segmentos[0].id ? s.inicio_s : Math.min(L.t, L.total));
 }

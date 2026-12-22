@@ -3304,6 +3304,14 @@ async function preparar(t, jugando) {
                      clave: m.run(`L.cargado.get(L.delante)`) };
     res.natural = [m.run(`cruceNatural({}, L.items[0], false)`), m.run(`cruceNatural(L.items[0], L.items[1], false)`)];
   }
+  { // sonando por 25 s, una edición deja solo A (10 s)
+    const m = await preparar(25, true);
+    m.escrito.length = 0;
+    await m.cargar([["A", 10]]);
+    const puntos = m.escrito.filter(e => e.includes(" t=")).map(e => Number(e.split(" t=")[1]));    // antes de repintar nada más
+    m.asentar();
+    res.acortar = { jugando: m.run(`L.jugando`), t: m.run(`L.t`), delante: m.delante(), puntos };
+  }
   console.log(JSON.stringify(res));
 })().catch(e => { console.error(e && e.stack || e); process.exit(1); });
 """
@@ -3344,6 +3352,12 @@ class TestRecargaTrasEditar(unittest.TestCase):
         self.assertEqual(i["despues"], i["antes"])
         self.assertEqual(i["delante"], [])
         self.assertEqual(i["clave"], "d1#1")
+
+    def test_acortar_la_linea_sonando_se_para_en_su_final(self):
+        a = self.r["acortar"]
+        self.assertEqual((a["jugando"], a["t"], a["delante"]["src"]), (False, 10, "A.mp4"))
+        self.assertTrue(a["puntos"])
+        self.assertAlmostEqual(a["puntos"][-1], 15, places=1)    # la salida de A (5 + 10), no 30 s de su original
 
     def test_un_clip_que_ya_no_esta_no_cuenta_como_cruce_natural(self):
         self.assertEqual(self.r["natural"], [False, True])
