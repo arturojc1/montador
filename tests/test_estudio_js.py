@@ -3245,6 +3245,110 @@ class TestSaltoDentroDelClip(unittest.TestCase):
         self.assertTrue(self.r["sin"])
 
 
+# --- recargar la Línea tras editar: sonando sigue donde iba y el monitor enseña el clip que ahora toca ------------------------
+ARNES_RECARGA = ARNES_CRUCES.split("(async () => {\n  for (let k = 0; k < 5")[0] + r"""
+const linea = clips => {
+  let t = 0;
+  const tomas = clips.map(([n, dur, extra]) => { const tm = { archivo: n + ".mp4", proxy: "p/" + n + ".mp4", entrada_s: 5, salida_s: 5 + dur,
+    t_segmento_s: t, voz: false, ...extra }; t += dur; return tm; });
+  return { duracion_s: t, titulo: "P", segmentos: [{ id: "d1", tipo: "clips", inicio_s: 0, duracion_s: t, apertura_s: 0, errores: [], tomas, fotos: [] }] };
+};
+const tic = async () => { for (let k = 0; k < 10; k++) await new Promise(r => setImmediate(r)); };
+const ABC = [["A", 10], ["B", 10], ["C", 10]];
+async function preparar(t, jugando) {
+  const m = mundo({ tipo: "video" }, { tipo: "video" });
+  m.run(`pedirSeguro = async () => ({ status: 200, d: __datos }); vigente = () => true;
+    pintarPista = () => {}; pintarSeleccion = () => {}; pintarListaSegmentos = () => {}; refrescarPila = () => {}; lanzarLigeros = () => {};`);
+  m.escrito = [];
+  for (const v of [m.va, m.vb]) {
+    Object.defineProperty(v, "currentTime", { get: () => v._ct, set: x => { v._ct = x; m.escrito.push(v.nombre + " t=" + x); } });
+    Object.defineProperty(v, "src", { get: () => v._src, set: x => { v._src = x; m.escrito.push(v.nombre + " src=" + x); } });
+  }
+  m.cargar = async clips => { m.run(`__datos = ${JSON.stringify(linea(clips))}`); await m.run(`cargarLinea(null, 0)`); await tic(); };
+  m.asentar = () => { for (let i = 0; i < 4; i++) { m.listos(); for (const v of [m.va, m.vb]) for (const f of v.rvfc.splice(0)) f(); m.paso(0); } };
+  m.delante = () => { const v = [m.va, m.vb].find(v => v.classList.contains("delante")); return { que: v.nombre, src: String(v._src).split("/").pop() }; };
+  await m.cargar(ABC);
+  m.run(`buscarLinea(${t})`); m.asentar();
+  if (jugando) { m.run(`reproducirLinea()`); m.paso(0); m.asentar(); }
+  return m;
+}
+(async () => {
+  await tic();
+  const res = {};
+  { // ▶ en 1 s, edición de zoom a los 7 s
+    const m = await preparar(1, true);
+    m.paso(6); m.va._ct = 11; m.escrito.length = 0;
+    await m.cargar([["A", 10, { zoom: "acercar" }], ["B", 10], ["C", 10]]);
+    res.zoom = { t: m.run(`tiempoLinea()`), jugando: m.run(`L.jugando`), escrito: m.escrito.slice(), delante: m.delante() };
+  }
+  for (const jugando of [true, false]) { // mover: B, A, C con el cabezal sobre la primera posición
+    const m = await preparar(1, jugando);
+    const antes = m.delante(); m.run(`L.seleccion = new Set(["d1#0"]); L.ancla = "d1#0"`);
+    m.escrito.length = 0;
+    await m.cargar([["B", 10], ["A", 10], ["C", 10]]); m.asentar();
+    res["mover" + jugando] = { antes, despues: m.delante(), sel: m.run(`[...L.seleccion, L.ancla]`),
+                               recargas: m.escrito.filter(e => e.includes(" src=") && e.includes("B.mp4")) };
+  }
+  { // sustituir el clip visible y deshacer
+    const m = await preparar(1, false);
+    await m.cargar([["D", 10], ["B", 10], ["C", 10]]); m.asentar();
+    res.sustituir = m.delante();
+    await m.cargar(ABC); m.asentar();
+    res.deshacer = m.delante();
+  }
+  { // insertar otro antes: el visible cambia de índice y es el mismo <video>, sin recargarlo ni moverlo
+    const m = await preparar(1, true);
+    const antes = m.delante(); m.va._ct = 6; m.escrito.length = 0;
+    await m.cargar([["Z", 0.4], ...ABC]); m.asentar();
+    res.insertar = { antes, despues: m.delante(), delante: m.escrito.filter(e => e.startsWith(antes.que + " ")),
+                     clave: m.run(`L.cargado.get(L.delante)`) };
+    res.natural = [m.run(`cruceNatural({}, L.items[0], false)`), m.run(`cruceNatural(L.items[0], L.items[1], false)`)];
+  }
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestRecargaTrasEditar(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import json
+        r = subprocess.run([NODE, "-e", ARNES_RECARGA, "--", "[]", JS], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        if r.returncode != 0:
+            raise AssertionError(r.stderr)
+        cls.r = json.loads(r.stdout.strip().splitlines()[-1])
+
+    def test_editar_sonando_sigue_donde_iba_sin_buscar(self):
+        z = self.r["zoom"]
+        self.assertAlmostEqual(z["t"], 7, places=2)
+        self.assertTrue(z["jugando"])
+        self.assertEqual(z["escrito"], [])                       # ni currentTime ni src
+        self.assertEqual(z["delante"]["src"], "A.mp4")
+
+    def test_mover_cambia_el_monitor_al_clip_que_ahora_toca(self):
+        for k in ("movertrue", "moverfalse"):
+            with self.subTest(k):
+                m = self.r[k]
+                self.assertEqual((m["antes"]["src"], m["despues"]["src"]), ("A.mp4", "B.mp4"))
+                self.assertNotEqual(m["antes"]["que"], m["despues"]["que"])      # el precargado, sin parpadeo
+                self.assertEqual(m["recargas"], [])                              # y sin recargarlo
+                self.assertEqual(m["sel"], ["d1#1", "d1#1"])                     # la selección sigue a su clip
+
+    def test_sustituir_y_deshacer(self):
+        self.assertEqual(self.r["sustituir"]["src"], "D.mp4")
+        self.assertEqual(self.r["deshacer"]["src"], "A.mp4")
+
+    def test_insertar_antes_no_toca_el_video_que_se_ve(self):
+        i = self.r["insertar"]
+        self.assertEqual(i["despues"], i["antes"])
+        self.assertEqual(i["delante"], [])
+        self.assertEqual(i["clave"], "d1#1")
+
+    def test_un_clip_que_ya_no_esta_no_cuenta_como_cruce_natural(self):
+        self.assertEqual(self.r["natural"], [False, True])
+
+
 ARNES_COMPILAR = r"""
 const fs = require("fs"), vm = require("vm");
 const enApp = process.argv[process.argv.length - 3] === "app";

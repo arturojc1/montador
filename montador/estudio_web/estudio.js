@@ -2007,7 +2007,10 @@ function ponerVelo(negro, conEfecto) {
 }
 
 /** ¿Se pasa de `antes` a `x` por el corte, reproduciendo (y no por un salto del cabezal)? */
-function cruceNatural(antes, x, forzar) { return !!antes && L.jugando && !forzar && L.items.indexOf(x) === L.items.indexOf(antes) + 1; }
+function cruceNatural(antes, x, forzar) {
+  const i = L.jugando && !forzar && antes ? L.items.indexOf(antes) : -1;
+  return i >= 0 && L.items.indexOf(x) === i + 1;
+}
 
 /** Mientras lo nuevo no se ve, lo de delante se queda como acaba su clip (cruce natural) o como estaba (salto). */
 function negroSaliente(antes, natural) { return natural ? negroDe(efectoImagen(antes, antes.fin)) : L.efNegro; }
@@ -2199,6 +2202,7 @@ async function cargarLinea(sid, nav) {
   if (seq !== L.seqCarga || !vigente(nav)) return;
   if (status !== 200) { estadoLinea(errores(d, status).join(" · "), true); return; }
   estadoLinea("");
+  const viejos = L.items;
   L.datos = d; L.total = d.duracion_s; L.items = [];
   for (const s of d.segmentos) {
     const fin = s.inicio_s + s.duracion_s;
@@ -2210,16 +2214,61 @@ async function cargarLinea(sid, nav) {
   }
   const errs = d.segmentos.flatMap(s => s.errores.map(e => `${s.titulo || s.id}: ${e}`));
   erroresLinea(errs);
-  for (const k of [...L.seleccion]) if (!L.items.some(x => x.clave === k)) L.seleccion.delete(k);
-  if (L.ancla && !L.seleccion.has(L.ancla)) L.ancla = null;
+  const nuevaClave = remapearClaves(viejos);
+  L.seleccion = new Set([...L.seleccion].map(nuevaClave).filter(k => k !== null));
+  L.ancla = L.ancla && nuevaClave(L.ancla);
+  L.resalta = L.resalta && nuevaClave(L.resalta);
+  remapearMonitor(viejos, nuevaClave);
   pintarPista();
   pintarSeleccion();
   pintarListaSegmentos();
   lanzarLigeros();
   refrescarPila();
   if (typeof invalidarCajon === "function") invalidarCajon();
+  // sonando no se busca nada: el reloj sigue y el repintado pone lo que haya ahora bajo el cabezal (si es el mismo clip no se
+  // toca ni el vídeo ni la música; si la edición lo ha movido, la música no salta y la imagen cambia sin parpadeo)
+  if (L.jugando) { pintarLinea(); return; }
   const s = d.segmentos.find(x => x.id === sid);
   buscarLinea(s && sid !== d.segmentos[0].id ? s.inicio_s : Math.min(L.t, L.total));
+}
+
+/** Qué clip o foto es, al margen de su posición (las claves `segmento#índice` son posicionales). */
+function identidadDe(x) {
+  if (x.tipo === "foto") return `f|${x.seg.id}|${x.foto.archivo}`;
+  const tm = x.toma;
+  return `v|${x.seg.id}|${tm.archivo}|${tm.trozo_entrada_s != null ? tm.trozo_entrada_s : tm.entrada_s}`;
+}
+
+/** Tras recargar: de la clave de antes a la que tiene ahora ese mismo clip (la más cercana si está repetido), o null. */
+function remapearClaves(viejos) {
+  return clave => {
+    const antes = viejos.find(x => x.clave === clave);
+    if (!antes) return null;
+    const id = identidadDe(antes), iguales = L.items.filter(x => identidadDe(x) === id);
+    iguales.sort((a, b) => Math.abs(a.k - antes.k) - Math.abs(b.k - antes.k));
+    return iguales.length ? iguales[0].clave : null;
+  };
+}
+
+/** Lo que el monitor recuerda por clave, al día tras recargar: cada <video> conserva su clip si sigue siendo el mismo (con
+ * su clave nueva, sin recargarlo) y olvida el que ya no está, para que no se enseñe en el sitio de otro. */
+function remapearMonitor(viejos, nuevaClave) {
+  const nuevo = clave => L.items.find(x => x.clave === clave);
+  for (const v of videosLinea()) {
+    const clave = L.cargado.get(v);
+    if (clave === undefined) continue;
+    const antes = viejos.find(x => x.clave === clave), ahora = nuevo(nuevaClave(clave));
+    // el de detrás espera en su entrada: si cambió, se vuelve a colocar (el de delante lo corrige la deriva)
+    if (ahora && (v === L.delante || ahora.toma.entrada_s === antes.toma.entrada_s)) L.cargado.set(v, ahora.clave);
+    else L.cargado.delete(v);
+  }
+  if (L.cambio) {
+    if (L.cargado.has(L.cambio.v)) L.cambio.clave = L.cargado.get(L.cambio.v);
+    else abandonarCambio();
+  }
+  if (L.xDelante) L.xDelante = nuevo(nuevaClave(L.xDelante.clave)) || { ...L.xDelante, clave: null };
+  if (L.relevo) L.relevo.clave = nuevaClave(L.relevo.clave);
+  L.espera = null;
 }
 
 /** La barra de estado de la pestaña Línea: «Cargando el montaje…» y los errores de carga (antes iban en el resumen). */
