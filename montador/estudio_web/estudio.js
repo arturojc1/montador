@@ -1882,6 +1882,10 @@ async function guardarFotos() {
 const L = { pila: { hay_deshacer: undefined, hay_rehacer: false }, datos: null, items: [], total: 0, t: 0, jugando: false, t0: 0, reloj0: 0, raf: 0, cargado: new Map(),
             audioSeg: null, seqCarga: 0, seleccion: new Set(), ancla: null,
             delante: null, cambio: null, gracia: 0, forzar: false,
+            adelanto: null,                  // el <video> del clip siguiente, ya en marcha detrás justo antes de su corte (será L.cambio)
+            latencias: [],                   // s que tardaron en dar imagen los últimos vídeos adelantados
+            arranque: null,                  // tras ▶ o un salto sonando: el reloj espera a que suene la música {desde, colocada, ref}
+            musica: { seg: null, ct: NaN, visto: 0, muestras: [] },     // lo último leído de la música, para que el reloj la siga
             ajustado: true,       // «Ajustar» es el zoom por defecto: todo el montaje cabe en el ancho
             iconoJugando: undefined,         // el estado que muestra el botón ▶/⏸ (solo se toca el DOM al cambiar)
             pistas: { v1: { oculta: false }, a1: { silencio: false }, a2: { silencio: false } },   // solo la vista previa (nunca el render)
@@ -1895,6 +1899,10 @@ const L = { pila: { hay_deshacer: undefined, hay_rehacer: false }, datos: null, 
 const DUCK = Math.pow(10, -14 / 20);   // la música baja 14 dB bajo las voces (como el render)
 const FUNDIDO_ENTRADA = 0.4, FUNDIDO_SALIDA = 3.0, DERIVA_MAX = 0.3;
 const DERIVA_VIDEO = 0.5, GRACIA_MS = 1000, CAMBIO_MAX_MS = 1500;   // vídeo: deriva tolerada, arranque sin seeks, tope de espera del cambio
+const ADELANTO_CORTE = { defecto: 0.1, min: 0.05, max: 0.16 };     // s: cuánto antes de su corte recibe play() el clip siguiente (ver adelantoCorte)
+const ESPERA_VIDEO_MS = 40;           // con música, el vídeo arranca un poco después que ella, que tarda más en sonar
+const ARRANQUE_MAX_MS = 600;          // lo que el reloj espera, como mucho, a que la música suene de verdad
+const AJUSTE_RELOJ = 0.05, MUESTRAS_MUSICA = 15;     // el reloj se acerca a la música a un 5 % como mucho, según la mediana de sus lecturas
 
 /** Ganancia lineal de un clip con el sonido en `db` (de −30 a 0; −30 es «Silencio»). */
 function gananciaDb(db) { return db <= -30 ? 0 : Math.pow(10, db / 20); }
@@ -2192,7 +2200,47 @@ function pintarMedidorLinea(musica, voz) {
   }
 }
 
-function tiempoLinea() { return L.jugando ? L.t0 + (performance.now() - L.reloj0) / 1000 : L.t; }
+function tiempoLinea() { return !L.jugando ? L.t : L.arranque ? L.t0 : L.t0 + (performance.now() - L.reloj0) / 1000; }
+
+/** El segundo de la música de `x.seg` que toca en el instante `t`, o −1 si ahí no suena ninguna. */
+function musicaEn(x, t) {
+  const m = x && x.seg.musica, tm = m && m.audio ? t - x.seg.inicio_s - x.seg.apertura_s : -1;
+  return tm >= 0 && tm <= m.duracion_s ? tm : -1;
+}
+
+/** Pone el reloj en `t`, sonando: si ahí hay música, se queda en `t` hasta que se la oiga. */
+function ponerReloj(t) {
+  L.t0 = t; L.reloj0 = performance.now();
+  L.arranque = musicaEn(itemEn(Math.min(t, L.total - 1e-3)), t) >= 0 ? { desde: L.reloj0, colocada: false, ref: null } : null;
+  L.musica.muestras.length = 0;
+}
+
+/** El reloj de la Línea sigue a la música, que es lo que se oye: `a` lleva la del segmento `s`. Al arrancar espera a que
+ * avance (tarda entre 40 y 140 ms, distinto cada vez) y sale desde donde ella esté; después corrige la diferencia poco a poco,
+ * sin que el cabezal salte. Solo aritmética. */
+function seguirMusica(a, s) {
+  const M = L.musica, ahora = performance.now(), ct = a.currentTime, q = L.arranque;
+  const pos = ct - s.musica.desde_s + s.inicio_s + s.apertura_s;         // en segundos de la Línea
+  const suena = !a.paused && !a.seeking && a.readyState >= 2, avanza = ct !== M.ct;
+  const dt = limitar(ahora - M.visto, 0, 100) / 1000;
+  M.ct = ct; M.visto = ahora;
+  if (M.seg !== s.id) { M.seg = s.id; M.muestras.length = 0; }
+  if (q) {
+    if (suena && q.ref === null) q.ref = ct;
+    const ya = suena && ct > q.ref + 0.004;
+    if (!ya && ahora - q.desde < ARRANQUE_MAX_MS) return;
+    if (ya && Math.abs(pos - L.t0) < DERIVA_MAX) L.t0 = Math.max(L.t0, pos);
+    L.reloj0 = ahora; L.arranque = null;
+    return;
+  }
+  // una lectura repetida (música parada o posición sin refrescar) o disparatada no dice nada
+  if (!suena || !avanza || Math.abs(pos - tiempoLinea()) > DERIVA_MAX) return;
+  M.muestras.push(pos - ahora / 1000);
+  if (M.muestras.length > MUESTRAS_MUSICA) M.muestras.shift();
+  if (M.muestras.length < 5) return;
+  const mediana = [...M.muestras].sort((x, y) => x - y)[M.muestras.length >> 1];
+  L.t0 += limitar(mediana - (L.t0 - L.reloj0 / 1000), -AJUSTE_RELOJ * dt, AJUSTE_RELOJ * dt);
+}
 
 async function cargarLinea(sid, nav) {
   const seq = ++L.seqCarga;
@@ -2257,6 +2305,7 @@ function remapearClaves(viejos) {
 /** Lo que el monitor recuerda por clave, al día tras recargar: cada <video> conserva su clip si sigue siendo el mismo (con
  * su clave nueva, sin recargarlo) y olvida el que ya no está, para que no se enseñe en el sitio de otro. */
 function remapearMonitor(viejos, nuevaClave) {
+  abandonarAdelanto();
   const nuevo = clave => L.items.find(x => x.clave === clave);
   for (const v of videosLinea()) {
     const clave = L.cargado.get(v);
@@ -2889,14 +2938,17 @@ function instalarCalidad(estado) {
   }
 }
 
-/** Carga en `v` el proxy de `x` en su entrada (si no lo tiene ya). */
-function cargarEn(v, x) {
+/** Carga en `v` el proxy de `x` en su entrada (si no lo tiene ya), o `antes` segundos antes de ella. */
+function cargarEn(v, x, antes = 0) {
   const src = url(rutaMedio(proxyDe(x.toma)));
   // el de delante sigue con lo que tiene aunque cambie la calidad (no se corta); un precargado se recarga si cambió
   if (L.cargado.get(v) === x.clave && (v === L.delante || v.dataset.src === src)) return;
   L.cargado.set(v, x.clave);
   if (v.dataset.src !== src) { v.dataset.src = src; v.src = src; }
-  const fijar = () => { if (L.cargado.get(v) === x.clave) v.currentTime = x.toma.entrada_s; };
+  const fijar = () => {
+    if (L.cargado.get(v) !== x.clave || (L.cambio && L.cambio.v === v && L.cambio.alineado)) return;      // ya colocado en su sitio por un salto
+    v.currentTime = Math.max(0, x.toma.entrada_s - antes);
+  };
   if (v.readyState >= 1) fijar(); else v.addEventListener("loadedmetadata", fijar, { once: true });
 }
 
@@ -2934,12 +2986,42 @@ function abandonarCambio() {
   L.cambio = null;
 }
 
+/** Cuánto antes del corte (s) arranca el clip siguiente: lo que más tardaron en dar imagen los últimos, y un fotograma. Depende
+ * del equipo y de su carga (de 30 a 130 ms); llegar pronto no se nota, llegar tarde retrasa el corte respecto a la música. */
+function adelantoCorte() {
+  return L.latencias.length ? limitar(Math.max(...L.latencias) + 0.016, ADELANTO_CORTE.min, ADELANTO_CORTE.max) : ADELANTO_CORTE.defecto;
+}
+
+/** Justo antes del corte: el clip siguiente, precargado en `v` ese mismo rato antes de su entrada, empieza a correr mudo y
+ * detrás. Al cruzar el corte ya tiene imagen, la de su entrada, y pasa delante en ese mismo fotograma. */
+function adelantarCambio(v, sig) {
+  v.muted = true;
+  const ahora = performance.now();
+  L.adelanto = { v, clave: sig.clave, desde: ahora, play: ahora, alineado: true, armado: false, presentado: false, limpiar: null };
+  v.play().catch(() => {});
+  armarCambio(L.adelanto);
+}
+
+/** No se llegó al corte (pausa, salto o edición): se para, y la precarga lo devolverá a su entrada. */
+function abandonarAdelanto() {
+  const c = L.adelanto;
+  if (!c) return;
+  L.adelanto = null;
+  reiniciarCambio(c);
+  c.v.pause();
+  if (L.cargado.get(c.v) === c.clave) L.cargado.delete(c.v);
+}
+
 /** Espera a que `c.v` (que acaba de recibir `play()`) haya presentado un fotograma tras empezar a reproducir. */
 function armarCambio(c) {
   c.armado = true;
   const v = c.v;
   if (typeof v.requestVideoFrameCallback === "function") {
-    v.requestVideoFrameCallback(() => { if (L.cambio === c && c.armado) c.presentado = true; });
+    v.requestVideoFrameCallback(() => {
+      if ((L.cambio !== c && L.adelanto !== c) || !c.armado) return;
+      c.presentado = true;
+      if (c.play) { L.latencias.push((performance.now() - c.play) / 1000); if (L.latencias.length > 5) L.latencias.shift(); }
+    });
     return;
   }
   const t0 = v.currentTime;
@@ -2960,6 +3042,7 @@ function pintarLinea() {
   const [va, vb] = videosLinea(), img = $("#lin-foto");
   const ahora = performance.now(), forzar = L.forzar;
   L.forzar = false;
+  if (L.adelanto && (!L.jugando || forzar || !x || (x.clave !== L.adelanto.clave && x !== L.xDelante))) abandonarAdelanto();
   let vozActiva = false, nivelVoz = 0;
   if (x && x.tipo === "video" && x.toma.proxy) {
     img.hidden = true;
@@ -2985,7 +3068,10 @@ function pintarLinea() {
           if (fin) L.delante.style.transform = transformVideo(antes, fin);
           ponerVelo(negroDe(fin), !!fin);
         }
-        L.cambio = { v, clave: x.clave, desde: ahora, alineado: false, armado: false, presentado: false, limpiar: null };
+        const listo = L.adelanto && L.adelanto.v === v ? L.adelanto : null;
+        L.adelanto = null;
+        L.cambio = listo || { v, clave: x.clave, desde: ahora, alineado: false, armado: false, presentado: false, limpiar: null };
+        L.cambio.desde = ahora;
         L.delante.muted = true;
         L.gracia = ahora + GRACIA_MS;
       }
@@ -3033,7 +3119,7 @@ function pintarLinea() {
       if (Math.abs(v.volume - vol) > 0.004) v.volume = vol;
       nivelVoz = silenciada ? 0 : vol;
     }
-    if (L.jugando && v.paused) v.play().catch(() => {});
+    if (L.jugando && v.paused && !(L.arranque && ahora - L.arranque.desde < ESPERA_VIDEO_MS)) v.play().catch(() => {});
     if (!L.jugando && !v.paused) v.pause();
     if (cambio && L.jugando && !v.paused && !cambio.armado) armarCambio(cambio);
     if (cambio) {
@@ -3060,10 +3146,15 @@ function pintarLinea() {
     const sig = L.items[L.items.indexOf(x) + 1];
     if (!L.cambio && L.delante === v && sig && sig.tipo === "video" && sig.toma.proxy) {
       const libre = v === va ? vb : va;
-      if (!libre.paused) libre.pause();
-      cargarEn(libre, sig);
+      if (!L.adelanto) {
+        if (!libre.paused) libre.pause();
+        const antes = adelantoCorte();
+        cargarEn(libre, sig, L.jugando ? antes : 0);       // en pausa, justo en su entrada: ahí se le espera al saltar a él
+        if (L.jugando && !L.arranque && x.fin - t <= antes && libre.readyState >= 2 && !libre.seeking) adelantarCambio(libre, sig);
+      }
     }
   } else {
+    abandonarAdelanto();
     L.cambio = null; L.delante = null; L.espera = null;
     for (const v of [va, vb]) { v.hidden = true; v.classList.remove("delante"); if (!v.paused) v.pause(); }
     for (const v of [va, vb]) prepararCapa(v, false);
@@ -3104,19 +3195,25 @@ function pintarLinea() {
 /** Pone la música del segmento y devuelve su nivel lineal en el cabezal (0 si no suena o está silenciada en la vista previa). */
 function pintarMusicaLinea(t, x, voz) {
   const a = $("#lin-audio"), s = x ? x.seg : null, m = s && s.musica;
-  const tm = s ? t - s.inicio_s - s.apertura_s : -1;
+  const tm = musicaEn(x, t);
   const sil = L.pistas.a2.silencio;
   if (a.muted !== sil) a.muted = sil;
-  if (!m || !m.audio || tm < 0 || tm > m.duracion_s) { if (!a.paused) a.pause(); return 0; }
+  if (tm < 0) { if (!a.paused) a.pause(); L.arranque = null; return 0; }
   const src = url(m.audio);
   if (a.dataset.src !== src) { a.dataset.src = src; a.src = src; }
   const desde = m.desde_s + tm;
-  if (a.readyState >= 1 && Math.abs(a.currentTime - desde) > DERIVA_MAX) a.currentTime = desde;
+  // al arrancar o saltar se coloca con precisión: si no, el reloj seguiría a una música que está en otro sitio
+  const colocar = L.jugando && L.arranque && !L.arranque.colocada;
+  if (a.readyState >= 1) {
+    if (Math.abs(a.currentTime - desde) > (colocar ? 0.05 : DERIVA_MAX)) a.currentTime = desde;
+    if (colocar) L.arranque.colocada = true;
+  }
   const fundido = Math.min(1, tm / FUNDIDO_ENTRADA, (m.duracion_s - tm) / FUNDIDO_SALIDA);
   const nivel = limitar(Math.min(1, Math.pow(10, (m.ganancia_db || 0) / 20)) * Math.max(fundido, 0) * (voz && x && x.toma ? duckToma(x.toma) : voz ? DUCK : 1), 0, 1);
   a.volume = nivel;
   if (L.jugando && a.paused) a.play().catch(() => {});
   if (!L.jugando && !a.paused) a.pause();
+  if (L.jugando) seguirMusica(a, s);
   return sil ? 0 : nivel;
 }
 
@@ -3124,7 +3221,10 @@ function reproducirLinea() {
   if (!L.total) return;
   if (typeof cerrarPrevia === "function") cerrarPrevia();
   if (L.t >= L.total - 0.05) L.t = 0;
-  L.jugando = true; L.t0 = L.t; L.reloj0 = performance.now(); L.gracia = L.reloj0 + GRACIA_MS;
+  L.jugando = true; ponerReloj(L.t); L.gracia = L.reloj0 + GRACIA_MS;
+  // el clip siguiente, precargado en pausa justo en su entrada, se recoloca con su adelanto si da tiempo antes del corte
+  const x = itemEn(L.t);
+  if (x && x.fin - L.t > 1) for (const v of videosLinea()) if (v !== L.delante) L.cargado.delete(v);
   iconoPlayLinea();
   cancelAnimationFrame(L.raf);
   L.raf = requestAnimationFrame(pintarLinea);
@@ -3141,7 +3241,7 @@ function iconoPlayLinea() {
 
 function pausarLinea() {
   if (!L.jugando) return;
-  L.t = tiempoLinea(); L.jugando = false;
+  L.t = tiempoLinea(); L.jugando = false; L.arranque = null;
   cancelAnimationFrame(L.raf);
   for (const v of videosLinea()) v.pause();
   quitarCapas();
@@ -3155,7 +3255,7 @@ function pararLinea() { if (L.jugando) pausarLinea(); }
 function buscarLinea(t) {
   if (typeof cerrarPrevia === "function") cerrarPrevia();
   t = limitar(t, 0, L.total || 0);
-  if (L.jugando) { L.t0 = t; L.reloj0 = performance.now(); } else L.t = t;
+  if (L.jugando) ponerReloj(t); else L.t = t;
   L.forzar = true;      // un salto explícito siempre mueve el vídeo, sin la tolerancia del arranque
   pintarLinea();
 }
