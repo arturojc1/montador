@@ -3166,6 +3166,85 @@ class TestCrucesConEfectos(unittest.TestCase):
                     self.assertEqual(velos[velos.index("opacity"):], ["opacity"] * (len(velos) - velos.index("opacity")))
 
 
+# --- un salto dentro del clip que se ve: el velo y la escala esperan al fotograma nuevo -----------------------------------------
+ARNES_SALTOS = ARNES_CRUCES.split("(async () => {\n  for (let k = 0; k < 5")[0] + r"""
+(async () => {
+  for (let k = 0; k < 5; k++) await new Promise(r => setImmediate(r));
+  const clip = efectos => ({ tipo: "video", efectos });
+  const conSeek = m => { for (const v of [m.va, m.vb]) Object.defineProperty(v, "currentTime", { get: () => v._ct, set: x => { v._ct = x; v.seeking = true; } }); };
+  const listo = m => { m.listos(); };
+  const preparar = (efectos, t) => {
+    const m = mundo(clip(efectos), clip({}));
+    m.run(`buscarLinea(${t})`); listo(m); m.paso(0); conSeek(m); listo(m);
+    return m;
+  };
+  const efectos = { fundido_img_salida_s: 1, zoom: "acercar", zoom_pct: 10 }, res = {};
+  { // bucle dentro del clip: de su final (a negro) al principio
+    const m = preparar(efectos, 9);
+    m.run(`L.marcas = { a: 2, b: 9.98 }; L.bucle = true; hayMarcas = () => true; reproducirLinea()`);
+    m.paso(0.05); m.paso(0.9);
+    res.antes = m.ver();
+    m.paso(0.05);                                          // cruza la marca de salida: salta a 2 y busca
+    res.buscando = [m.ver()]; m.paso(0.1); res.buscando.push(m.ver());
+    listo(m); m.paso(0.05); res.llega = m.ver();
+  }
+  { // salto en pausa, del final (a negro) al principio
+    const m = preparar(efectos, 9.9);
+    res.p_antes = m.ver();
+    m.run(`buscarLinea(2)`); res.p_buscando = m.ver(); res.p_pendiente = m.run(`L.raf`) > 0 && m.run(`L.espera !== null`);
+    listo(m); m.paso(0.016);                               // el fotograma del rAF
+    res.p_llega = m.ver(); res.p_acabado = m.run(`L.espera === null`);
+  }
+  { // un seek que no acaba
+    const m = preparar(efectos, 9.9);
+    m.run(`buscarLinea(2)`); m.paso(1.0); res.n_antes = m.ver(); m.paso(0.6); res.n_vencido = m.ver();
+    res.n_parado = m.run(`L.espera !== null && performance.now() - L.espera.desde >= CAMBIO_MAX_MS`);
+  }
+  { // sin efectos no se espera nada
+    const m = preparar({}, 9);
+    m.run(`buscarLinea(2)`); res.sin = m.run(`L.espera === null`);
+  }
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestSaltoDentroDelClip(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import json
+        r = subprocess.run([NODE, "-e", ARNES_SALTOS, "--", "[]", JS], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        if r.returncode != 0:
+            raise AssertionError(r.stderr)
+        cls.r = json.loads(r.stdout.strip().splitlines()[-1])
+
+    def test_en_bucle_no_asoma_el_fotograma_final_a_plena_luz(self):
+        r = self.r
+        self.assertGreater(r["antes"]["negro"], 0.9)
+        for q in r["buscando"]:
+            self.assertEqual((q["negro"], q["transform"]), (r["antes"]["negro"], r["antes"]["transform"]))
+        self.assertEqual(r["llega"]["negro"], 0)
+        self.assertLess(float(r["llega"]["transform"][6:-1]), 1.03)
+
+    def test_en_pausa_acaba_pintando_el_punto_nuevo(self):
+        r = self.r
+        self.assertTrue(r["p_pendiente"])
+        self.assertEqual(r["p_buscando"]["negro"], r["p_antes"]["negro"])
+        self.assertEqual(r["p_buscando"]["transform"], r["p_antes"]["transform"])
+        self.assertEqual((r["p_llega"]["negro"], r["p_llega"]["transform"]), (0, "scale(1.02)"))
+        self.assertTrue(r["p_acabado"])
+
+    def test_un_seek_que_no_acaba_no_deja_la_imagen_en_negro(self):
+        r = self.r
+        self.assertGreater(r["n_antes"]["negro"], 0.8)
+        self.assertEqual((r["n_vencido"]["negro"], r["n_vencido"]["transform"]), (0, "scale(1.02)"))
+        self.assertTrue(r["n_parado"])
+
+    def test_sin_efectos_no_se_espera_nada(self):
+        self.assertTrue(self.r["sin"])
+
+
 ARNES_COMPILAR = r"""
 const fs = require("fs"), vm = require("vm");
 const enApp = process.argv[process.argv.length - 3] === "app";

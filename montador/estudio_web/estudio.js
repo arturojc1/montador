@@ -1890,7 +1890,7 @@ const L = { pila: { hay_deshacer: undefined, hay_rehacer: false }, datos: null, 
             tPrev: null,                     // el instante del fotograma anterior al reproducir (para detectar que se cruza la salida)
             medidor: { musica: NaN, voz: NaN },              // lo último escrito en el medidor (solo se toca el DOM al cambiar)
             efNegro: 0, veloListo: false,                    // el negro puesto en el velo del fundido y si tiene `will-change`
-            xDelante: null, relevo: null };                  // lo que enseña el elemento de delante, y el cambio a una foto o desde ella que aún carga
+            xDelante: null, relevo: null, espera: null };    // `espera`: un salto en el clip de delante que aún no tiene su fotograma                  // lo que enseña el elemento de delante, y el cambio a una foto o desde ella que aún carga
 const DUCK = Math.pow(10, -14 / 20);   // la música baja 14 dB bajo las voces (como el render)
 const FUNDIDO_ENTRADA = 0.4, FUNDIDO_SALIDA = 3.0, DERIVA_MAX = 0.3;
 const DERIVA_VIDEO = 0.5, GRACIA_MS = 1000, CAMBIO_MAX_MS = 1500;   // vídeo: deriva tolerada, arranque sin seeks, tope de espera del cambio
@@ -2928,7 +2928,6 @@ function pintarLinea() {
     const desde = x.toma.entrada_s + (t - x.ini);
     v.hidden = false;
     const ef = efectoImagen(x, t);
-    v.style.transform = transformVideo(x, ef);      // durante un cambio, `v` está detrás: se prepara sin verse
     prepararCapa(v, L.jugando && !!ef);
     prepararCapa(img, false);
     if (cambio) {
@@ -2948,6 +2947,14 @@ function pintarLinea() {
         v.currentTime = desde; L.gracia = ahora + GRACIA_MS;
       }
     }
+    // tras un salto dentro del clip que se ve, mientras busca sigue en pantalla el fotograma de antes: ni se baja el velo
+    // ni se cambia la escala hasta que llegue el nuevo (o venza CAMBIO_MAX_MS). Sin efectos no se mira nada más.
+    let retener = false;
+    if ((ef || L.efNegro) && !cambio && v.seeking && L.xDelante && L.xDelante.clave === x.clave) {
+      if (!L.espera || L.espera.v !== v || (forzar && ahora - L.espera.desde >= CAMBIO_MAX_MS)) L.espera = { v, desde: ahora };
+      retener = ahora - L.espera.desde < CAMBIO_MAX_MS;
+    } else L.espera = null;
+    if (!retener) v.style.transform = transformVideo(x, ef);      // durante un cambio, `v` está detrás: se prepara sin verse
     vozActiva = x.toma.ancla === "apertura"
       || (x.toma.voz && x.toma.voz_inicio_s != null && desde >= x.toma.voz_inicio_s && desde <= x.toma.voz_fin_s);
     const silenciada = L.pistas.a1.silencio;
@@ -2981,7 +2988,7 @@ function pintarLinea() {
       const r = L.relevo;
       if (r && r.clave === x.clave && L.jugando && (v.readyState < 2 || v.seeking) && ahora - r.desde < CAMBIO_MAX_MS) negro = Math.max(negro, r.negro);
       else L.relevo = null;
-      ponerVelo(negro, !!ef);
+      ponerVelo(retener ? Math.max(negro, L.efNegro) : negro, !!ef);
     }
     // precarga la siguiente toma en el <video> de detrás (en su entrada), con tiempo; no durante un cambio
     const sig = L.items[L.items.indexOf(x) + 1];
@@ -2991,7 +2998,7 @@ function pintarLinea() {
       cargarEn(libre, sig);
     }
   } else {
-    L.cambio = null; L.delante = null;
+    L.cambio = null; L.delante = null; L.espera = null;
     for (const v of [va, vb]) { v.hidden = true; v.classList.remove("delante"); if (!v.paused) v.pause(); }
     for (const v of [va, vb]) prepararCapa(v, false);
     if (x && x.tipo === "foto" && x.foto.id) {
@@ -3024,7 +3031,8 @@ function pintarLinea() {
   iconoPlayLinea();
   // en pausa, un cambio de toma pendiente (seek del entrante sin acabar) se resuelve en los fotogramas siguientes; si no,
   // el visor se quedaría con la toma anterior hasta el siguiente gesto. Acaba al resolverse o al vencer CAMBIO_MAX_MS.
-  if (L.jugando || L.cambio) { cancelAnimationFrame(L.raf); L.raf = requestAnimationFrame(pintarLinea); }
+  // (lo mismo con un salto que aún busca, para acabar pintando su efecto)
+  if (L.jugando || L.cambio || (L.espera && ahora - L.espera.desde < CAMBIO_MAX_MS)) { cancelAnimationFrame(L.raf); L.raf = requestAnimationFrame(pintarLinea); }
 }
 
 /** Pone la música del segmento y devuelve su nivel lineal en el cabezal (0 si no suena o está silenciada en la vista previa). */
