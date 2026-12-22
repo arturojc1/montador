@@ -826,13 +826,72 @@ class TestMontaje(unittest.TestCase):
         self.assertTrue(partes[3].startswith("[mus][voz0][amb0]amix=inputs=3:normalize=0:duration=first,"))
         self.assertEqual(sum("duck" in p or "eval=frame" in p for p in partes), 1)        # solo el de la voz de la toma 0
 
-    def test_ambiente_respeta_nivel_y_fundidos_propios(self):
+    def test_ambiente_respeta_nivel_y_no_los_ajustes_de_voz(self):
         t = self.tomas_base()
-        t[1].update(sonido="ambiente", nivel_db=-6.0, fundido_entrada_s=0.5)
+        t[1].update(sonido="ambiente", nivel_db=-6.0)
         _, partes = self.orden(t)
-        self.assertIn("volume=-2.00dB,afade=t=in:d=0.5,afade=t=out:st=3.800:d=0.2,adelay=4000|4000[amb0]", partes[2])
+        self.assertIn("volume=-2.00dB,afade=t=in:st=0:d=0.2,afade=t=out:st=3.800:d=0.2,adelay=4000|4000[amb0]",
+                      partes[2])
+        # volumen, ducking y fundidos son de la voz: en ambiente ni silencian ni cambian nada
+        t[1].update(volumen_db=-30, duck_db=0, fundido_entrada_s=0.5, fundido_salida_s=1.0)
+        self.assertEqual(self.orden(t)[1], partes)
+        # nivel mínimo con un clip fuerte: −16 − 30 − (−10) = −36 dB, sin recortarse
         t[1]["nivel_db"] = -30.0
-        self.assertIn("volume=-30.00dB", self.orden(t, lufs=-10.0)[1][2])      # el tope de la ganancia (−30 dB)
+        self.assertIn("volume=-36.00dB", self.orden(t, lufs=-10.0)[1][2])
+        # sin medida, el nivel pedido como ganancia
+        self.assertIn("volume=-30.00dB", self.orden(t, lufs=None)[1][2])
+
+    def tono(self, nombre, hz, dur=3.0):
+        ruta = os.path.join(self.tmp, nombre)
+        render.ffmpeg(["-f", "lavfi", "-i", f"sine=frequency={hz}:sample_rate=48000:duration={dur}", ruta])
+        return ruta
+
+    def pcm(self, ruta):
+        import numpy as np
+        o = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", ruta, "-ac", "1", "-ar", "48000", "-f",
+                            "f32le", "-"], capture_output=True, check=True).stdout
+        return np.frombuffer(o, dtype=np.float32)
+
+    def test_ambiente_en_tomas_muy_cortas_se_mide_una_ventana(self):
+        ruta = self.tono("corto.wav", 440)
+        lufs = render.sonoridad_lufs(ruta, 0.0, 3.0)
+        for entrada in (0.0, 1.0, 2.8):                   # al principio, en medio y pegada al final del fichero
+            c = {"ruta": ruta, "entrada_s": entrada}
+            cadena = render._cadena_ambiente(0, c, 0.0, 0.2, "a")
+            g = float(cadena.split("volume=")[1].split("dB")[0])
+            self.assertAlmostEqual(g, render.OBJETIVO_MUSICA_LUFS - 12 - lufs, delta=0.5, msg=entrada)
+
+    def test_ambiente_agrupado_suena_cada_toma_en_su_sitio(self):
+        # ffmpeg de verdad: 11 tomas (dos grupos), cada una con su tono, separadas por silencios
+        import numpy as np
+        n = render.TANDA_AMBIENTE + 3
+        hz = [300 + 150 * k for k in range(n)]
+        ambientes = [(k, {"ruta": self.tono(f"t{k}.wav", hz[k]), "entrada_s": 0.5}, 0.3 + k, 0.6) for k in range(n)]
+        tmp = tempfile.mkdtemp(dir=self.tmp)
+        cmd, partes, mezcla = [], [], []
+        render._audio_ambiente(ambientes, 0, cmd, partes, mezcla, tmp, "prueba")
+        self.assertEqual(cmd.count("-i"), 2)
+        self.assertEqual(partes, ["[0:a]adelay=300|300[amb0]", "[1:a]adelay=8300|8300[amb1]"])
+        salida = os.path.join(tmp, "mezcla.wav")
+        partes.append("".join(mezcla) + "amix=inputs=2:normalize=0:duration=longest[aout]")
+        render.ffmpeg(cmd + ["-filter_complex", ";".join(partes), "-map", "[aout]", "-c:a", "pcm_f32le", salida])
+        audio = self.pcm(salida)
+        for k in range(n):
+            trozo = audio[int((0.3 + k + 0.2) * 48000):int((0.3 + k + 0.4) * 48000)]      # sin los fundidos
+            espectro = np.abs(np.fft.rfft(trozo))
+            self.assertAlmostEqual(np.argmax(espectro) * 48000 / len(trozo), hz[k], delta=10, msg=k)
+            self.assertGreater(np.abs(trozo).max(), 0.01, k)
+            hueco = audio[int((0.3 + k + 0.65) * 48000):int((0.3 + k + 0.95) * 48000)]
+            self.assertLess(np.abs(hueco).max(initial=0.0), 0.001, k)
+
+    def test_ambiente_no_duplica_el_sonido_de_la_apertura(self):
+        t = self.tomas_base()
+        ap = {"archivo": t[0]["archivo"], "ruta": t[0]["ruta"], "entrada_s": 0.0, "salida_s": 3.0,
+              "t_segmento_s": 0.0, "voz": False, "sonido": "ambiente", "ancla": "apertura", "compases": 0}
+        cmd, partes = self.orden([ap] + [dict(x, t_segmento_s=x["t_segmento_s"] + 3.0) for x in t])
+        self.assertEqual(sum("[apert]" in p for p in partes[:-1]), 1)
+        self.assertNotIn("[amb", "".join(partes))
+        self.assertEqual(cmd.count("-i"), 4)                  # tandas, canción, apertura y voz
 
     def test_ambiente_sin_pista_de_audio_es_silencio(self):
         t = self.tomas_base()
@@ -882,7 +941,10 @@ class TestMontaje(unittest.TestCase):
         self.assertEqual(len(mezclas), 3)                     # 8 + 8 + 1
         self.assertEqual([m.count("-i") for m in mezclas], [8, 8, 1])
         self.assertEqual(cmd.count("-i"), 2 + 3)              # tandas, canción y un fichero por grupo
-        self.assertEqual(sum(f"[amb{k}]" in "".join(partes) for k in range(3)), 3)
+        # entradas: 0 tandas, 1 canción y detrás un fichero por grupo, cada uno en el inicio de su primera toma
+        self.assertEqual([p for p in partes if "[amb" in p and "amix" not in p],
+                         ["[2:a]adelay=0|0[amb0]", "[3:a]adelay=3200|3200[amb1]", "[4:a]adelay=6400|6400[amb2]"])
+        self.assertIn("[mus][amb0][amb1][amb2]amix=inputs=4", partes[-1])
 
     # --- unión por fragmentos: transición horneada, copia y tandas ------------------------------------------------
 

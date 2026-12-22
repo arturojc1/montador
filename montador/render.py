@@ -31,8 +31,10 @@ OBJETIVO_VOZ_LUFS = -16.0
 GANANCIA_MUSICA_DB = (-12.0, 12.0)
 GANANCIA_VOZ_DB = (-6.0, 15.0)
 # Sonido «ambiente» de una toma: su nivel (`nivel_db`, −12 por defecto) es relativo a la música, que queda en
-# OBJETIVO_MUSICA_LUFS; la ganancia del clip para llegar ahí tiene más margen que la de las voces (−30 dB: nivel mínimo).
-GANANCIA_AMBIENTE_DB = (-30.0, 20.0)
+# OBJETIVO_MUSICA_LUFS; la ganancia del clip para llegar ahí baja hasta −40 dB (nivel mínimo −30 con un clip fuerte).
+GANANCIA_AMBIENTE_DB = (-40.0, 20.0)
+# ebur128 no mide menos de 0,4 s: las tomas más cortas se miden en una ventana así de su original.
+VENTANA_MEDIDA_S = 0.5
 FUNDIDO_AMBIENTE_S = 0.2
 ALTOS = (540, 1080, 2160)
 # Codificación de los segmentos y de la unión según el alto (los tests la abrevian con mock.patch.dict).
@@ -686,16 +688,29 @@ def _tomas_ambiente(edl, inicios, desde):
     return res
 
 
+def _sonoridad_ambiente(ruta, inicio_s, dur):
+    """Sonoridad del clip de una toma; si es demasiado corta para medirla, la de una ventana de VENTANA_MEDIDA_S
+    alrededor, sin salirse del fichero."""
+    if dur < VENTANA_MEDIDA_S:
+        centro = inicio_s + dur / 2
+        inicio_s = max(min(centro - VENTANA_MEDIDA_S / 2, duracion(ruta) - VENTANA_MEDIDA_S), 0.0)
+        dur = VENTANA_MEDIDA_S
+    return sonoridad_lufs(ruta, inicio_s, dur)
+
+
 def _cadena_ambiente(idx, c, inicio_s, dur, etiqueta, origen_s=0.0):
     """[idx:a] -> [etiqueta]: el clip entero (`dur` s desde su entrada) a `nivel_db` bajo la música, con fundidos de
-    0,2 s, colocado en `inicio_s` - `origen_s` del audio resultante. Sin ducking de la música."""
+    0,2 s, colocado en `inicio_s` - `origen_s` del audio resultante. Sin ducking de la música. `volumen_db` y los
+    fundidos propios de la toma son del sonido «voz»: aquí no cuentan."""
     nivel = c.get("nivel_db")
     nivel = elecciones.NIVEL_DEFECTO_DB if nivel is None else nivel
-    g = ganancia_db(sonoridad_lufs(c["ruta"], c["entrada_s"], dur), OBJETIVO_MUSICA_LUFS + nivel, GANANCIA_AMBIENTE_DB)
+    lufs = _sonoridad_ambiente(c["ruta"], c["entrada_s"], dur)
+    # sin medida (silencio o fichero cortísimo), `nivel_db` como ganancia: nunca suena a su nivel original
+    g = nivel if lufs is None else ganancia_db(lufs, OBJETIVO_MUSICA_LUFS + nivel, GANANCIA_AMBIENTE_DB)
     f = min(FUNDIDO_AMBIENTE_S, dur / 2)
     ms = int(round((inicio_s - origen_s) * 1000))
     return (f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f}dB,"
-            f"{_sonido_toma(c, dur, f, (f, f))}adelay={ms}|{ms}[{etiqueta}]")
+            f"afade=t=in:st=0:d={f:g},afade=t=out:st={dur - f:.3f}:d={f:g},adelay={ms}|{ms}[{etiqueta}]")
 
 
 def _entrada_ambiente(c, dur):
