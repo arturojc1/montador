@@ -817,7 +817,8 @@ fn abrir_reciente(ruta: String, app: AppHandle) {
 }
 
 fn main() {
-    let ajustes = ajustes::cargar();
+    // Con `MONTADOR_BANCO` los ajustes son de solo lectura: medir no deja huella (ni recientes ni nada en ajustes.json).
+    let ajustes = ajustes::cargar_sesion(&ajustes::ruta(), std::env::var_os("MONTADOR_BANCO").as_deref());
     // Para desarrollo: `MONTADOR_RAIZ` manda sobre la carpeta del montador de los ajustes (sin guardarla) y
     // `MONTADOR_PROYECTO` abre ese proyecto al arrancar.
     let montador = std::env::var_os("MONTADOR_RAIZ").map(PathBuf::from).unwrap_or_else(|| ajustes.montador.clone());

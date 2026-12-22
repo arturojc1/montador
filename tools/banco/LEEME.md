@@ -22,9 +22,8 @@ bin/montador banco crear --desde <copia de montaje/> --destino <carpeta del banc
 - Todos los niveles usan el mismo material y la misma música (N5 y N6, una variante de la canción con compás de 2 pulsos para
   tener clips de ~1 s). Los proxies, el audio y las hojas se enlazan con enlace duro (o se copian si es otro sistema de
   ficheros): el servidor rechaza los enlaces simbólicos que salen de la carpeta.
-- Los campos de efecto (`sonido`, `zoom`, `fundido_img_*`) se escriben solo si existen en `elecciones` (rama `efectos`).
-  Mientras no estén, N1 a N4 y F1 salen **sin efecto** y el generador lo avisa; el informe también lo dice y no da por buenos esos
-  márgenes. Hay que **volver a generar el banco** (con otro `--destino`) cuando esa rama esté fusionada.
+- Los niveles con efectos llevan los campos `sonido`, `zoom` y `fundido_img_*`. Si un banco se generó sin ellos (con un motor
+  anterior a los efectos), el generador lo avisó y el informe lo dice y no da por buenos esos márgenes.
 - `--proxies 240` enlaza también los proxies ligeros (`.cache/proxies-240/`); sirve para la calidad «ligera».
 
 ## 2. Modo banco de la página
@@ -36,6 +35,7 @@ bin/montador banco crear --desde <copia de montaje/> --destino <carpeta del banc
   desde la 0.7.0 (`MONTADOR_APP=/usr/bin/montador-app`) o una compilada de tu rama:
   `cd app && cargo tauri build --no-bundle` (o `--debug --no-bundle`), y `MONTADOR_RAIZ=<esta carpeta>` para que use el motor
   de la rama (lo que escribe `ejecutar.sh`).
+- Con `MONTADOR_BANCO` la app no anota el banco en recientes ni escribe `ajustes.json` (una app anterior a esto sí lo hace).
 - Sin la marca `banco: true` en `proyecto.json` la op de guardado se niega; sin el flag, la página no cambia.
 - Resultados: `<banco>/.cache/banco/<corrida>-<nivel>.json` y, al acabar, `<corrida>-fin.json`.
 - Para comprobar sin pantalla que el modo se activa y guarda: `curl` a `/` (debe incluir `banco.js`) y un `POST

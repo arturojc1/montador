@@ -26,10 +26,12 @@ API (todo JSON, UTF-8; los errores son {"errores": [mensaje, ...]}):
   POST /api/fotos/<id>                {fotos, final, compases_por_foto} -> 200 {avisos} | 400 {errores}
   GET  /api/linea                     el montaje con lo guardado, para previsualizarlo sin render (tomas con su proxy,
                                       música de cada segmento, fotos)
-  POST /api/editar                    {accion: ajustar|mover|voz|estado|ancla|comentario|volumen|duck|fundidos, refs, ...} ->
+  POST /api/editar                    {accion: ajustar|mover|dividir|nuevo|sustituir|voz|estado|ancla|comentario|volumen|duck|fundidos|
+                                       sonido|zoom|fundido_imagen y las de fotos (fotos_orden|foto_estado|foto_giro|foto_final|
+                                       fotos_compases|foto_zoom|foto_fundido_imagen), refs, ...} ->
                                       200 {lote, cambios: [{ref_antes, ref, campos}], avisos} | 400 {errores}
   POST /api/banco/guardar             {corrida, nivel, datos} -> 200 {ruta} | 400 {errores}: el resultado de un nivel del banco de
-                                      fluidez (solo en un proyecto `banco: true`; ver montador/banco.js)
+                                      fluidez (solo en un proyecto `banco: true`; ver estudio_web/banco.js)
   POST /api/deshacer                  {lote?, forzar?} -> 200 {lote, ficheros, pisados, hay_deshacer, hay_rehacer} |
                                       400 {errores} | 409 {errores, necesita_forzar: true}
   POST /api/rehacer                   {forzar?} -> 200 {lote, ficheros, pisados, hay_deshacer, hay_rehacer} | 400 {errores} |

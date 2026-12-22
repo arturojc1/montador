@@ -158,7 +158,7 @@ class TestResumen(unittest.TestCase):
                                                          nivel_db=(-6, None))]),
                      accion("b", "trozo zoom", [cambio(self.R, self.R, zoom=("alejar", None), zoom_pct=(5, None))]),
                      accion("c", "trozo fundido-imagen", [cambio(self.R, self.R, fundido_img_entrada_s=(0.5, None))])])
-        self.assertEqual(r["filas"][0]["cambios"], ["con voz", "sin zoom", "zoom 8 %",
+        self.assertEqual(r["filas"][0]["cambios"], ["con voz", "sin zoom",
                                                     "sin fundido de imagen de entrada"])
 
     def test_quitar_el_ambiente_no_habla_del_nivel(self):
@@ -174,6 +174,14 @@ class TestResumen(unittest.TestCase):
         self.assertEqual(r["filas"][0]["cambios"], ["zoom: alejar"])
         r = resumen([accion("a", "trozo zoom", [cambio(self.R, self.R, zoom_pct=(8.5, 12.5))])])
         self.assertEqual(r["filas"][0]["cambios"], ["zoom 12,5 %"])
+
+    def test_quitar_el_zoom_no_habla_del_porcentaje(self):
+        foto = "fotos/IMG_1.jpg"
+        for orden, ref, despues, esperado in (
+                ("trozo zoom", self.R, None, "sin zoom"), ("trozo zoom", self.R, "ninguno", "sin zoom"),
+                ("foto zoom", foto, None, "zoom lento de siempre"), ("foto zoom", foto, "ninguno", "sin zoom")):
+            r = resumen([accion("a", orden, [cambio(ref, ref, zoom=("acercar", despues), zoom_pct=(12, None))])])
+            self.assertEqual(r["filas"][0]["cambios"], [esperado], (orden, despues))
 
     def test_efectos_de_fotos_y_dividir(self):
         r = resumen([accion("z", "foto zoom", [cambio("fotos/IMG_1.jpg", "fotos/IMG_1.jpg", zoom=(None, "acercar"),

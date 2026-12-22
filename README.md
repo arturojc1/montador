@@ -76,6 +76,9 @@ bin/montador foto fundido-imagen REF… [--entrada S] [--salida S]
 
 `REF` es `<segmento>/<archivo>@<entrada>` en un trozo y `<segmento>/<archivo>` en una foto.
 
+`bin/montador banco crear --desde <copia de montaje/> --destino <carpeta>` genera un proyecto de prueba para medir la
+fluidez de la Línea; la app lo mide con `MONTADOR_BANCO` puesto (ver [tools/banco/LEEME.md](tools/banco/LEEME.md)).
+
 ## App de escritorio
 
 `app/` es una app de escritorio con la misma interfaz que el estudio web, más:

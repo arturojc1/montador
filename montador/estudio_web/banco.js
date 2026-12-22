@@ -2,7 +2,7 @@
 // en la app, que la app pasa como `window.__MONTADOR_BANCO__`) la página abre la Línea de un proyecto generado con
 // `montador banco crear` y reproduce, uno tras otro, los segmentos de nivel (N0…N6, F0, F1) de principio a fin midiendo la
 // fluidez; guarda un JSON por nivel con la op `banco_guardar` (`<proyecto>/.cache/banco/<corrida>-<nivel>.json`).
-// Sin el flag no hace nada: ni cambia funciones, ni toca el DOM, ni registra observadores (test_banco_js.py).
+// Sin el flag no hace nada: ni cambia funciones, ni toca el DOM, ni registra observadores (test_banco_pagina.py).
 //
 // Va después de estudio.js y cajon.js y usa sus globales (L, st, CAL, irA, buscarLinea, reproducirLinea, pausarLinea,
 // tiempoLinea, itemEn, videosLinea…). No cambia ninguna de sus funciones: las envuelve (armarCambio, ponerDelante,

@@ -61,6 +61,10 @@ Para desarrollo, `MONTADOR_PROYECTO` abre esa carpeta `montaje/` al arrancar (ma
 `MONTADOR_RAIZ` manda sobre la carpeta del montador de Preferencias, sin guardarla (por defecto, la de los
 ajustes). `bin/montador` elige el Python (`MONTADOR_PYTHON`, si no `.venv/bin/python` de su carpeta).
 
+`MONTADOR_BANCO` activa el modo banco de fluidez sobre un proyecto de `montador banco crear`: la Línea se mide sola y,
+mientras la variable está puesta, la app no anota recientes ni escribe `ajustes.json` (ver
+[tools/banco/LEEME.md](../tools/banco/LEEME.md)).
+
 ## Panel de Claude
 
 El panel de Claude deja pedir cambios en lenguaje normal: se seleccionan tomas en la línea, se escribe el encargo

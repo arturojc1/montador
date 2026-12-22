@@ -199,6 +199,11 @@ function resumenCambios(acciones, fichas, titulo = s => s) {
       if (k === "voz" && cambiado.includes("sonido") && g.ultimos.sonido) continue;    // «sonido: ambiente» ya lo cuenta
       const conZoom = cambiado.includes("zoom") && g.ultimos.zoom && g.ultimos.zoom !== "ninguno";
       if (k === "zoom_pct" && conZoom) continue;                                       // va junto al zoom
+      const sinZoom = cambiado.includes("zoom") && (g.ultimos.zoom == null || g.ultimos.zoom === "ninguno");
+      if (k === "zoom_pct" && sinZoom) continue;                                       // el porcentaje se va con el zoom
+      // en una foto (ref sin @entrada), sin campo no es «quieta» sino el zoom lento de siempre
+      const esFoto = String(g.ref).includes("/") && !String(g.ref).includes("@");
+      if (k === "zoom" && g.ultimos.zoom == null && esFoto) { textos.push("zoom lento de siempre"); continue; }
       if (k === "zoom" && conZoom && cambiado.includes("zoom_pct")) {
         const pct = g.ultimos.zoom_pct == null ? 8 : g.ultimos.zoom_pct;
         textos.push(`zoom: ${g.ultimos.zoom} ${numeroComa(pct, Number.isInteger(pct) ? 0 : 1)} %`);
