@@ -22,9 +22,9 @@ Lo que hace cada parte y cómo se usa está en [README.md](README.md), la [guía
   (panel de Claude, versión) se oculta en la web.
 
 ## Desarrollo
-- Python: `.venv/bin/python` (3.14 con numpy y faster-whisper). Tests:
-  `.venv/bin/python -m unittest discover -s tests`. Fallos conocidos y ajenos: `test_rutas_con_apostrofo` y dos
-  errores de `test_voces`.
+- Python: `.venv/bin/python` (3.14 con numpy). Tests:
+  `.venv/bin/python -m unittest discover -s tests`. Tienen que pasar todos. Las voces las transcribe `montador/transcribe.py`
+  (Cohere Transcribe) con otro Python: ver `PYTHONS_VOCES` en `voces.py`. Whisper no se usa.
 - Rust: `cargo` no está en el PATH por defecto; usar `~/.cargo/bin/cargo` o
   `PATH=$HOME/.cargo/bin:$PATH`. Tests en `app/src-tauri` con `cargo test`; el `.deb` con
   `cargo tauri build --bundles deb` desde `app/`.

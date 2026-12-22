@@ -33,7 +33,7 @@ Un compás son `tiempos_compas` pulsos del tramo (4 por defecto; los inicios de 
 múltiplo de tiempos_compas). Las «voces» que se comprueban son las frases de frases.json (archivo, inicio_s, fin_s,
 texto; opcionales lead_s y segmento). Una toma con voz se coloca, si cabe, de forma que contenga las frases que
 solapan su rango; si no, se respeta el rango del autor y la voz se limita a la toma (no es error: los tiempos de
-Whisper incluyen silencios y el autor decide dónde cortar).
+la transcripción incluyen silencios y el autor decide dónde cortar).
 
 El tramo de cada segmento sale de estudio/musica.json (ver `tramo_del_segmento`).
 """
