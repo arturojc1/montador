@@ -475,6 +475,7 @@ async function irA(p, sid, { preguntar = true, alCargar } = {}) {
   const nav = ++st.seqNav;
   desactivar();
   pararLinea();
+  if (p !== "linea") quitarEfectoLinea();
   if (st.pestana) descartarCambios(st.pestana);
   st.pestana = p;
   for (const q of PESTANAS) $(`#p-${q}`).hidden = q !== p;
@@ -1888,7 +1889,8 @@ const L = { pila: { hay_deshacer: undefined, hay_rehacer: false }, datos: null, 
             bucle: false,                    // 🔁: al llegar a la marca de salida, vuelve a la de entrada (único mecanismo de bucle de la Línea)
             tPrev: null,                     // el instante del fotograma anterior al reproducir (para detectar que se cruza la salida)
             medidor: { musica: NaN, voz: NaN },              // lo último escrito en el medidor (solo se toca el DOM al cambiar)
-            efEl: null, efNegro: 0 };                        // el elemento con zoom/fundido puesto por la vista previa y el negro del fundido
+            efNegro: 0, veloListo: false,                    // el negro puesto en el velo del fundido y si tiene `will-change`
+            xDelante: null, relevo: null };                  // lo que enseña el elemento de delante, y el cambio a una foto o desde ella que aún carga
 const DUCK = Math.pow(10, -14 / 20);   // la música baja 14 dB bajo las voces (como el render)
 const FUNDIDO_ENTRADA = 0.4, FUNDIDO_SALIDA = 3.0, DERIVA_MAX = 0.3;
 const DERIVA_VIDEO = 0.5, GRACIA_MS = 1000, CAMBIO_MAX_MS = 1500;   // vídeo: deriva tolerada, arranque sin seeks, tope de espera del cambio
@@ -1964,11 +1966,11 @@ function nivelMusicaRef(seg) {
   return m && m.audio ? Math.min(1, Math.pow(10, (m.ganancia_db || 0) / 20)) : 1;
 }
 
-/** Los efectos de imagen de `x` (clip o foto) en el instante `t` de la línea, SOLO si se está reproduciendo y el elemento
- * los tiene; si no, null (y el resto de la vista previa no hace nada nuevo por fotograma). `z` es null si no hay zoom
- * propio (un vídeo sin zoom o una foto con el zoom lento de siempre); `op` es la opacidad de la imagen. */
+/** Los efectos de imagen de `x` (clip o foto) con el cabezal en `t`, o null si no tiene ninguno (un clip sin efectos no
+ * hace nada nuevo por fotograma). Vale igual reproduciendo que en pausa: el monitor enseña el efecto en ese punto; en pausa
+ * solo se calcula al parar o al mover el cabezal. `z` es null si no hay zoom propio (un vídeo sin zoom o una foto con el
+ * zoom lento de siempre); `op` es la opacidad de la imagen. */
 function efectoImagen(x, t) {
-  if (!L.jugando) return null;
   const o = x.tipo === "foto" ? x.foto : x.toma;
   const modo = o.zoom || null;
   const conZoom = modo === "acercar" || modo === "alejar" || (modo === "ninguno" && x.tipo === "foto");
@@ -1978,26 +1980,47 @@ function efectoImagen(x, t) {
   return { z: conZoom ? factorZoom(modo, o.zoom_pct, tt, d) : null, op: opacidadFundido(tt, d, fe, fs) };
 }
 
-/** Pone en `el` (el vídeo o la foto de delante) el efecto `ef` (o lo quita si es null): `will-change` solo en el elemento
- * activo y mientras dura, y el fundido a negro como un velo negro encima (`#lin-negro`) para que no se asome el otro
- * vídeo del doble búfer. Solo escribe en el DOM lo que cambia. */
-function ponerEfectoLinea(el, ef) {
-  if (!ef) { if (L.efEl) quitarEfectoLinea(); return; }
-  if (L.efEl !== el) {
-    if (L.efEl) quitarEfectoLinea();
-    L.efEl = el; el.style.willChange = "transform";
-    $("#lin-negro").style.willChange = "opacity";
-  }
-  const negro = Math.round((1 - ef.op) * 1000) / 1000;
+function transformVideo(x, ef) { return `scale(${ef && ef.z != null ? escalaToma(x.toma) * ef.z : escalaToma(x.toma)})`; }
+
+function transformFoto(x, t, ef) {
+  const g = x.foto.giro || 0;
+  // sin zoom propio, el lento de siempre (fotos.ZOOM_POR_S)
+  const zoom = x.foto.zoom ? (ef && ef.z != null ? ef.z : 1) : 1 + EFECTOS_CONST.ZOOM_POR_S * limitar(t - x.ini, 0, x.fin - x.ini);
+  return `rotate(${g}deg) scale(${(g % 180 ? 9 / 16 : 1) * zoom})`;
+}
+
+function negroDe(ef) { return ef ? Math.round((1 - ef.op) * 1000) / 1000 : 0; }
+
+/** `will-change` de la imagen (vídeo o foto): solo escribe si cambia. */
+function prepararCapa(el, si) {
+  const v = si ? "transform" : "";
+  if ((el.style.willChange || "") !== v) el.style.willChange = v;
+}
+
+/** El fundido a negro es un velo negro encima (`#lin-negro`), para que no se asome el otro vídeo del doble búfer. Su
+ * `will-change` se pone con el primer efecto y se queda mientras se reproduce (no va y viene en cada corte). */
+function ponerVelo(negro, conEfecto) {
+  const listo = L.jugando && (L.veloListo || conEfecto);
+  if (listo !== L.veloListo) { L.veloListo = listo; $("#lin-negro").style.willChange = listo ? "opacity" : ""; }
   if (negro !== L.efNegro) { L.efNegro = negro; $("#lin-negro").style.opacity = String(negro); }
 }
 
-/** Todo neutro: sin `will-change` y sin velo negro. */
+/** ¿Se pasa de `antes` a `x` por el corte, reproduciendo (y no por un salto del cabezal)? */
+function cruceNatural(antes, x, forzar) { return !!antes && L.jugando && !forzar && L.items.indexOf(x) === L.items.indexOf(antes) + 1; }
+
+/** Mientras lo nuevo no se ve, lo de delante se queda como acaba su clip (cruce natural) o como estaba (salto). */
+function negroSaliente(antes, natural) { return natural ? negroDe(efectoImagen(antes, antes.fin)) : L.efNegro; }
+
+/** Al parar: sin `will-change` en ninguna capa (la imagen se queda como está). */
+function quitarCapas() {
+  for (const el of [...videosLinea(), $("#lin-foto")]) prepararCapa(el, false);
+  if (L.veloListo) { L.veloListo = false; $("#lin-negro").style.willChange = ""; }
+}
+
+/** Todo neutro (al salir de la Línea): sin velo ni `will-change`. */
 function quitarEfectoLinea() {
-  if (L.efEl) L.efEl.style.willChange = "";
-  L.efEl = null;
-  const n = $("#lin-negro");
-  n.style.willChange = ""; n.style.opacity = "0"; L.efNegro = 0;
+  quitarCapas();
+  L.efNegro = 0; $("#lin-negro").style.opacity = "0";
 }
 
 // --- cabeceras de pista: ocultar el vídeo y silenciar voces o música (solo la vista previa, nunca el render) ---------
@@ -2883,8 +2906,19 @@ function pintarLinea() {
     else {
       if (L.cambio) abandonarCambio();
       v = videoPara(x);
-      if (!L.delante) { ponerDelante(v); L.gracia = ahora + GRACIA_MS; }
-      else {
+      const antes = L.xDelante, natural = cruceNatural(antes, x, forzar);
+      if (!L.delante) {
+        // desde una foto (o al empezar): el vídeo va delante ya, pero hasta que tenga imagen se mantiene el negro de antes
+        ponerDelante(v); L.gracia = ahora + GRACIA_MS;
+        L.relevo = antes ? { clave: x.clave, negro: negroSaliente(antes, natural), desde: ahora } : null;
+      } else {
+        L.relevo = null;
+        // los efectos que se ven son los del vídeo de delante: el saliente se queda con los de su final hasta que se cambie
+        if (natural && antes.tipo !== "foto") {
+          const fin = efectoImagen(antes, antes.fin);
+          if (fin) L.delante.style.transform = transformVideo(antes, fin);
+          ponerVelo(negroDe(fin), !!fin);
+        }
         L.cambio = { v, clave: x.clave, desde: ahora, alineado: false, armado: false, presentado: false, limpiar: null };
         L.delante.muted = true;
         L.gracia = ahora + GRACIA_MS;
@@ -2894,8 +2928,9 @@ function pintarLinea() {
     const desde = x.toma.entrada_s + (t - x.ini);
     v.hidden = false;
     const ef = efectoImagen(x, t);
-    v.style.transform = `scale(${ef && ef.z != null ? escalaToma(x.toma) * ef.z : escalaToma(x.toma)})`;
-    ponerEfectoLinea(v, ef);
+    v.style.transform = transformVideo(x, ef);      // durante un cambio, `v` está detrás: se prepara sin verse
+    prepararCapa(v, L.jugando && !!ef);
+    prepararCapa(img, false);
     if (cambio) {
       // el entrante se coloca una sola vez (suele estar ya en su entrada, precargado)
       if (!cambio.alineado && v.readyState >= 1 && !v.seeking) {
@@ -2934,9 +2969,19 @@ function pintarLinea() {
         const saliente = L.delante;
         reiniciarCambio(cambio); L.cambio = null;
         ponerDelante(v);
-        if (saliente && saliente !== v) { saliente.pause(); saliente.muted = true; }
+        // ya detrás, se puede limpiar sin recomponer lo que se ve
+        if (saliente && saliente !== v) { saliente.pause(); saliente.muted = true; prepararCapa(saliente, false); }
         L.gracia = ahora + GRACIA_MS;
       }
+    }
+    if (!L.cambio) {
+      // `v` es el de delante (quizá desde este mismo paso): sus efectos, ya en este instante
+      L.xDelante = x;
+      let negro = negroDe(ef);
+      const r = L.relevo;
+      if (r && r.clave === x.clave && L.jugando && (v.readyState < 2 || v.seeking) && ahora - r.desde < CAMBIO_MAX_MS) negro = Math.max(negro, r.negro);
+      else L.relevo = null;
+      ponerVelo(negro, !!ef);
     }
     // precarga la siguiente toma en el <video> de detrás (en su entrada), con tiempo; no durante un cambio
     const sig = L.items[L.items.indexOf(x) + 1];
@@ -2948,16 +2993,27 @@ function pintarLinea() {
   } else {
     L.cambio = null; L.delante = null;
     for (const v of [va, vb]) { v.hidden = true; v.classList.remove("delante"); if (!v.paused) v.pause(); }
+    for (const v of [va, vb]) prepararCapa(v, false);
     if (x && x.tipo === "foto" && x.foto.id) {
+      const antes = L.xDelante, ef = efectoImagen(x, t);
+      if (antes && antes.clave !== x.clave) {
+        const natural = cruceNatural(antes, x, forzar);
+        L.relevo = { clave: x.clave, negro: negroSaliente(antes, natural), foto: antes.tipo === "foto" };
+        // de foto a foto, la anterior sigue en pantalla mientras carga la nueva: se queda como acaba
+        if (natural && antes.tipo === "foto") img.style.transform = transformFoto(antes, antes.fin, efectoImagen(antes, antes.fin));
+      }
+      L.xDelante = x;
       const src = url(`vistas/${x.foto.id}.jpg`);
-      if (img.dataset.src !== src) { img.dataset.src = src; img.src = src; }
-      // sin zoom propio, el lento de siempre (fotos.ZOOM_POR_S); con zoom propio, el suyo solo mientras se reproduce
-      const g = x.foto.giro || 0, ef = efectoImagen(x, t);
-      const zoom = x.foto.zoom ? (ef ? ef.z : 1) : 1 + EFECTOS_CONST.ZOOM_POR_S * (t - x.ini);
-      img.style.transform = `rotate(${g}deg) scale(${(g % 180 ? 9 / 16 : 1) * zoom})`;
-      ponerEfectoLinea(img, ef);
+      if (img.dataset.src !== src) {
+        img.dataset.src = src; img.src = src;
+        img.onload = img.onerror = () => { if (!L.jugando) pintarLinea(); };
+      }
+      const r = L.relevo && L.relevo.clave === x.clave && img.complete === false ? L.relevo : null;
+      if (!r) L.relevo = null;
+      if (!r || !r.foto) { img.style.transform = transformFoto(x, t, ef); prepararCapa(img, L.jugando && !!ef); }
+      ponerVelo(!r ? negroDe(ef) : r.foto ? r.negro : Math.max(r.negro, negroDe(ef)), !!ef);
       img.hidden = false;
-    } else { img.hidden = true; ponerEfectoLinea(img, null); }
+    } else { img.hidden = true; prepararCapa(img, false); L.xDelante = null; L.relevo = null; ponerVelo(0, false); }
   }
   const nivelMusica = pintarMusicaLinea(t, x, vozActiva);
   pintarMedidorLinea(nivelMusica, nivelVoz);
@@ -3014,6 +3070,7 @@ function pausarLinea() {
   L.t = tiempoLinea(); L.jugando = false;
   cancelAnimationFrame(L.raf);
   for (const v of videosLinea()) v.pause();
+  quitarCapas();
   if (L.cambio) reiniciarCambio(L.cambio);
   $("#lin-audio").pause();
   pintarLinea();

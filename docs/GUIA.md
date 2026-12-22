@@ -182,7 +182,7 @@ clips y fotos a la vez, son dos cambios y hay que deshacer dos veces).
 
 - **Sonido del clip:** *Mudo* (solo la música), *Ambiente* (se oye el sonido del vídeo durante todo el clip, por debajo
   de la música y sin bajarla) o *Voz* (como «Con voz»: se oye la frase y la música baja). Las fotos no tienen sonido.
-  En ambiente solo cuenta su **nivel** (−30 a 0 dB respecto a la música, −12 por defecto) y entra y sale con 0,2 s de
+  La apertura suena siempre entera: ahí no se elige. En ambiente solo cuenta su **nivel** (−30 a 0 dB respecto a la música, −12 por defecto) y entra y sale con 0,2 s de
   fundido (menos en clips muy cortos); el volumen, la música bajo el clip y los fundidos de sonido son de la voz y no
   se usan.
 - **Zoom:** *Acercar* o *Alejar*, poco a poco durante todo el clip; la **cantidad** (2 a 20 %, 8 por defecto) es cuánto
@@ -190,8 +190,8 @@ clips y fotos a la vez, son dos cambios y hay que deshacer dos veces).
   quietas.
 - **Entra desde negro** y **Sale a negro:** fundidos de imagen de 0 a 1 s. No cambian la duración de nada.
 
-La Línea lo enseña aproximado mientras se reproduce (en pausa la imagen se ve sin efectos); el montaje en baja es la
-referencia. Por la línea de órdenes: `trozo sonido`, `trozo zoom`, `trozo fundido-imagen`, `foto zoom` y
+La Línea lo enseña aproximado, reproduciendo y también en pausa (la imagen del punto donde está el cabezal); el montaje
+en baja es la referencia. Por la línea de órdenes: `trozo sonido`, `trozo zoom`, `trozo fundido-imagen`, `foto zoom` y
 `foto fundido-imagen` (ver el README).
 
 ### Guardar

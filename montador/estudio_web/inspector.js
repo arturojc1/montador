@@ -126,7 +126,11 @@ function insEditar(cuerpo, refs) {
 function insEditarGrupos(cuerpos, refs) {
   if (cuerpos.length === 1) return insEditar(cuerpos[0], refs);
   const p = INS.cadena.then(async () => {
-    for (const c of cuerpos) if (!(await aplicarEdicion(c, refs))) return false;
+    for (let i = 0; i < cuerpos.length; i++) if (!(await aplicarEdicion(cuerpos[i], refs))) {
+      // lo anterior quedó hecho: que se sepa, junto al motivo del rechazo
+      if (i) estadoLinea(`${$("#lin-estado").textContent} · ${i === 1 ? "La primera parte quedó hecha: se quita con un ↶." : `Las ${i} primeras partes quedaron hechas: se quitan con ${i} ↶.`}`, true);
+      return false;
+    }
     estadoLinea(`Aplicado en ${cuerpos.length === 2 ? "dos" : cuerpos.length} pasos: para deshacerlo hay que deshacer ${cuerpos.length === 2 ? "dos veces" : `${cuerpos.length} veces`}.`, false);
     return true;
   });
@@ -181,11 +185,12 @@ function insValor(campo, real, refs) {
 }
 
 /** Un deslizador con etiqueta de valor. `local(v)` aplica el valor a las tomas en memoria y devuelve cómo deshacerlo. */
-function insRango(campo, { min, max, paso, valor, texto, refs, cuerpo, local }) {
+function insRango(campo, { min, max, paso, valor, texto, refs, cuerpo, local, varios = false }) {
   const r = ins("input", "ins-rango"), t = ins("span", "ins-valor");
   r.type = "range"; r.min = String(min); r.max = String(max); r.step = String(paso);
   const v0 = insValor(campo, valor, refs);
-  r.value = String(v0); t.textContent = texto(v0);
+  const f = INS.campos[campo], pendiente = !!f && (f.sucio || f.volando) && f.refs.join("|") === refs.join("|");
+  r.value = String(v0); t.textContent = varios && !pendiente ? "Varios" : texto(v0);
   r.addEventListener("input", () => {
     const v = Number(r.value);
     t.textContent = texto(v);
@@ -294,17 +299,22 @@ function insAplicarSelect(cuerpos, refs) {
 function insEfectos(xs, refs) {
   const caja = ins("div", "ins-grupo");
   const clips = xs.filter(x => x.tipo !== "foto"), fotos = xs.filter(x => x.tipo === "foto");
-  if (clips.length) {
-    const comun = insComun(clips, insSonidoDe);
+  // la apertura suena siempre entera: el sonido por toma no le hace nada
+  const sonoros = clips.filter(x => x.toma.ancla !== "apertura");
+  if (sonoros.length < clips.length) caja.append(ins("p", "ins-ayuda", sonoros.length
+    ? "La apertura suena siempre entera: el sonido se cambia solo en los demás." : "La apertura suena siempre entera."));
+  if (sonoros.length) {
+    const comun = insComun(sonoros, insSonidoDe);
     const sel = insSelectComun(INS_SONIDOS, comun, modo => insAplicarSelect(
-      insCuerpos(xs, r => ({ accion: "sonido", refs: r, modo })), refs));
+      insCuerpos(sonoros, r => ({ accion: "sonido", refs: r, modo })), refs));
     sel.title = "Qué se oye del clip: nada, el sonido de fondo bajo la música o la voz de siempre";
     caja.append(insFila("Sonido del clip", sel));
     if (comun === "ambiente") {
+      const nivelDe = x => x.toma.nivel_db == null ? EFECTOS_CONST.NIVEL_DEFECTO_DB : x.toma.nivel_db;
       const [rn, tn] = insRango("efecto_nivel", { min: EFECTOS_CONST.NIVEL_MIN_DB, max: 0, paso: 1, texto: textoNivel, refs,
-        valor: clips[0].toma.nivel_db == null ? EFECTOS_CONST.NIVEL_DEFECTO_DB : clips[0].toma.nivel_db,
-        cuerpo: v => insCuerpos(xs, r => ({ accion: "sonido", refs: r, modo: "ambiente", nivel_db: v })),
-        local: insLocal(clips, "nivel_db") });
+        valor: nivelDe(sonoros[0]), varios: insComun(sonoros, nivelDe) === undefined,
+        cuerpo: v => insCuerpos(sonoros, r => ({ accion: "sonido", refs: r, modo: "ambiente", nivel_db: v })),
+        local: insLocal(sonoros, "nivel_db") });
       rn.title = "Cuánto suena el clip respecto a la música";
       caja.append(insFila("Nivel del ambiente", rn, tn));
     }
@@ -320,8 +330,9 @@ function insEfectos(xs, refs) {
   zoom.title = "Acerca o aleja la imagen poco a poco durante todo el clip";
   caja.append(insFila("Zoom", zoom));
   if (modo === "acercar" || modo === "alejar") {
+    const pctDe = x => insDe(x).zoom_pct == null ? EFECTOS_CONST.ZOOM_PCT_DEFECTO : insDe(x).zoom_pct;
     const [rz, tz] = insRango("efecto_zoom_pct", { min: EFECTOS_CONST.ZOOM_PCT_MIN, max: EFECTOS_CONST.ZOOM_PCT_MAX, paso: 1, texto: textoPorcentaje, refs,
-      valor: insDe(xs[0]).zoom_pct == null ? EFECTOS_CONST.ZOOM_PCT_DEFECTO : insDe(xs[0]).zoom_pct,
+      valor: pctDe(xs[0]), varios: insComun(xs, pctDe) === undefined,
       cuerpo: v => insCuerpos(xs, r => ({ accion: "zoom", refs: r, modo, pct: v }),
         (sid, archivos) => ({ accion: "foto_zoom", sid, archivos, modo, pct: v })),
       local: insLocal(xs, "zoom_pct") });
@@ -332,7 +343,7 @@ function insEfectos(xs, refs) {
   for (const [clave, etq, campo, arg] of [["entrada", "Entra desde negro", "fundido_img_entrada_s", "entrada_s"],
                                          ["salida", "Sale a negro", "fundido_img_salida_s", "salida_s"]]) {
     const [rf, tf] = insRango(`efecto_fundido_${clave}`, { min: 0, max: EFECTOS_CONST.FUNDIDO_IMG_MAX_S, paso: 0.05, texto: textoFundidoImagen, refs,
-      valor: insDe(xs[0])[campo] || 0,
+      valor: insDe(xs[0])[campo] || 0, varios: insComun(xs, x => insDe(x)[campo] || 0) === undefined,
       cuerpo: v => insCuerpos(xs, r => ({ accion: "fundido_imagen", refs: r, [arg]: v }),
         (sid, archivos) => ({ accion: "foto_fundido_imagen", sid, archivos, [arg]: v })),
       local: insLocal(xs, campo) });
