@@ -3083,7 +3083,7 @@ function mundo(a, b) {
     return { t: run(`tiempoLinea()`), que: d ? d.nombre : "foto", negro: Number(negro.style.opacity || 0), transform: el.style.transform,
              will: el.style.willChange || "", velo_will: negro.style.willChange || "" };
   };
-  return { va, vb, foto, run, paso, ver, listos };
+  return { va, vb, foto, run, paso, ver, listos, pieza: (sel, e) => { els[sel] = e; } };
 }
 (async () => {
   for (let k = 0; k < 5; k++) await new Promise(r => setImmediate(r));
@@ -3304,6 +3304,19 @@ async function preparar(t, jugando) {
                      clave: m.run(`L.cargado.get(L.delante)`) };
     res.natural = [m.run(`cruceNatural({}, L.items[0], false)`), m.run(`cruceNatural(L.items[0], L.items[1], false)`)];
   }
+  { // sonando de A a B: qué se escribe en el cabezal, el clip activo y el medidor
+    const m = mundo({ tipo: "video" }, { tipo: "video" }), escrito = {}, lienzos = [];
+    m.run(`L.pps = 10`);
+    for (const id of ["tl-cabezal", "tl-activo", "med-musica", "med-voz"]) {
+      escrito[id] = [];
+      m.pieza(`#${id}`, { style: new Proxy({}, { set(o, k, v) { o[k] = v; escrito[id].push([k, v]); return true; } }),
+                          classList: { add: c => lienzos.push(c), remove: c => lienzos.push(c), toggle: c => lienzos.push(c) } });
+    }
+    m.run(`buscarLinea(9.5)`); m.listos(); m.paso(0); m.run(`reproducirLinea()`);
+    for (let i = 0; i < 12; i++) { m.paso(0.1); m.asentar ? m.asentar() : m.listos(); }
+    res.pie = { escrito, lienzos };
+    res.mmss = [0, 9.96, 59.96, 61.25, 369.99999999999994, 370, 725.4].map(x => m.run(`mmss(${x})`));
+  }
   { // sonando por 25 s, una edición deja solo A (10 s)
     const m = await preparar(25, true);
     m.escrito.length = 0;
@@ -3352,6 +3365,19 @@ class TestRecargaTrasEditar(unittest.TestCase):
         self.assertEqual(i["despues"], i["antes"])
         self.assertEqual(i["delante"], [])
         self.assertEqual(i["clave"], "d1#1")
+
+    def test_mmss_redondea_antes_de_separar(self):
+        self.assertEqual(self.r["mmss"], ["0:00,0", "0:10,0", "1:00,0", "1:01,3", "6:10,0", "6:10,0", "12:05,4"])
+
+    def test_sonando_en_el_pie_solo_se_escribe_transform(self):
+        """Fluidez: left, width, height o cambiar clases en cada fotograma repintan el pie y el vídeo va a tirones."""
+        e, clases = self.r["pie"]["escrito"], self.r["pie"]["lienzos"]
+        self.assertEqual({k for w in e.values() for k, _ in w}, {"transform"})
+        self.assertEqual(clases, [])
+        self.assertGreater(len(e["tl-cabezal"]), 10)                         # se mueve en cada fotograma
+        self.assertEqual(e["tl-cabezal"][0][1], "translateX(95px)")
+        self.assertEqual([v for _, v in e["tl-activo"]],                     # y la lámina, solo en el corte: A (0-10 s) y B (10-20 s)
+                         ["translateX(1px) scaleX(0.98)", "translateX(101px) scaleX(0.98)"])
 
     def test_acortar_la_linea_sonando_se_para_en_su_final(self):
         a = self.r["acortar"]
@@ -5926,6 +5952,18 @@ class TestDistribucionLinea(unittest.TestCase):
         # y el de detrás sigue pintándose (sin hidden/visibility): ocultarlo devolvía los fotogramas negros del cambio
         self.assertNotRegex(self.css, r"\.lin-pantalla video[^{]*\{[^}]*(visibility:\s*hidden|display:\s*none)")
 
+    def test_lo_que_se_mueve_sonando_va_en_capa_propia(self):
+        """Cabezal, clip activo y medidor: solo `transform` y con capa, para no repintar el pie en cada fotograma (medido: con
+        left, clases y height, del 25 al 50 % de los fotogramas a más de 60 ms; con esto, menos del 4 %)."""
+        for sel in (r"\.tl-cabezal", r"\.tl-activo", r"\.tl-med-barra i"):
+            self.assertRegex(self.css, sel + r" \{[^}]*will-change: transform", sel)
+        self.assertNotRegex(self.css, r"\.tl-clip[\w.]*\.activo")       # el clip activo no cambia de clase
+        with open(os.path.join(WEB, "estudio.js"), encoding="utf-8") as f:
+            ancho = re.search(r"const ANCHO_LAMINA = (\d+);", f.read()).group(1)
+        self.assertRegex(self.css, r"\.tl-activo \{[^}]*width: %spx" % ancho)        # la escala del JS cuenta con ese ancho
+        self.assertGreaterEqual(int(ancho), 100)                                      # con 1 px, el redondeo de pantalla se multiplica
+        self.assertRegex(self.css, r"\.tl-clip \{[^}]*content-visibility: auto")     # los bloques fuera de la vista, gratis
+
     def test_sin_nota_de_atajos_y_boton_ayuda(self):
         r = self.r
         visor = next(_buscar(self.linea, lambda n: "lin-visor" in _clases(n)))
@@ -6434,11 +6472,12 @@ const audio = document.querySelector("#lin-audio");
 const medM = document.querySelector("#med-musica"), medV = document.querySelector("#med-voz");
 const escrituras = { m: 0, v: 0 };
 for (const [el, k] of [[medM, "m"], [medV, "v"]]) {
-  let h = ""; Object.defineProperty(el.style, "height", { get: () => h, set: v => { h = v; escrituras[k]++; }, enumerable: true });
+  let h = ""; Object.defineProperty(el.style, "transform", { get: () => h, set: v => { h = v; escrituras[k]++; }, enumerable: true });
 }
 const pistasGuardadas = () => JSON.parse(almacen["estudio.pistas"]);
 const pulsado = () => botones.map(b => b.attrs["aria-pressed"]);
-const nivelEn = (t, extra = "") => { run(`L.t = ${t}; L.jugando = false; ${extra}; pintarLinea()`); return [medM.style.height, medV.style.height]; };
+const altura = el => `${(parseFloat(el.style.transform.replace("scaleY(", "")) * 100).toFixed(1)}%`;
+const nivelEn = (t, extra = "") => { run(`L.t = ${t}; L.jugando = false; ${extra}; pintarLinea()`); return [altura(medM), altura(medV)]; };
 (async () => {
   for (let k = 0; k < 40; k++) await esperar();
   const res = {};
@@ -6524,9 +6563,9 @@ const nivelEn = (t, extra = "") => { run(`L.t = ${t}; L.jugando = false; ${extra
 
   // una pista silenciada en la vista previa baja su barra a cero
   nivelEn(5, "L.forzar = true");
-  bA2.oy.click(); res.musica_silenciada = [medM.style.height, medV.style.height];
-  bA2.oy.click(); bA1.oy.click(); res.voz_silenciada_barra = [medM.style.height, medV.style.height];
-  bA1.oy.click(); res.vuelven = [medM.style.height, medV.style.height];
+  bA2.oy.click(); res.musica_silenciada = [altura(medM), altura(medV)];
+  bA2.oy.click(); bA1.oy.click(); res.voz_silenciada_barra = [altura(medM), altura(medV)];
+  bA1.oy.click(); res.vuelven = [altura(medM), altura(medV)];
 
   // --- solo escribe en el DOM cuando el valor redondeado cambia ---
   nivelEn(5, "L.forzar = true");

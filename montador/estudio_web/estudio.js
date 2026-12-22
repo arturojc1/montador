@@ -70,7 +70,7 @@ function num(x, dec = 1) { return Number(x).toFixed(dec).replace(".", ","); }
 function seg(x, dec = 1) { return num(x, dec) + " s"; }
 function hora(fecha) { return (fecha || "").slice(11, 19); }
 function mmss(x) {
-  const m = Math.floor(x / 60), s = x - 60 * m;
+  const n = Math.round(x * 10), m = Math.floor(n / 600), s = (n - 600 * m) / 10;      // se redondea antes: 369,9999 es 6:10,0
   return `${m}:${s < 10 ? "0" : ""}${s.toFixed(1).replace(".", ",")}`;
 }
 /** Décimas enteras de segundo -> «m:ss» y la décima aparte (el contador de la Línea muestra los decimales en el acento). */
@@ -2188,7 +2188,7 @@ function pintarMedidorLinea(musica, voz) {
     const db = dbMedidor(lin);
     if (m[k] === db) continue;
     m[k] = db;
-    $(id).style.height = `${((db - MEDIDOR_MIN_DB) / -MEDIDOR_MIN_DB * 100).toFixed(1)}%`;
+    $(id).style.transform = `scaleY(${((db - MEDIDOR_MIN_DB) / -MEDIDOR_MIN_DB).toFixed(3)})`;     // sin repintar el pie (ver .tl-med-barra)
   }
 }
 
@@ -2566,6 +2566,9 @@ function pintarPista() {
       pVid.append(b);
     }
   }
+  const activo = document.createElement("div"); activo.id = "tl-activo"; activo.className = "tl-activo";
+  lienzo.append(activo);
+  L.clipActivo = undefined;                          // lámina nueva (y quizá otro zoom): se vuelve a colocar
   const c = document.createElement("div"); c.id = "tl-cabezal"; c.className = "tl-cabezal";
   const mango = document.createElement("div"); mango.className = "tl-mango"; c.append(mango);
   lienzo.append(c);
@@ -2767,16 +2770,25 @@ function moverCabezalLinea(t) {
   const c = $("#tl-cabezal");
   if (!c || !L.total) return;
   const x = x_(Math.min(t, L.total));
-  c.style.left = `${x}px`;
+  c.style.transform = `translateX(${x}px)`;      // nunca `left`: se llama en cada fotograma y repintaría el pie (ver .tl-cabezal)
   const sc = $("#tl-scroll");
   if (L.jugando && $("#tl-seguir").checked && (x < sc.scrollLeft || x > sc.scrollLeft + sc.clientWidth - 40))
     sc.scrollLeft = x - 40;
   const act = itemEn(Math.min(t, L.total - 1e-3));
   if (L.clipActivo !== (act && act.clave)) {
-    for (const b of $$(".tl-clip.activo")) b.classList.remove("activo");
-    if (act) { const b = $(`.tl-clip[data-clave="${act.clave}"]`); if (b) b.classList.add("activo"); }
     L.clipActivo = act && act.clave;
+    situarActivo(act);
   }
+}
+
+/** El aclarado del clip bajo el cabezal: una lámina aparte que se coloca con `transform`, sin tocar el bloque del clip (cambiarle
+ * la clase en cada corte repintaba la línea de tiempo entera y retrasaba el cambio de vídeo ~100 ms). */
+const ANCHO_LAMINA = 100;             // px: el `width` de .tl-activo
+function situarActivo(x) {
+  const o = $("#tl-activo");
+  if (!o) return;
+  // 1 px por lado: el hueco entre bloques
+  o.style.transform = x ? `translateX(${x_(x.ini) + 1}px) scaleX(${Math.max(x_(x.fin) - x_(x.ini) - 2, 0) / ANCHO_LAMINA})` : "scaleX(0)";
 }
 
 /** Arrastrar sobre la regla o las pistas mueve el cabezal (scrub). */

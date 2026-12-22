@@ -508,7 +508,7 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .tl-med-regla { height: var(--tl-regla); border-bottom: 1px solid var(--borde); }
 .tl-med-barras { flex: 1; display: flex; justify-content: center; gap: 2px; padding: 4px 2px; min-height: 0; }
 .tl-med-barra { position: relative; flex: 0 0 6px; background: var(--hilo); overflow: hidden; }
-.tl-med-barra i { position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: var(--suave); }
+.tl-med-barra i { position: absolute; inset: 0; background: var(--suave); transform: scaleY(0); transform-origin: 50% 100%; will-change: transform; }
 .tl-n-regla { height: var(--tl-regla); border-bottom: 1px solid var(--borde); }
 .tl-n { height: var(--tl-seg); display: flex; align-items: center; padding: 0 8px; border-bottom: 1px solid var(--borde); }
 .tl-n.tl-n-video { height: var(--tl-video); }
@@ -538,11 +538,16 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 /* cada toma: su tira de miniaturas; el corte, una línea oscura entre tomas */
 /* Hueco de 2 px entre clips: borde transparente de 1 px por lado (el fondo se recorta al relleno; la posición temporal no cambia).
    Franja superior de 14 px (--franja: la base algo más oscura) con el nombre; las miniaturas van debajo. */
-.tl-clip { --base: var(--clip); --tinte: var(--toma); --franja: color-mix(in srgb, var(--tinte) 42%, var(--base)); --franja-alto: 14px;
+/* content-visibility: a zoom alto la pista mide decenas de miles de px; los bloques que no se ven no cuestan nada mientras suena
+   (medido con la interfaz cargada: de ~13 % a ~5 % de fotogramas a más de 60 ms) */
+.tl-clip { content-visibility: auto; --base: var(--clip); --tinte: var(--toma); --franja: color-mix(in srgb, var(--tinte) 42%, var(--base)); --franja-alto: 14px;
   top: 3px; bottom: 3px; background: var(--base); background-clip: padding-box; border: solid transparent; border-width: 0 1px;
   border-radius: var(--radio); }
 .tl-clip.apertura { background: repeating-linear-gradient(135deg, var(--clip) 0 6px, var(--clip-raya) 6px 12px); background-clip: padding-box; }
-.tl-clip.activo::after { content: ""; position: absolute; inset: 0; background: rgba(255, 255, 255, .16); pointer-events: none; }
+/* el clip bajo el cabezal, aclarado: una lámina de 100 px que el JS estira y mueve con `transform` (100 y no 1: la base se redondea a
+   píxeles de pantalla antes de estirarla, y con escala 2,34 una de 1 px se quedaba en el 85 % del clip). 7 px: 3 + 3 y el hilo de la pista */
+.tl-activo { position: absolute; left: 0; width: 100px; top: calc(var(--tl-regla) + var(--tl-seg) + 3px); height: calc(var(--tl-video) - 7px);
+  background: rgba(255, 255, 255, .16); transform: scaleX(0); transform-origin: 0 0; will-change: transform; pointer-events: none; z-index: 2; }
 /* bloque seleccionado: oscurecido y con una marca, sin bordes de acento */
 .tl-clip { cursor: pointer; }
 .tl-clip.sel::before { content: ""; position: absolute; inset: 0; z-index: 1; background: rgba(0, 0, 0, .52); pointer-events: none; }
@@ -553,8 +558,6 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
   font-size: 11px; line-height: 1.3; border-radius: var(--radio); background: var(--papel); color: var(--texto); pointer-events: none; }
 .tl-clip.sel .tl-etq { padding-left: calc(1.4em + 10px); }   /* la etiqueta deja sitio a la insignia; la insignia no se recorta nunca */
 .tl-clip.sel.resalta::before { background: rgba(0, 0, 0, .25); }
-.tl-clip.sel.activo::before { background: rgba(0, 0, 0, .4); }   /* el ::after de un clip elegido es su insignia: el clip activo se aclara aquí */
-.tl-clip.sel.activo.resalta::before { background: rgba(0, 0, 0, .2); }
 .tl-tira { position: absolute; inset: var(--franja-alto, 0px) 0 0 0; display: flex; overflow: hidden; opacity: .9; }
 .tl-clip:hover .tl-tira { opacity: 1; filter: brightness(1.18); }
 .tl-mini { flex: 0 0 auto; height: 100%; aspect-ratio: 16 / 9; background-repeat: no-repeat; background-color: var(--corte);
@@ -574,7 +577,11 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .tl-voz.apertura { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--frase-borde) 75%, var(--tarjeta)) 0 6px,
   color-mix(in srgb, var(--frase-borde) 50%, var(--tarjeta)) 6px 12px); }
 .tl-voz .tl-etq { color: var(--texto); font-style: italic; }
-.tl-cabezal { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--cabezal); pointer-events: none; z-index: 3; }
+/* FLUIDEZ: lo que se mueve mientras suena la Línea (cabezal, clip activo y medidor) va en capa propia y solo cambia `transform`.
+   Con left/width/height o cambiando clases, WebKitGTK repinta el pie en cada fotograma y el vídeo del visor va a tirones
+   (medido: 25-50 % de los fotogramas a más de 60 ms; así, menos del 4 %). Ver docs/informes/2026-12-22-fluidez.md */
+.tl-cabezal { position: absolute; left: 0; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--cabezal); pointer-events: none; z-index: 3;
+  will-change: transform; }
 .tl-mango { position: absolute; top: 0; left: -6px; width: 14px; height: 14px; background: var(--cabezal);
   clip-path: polygon(0 0, 100% 0, 100% 55%, 50% 100%, 0 55%); }
 

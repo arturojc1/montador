@@ -1,6 +1,6 @@
 [package]
 name = "montador-app"
-version = "0.7.0"
+version = "0.7.1"
 description = "Montador: la app de escritorio del estudio de montaje"
 edition = "2021"
 publish = false
