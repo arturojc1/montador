@@ -538,7 +538,9 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 /* cada toma: su tira de miniaturas; el corte, una línea oscura entre tomas */
 /* Hueco de 2 px entre clips: borde transparente de 1 px por lado (el fondo se recorta al relleno; la posición temporal no cambia).
    Franja superior de 14 px (--franja: la base algo más oscura) con el nombre; las miniaturas van debajo. */
-.tl-clip { --base: var(--clip); --tinte: var(--toma); --franja: color-mix(in srgb, var(--tinte) 42%, var(--base)); --franja-alto: 14px;
+/* content-visibility: a zoom alto la pista mide decenas de miles de px; los bloques que no se ven no cuestan nada mientras suena
+   (medido con la interfaz cargada: de ~13 % a ~5 % de fotogramas a más de 60 ms) */
+.tl-clip { content-visibility: auto; --base: var(--clip); --tinte: var(--toma); --franja: color-mix(in srgb, var(--tinte) 42%, var(--base)); --franja-alto: 14px;
   top: 3px; bottom: 3px; background: var(--base); background-clip: padding-box; border: solid transparent; border-width: 0 1px;
   border-radius: var(--radio); }
 .tl-clip.apertura { background: repeating-linear-gradient(135deg, var(--clip) 0 6px, var(--clip-raya) 6px 12px); background-clip: padding-box; }

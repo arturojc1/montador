@@ -5954,6 +5954,7 @@ class TestDistribucionLinea(unittest.TestCase):
         for sel in (r"\.tl-cabezal", r"\.tl-activo", r"\.tl-med-barra i"):
             self.assertRegex(self.css, sel + r" \{[^}]*will-change: transform", sel)
         self.assertNotRegex(self.css, r"\.tl-clip[\w.]*\.activo")       # el clip activo no cambia de clase
+        self.assertRegex(self.css, r"\.tl-clip \{[^}]*content-visibility: auto")     # los bloques fuera de la vista, gratis
 
     def test_sin_nota_de_atajos_y_boton_ayuda(self):
         r = self.r
