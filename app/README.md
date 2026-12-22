@@ -132,6 +132,11 @@ al analizar la música o al abrir la Línea; si falta, la Línea dibuja la energ
   las acciones `nuevo` y `sustituir`. Arrastrar una ficha a un hueco o sobre un clip, y «Usar aquí» tras «Probar», las usan
   (sustituir; insertar con `nuevo`, o con `mover` y `elegir` si hay un trozo propuesto: un solo lote). Los gestos usan `pointer` events y no el arrastrar y
   soltar de HTML, que en WebKitGTK es poco fiable.
+- **Visor «Fragmento» y efectos (0.7.0):** el cajón de material edita el trozo del vídeo elegido (asas, estado, voz, orden,
+  comentario, «Añadir al montaje») con las mismas operaciones `editar`. El inspector tiene «Efectos» (sonido mudo, ambiente o
+  voz; zoom; fundidos de imagen a negro), con las acciones `sonido`, `zoom`, `fundido_imagen`, `foto_zoom` y
+  `foto_fundido_imagen`; el panel de Claude las usa con `montador trozo`/`foto`. La Línea los aproxima al reproducir
+  (`transform` y un velo negro; las constantes de JS se comparan en un test con las de Python); el render es la referencia.
 - **Calidad de previsualización** (Ver ›): `calidad_previa` en los ajustes, `"normal"` o `"ligera"`; el menú manda
   el evento `calidad-previa` a la página. Los proxies ligeros (426×240, `crf 30`, sin B-frames, un keyframe cada
   12 fotogramas) están en `.cache/proxies-240/` y se generan al elegir «Ligera» (comando `generar_ligeros`, eventos

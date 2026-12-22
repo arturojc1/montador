@@ -170,6 +170,30 @@ en el monitor.
   aviso sale en la barra de estado. Todo se deshace con ↶. Por la línea de órdenes: `segmento material`, `trozo nuevo` y
   `trozo sustituir` (ver el README).
 
+El botón **Material** abre a la derecha de las fichas, al elegir una, el panel **«Fragmento»**: el vídeo entero en una
+barra, con el trozo que se edita y sus dos asas. Arrástralas (o usa ← →, con Mayús de segundo en segundo) para cambiar
+dónde empieza y dónde acaba; nada se guarda hasta soltar y Esc cancela. Desde ahí también se elige, descarta o deja en
+propuesto, se activa **Con voz**, se cambia su **Orden** (solo en los elegidos) y se le pone un comentario. Si el vídeo no
+tiene ningún trozo, el panel propone uno en el primer hueco libre y **«Añadir al montaje»** lo crea.
+
+### El sonido, el zoom y los fundidos
+Al elegir un clip en la Línea, el inspector tiene una sección **Efectos** (con varios elegidos, se aplican a todos; con
+clips y fotos a la vez, son dos cambios y hay que deshacer dos veces).
+
+- **Sonido del clip:** *Mudo* (solo la música), *Ambiente* (se oye el sonido del vídeo durante todo el clip, por debajo
+  de la música y sin bajarla) o *Voz* (como «Con voz»: se oye la frase y la música baja). Las fotos no tienen sonido.
+  En ambiente solo cuenta su **nivel** (−30 a 0 dB respecto a la música, −12 por defecto) y entra y sale con 0,2 s de
+  fundido (menos en clips muy cortos); el volumen, la música bajo el clip y los fundidos de sonido son de la voz y no
+  se usan.
+- **Zoom:** *Acercar* o *Alejar*, poco a poco durante todo el clip; la **cantidad** (2 a 20 %, 8 por defecto) es cuánto
+  crece la imagen. Las fotos sin zoom propio tienen el zoom lento de siempre (**Predeterminado**); *Ninguno* las deja
+  quietas.
+- **Entra desde negro** y **Sale a negro:** fundidos de imagen de 0 a 1 s. No cambian la duración de nada.
+
+La Línea lo enseña aproximado mientras se reproduce (en pausa la imagen se ve sin efectos); el montaje en baja es la
+referencia. Por la línea de órdenes: `trozo sonido`, `trozo zoom`, `trozo fundido-imagen`, `foto zoom` y
+`foto fundido-imagen` (ver el README).
+
 ### Guardar
 Todo se guarda solo: los clics, al momento; lo que escribes, 400 ms después del último cambio, y un recorte
 arrastrado, al soltarlo. Cada pestaña dice «Guardado», «Guardando…» o «No guardado: motivo». Si un guardado se
