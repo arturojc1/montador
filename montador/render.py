@@ -30,6 +30,12 @@ OBJETIVO_MUSICA_LUFS = -16.0
 OBJETIVO_VOZ_LUFS = -16.0
 GANANCIA_MUSICA_DB = (-12.0, 12.0)
 GANANCIA_VOZ_DB = (-6.0, 15.0)
+# Sonido «ambiente» de una toma: su nivel (`nivel_db`, −12 por defecto) es relativo a la música, que queda en
+# OBJETIVO_MUSICA_LUFS; la ganancia del clip para llegar ahí baja hasta −40 dB (nivel mínimo −30 con un clip fuerte).
+GANANCIA_AMBIENTE_DB = (-40.0, 20.0)
+# ebur128 no mide menos de 0,4 s: las tomas más cortas se miden en una ventana así de su original.
+VENTANA_MEDIDA_S = 0.5
+FUNDIDO_AMBIENTE_S = 0.2
 ALTOS = (540, 1080, 2160)
 # Codificación de los segmentos y de la unión según el alto (los tests la abrevian con mock.patch.dict).
 CODIFICACION = {540: ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"],
@@ -52,7 +58,12 @@ HILOS_TANDA = {2160: {"entrada": 1, "salida": 4}}
 # Tomas que como mucho junta una orden de ffmpeg al componer un segmento (valor por medida: ver el informe; el pico
 # crece unos 0,23 GB por entrada en 4K sobre una base de 1,9 GB del codificador).
 TANDA_TOMAS = 4
+# Tomas con sonido ambiente que como mucho abre a la vez el paso de audio del segmento: si hay más, cada grupo se mezcla
+# antes en un fichero aparte (solo audio) y el paso final abre ese.
+TANDA_AMBIENTE = 8
 INTERMEDIA_CRF = {540: "16", 1080: "10", 2160: "12"}   # tomas sueltas antes de unirlas: casi sin pérdida
+# Los efectos (sonido ambiente, zoom y fundidos de imagen) no la suben: sus campos van en el EDL y ya cambian la huella,
+# y subirla obligaría a volver a renderizar los montajes que no los llevan.
 VERSION_RENDER = 6         # súbela si cambia el render: invalida las huellas de los segmentos (6: transición, techo y color horneados, tandas)
 HORIZONTAL_MIN = 1.2       # w/h desde el que una toma no 16:9 se recorta para llenar el cuadro (4:3 = 1,33)
 
@@ -333,7 +344,62 @@ def _realce(i, rc, W, H):
             f"[o{i}][a{i}]overlay=format=auto,format=yuv420p[v{i}]")
 
 
-def _cadena_video(i, w, h, frames, W, H, luz=False, realce=None):
+# --- zoom y fundidos de imagen --------------------------------------------------------------------------------------
+
+def perspective_zoom(z):
+    """Filtro `perspective` de un zoom centrado subpíxel: en cada fotograma, el rectángulo de la imagen de tamaño
+    W/z × H/z (`z`: expresión de ffmpeg con `in`, el número de fotograma desde 1) va al cuadro entero, con
+    coordenadas en coma flotante (`zoompan` redondea a píxeles enteros y tiembla)."""
+    s = f"(1-1/({z}))/2"
+    x_a, x_b = f"W*{s}", f"W-W*{s}"
+    y_a, y_b = f"H*{s}", f"H-H*{s}"
+    return (f"perspective=x0='{x_a}':y0='{y_a}':x1='{x_b}':y1='{y_a}':x2='{x_a}':y2='{y_b}':"
+            f"x3='{x_b}':y3='{y_b}':interpolation=cubic:sense=source:eval=frame")
+
+
+def zoom_de(c, frames):
+    """El filtro del zoom que pide la toma o foto `c` a lo largo de sus `frames` fotogramas; None sin zoom.
+    Con t/d la fracción recorrida: acercar z = 1 + pct/100·t/d; alejar z = 1 + pct/100·(1 − t/d)."""
+    modo = c.get("zoom")
+    if modo not in ("acercar", "alejar"):
+        return None
+    pct = c.get("zoom_pct")
+    k = (elecciones.ZOOM_PCT_DEFECTO if pct is None else pct) / 100
+    avance = f"(in-1)/{frames}"
+    return perspective_zoom(f"1+{k:g}*{avance}" if modo == "acercar" else f"1+{k:g}*(1-{avance})")
+
+
+def fundidos_imagen(c, frames):
+    """Los filtros de fundido desde y hacia negro de `c` (lineales, en fotogramas enteros; no cambian la duración).
+    Si entrada y salida no caben en la toma, se acotan en proporción."""
+    entrada = float(c.get("fundido_img_entrada_s") or 0)
+    salida = float(c.get("fundido_img_salida_s") or 0)
+    d = frames / FPS
+    if entrada + salida > d:
+        k = d / (entrada + salida)
+        entrada, salida = entrada * k, salida * k
+    n_e = min(frames, max(1, int(entrada * FPS + 0.5))) if entrada > 0 else 0
+    n_s = 0
+    if salida > 0:
+        n_e = min(n_e, max(frames - 1, 1))          # que quede al menos un fotograma para la salida
+        n_s = max(1, min(frames - n_e, int(salida * FPS + 0.5)))
+    if frames == 1:                                 # el único fotograma es a la vez el primero y el último
+        return ["fade=t=in:s=0:n=1"] if n_e or n_s else []
+    res = [f"fade=t=in:s=0:n={n_e}"] if n_e else []
+    if n_s:
+        # ffmpeg llega al negro en el fotograma s+n: tiene que ser el último de la toma (frames-1)
+        n_s = min(n_s, frames - 1)
+        res.append(f"fade=t=out:s={frames - 1 - n_s}:n={n_s}")
+    return res
+
+
+def efectos_imagen(c, frames):
+    """Los filtros de imagen (zoom y fundidos) de la toma `c`, en orden; [] sin campos."""
+    z = zoom_de(c, frames)
+    return ([z] if z else []) + fundidos_imagen(c, frames)
+
+
+def _cadena_video(i, w, h, frames, W, H, luz=False, realce=None, efectos=()):
     f = f"tpad=stop_mode=clone:stop_duration=2,fps={FPS},trim=end_frame={frames},setpts=PTS-STARTPTS"
     fin = f"r{i}" if realce else f"v{i}"
     if abs(w / h - 16 / 9) < 0.02:
@@ -353,7 +419,11 @@ def _cadena_video(i, w, h, frames, W, H, luz=False, realce=None):
         if luz:
             f += "," + LUZ
         cad = f"[{i}:v]{f},format=yuv420p[{fin}]"
-    return cad + (";" + _realce(i, realce, W, H) if realce else "")
+    cad += ";" + _realce(i, realce, W, H) if realce else ""
+    if efectos:       # detrás de todo (encuadre, luz y realce ya puestos): el zoom amplía la imagen terminada
+        fin_v = f"[v{i}]"
+        cad = cad.removesuffix(fin_v) + "," + ",".join(efectos) + fin_v
+    return cad
 
 
 def _ganancia_duck(rangos):
@@ -496,11 +566,12 @@ def segmento_clips(p, seg, edl, tramo, salida, alto=540, hueco_f=0):
 
 def _toma_intermedia(i, c, frames, W, H, alto, destino, que):
     """Renderiza la toma `c` sola (un único decodificador del original) a W×H, 25 fps y `frames` fotogramas, con
-    su luz y su realce, en `destino`. Así el grafo del segmento no abre todos los originales a la vez: con
+    su luz, su realce, su zoom y sus fundidos de imagen, en `destino`. Así el grafo del segmento no abre todos los originales a la vez: con
     originales grandes (5K HEVC de GoPro) decenas de decodificadores simultáneos agotan la memoria."""
     ruta = c["ruta"]
     w, h = dimensiones(ruta)
-    cad = _cadena_video(0, w, h, frames, W, H, c.get("corregir_luz"), c.get("realce_cara"))
+    cad = _cadena_video(0, w, h, frames, W, H, c.get("corregir_luz"), c.get("realce_cara"),
+                        efectos_imagen(c, frames))
     hilos = HILOS_TOMA.get(alto, {})
     ffmpeg([*(["-threads", str(hilos["entrada"])] if hilos else []),
             "-ss", f"{c['entrada_s']:.3f}", "-t", f"{frames / FPS + 0.5:.3f}", "-i", ruta,
@@ -612,6 +683,87 @@ def lista_concat(rutas, destino):
             f.write("file '" + os.path.abspath(r).replace("'", "'\\''") + "'\n")
 
 
+def _tomas_ambiente(edl, inicios, desde):
+    """[(i, toma, inicio_s, dur_s)] de las tomas con sonido «ambiente» que tienen pista de audio (sin ella no suena
+    nada y no se abre entrada), desde la `desde`-ésima (la apertura, si la hay, lleva su sonido aparte). Inicio y
+    duración salen de los fotogramas del vídeo, para que el audio caiga justo bajo su imagen."""
+    res = []
+    for i in range(desde, len(edl)):
+        c = edl[i]
+        if elecciones.sonido_de(c) == "ambiente" and tiene_audio(c["ruta"]):
+            res.append((i, c, inicios[i] / FPS, (inicios[i + 1] - inicios[i]) / FPS))
+    return res
+
+
+def _sonoridad_ambiente(ruta, inicio_s, dur):
+    """Sonoridad del clip de una toma; si es demasiado corta para medirla, la de una ventana de VENTANA_MEDIDA_S
+    alrededor, sin salirse del fichero."""
+    if dur < VENTANA_MEDIDA_S:
+        centro = inicio_s + dur / 2
+        inicio_s = max(min(centro - VENTANA_MEDIDA_S / 2, duracion(ruta) - VENTANA_MEDIDA_S), 0.0)
+        dur = VENTANA_MEDIDA_S
+    return sonoridad_lufs(ruta, inicio_s, dur)
+
+
+def _cadena_ambiente(idx, c, inicio_s, dur, etiqueta, origen_s=0.0):
+    """[idx:a] -> [etiqueta]: el clip entero (`dur` s desde su entrada) a `nivel_db` bajo la música, con fundidos de
+    0,2 s, colocado en `inicio_s` - `origen_s` del audio resultante. Sin ducking de la música. `volumen_db` y los
+    fundidos propios de la toma son del sonido «voz»: aquí no cuentan."""
+    nivel = c.get("nivel_db")
+    nivel = elecciones.NIVEL_DEFECTO_DB if nivel is None else nivel
+    lufs = _sonoridad_ambiente(c["ruta"], c["entrada_s"], dur)
+    # sin medida (silencio o fichero cortísimo), `nivel_db` como ganancia: nunca suena a su nivel original
+    g = nivel if lufs is None else ganancia_db(lufs, OBJETIVO_MUSICA_LUFS + nivel, GANANCIA_AMBIENTE_DB)
+    f = min(FUNDIDO_AMBIENTE_S, dur / 2)
+    ms = int(round((inicio_s - origen_s) * 1000))
+    return (f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f}dB,"
+            f"afade=t=in:st=0:d={f:g},afade=t=out:st={dur - f:.3f}:d={f:g},adelay={ms}|{ms}[{etiqueta}]")
+
+
+def _entrada_ambiente(c, dur):
+    return ["-ss", f"{c['entrada_s']:.3f}", "-t", f"{dur:.3f}", "-i", c["ruta"]]
+
+
+def _mezcla_ambiente(grupo, k, tomas_dir, que):
+    """Mezcla en un WAV (solo audio, float) las tomas ambiente de `grupo` y devuelve (ruta, inicio_s del WAV en el
+    segmento): el paso final abre ese fichero en vez de una entrada por toma."""
+    origen = grupo[0][2]
+    cmd, partes, etiquetas = [], [], []
+    for j, (i, c, inicio, dur) in enumerate(grupo):
+        cmd += _entrada_ambiente(c, dur)
+        partes.append(_cadena_ambiente(j, c, inicio, dur, f"a{j}", origen))
+        etiquetas.append(f"[a{j}]")
+    partes.append("".join(etiquetas) + f"amix=inputs={len(grupo)}:normalize=0:duration=longest[aamb]")
+    ruta = os.path.join(tomas_dir, f"ambiente{k:03d}.wav")
+    script = _escribir_grafo(partes, tomas_dir)
+    try:
+        ffmpeg(cmd + ["-filter_complex_script", script, "-map", "[aamb]", "-c:a", "pcm_f32le", ruta],
+               f"{que}, sonido ambiente {k + 1}")
+    finally:
+        os.unlink(script)
+    return ruta, origen
+
+
+def _audio_ambiente(ambientes, primera, cmd, partes, mezcla, tomas_dir, que):
+    """Añade el sonido ambiente de las tomas a la orden de audio del segmento (`cmd`, `partes`, `mezcla`, que se
+    modifican); `primera` es el índice de la próxima entrada. Hasta TANDA_AMBIENTE tomas se abren directamente; con
+    más, por grupos (ver _mezcla_ambiente)."""
+    if len(ambientes) <= TANDA_AMBIENTE:
+        for k, (i, c, inicio, dur) in enumerate(ambientes):
+            cmd += _entrada_ambiente(c, dur)
+            partes.append(_cadena_ambiente(primera + k, c, inicio, dur, f"amb{k}"))
+            mezcla.append(f"[amb{k}]")
+        return
+    for k in range(0, len(ambientes), TANDA_AMBIENTE):
+        grupo = ambientes[k:k + TANDA_AMBIENTE]
+        ruta, origen = _mezcla_ambiente(grupo, k // TANDA_AMBIENTE, tomas_dir, que)
+        n = k // TANDA_AMBIENTE
+        cmd += ["-i", ruta]
+        ms = int(round(origen * 1000))
+        partes.append(f"[{primera + n}:a]adelay={ms}|{ms}[amb{n}]")
+        mezcla.append(f"[amb{n}]")
+
+
 def _segmento_clips(seg, edl, tramo, salida, alto, que, W, H, total, n_total, inicios, tomas_dir, total_mus,
                     ap_s=0.0, hueco_f=0):
     # 1. el vídeo, por tandas de pocas tomas, cada una un fragmento con la codificación final
@@ -657,6 +809,9 @@ def _segmento_clips(seg, edl, tramo, salida, alto, que, W, H, total, n_total, in
                       f"{_sonido_toma(c, b - a, 0.05, (0.05, 0.05))}"
                       f"adelay={ms}|{ms}[voz{k}]")
         mezcla.append(f"[voz{k}]")
+    # el sonido ambiente de las tomas que lo piden (todo su rango, sin tocar la música)
+    _audio_ambiente(_tomas_ambiente(edl, inicios, 1 if ap_s else 0), 2 + extra + len(rangos), cmd, partes, mezcla,
+                    tomas_dir, que)
     partes.append("".join(mezcla) + f"amix=inputs={len(mezcla)}:normalize=0:duration=first," + limitador(total))
     audio_sobre_video(cmd, partes, salida, n_total, que, hueco_f)
 

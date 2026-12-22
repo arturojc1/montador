@@ -121,6 +121,233 @@ def crear_proyecto(base):
     return fx, d
 
 
+class TestHuellaSinEfectos(unittest.TestCase):
+    """La huella de un segmento sin campos de efectos es la de antes de que existieran (los valores esperados salen de
+    calcularla con el código anterior): ningún montaje ya renderizado se vuelve a renderizar."""
+    TRAMO = {"ruta": "/x/c.wav", "pulsos": [0.0, 0.5, 1.0, 1.5, 2.0]}
+    TOMAS = [{"archivo": "A.MP4", "entrada_s": 1.0, "salida_s": 5.0, "t_segmento_s": 0.0, "voz": True, "ancla": None,
+              "compases": 2, "trozo_entrada_s": 0.5, "trozo_salida_s": 5.5, "volumen_db": -6, "ruta": "/x/A.MP4",
+              "voz_inicio_s": 1.5, "voz_fin_s": 3.0, "voz_texto": "hola"},
+             {"archivo": "B.MP4", "entrada_s": 2.0, "salida_s": 6.0, "t_segmento_s": 4.0, "voz": False,
+              "ancla": "final", "compases": 2, "trozo_entrada_s": 2.0, "trozo_salida_s": 6.0, "ruta": "/x/B.MP4"}]
+    FOTOS = [{"archivo": "F1.jpg", "ruta": "/x/F1.jpg", "t_segmento_s": 0.0, "dur_s": 4.0},
+             {"archivo": "F2.jpg", "ruta": "/x/F2.jpg", "t_segmento_s": 4.0, "dur_s": 8.0, "giro": 90}]
+    ESPERADA = {("clips", 540, 0): "f000e0c285dd899451b597e43b9414ccf6e33bc0522e0d47ae09779b169ecf72",
+                ("clips", 1080, 12): "21708ae214c7956dcb515ad67136dd8664e1f9557cf973626a2343a5d8399f73",
+                ("fotos", 540, 0): "e8f00db780beaa37c17a8ceed01d368afa6308532555e210ad25a24b1a8e02f1",
+                ("fotos", 1080, 12): "2d08d6ce29e9534ba5ec294e0263eb387e672540aab3f40d92dc82db73316a1d"}
+
+    def setUp(self):
+        pa = mock.patch.object(montaje, "_fuentes", lambda x: {"/x/c.wav": [1, 2]})
+        pa.start()
+        self.addCleanup(pa.stop)
+
+    def x(self, tipo):
+        edl = ({"segmento": "dia1", "tipo": "clips", "titulo": "t", "frames": 200, "tomas": json.loads(json.dumps(self.TOMAS)),
+                "avisos": [], "apertura_s": 0.0} if tipo == "clips" else
+               {"segmento": "fotos", "tipo": "fotos", "titulo": "t", "frames": 300,
+                "fotos": json.loads(json.dumps(self.FOTOS)), "avisos": []})
+        return {"tramo": self.TRAMO, "edl": edl}
+
+    def test_huella_de_antes(self):
+        for (tipo, alto, hueco), esperada in self.ESPERADA.items():
+            self.assertEqual(montaje.huella(self.x(tipo), alto, hueco), esperada, (tipo, alto, hueco))
+
+    def test_cada_campo_nuevo_cambia_la_huella(self):
+        base = montaje.huella(self.x("clips"), 540)
+        for campo, valor in (("sonido", "ambiente"), ("nivel_db", -6), ("zoom", "acercar"), ("zoom_pct", 12),
+                             ("fundido_img_entrada_s", 0.5), ("fundido_img_salida_s", 0.5)):
+            x = self.x("clips")
+            x["edl"]["tomas"][1][campo] = valor
+            self.assertNotEqual(montaje.huella(x, 540), base, campo)
+        base = montaje.huella(self.x("fotos"), 540)
+        for campo, valor in (("zoom", "ninguno"), ("zoom_pct", 12), ("fundido_img_entrada_s", 0.5),
+                             ("fundido_img_salida_s", 0.5)):
+            x = self.x("fotos")
+            x["edl"]["fotos"][0][campo] = valor
+            self.assertNotEqual(montaje.huella(x, 540), base, campo)
+
+
+class TestEfectosImagen(unittest.TestCase):
+    """Zoom y fundidos de imagen del trozo y de la foto: van dentro de la cadena de cada toma, sin cambiar sus
+    fotogramas; sin campos, los filtros son los de siempre."""
+    W, H = 384, 216
+    BASE = ("[0:v]tpad=stop_mode=clone:stop_duration=2,fps=25,trim=end_frame=50,setpts=PTS-STARTPTS,"
+            "scale=960:540:")
+    CADENAS = {(1920, 1080): BASE + "flags=lanczos:out_range=tv,setsar=1,format=yuv420p[v0]",
+               (1440, 1080): BASE + "force_original_aspect_ratio=increase:flags=lanczos:out_range=tv,"
+                                    "crop=960:540,setsar=1,format=yuv420p[v0]",
+               (1080, 1920): BASE + "force_original_aspect_ratio=decrease:flags=lanczos:out_range=tv,"
+                                    "pad=960:540:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p[v0]"}
+    S = "(1-1/(1+0.008*in/25))/2"
+    FOTO = ("[0:v]transpose=1,scale=960:540:force_original_aspect_ratio=decrease:flags=lanczos,"
+            "pad=960:540:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=gbrp,loop=loop=49:size=1:start=0,"
+            f"setpts=N/25/TB,perspective=x0='W*{S}':y0='H*{S}':x1='W-W*{S}':y1='H*{S}':x2='W*{S}':"
+            f"y2='H-H*{S}':x3='W-W*{S}':y3='H-H*{S}':interpolation=cubic:sense=source:eval=frame,"
+            "trim=end_frame=50,setparams=range=tv,format=yuv420p[v0]")
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+
+    def cadena_de(self, toma, w=1920, h=1080, frames=50):
+        """La cadena de la pasada intermedia de `toma`."""
+        with mock.patch.object(render, "ffmpeg") as ff, mock.patch.object(render, "dimensiones", lambda r: (w, h)):
+            render._toma_intermedia(0, dict(toma, ruta="a.mp4", entrada_s=0.0), frames, 960, 540, 540, "i.mp4", "t")
+        args = ff.call_args[0][0]
+        return args[args.index("-filter_complex") + 1]
+
+    # --- grafo ------------------------------------------------------------------------------------------------------
+
+    def test_sin_campos_los_filtros_son_los_de_antes(self):
+        for (w, h), esperada in self.CADENAS.items():
+            for toma in ({}, {"zoom": "ninguno", "zoom_pct": 12, "fundido_img_entrada_s": 0,
+                              "fundido_img_salida_s": 0}):
+                self.assertEqual(self.cadena_de(toma, w, h), esperada, (w, h, toma))
+        for efectos in (None, {"archivo": "F.jpg", "dur_s": 2.0}):
+            self.assertEqual(fotos.cadena_foto(0, 50, 960, 540, 1, giro=90, efectos=efectos), self.FOTO)
+
+    def test_zoom_de_la_toma(self):
+        base = self.CADENAS[(1920, 1080)][:-len("[v0]")]
+        cad = self.cadena_de({"zoom": "acercar", "zoom_pct": 12})
+        self.assertTrue(cad.startswith(base + ",perspective="), cad)
+        self.assertIn("(1-1/(1+0.12*(in-1)/50))/2", cad)
+        self.assertNotIn("zoompan", cad)
+        self.assertNotIn("fade", cad)
+        self.assertIn("(1-1/(1+0.08*(1-(in-1)/50)))/2", self.cadena_de({"zoom": "alejar"}))   # 8 % por defecto
+
+    def test_fundidos_de_la_toma(self):
+        cola = lambda toma, frames=50: self.cadena_de(toma, frames=frames).split("format=yuv420p", 1)[1]
+        self.assertEqual(cola({"fundido_img_entrada_s": 0.4}), ",fade=t=in:s=0:n=10[v0]")
+        self.assertEqual(cola({"fundido_img_salida_s": 0.4}), ",fade=t=out:s=39:n=10[v0]")
+        self.assertEqual(cola({"fundido_img_entrada_s": 0.4, "fundido_img_salida_s": 0.8}),
+                         ",fade=t=in:s=0:n=10,fade=t=out:s=29:n=20[v0]")
+        # no caben (1 + 1 s en 1 s de toma): se acotan en proporción
+        self.assertEqual(cola({"fundido_img_entrada_s": 1.0, "fundido_img_salida_s": 1.0}, 25),
+                         ",fade=t=in:s=0:n=13,fade=t=out:s=12:n=12[v0]")
+        self.assertEqual(cola({"fundido_img_entrada_s": 0.75, "fundido_img_salida_s": 0.25}, 20),
+                         ",fade=t=in:s=0:n=15,fade=t=out:s=14:n=5[v0]")
+        # con un solo fotograma, el de salida es también el primero
+        for campos in ({"fundido_img_salida_s": 0.5}, {"fundido_img_entrada_s": 1.0, "fundido_img_salida_s": 1.0}):
+            self.assertEqual(cola(campos, 1), ",fade=t=in:s=0:n=1[v0]", campos)
+
+    def test_efectos_detras_del_realce_y_en_vertical(self):
+        cad = self.cadena_de({"zoom": "acercar", "realce_cara": {"cx": 0.5, "cy": 0.4, "rx": 0.25, "ry": 0.45}})
+        self.assertLess(cad.index("overlay="), cad.index("perspective="))     # la cara se amplía con la imagen
+        self.assertTrue(cad.endswith("eval=frame[v0]"), cad)
+        cad = self.cadena_de({"zoom": "acercar"}, 1080, 1920)
+        self.assertLess(cad.index("pad=960:540"), cad.index("perspective="))  # sobre el cuadro ya encajado
+
+    def test_foto_con_zoom_y_fundidos(self):
+        cad = fotos.cadena_foto(0, 50, 960, 540, 1, giro=90,
+                                efectos={"zoom": "alejar", "zoom_pct": 10, "fundido_img_entrada_s": 0.4,
+                                         "fundido_img_salida_s": 0.4})
+        self.assertNotIn("0.008", cad)
+        self.assertIn("(1-1/(1+0.1*(1-(in-1)/50)))/2", cad)
+        self.assertIn("transpose=1,scale=", cad)
+        self.assertLess(cad.index("pad="), cad.index("perspective="))
+        self.assertTrue(cad.endswith("trim=end_frame=50,fade=t=in:s=0:n=10,fade=t=out:s=39:n=10,"
+                                     "setparams=range=tv,format=yuv420p[v0]"), cad)
+        quieta = fotos.cadena_foto(0, 50, 960, 540, 1, efectos={"zoom": "ninguno"})
+        self.assertNotIn("perspective", quieta)
+        self.assertNotIn("fade", quieta)
+        # sin zoom propio, los fundidos no quitan el zoom lento de siempre
+        self.assertIn("1+0.008*in/25", fotos.cadena_foto(0, 50, 960, 540, 1,
+                                                         efectos={"fundido_img_salida_s": 0.4}))
+
+    # --- fotogramas -------------------------------------------------------------------------------------------------
+
+    def grises(self, ruta):
+        """Los fotogramas de `ruta` en el plano Y tal cual (negro = 16)."""
+        r = subprocess.run(["ffmpeg", "-v", "error", "-i", ruta, "-vf", "extractplanes=y", "-f", "rawvideo",
+                            "-pix_fmt", "gray", "-"], capture_output=True, check=True)
+        n = self.W * self.H
+        return [r.stdout[k:k + n] for k in range(0, len(r.stdout), n)]
+
+    def marco(self):
+        """Vídeo de 2 s: un cuadro blanco centrado de media anchura sobre gris; su anchura mide la escala."""
+        ruta = os.path.join(self.tmp, "marco.mp4")
+        render.ffmpeg(["-f", "lavfi", "-i", f"color=c=0x404040:s={self.W}x{self.H}:r=25:d=2,"
+                       f"drawbox=x=96:y=54:w=192:h=108:color=white:t=fill,format=yuv420p",
+                       "-c:v", "libx264", "-qp", "0", ruta])
+        return ruta
+
+    def toma(self, ruta, frames, **campos):
+        destino = os.path.join(self.tmp, "toma.mp4")
+        render._toma_intermedia(0, dict(campos, ruta=ruta, entrada_s=0.0), frames, self.W, self.H, 540, destino, "t")
+        return self.grises(destino)
+
+    def ancho(self, cuadro):
+        fila = cuadro[(self.H // 2) * self.W:(self.H // 2 + 1) * self.W]
+        return sum(v > 150 for v in fila)
+
+    def test_toma_real_zoom_y_fundidos_sin_cambiar_fotogramas(self):
+        ruta = self.marco()
+        sin = self.toma(ruta, 40)
+        con = self.toma(ruta, 40, zoom="acercar", zoom_pct=20, fundido_img_entrada_s=0.4,
+                        fundido_img_salida_s=0.4)
+        self.assertEqual((len(sin), len(con)), (40, 40))
+        self.assertLess(max(con[0]), 18)                               # negro de verdad, no gris
+        self.assertLess(max(con[-1]), 18)                              # y el último también
+        solo = self.toma(ruta, 40, zoom="acercar", zoom_pct=20)
+        self.assertEqual(self.ancho(solo[0]), self.ancho(sin[0]))      # empieza en el encuadre normal
+        self.assertAlmostEqual(self.ancho(solo[-1]), 192 * (1 + 0.2 * 39 / 40), delta=2)
+        lejos = self.toma(ruta, 40, zoom="alejar", zoom_pct=20)
+        self.assertAlmostEqual(self.ancho(lejos[0]), 192 * 1.2, delta=2)
+        self.assertAlmostEqual(self.ancho(lejos[-1]), 192 * 1.005, delta=2)
+
+    def test_fundidos_en_tomas_de_muy_pocos_fotogramas(self):
+        ruta = self.marco()
+        foto = os.path.join(self.tmp, "f.png")
+        render.ffmpeg(["-f", "lavfi", "-i", "color=white:s=300x500", "-frames:v", "1", foto])
+        destino = os.path.join(self.tmp, "foto.mp4")
+        salida = {"fundido_img_salida_s": 0.4}
+        ambos = {"fundido_img_entrada_s": 1.0, "fundido_img_salida_s": 1.0}
+        desigual = {"fundido_img_entrada_s": 1.0, "fundido_img_salida_s": 0.01}
+        for frames in (1, 2, 3, 5):
+            for campos in (salida, ambos, desigual):
+                render.ffmpeg(["-i", foto, "-filter_complex",
+                               fotos.cadena_foto(0, frames, self.W, self.H, efectos=campos), "-map", "[v0]",
+                               "-r", "25", destino])
+                for cuadros in (self.toma(ruta, frames, **campos), self.grises(destino)):
+                    self.assertEqual(len(cuadros), frames)
+                    self.assertLess(max(cuadros[-1]), 18, (frames, campos))
+                    if "fundido_img_entrada_s" in campos:
+                        self.assertLess(max(cuadros[0]), 18, (frames, campos))
+
+    def test_la_tanda_no_repite_los_efectos(self):
+        toma = {"ruta": "a.mp4", "entrada_s": 0.0, "salida_s": 2.0, "t_segmento_s": 0.0, "zoom": "acercar",
+                "fundido_img_entrada_s": 0.4, "fundido_img_salida_s": 0.4}
+        partes = []
+
+        class Basta(Exception):
+            pass
+
+        def por_tandas(frames_tomas, preparar, *a, **k):
+            partes.append(preparar(0, 0)[1])
+            raise Basta
+
+        with mock.patch.object(render, "_toma_intermedia") as intermedia, \
+                mock.patch.object(render, "video_por_tandas", por_tandas), self.assertRaises(Basta):
+            render._segmento_clips({"id": "s"}, [toma], {}, "s.mp4", 540, "t", 960, 540, 2.0, 50, [0, 50],
+                                   self.tmp, 2.0)
+        self.assertEqual(intermedia.call_args[0][1], toma)            # los efectos van en la intermedia
+        self.assertNotIn("perspective", partes[0])
+        self.assertNotIn("fade", partes[0])
+
+    def test_foto_real_con_efectos_dura_lo_mismo(self):
+        foto = os.path.join(self.tmp, "f.png")
+        render.ffmpeg(["-f", "lavfi", "-i", "color=white:s=300x500", "-frames:v", "1", foto])
+        destino = os.path.join(self.tmp, "foto.mp4")
+        for efectos in ({}, {"zoom": "alejar", "fundido_img_entrada_s": 0.2, "fundido_img_salida_s": 0.2}):
+            cad = fotos.cadena_foto(0, 30, self.W, self.H, 1, giro=90, efectos=efectos)
+            render.ffmpeg(["-i", foto, "-filter_complex", cad, "-map", "[v0]", "-r", "25", destino])
+            cuadros = self.grises(destino)
+            self.assertEqual(len(cuadros), 30)
+        self.assertLess(max(cuadros[0]), 18)
+        self.assertGreater(max(cuadros[15]), 225)
+
+
 class TestMontaje(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -593,6 +820,174 @@ class TestMontaje(unittest.TestCase):
         t[i].update(volumen_db=-29)
         self.assertIn("volume=-29dB", "".join(self.grafo(t)))
 
+    # --- sonido ambiente ------------------------------------------------------------------------------------------
+
+    GRAFO_DE_ANTES = [
+        "[1:a]aresample=48000,aformat=channel_layouts=stereo,volume=4.00dB,apad,atrim=duration=8.000,"
+        "afade=t=in:st=0:d=0.4,afade=t=out:st=5.000:d=3.000,"
+        "volume='(1-0.80047*min(clip((t-0.800)/0.15,0,1),clip((2.600-t)/0.15,0,1)))':eval=frame[mus]",
+        "[2:a]aresample=48000,aformat=channel_layouts=stereo,volume=4.00dB,afade=t=in:st=0:d=0.05,"
+        "afade=t=out:st=1.450:d=0.05,adelay=950|950[voz0]",
+        "[mus][voz0]amix=inputs=2:normalize=0:duration=first,atrim=duration=8.000,"
+        "alimiter=limit=0.708:level=0:attack=1:release=50:latency=1[aout]"]
+
+    def orden(self, tomas, audio=True, lufs=-20.0):
+        """(cmd, partes) del paso de audio de `segmento_clips`, sin codificar; sonoridad fija y `audio` para todos."""
+        x = self.preparado("dia1")
+        capturado = []
+        with mock.patch.object(render, "audio_sobre_video",
+                               lambda cmd, partes, *a, **k: capturado.append((list(cmd), list(partes)))), \
+                mock.patch.object(render, "_tanda_video", lambda *a, **k: ("x.mp4", 10)), \
+                mock.patch.object(render, "sonoridad_lufs", lambda *a, **k: lufs), \
+                mock.patch.object(render, "tiene_audio", lambda ruta: audio):
+            render.segmento_clips(self.d, x["seg"], tomas, x["tramo"], os.path.join(self.tmp, "g", "g.mp4"), 540)
+        return capturado[0]
+
+    def test_sin_campos_el_grafo_de_audio_es_el_de_antes(self):
+        cmd, partes = self.orden(self.tomas_base())
+        self.assertEqual(partes, self.GRAFO_DE_ANTES)
+        self.assertEqual(cmd.count("-i"), 3)                              # tandas, canción y la voz
+        # campos de sonido explícitos que equivalen a lo de siempre no cambian nada
+        t = self.tomas_base()
+        t[0]["sonido"], t[1]["sonido"] = "voz", "mudo"
+        self.assertEqual(self.orden(t)[1], self.GRAFO_DE_ANTES)
+
+    def test_ambiente_mezcla_el_clip_entero_sin_ducking(self):
+        t = self.tomas_base()
+        t[1]["sonido"] = "ambiente"
+        cmd, partes = self.orden(t)
+        # el clip entero (4 s desde su entrada) como una entrada más tras la voz; la música igual que antes
+        self.assertEqual(cmd[-6:], ["-ss", "0.550", "-t", "4.000", "-i", t[1]["ruta"]])
+        self.assertEqual(cmd.count("-i"), 4)
+        self.assertEqual(partes[0], self.GRAFO_DE_ANTES[0])
+        self.assertEqual(partes[1], self.GRAFO_DE_ANTES[1])
+        # −12 dB bajo la música (que queda en −16 LUFS): el clip medido en −20 LUFS baja a −28: −8 dB; fundidos de 0,2 s
+        # en su sitio del segmento (4 s)
+        self.assertEqual(partes[2], "[3:a]aresample=48000,aformat=channel_layouts=stereo,volume=-8.00dB,"
+                                    "afade=t=in:st=0:d=0.2,afade=t=out:st=3.800:d=0.2,adelay=4000|4000[amb0]")
+        self.assertTrue(partes[3].startswith("[mus][voz0][amb0]amix=inputs=3:normalize=0:duration=first,"))
+        self.assertEqual(sum("duck" in p or "eval=frame" in p for p in partes), 1)        # solo el de la voz de la toma 0
+
+    def test_ambiente_respeta_nivel_y_no_los_ajustes_de_voz(self):
+        t = self.tomas_base()
+        t[1].update(sonido="ambiente", nivel_db=-6.0)
+        _, partes = self.orden(t)
+        self.assertIn("volume=-2.00dB,afade=t=in:st=0:d=0.2,afade=t=out:st=3.800:d=0.2,adelay=4000|4000[amb0]",
+                      partes[2])
+        # volumen, ducking y fundidos son de la voz: en ambiente ni silencian ni cambian nada
+        t[1].update(volumen_db=-30, duck_db=0, fundido_entrada_s=0.5, fundido_salida_s=1.0)
+        self.assertEqual(self.orden(t)[1], partes)
+        # nivel mínimo con un clip fuerte: −16 − 30 − (−10) = −36 dB, sin recortarse
+        t[1]["nivel_db"] = -30.0
+        self.assertIn("volume=-36.00dB", self.orden(t, lufs=-10.0)[1][2])
+        # sin medida, el nivel pedido como ganancia
+        self.assertIn("volume=-30.00dB", self.orden(t, lufs=None)[1][2])
+
+    def tono(self, nombre, hz, dur=3.0):
+        ruta = os.path.join(self.tmp, nombre)
+        render.ffmpeg(["-f", "lavfi", "-i", f"sine=frequency={hz}:sample_rate=48000:duration={dur}", ruta])
+        return ruta
+
+    def pcm(self, ruta):
+        import numpy as np
+        o = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", ruta, "-ac", "1", "-ar", "48000", "-f",
+                            "f32le", "-"], capture_output=True, check=True).stdout
+        return np.frombuffer(o, dtype=np.float32)
+
+    def test_ambiente_en_tomas_muy_cortas_se_mide_una_ventana(self):
+        ruta = self.tono("corto.wav", 440)
+        lufs = render.sonoridad_lufs(ruta, 0.0, 3.0)
+        for entrada in (0.0, 1.0, 2.8):                   # al principio, en medio y pegada al final del fichero
+            c = {"ruta": ruta, "entrada_s": entrada}
+            cadena = render._cadena_ambiente(0, c, 0.0, 0.2, "a")
+            g = float(cadena.split("volume=")[1].split("dB")[0])
+            self.assertAlmostEqual(g, render.OBJETIVO_MUSICA_LUFS - 12 - lufs, delta=0.5, msg=entrada)
+
+    def test_ambiente_agrupado_suena_cada_toma_en_su_sitio(self):
+        # ffmpeg de verdad: 11 tomas (dos grupos), cada una con su tono, separadas por silencios
+        import numpy as np
+        n = render.TANDA_AMBIENTE + 3
+        hz = [300 + 150 * k for k in range(n)]
+        ambientes = [(k, {"ruta": self.tono(f"t{k}.wav", hz[k]), "entrada_s": 0.5}, 0.3 + k, 0.6) for k in range(n)]
+        tmp = tempfile.mkdtemp(dir=self.tmp)
+        cmd, partes, mezcla = [], [], []
+        render._audio_ambiente(ambientes, 0, cmd, partes, mezcla, tmp, "prueba")
+        self.assertEqual(cmd.count("-i"), 2)
+        self.assertEqual(partes, ["[0:a]adelay=300|300[amb0]", "[1:a]adelay=8300|8300[amb1]"])
+        salida = os.path.join(tmp, "mezcla.wav")
+        partes.append("".join(mezcla) + "amix=inputs=2:normalize=0:duration=longest[aout]")
+        render.ffmpeg(cmd + ["-filter_complex", ";".join(partes), "-map", "[aout]", "-c:a", "pcm_f32le", salida])
+        audio = self.pcm(salida)
+        for k in range(n):
+            trozo = audio[int((0.3 + k + 0.2) * 48000):int((0.3 + k + 0.4) * 48000)]      # sin los fundidos
+            espectro = np.abs(np.fft.rfft(trozo))
+            self.assertAlmostEqual(np.argmax(espectro) * 48000 / len(trozo), hz[k], delta=10, msg=k)
+            self.assertGreater(np.abs(trozo).max(), 0.01, k)
+            hueco = audio[int((0.3 + k + 0.65) * 48000):int((0.3 + k + 0.95) * 48000)]
+            self.assertLess(np.abs(hueco).max(initial=0.0), 0.001, k)
+
+    def test_ambiente_no_duplica_el_sonido_de_la_apertura(self):
+        t = self.tomas_base()
+        ap = {"archivo": t[0]["archivo"], "ruta": t[0]["ruta"], "entrada_s": 0.0, "salida_s": 3.0,
+              "t_segmento_s": 0.0, "voz": False, "sonido": "ambiente", "ancla": "apertura", "compases": 0}
+        cmd, partes = self.orden([ap] + [dict(x, t_segmento_s=x["t_segmento_s"] + 3.0) for x in t])
+        self.assertEqual(sum("[apert]" in p for p in partes[:-1]), 1)
+        self.assertNotIn("[amb", "".join(partes))
+        self.assertEqual(cmd.count("-i"), 4)                  # tandas, canción, apertura y voz
+
+    def test_ambiente_sin_pista_de_audio_es_silencio(self):
+        t = self.tomas_base()
+        t[1]["sonido"] = "ambiente"
+        cmd, partes = self.orden(t, audio=False)
+        self.assertNotIn("[amb0]", "".join(partes))
+        self.assertEqual(cmd.count("-i"), 3)                  # tandas, canción y la voz (sin entrada de la toma ambiente)
+        self.assertEqual(partes, self.GRAFO_DE_ANTES)
+
+    def test_ambiente_no_baja_la_musica_ni_duplica_la_voz(self):
+        # una toma sin voz y con ambiente: ni ducking ni voz de frase, y entra desde el principio del segmento
+        t = self.tomas_base()
+        t[0].update(voz=False, sonido="ambiente")
+        _, partes = self.orden(t)
+        self.assertNotIn("eval=frame", partes[0])
+        self.assertNotIn("[voz0]", "".join(partes))
+        self.assertIn("adelay=0|0[amb0]", "".join(partes))
+        # con `voz` true manda la voz (como en `elecciones.sonido_de`): sigue el ducking y no hay ambiente
+        t = self.tomas_base()
+        t[0]["sonido"] = "ambiente"
+        self.assertEqual(self.orden(t)[1], self.GRAFO_DE_ANTES)
+
+    def test_muchas_tomas_ambiente_se_agrupan(self):
+        # con más de TANDA_AMBIENTE tomas, la orden de audio del segmento no abre una entrada por toma: cada grupo se
+        # mezcla antes en un fichero y el paso final solo abre ese
+        x = self.preparado("dia1")
+        t0 = self.tomas_base()[1]
+        n = render.TANDA_AMBIENTE * 2 + 1
+        tomas = [dict(t0, sonido="ambiente", entrada_s=0.5 + k, salida_s=1.5 + k, t_segmento_s=k * 0.4,
+                      voz=False, archivo=f"v{k}") for k in range(n)]
+        mezclas = []
+
+        def falso(args, que="ffmpeg", progreso=None):
+            mezclas.append(list(args))
+            if "-filter_complex_script" in args:
+                with open(args[args.index("-filter_complex_script") + 1], encoding="utf-8") as f:
+                    mezclas[-1] = args + ["GRAFO", f.read()]
+            open(args[-1], "wb").close()
+        capturado = []
+        with mock.patch.object(render, "audio_sobre_video", lambda cmd, partes, *a, **k: capturado.append((list(cmd), list(partes)))), \
+                mock.patch.object(render, "_tanda_video", lambda *a, **k: ("x.mp4", 10)), \
+                mock.patch.object(render, "sonoridad_lufs", lambda *a, **k: -20.0), \
+                mock.patch.object(render, "tiene_audio", lambda r: True), \
+                mock.patch.object(render, "ffmpeg", falso):
+            render.segmento_clips(self.d, x["seg"], tomas, x["tramo"], os.path.join(self.tmp, "g2", "g.mp4"), 540)
+        cmd, partes = capturado[0]
+        self.assertEqual(len(mezclas), 3)                     # 8 + 8 + 1
+        self.assertEqual([m.count("-i") for m in mezclas], [8, 8, 1])
+        self.assertEqual(cmd.count("-i"), 2 + 3)              # tandas, canción y un fichero por grupo
+        # entradas: 0 tandas, 1 canción y detrás un fichero por grupo, cada uno en el inicio de su primera toma
+        self.assertEqual([p for p in partes if "[amb" in p and "amix" not in p],
+                         ["[2:a]adelay=0|0[amb0]", "[3:a]adelay=3200|3200[amb1]", "[4:a]adelay=6400|6400[amb2]"])
+        self.assertIn("[mus][amb0][amb1][amb2]amix=inputs=4", partes[-1])
+
     # --- unión por fragmentos: transición horneada, copia y tandas ------------------------------------------------
 
     def test_segmento_lleva_la_transicion_horneada(self):
@@ -823,6 +1218,38 @@ class TestMontaje(unittest.TestCase):
         self.assertEqual(h0, montaje.huella(x, 540))
         x["edl"]["tomas"][0]["volumen_db"] = -6
         self.assertNotEqual(h0, montaje.huella(x, 540))
+
+    def test_efectos_llegan_al_edl_y_a_la_huella(self):
+        """Los campos de efectos del trozo y de la foto salen en el EDL del segmento y cambian su huella; sin ellos,
+        el EDL es el de siempre."""
+        d2 = os.path.join(self.tmp, "copia efectos")
+        shutil.copytree(self.d, d2, ignore=shutil.ignore_patterns("previas", ".cache"))
+        antes_c, antes_f = (next(x for x in montaje.preparar(d2) if x["seg"]["id"] == s) for s in ("dia1", "fotos"))
+        for t in antes_c["edl"]["tomas"]:
+            self.assertFalse(set(elecciones.EFECTOS) & set(t), t)
+        for f in antes_f["edl"]["fotos"]:
+            self.assertFalse(set(elecciones.IMAGEN) & set(f), f)
+        trozos = elecciones.cargar(d2, "dia1")
+        trozos[0].update(sonido="ambiente", nivel_db=-6, zoom="acercar", zoom_pct=12, fundido_img_entrada_s=0.5)
+        trozos[0]["voz"] = False
+        trozos[1].update(fundido_img_salida_s=1.0)
+        elecciones.guardar(d2, "dia1", trozos)
+        fotos_ = elecciones.cargar_estudio(d2, "fotos")
+        fotos_["efectos"] = {fotos_["fotos"][0]: {"zoom": "alejar", "zoom_pct": 5, "fundido_img_salida_s": 0.5}}
+        elecciones.guardar_fotos(d2, "fotos", fotos_)
+        xs = {x["seg"]["id"]: x for x in montaje.preparar(d2)}
+        t0, t1 = xs["dia1"]["edl"]["tomas"]
+        self.assertEqual((t0["sonido"], t0["nivel_db"], t0["zoom"], t0["zoom_pct"], t0["fundido_img_entrada_s"]),
+                         ("ambiente", -6, "acercar", 12, 0.5))
+        self.assertEqual(t1["fundido_img_salida_s"], 1.0)
+        self.assertFalse({"sonido", "zoom", "fundido_img_entrada_s"} & set(t1))
+        f0, f1 = xs["fotos"]["edl"]["fotos"]
+        self.assertEqual((f0["zoom"], f0["zoom_pct"], f0["fundido_img_salida_s"]), ("alejar", 5, 0.5))
+        self.assertFalse(set(elecciones.IMAGEN) & set(f1), f1)
+        with open(os.path.join(d2, "edl", "dia1.json"), encoding="utf-8") as f:       # y el EDL escrito
+            self.assertEqual(json.load(f)["tomas"][0]["sonido"], "ambiente")
+        self.assertNotEqual(montaje.huella(antes_c, 540), montaje.huella(xs["dia1"], 540))
+        self.assertNotEqual(montaje.huella(antes_f, 540), montaje.huella(xs["fotos"], 540))
 
     def test_volumen_y_fundidos_en_filtros(self):
         t = self.tomas_base()

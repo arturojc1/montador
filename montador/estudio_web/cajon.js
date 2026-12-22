@@ -20,6 +20,10 @@ const CJ = {
   prueba: null,              // la prueba en el monitor: {clave del clip, archivo, s0, dur}
   timer: 0,                  // el bucle de la prueba
   raf: 0,                    // repintado pendiente del tramo visible (0 = ninguno)
+  frag: null,                // el panel «Fragmento»: {archivo, entrada (del trozo que se edita), borrador (sin trozos), otros}
+  asa: null,                 // el arrastre de un asa del panel en curso
+  finAsa: -1e9,              // cuándo acabó el último arrastre de un asa (para que su clic no mueva el monitor)
+  conservar: false,          // una edición del panel está en marcha: recargar la Línea no cierra la previsualización
 };
 
 function guardarCajon() { try { localStorage.setItem(CLAVE_CAJON, CJ.abierto ? "1" : "0"); } catch (e) { /* sin almacenamiento */ } }
@@ -32,7 +36,7 @@ function alternarCajon(abrir = !CJ.abierto, guardar = true) {
   const caj = $("#cajon"), b = $("#tl-cajon");
   if (caj) caj.hidden = !CJ.abierto;
   if (b) b.setAttribute("aria-pressed", CJ.abierto ? "true" : "false");
-  if (!CJ.abierto) { cerrarPrevia(); return; }
+  if (!CJ.abierto) { CJ.conservar = false; cerrarPrevia(); return; }
   CJ.sid = null;                       // fuerza a re-evaluar el segmento bajo el cabezal
   const x = L.items.length ? itemEn(Math.min(tiempoLinea(), L.total - 1e-3)) : null;
   actualizarCajon(x);
@@ -88,6 +92,12 @@ function vaciarCajon(texto) {
   CJ.els.clear();
   $("#cajon-lienzo").style.width = "0px";
   $("#cajon-estado").textContent = texto;
+  if (CJ.previa !== null) {                   // sin fichas no hay nada que previsualizar ni editar: se cierra todo, también el monitor
+    const c = CJ.conservar;
+    CJ.conservar = false;
+    cerrarPrevia();
+    CJ.conservar = c;
+  }
 }
 
 /** Las fichas del segmento actual; mientras se vuelve a pedir, las de antes. */
@@ -113,6 +123,7 @@ function pintarCajon() {
   $("#cajon-lienzo").style.width = `${c.fichas.length * FICHA_PASO}px`;
   pintarFichasVisibles();
   alternativasCajon();
+  if (CJ.previa !== null) pintarFragmento();        // llegó material nuevo (tras una edición, por ejemplo): el panel lo enseña
 }
 
 /** Virtualizado: solo hay en el DOM las fichas del tramo visible más un colchón; el resto no existe. */
@@ -224,7 +235,8 @@ function inicioDePrevia(v) {
 /** El vídeo del monitor reservado al material (encima de los de la Línea). */
 function videoPrevia() { return $("#lin-vm"); }
 
-function previsualizarFicha(v, desde = inicioDePrevia(v), prueba = null) {
+function previsualizarFicha(v, desde = null, prueba = null) {
+  if (desde == null) desde = prueba ? inicioDePrevia(v) : desdeDeFicha(v);
   if (!v.proxy) { const a = $("#lin-aviso"); if (a) { a.textContent = `${v.archivo}: sin proxy`; a.hidden = false; } return; }
   pausarLinea();
   const vm = videoPrevia(), src = url(v.proxy);
@@ -247,12 +259,15 @@ function previsualizarFicha(v, desde = inicioDePrevia(v), prueba = null) {
   const t = $("#cajon-titulo");
   if (t) t.textContent = `${prueba ? "Probando" : "Material"} · ${v.archivo}`;            // el nombre entero, aunque el aviso del monitor se recorte
   mostrarUsar();
+  if (prueba) ocultarFragmento(); else abrirFragmento(v);       // probar es solo mirar: sin panel; elegir una ficha lo abre
 }
 
-/** Quita la previsualización del material (al mover el cabezal, reproducir o cerrar el cajón). */
+/** Quita la previsualización del material (al mover el cabezal, reproducir o cerrar el cajón). Mientras el panel edita, recargar la
+ * Línea (que mueve el cabezal) no la quita. */
 function cerrarPrevia() {
-  if (!CJ.previa) return;
+  if (!CJ.previa || CJ.conservar) return;
   CJ.previa = null;
+  ocultarFragmento();
   CJ.token++;
   detenerPrueba();
   const vm = videoPrevia();
@@ -534,6 +549,7 @@ function limpiarGestoCajon(g) {
 
 /** Escape o `pointercancel`: la ficha vuelve al cajón sin llamar a nada. -> true si había un gesto (aunque no se hubiera movido) o una prueba que cancelar. */
 function cancelarGestoCajon() {
+  if (CJ.asa) { cancelarAsa(); return true; }                               // Esc con un asa del panel agarrada
   const g = CJ.gesto;
   if (!g) { if (!CJ.prueba) return false; cerrarPrevia(); return true; }       // sin arrastre, Escape deja de probar
   limpiarGestoCajon(g);
@@ -553,6 +569,414 @@ function fichaSoltar(g, ev) {
   else sustituirConFicha(g.v, d.ref);
 }
 
+// --- el panel «Fragmento»: edita el trozo del vídeo que se previsualiza ---------------------------------------------------------
+// Al elegir una ficha aparece a la derecha de las fichas, con los mismos controles y textos que la tarjeta de Escenas: la barra
+// del vídeo entero con asas de inicio y fin, estado, voz, orden («Después de…») y comentario. Todo va por la op `editar` (un
+// gesto = una edición, deshacible con ↶). Si el vídeo tiene varios trozos, un selector elige cuál; si no tiene ninguno, el
+// panel define un rango (borrador, solo en memoria) y «Añadir al montaje» lo manda como `nuevo`. Durante un arrastre solo se
+// mueve la barra y el monitor, una vez por fotograma; el motor se llama una vez, al soltar.
+
+const FRAG_MIN_S = 0.2;                         // lo más corto de un trozo cuando el segmento no tiene rejilla de compases
+const FRAG_PASO_S = 0.1, FRAG_PASO_GRANDE_S = 1;
+const FRAG_ESTADOS = ["elegido", "descartado", "propuesto"];
+const FRAG_SIN_DATOS = "Solo se edita aquí lo que está elegido: pulsa «Elegir»";
+
+function trozosDe(v) { return (v.rangos || []).slice().sort((a, b) => a.entrada_s - b.entrada_s); }
+
+/** El trozo que se edita al abrir el panel: el propuesto (donde empieza la previsualización); si no, el primero elegido; si no, el primero. */
+function trozoInicial(v) {
+  const rs = trozosDe(v);
+  return rs.find(r => r.estado === "propuesto") || rs.find(r => r.estado === "elegido") || rs[0] || null;
+}
+
+/** Desde dónde se previsualiza al elegir una ficha: el trozo que el panel va a editar; sin trozos, el primer hueco libre. */
+function desdeDeFicha(v) {
+  const r = trozoInicial(v);
+  return r ? r.entrada_s : inicioDePrevia(v);
+}
+
+function fichaDe(archivo) { return fichasActuales().find(f => f.archivo === archivo) || null; }
+
+/** Lo menos que puede durar un trozo: un compás (el más corto del tramo del segmento) o, sin rejilla, FRAG_MIN_S; sin pasar del vídeo. */
+function minimoFragmento(dur) {
+  const t = tramoDeCompases(CJ.segmento), m = t ? minCompasesDe(t, 1) : Infinity;
+  const min = Number.isFinite(m) && m > 0 ? m : FRAG_MIN_S;
+  return dur ? Math.min(min, dur) : min;
+}
+
+/** El rango con el que empieza «Añadir al montaje»: dos compases (como al soltar una ficha en la Línea) desde su primer hueco libre. */
+function borradorInicial(v) {
+  const dur = v.duracion_s || 0, t = tramoDeCompases(CJ.segmento);
+  const m = t ? maxCompasesDe(t, 2) : 0, largo = m > 0 ? m + MARGEN_2C : 4, min = minimoFragmento(dur);
+  let e = inicioDePrevia(v);
+  const s = dur ? Math.min(dur, e + largo) : e + largo;
+  if (dur && s - e < min) e = Math.max(0, s - min);
+  return { entrada_s: redondear(e), salida_s: redondear(s), voz: false, tras: "" };
+}
+
+/** Lo que el panel edita ahora: {v, rs, r, dur, min, entrada, salida}. `r` es el trozo del motor (con su ref) o null si el vídeo no
+ * tiene ninguno (entonces manda el borrador). null si no hay panel. El trozo se sigue por su entrada: la ref cambia al recortar. */
+function estadoFragmento() {
+  const f = CJ.frag, v = f && fichaDe(f.archivo);
+  if (!v) return null;
+  const rs = trozosDe(v), dur = v.duracion_s || 0;
+  let r = null;
+  if (rs.length) {
+    if (f.entrada == null) f.entrada = trozoInicial(v).entrada_s;
+    r = rs.reduce((a, b) => Math.abs(b.entrada_s - f.entrada) < Math.abs(a.entrada_s - f.entrada) ? b : a);
+    f.borrador = null;
+  } else if (!f.borrador) f.borrador = borradorInicial(v);
+  return { v, rs, r, dur, min: minimoFragmento(dur), entrada: r ? r.entrada_s : f.borrador.entrada_s, salida: r ? r.salida_s : f.borrador.salida_s };
+}
+
+/** Voz, orden y comentario del trozo: los de su clip en la Línea si está elegido (el material solo trae el rango y el estado). */
+function datosDelTrozo(r) {
+  const x = L.items.find(i => i.tipo === "video" && i.seg.id === CJ.sid && refDe(i) === r.ref);
+  if (x) return { conocido: true, voz: !!x.toma.voz, tras: x.toma.tras == null ? null : x.toma.tras, comentario: x.toma.comentario || "" };
+  if ("voz" in r) return { conocido: true, voz: !!r.voz, tras: r.tras == null ? null : r.tras, comentario: r.comentario || "" };
+  return { conocido: false, voz: false, tras: null, comentario: "" };
+}
+
+function abrirFragmento(v) {
+  cambiarComentarioFragmento();                  // un comentario tecleado y sin confirmar no se pierde al cambiar de ficha
+  const r = trozoInicial(v);
+  CJ.frag = { archivo: v.archivo, entrada: r ? r.entrada_s : null, borrador: null, otros: [] };
+  pintarFragmento();
+}
+
+function ocultarFragmento() {
+  cancelarAsa();
+  cambiarComentarioFragmento();                  // ni al cerrar el panel (mover el cabezal cierra antes de que el campo pierda el foco)
+  CJ.frag = null;
+  const p = $("#frag");
+  if (p) p.hidden = true;
+}
+
+function pct(x, dur) { return `${(dur ? limitar(x / dur * 100, 0, 100) : 0).toFixed(2)}%`; }
+
+/** Coloca el rango, las asas y el texto de los tiempos (lo único que se mueve mientras se arrastra). */
+function situarFragmento(entrada, salida, dur) {
+  const rg = $("#frag-rango"), a1 = $("#frag-asa-entrada"), a2 = $("#frag-asa-salida");
+  const e = pct(entrada, dur), s = pct(salida, dur);
+  rg.style.left = e; rg.style.width = `${(Math.max(0, (salida - entrada) / (dur || 1)) * 100).toFixed(2)}%`;
+  a1.style.left = e; a2.style.left = s;
+  for (const [a, v] of [[a1, entrada], [a2, salida]]) {
+    a.setAttribute("aria-valuemin", "0"); a.setAttribute("aria-valuemax", String(dur));
+    a.setAttribute("aria-valuenow", String(v)); a.setAttribute("aria-valuetext", seg(v, 2));
+  }
+  $("#frag-tiempos").textContent = `${num(entrada, 2)} – ${num(salida, 2)} s · Rango ${seg(salida - entrada, 2)}`;
+}
+
+function opcion(valor, texto) {
+  const o = document.createElement("option");
+  o.value = valor; o.textContent = texto;
+  return o;
+}
+
+/** Rellena «Orden» con los clips del segmento (como `opcionesTras` de Escenas): en su hora, al principio o tras otro clip. */
+function opcionesTrasFragmento(e, datos) {
+  const sel = $("#frag-tras");
+  sel.textContent = "";
+  sel.append(opcion("", "En su hora"), opcion("inicio", "Al principio del segmento"));
+  const propia = e.r ? e.r.ref : null;
+  const otros = L.items.filter(i => i.tipo === "video" && i.seg.id === CJ.sid && !(i.toma && i.toma.ancla === "apertura") && refDe(i) !== propia);
+  const actual = e.r ? datos.tras : CJ.frag.borrador.tras;
+  const objeto = actual && typeof actual === "object" ? actual : null;
+  let marcado = actual === "inicio" ? "inicio" : "";
+  for (const i of otros) {
+    const tm = i.toma, ref = refDe(i), ent = tm.trozo_entrada_s != null ? tm.trozo_entrada_s : tm.entrada_s;
+    const f = fichaDe(tm.archivo);
+    sel.append(opcion(ref, `Después de ${f && f.hora || ""} ${tm.archivo} (${num(ent, 1)} s)`.replace(/\s+/g, " ")));
+    if (typeof actual === "string" && actual === ref) marcado = ref;
+    if (objeto && objeto.archivo === tm.archivo && Math.abs(objeto.entrada_s - ent) < 0.6) marcado = ref;
+  }
+  if (objeto && !marcado) {                       // va tras un trozo que ya no está elegido
+    marcado = `fuera:${objeto.archivo}`;
+    sel.append(opcion(marcado, `Después de ${objeto.archivo} (${num(objeto.entrada_s, 1)} s) · ya no está elegido`));
+  }
+  if (!e.r && typeof actual === "string" && actual && actual !== "inicio" && actual !== marcado) CJ.frag.borrador.tras = "";   // el clip ya no está
+  sel.value = marcado;
+  sel.disabled = e.r ? !(e.r.estado === "elegido" && datos.conocido) : !e.dur;
+  sel.title = e.r && sel.disabled ? "Solo un trozo elegido tiene sitio en el montaje" : "Dónde va en el montaje: en su hora (orden cronológico) o fuera de orden";
+}
+
+/** Repinta el panel con el trozo que toca (o el borrador). Solo corre al elegir una ficha, al cambiar de trozo y al llegar material. */
+function pintarFragmento() {
+  const p = $("#frag");
+  if (!p) return;
+  const e = CJ.previa === null ? null : estadoFragmento();
+  if (!e) { p.hidden = true; return; }
+  p.hidden = false;
+  const f = CJ.frag, c = CJ.cache.get(CJ.sid), { r, rs, dur } = e;
+  p.classList.toggle("ocupado", (typeof EDL !== "undefined" && EDL.ocupado) || !!(c && c.estado === "cargando"));
+  const datos = r ? datosDelTrozo(r) : null;
+  // qué trozo: un selector si el vídeo tiene varios
+  const sel = $("#frag-trozo");
+  sel.hidden = rs.length < 2;
+  if (rs.length > 1) {
+    sel.textContent = "";
+    rs.forEach((z, k) => sel.append(opcion(z.ref, `${k + 1}. ${num(z.entrada_s, 1)}–${num(z.salida_s, 1)} s · ${z.estado}`)));
+    sel.value = r.ref;
+  }
+  // la barra: el trozo que se edita y, más tenues, los demás del mismo vídeo
+  const barra = $("#frag-barra"), rango = $("#frag-rango");
+  barra.classList.toggle("sin-duracion", !dur);
+  for (const x of f.otros) x.remove();
+  f.otros = [];
+  if (dur) {
+    for (const z of rs) {
+      if (z === r) continue;
+      const i = document.createElement("i");
+      i.className = `frag-otro ${z.estado}`;
+      i.style.left = pct(z.entrada_s, dur); i.style.width = pct(z.salida_s - z.entrada_s, dur);
+      barra.append(i); f.otros.push(i);
+    }
+  }
+  rango.className = `frag-rango ${r ? r.estado : "borrador"}`;
+  rango.title = r ? `${r.ref} · ${r.estado}` : "Rango por añadir al montaje";
+  situarFragmento(e.entrada, e.salida, dur);
+  // los controles
+  $("#frag-anadir").hidden = !!r;
+  $("#frag-anadir").disabled = !dur;
+  for (const est of FRAG_ESTADOS) {
+    const b = $(`#frag-estado-${est}`);
+    b.classList.toggle("activo", !!r && r.estado === est);
+    b.setAttribute("aria-pressed", String(!!r && r.estado === est));
+    b.disabled = !r;
+    b.title = r ? "" : "Añade el rango al montaje para darle un estado";
+  }
+  const voz = $("#frag-voz"), com = $("#frag-comentario");
+  voz.checked = r ? datos.voz : f.borrador.voz;
+  voz.disabled = r ? !datos.conocido : !dur;
+  voz.title = r && !datos.conocido ? FRAG_SIN_DATOS : "El fragmento lleva su voz (cuenta para las frases)";
+  com.value = r ? datos.comentario : "";
+  com.disabled = !r || !datos.conocido;
+  com.title = !r ? "Disponible cuando el fragmento esté en el montaje" : !datos.conocido ? FRAG_SIN_DATOS : "Nota sobre este fragmento (no cambia el montaje)";
+  opcionesTrasFragmento(e, datos);
+}
+
+/** Manda una edición del panel por la op `editar` y recarga la Línea; mientras tanto, la previsualización se queda. Si el motor la
+ * rechaza, el mensaje sale en la barra de estado de la Línea (lo dice `aplicarEdicion`) y el panel vuelve a lo que hay. */
+async function editarFragmento(cuerpo, entrada = null) {
+  const f = CJ.frag;
+  if (!f || (typeof EDL !== "undefined" && EDL.ocupado)) return false;
+  const antes = f.entrada;
+  if (entrada != null) f.entrada = entrada;          // por adelantado: el material nuevo puede llegar enseguida y ha de encontrar el trozo; si el motor no acepta, vuelve
+  CJ.conservar = true;
+  $("#frag").classList.add("ocupado");
+  let ok = false;
+  try { ok = await aplicarEdicion(cuerpo, cuerpo.refs || []); }
+  finally { CJ.conservar = false; }
+  if (!ok && entrada != null && CJ.frag === f) f.entrada = antes;
+  if (CJ.frag) pintarFragmento();          // rechazado: lo de antes; aceptado: lo de antes hasta que llegue el material nuevo
+  return ok;
+}
+
+/** El monitor, a un punto del vídeo (y reproduciendo si se pide). */
+function irEnMonitor(t, reproducir = false) {
+  const vm = videoPrevia();
+  vm.currentTime = t;
+  if (reproducir) vm.play().catch(() => {});
+}
+
+function elegirTrozoFragmento(ref) {
+  const e = estadoFragmento(), z = e && e.rs.find(x => x.ref === ref);
+  if (!z) return;
+  CJ.frag.entrada = z.entrada_s;
+  irEnMonitor(z.entrada_s, true);
+  pintarFragmento();
+}
+
+function cambiarEstadoFragmento(estado) {
+  const e = estadoFragmento();
+  if (!e || !e.r || e.r.estado === estado) return false;
+  return editarFragmento({ accion: "estado", refs: [e.r.ref], estado });
+}
+
+function cambiarVozFragmento() {
+  const e = estadoFragmento();
+  if (!e) return false;
+  const on = $("#frag-voz").checked === true;
+  if (!e.r) { CJ.frag.borrador.voz = on; return false; }
+  return editarFragmento({ accion: "voz", refs: [e.r.ref], on });
+}
+
+function cambiarTrasFragmento() {
+  const e = estadoFragmento(), valor = String($("#frag-tras").value || "");
+  if (!e) return false;
+  if (valor.startsWith("fuera:")) { pintarFragmento(); return false; }       // «ya no está elegido»: no es un destino
+  if (!e.r) { CJ.frag.borrador.tras = valor; return false; }
+  const refs = [e.r.ref];
+  return editarFragmento(valor === "" ? { accion: "mover", refs, en_su_hora: true }
+    : valor === "inicio" ? { accion: "mover", refs, inicio: true } : { accion: "mover", refs, tras: valor });
+}
+
+function cambiarComentarioFragmento() {
+  const e = estadoFragmento();
+  if (!e || !e.r) return false;
+  const texto = String($("#frag-comentario").value || ""), datos = datosDelTrozo(e.r);
+  if (!datos.conocido || texto.trim() === datos.comentario.trim()) return false;
+  return editarFragmento({ accion: "comentario", refs: [e.r.ref], texto });
+}
+
+function anadirFragmento() {
+  const e = estadoFragmento();
+  if (!e || e.r || !e.dur) return false;
+  const b = CJ.frag.borrador, cuerpo = { accion: "nuevo", sid: CJ.sid, archivo: e.v.archivo, entrada_s: b.entrada_s, salida_s: b.salida_s };
+  if (b.voz) cuerpo.voz = true;
+  if (b.tras === "inicio") cuerpo.inicio = true; else if (b.tras) cuerpo.tras = b.tras;
+  return editarFragmento(cuerpo, b.entrada_s);
+}
+
+// --- las asas ---------------------------------------------------------------------------------------------------------------
+/** Entre qué valores se mueve el asa: el inicio no pasa del fin menos el mínimo, y el fin no baja del inicio más el mínimo (ni del vídeo). */
+function limitesDeAsa(lado, e) {
+  const [lo, hi] = lado === "entrada" ? [0, Math.max(0, e.salida - e.min)] : [Math.min(e.dur, e.entrada + e.min), e.dur];
+  return [Math.ceil(lo * 100 - 1e-6) / 100, Math.floor(hi * 100 + 1e-6) / 100];       // las centésimas hacia dentro: ni menos del mínimo ni más allá del vídeo
+}
+
+const aCentesimas = t => Math.round(t * 100) / 100;
+
+/** Dónde estaba el monitor (y si sonaba), para devolverlo ahí si el gesto se cancela o el motor lo rechaza. */
+function monitorAhora() {
+  const vm = videoPrevia();
+  return { t: vm.currentTime, sonando: !vm.paused };
+}
+
+function restaurarMonitor(m) {
+  const vm = videoPrevia();
+  vm.currentTime = m.t;
+  if (m.sonando) vm.play().catch(() => {}); else vm.pause();
+}
+
+function asaPulsar(ev, lado) {
+  if (ev.button !== 0 || CJ.asa || (typeof EDL !== "undefined" && EDL.ocupado)) return;
+  const e = estadoFragmento();
+  if (!e || !e.dur) return;
+  const el = $(`#frag-asa-${lado}`), r = $("#frag-barra").getBoundingClientRect();
+  const g = { lado, el, e, sid: CJ.sid, archivo: e.v.archivo, x0: ev.clientX, ancho: r.width || 1, ini: lado === "entrada" ? e.entrada : e.salida, t: null, activo: false, id: ev.pointerId, raf: 0, previo: monitorAhora() };
+  g.mover = x => asaMover(g, x);
+  g.soltar = x => asaSoltar(g, x);
+  g.cancelar = () => { if (CJ.asa === g) cancelarAsa(); };
+  if (el && typeof el.addEventListener === "function") el.addEventListener("lostpointercapture", g.cancelar);
+  CJ.asa = g;
+  document.addEventListener("pointermove", g.mover);
+  document.addEventListener("pointerup", g.soltar);
+  document.addEventListener("pointercancel", g.cancelar);
+  try { if (el && typeof el.setPointerCapture === "function") el.setPointerCapture(ev.pointerId); } catch (x) { /* sin captura */ }
+}
+
+function valorDeAsa(g, x) {
+  const [lo, hi] = limitesDeAsa(g.lado, g.e);
+  return aCentesimas(limitar(g.ini + (x - g.x0) / g.ancho * g.e.dur, lo, hi));
+}
+
+function asaMover(g, ev) {
+  if (CJ.asa !== g) return;
+  if (ev.buttons === 0 || CJ.sid !== g.sid || CJ.previa !== g.archivo) { cancelarAsa(); return; }      // sin botón pulsado, o ya es otro segmento o vídeo
+  if (!g.activo) {
+    if (Math.abs(ev.clientX - g.x0) < 1) return;
+    g.activo = true;
+    videoPrevia().pause();
+  }
+  g.t = valorDeAsa(g, ev.clientX);
+  if (!g.raf) g.raf = requestAnimationFrame(() => { g.raf = 0; if (CJ.asa === g) pintarAsa(g); });
+}
+
+/** Lo único que se hace por fotograma al arrastrar: mover rango, asa y texto, y llevar el monitor al punto del asa. */
+function pintarAsa(g) {
+  situarFragmento(g.lado === "entrada" ? g.t : g.e.entrada, g.lado === "salida" ? g.t : g.e.salida, g.e.dur);
+  videoPrevia().currentTime = g.t;
+}
+
+function limpiarAsa(g) {
+  document.removeEventListener("pointermove", g.mover);
+  document.removeEventListener("pointerup", g.soltar);
+  document.removeEventListener("pointercancel", g.cancelar);
+  if (g.el && typeof g.el.removeEventListener === "function") g.el.removeEventListener("lostpointercapture", g.cancelar);
+  if (g.raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(g.raf);
+  g.raf = 0;
+  try { if (g.el && typeof g.el.releasePointerCapture === "function") g.el.releasePointerCapture(g.id); } catch (x) { /* ya soltada */ }
+  if (g.el && typeof g.el.blur === "function") g.el.blur();       // el foco es para el teclado: tras arrastrar con el puntero, Espacio y Ctrl+Z vuelven a la Línea
+  if (CJ.asa === g) CJ.asa = null;
+}
+
+/** Escape, `pointercancel` o captura perdida: el asa vuelve a su sitio sin llamar a nada. */
+function cancelarAsa() {
+  const g = CJ.asa;
+  if (!g) return false;
+  limpiarAsa(g);
+  if (g.activo) { restaurarMonitor(g.previo); pintarFragmento(); }
+  return true;
+}
+
+function asaSoltar(g, ev) {
+  if (CJ.asa !== g) return;
+  if (g.activo && ev && ev.clientX != null) g.t = valorDeAsa(g, ev.clientX);
+  const mismo = CJ.sid === g.sid && CJ.previa === g.archivo;
+  limpiarAsa(g);
+  CJ.finAsa = performance.now();
+  if (!g.activo || !mismo || Math.abs(g.t - g.ini) < 0.005) {                    // sin moverse o sin cambio: nada que mandar
+    if (g.activo) { if (mismo) restaurarMonitor(g.previo); pintarFragmento(); }
+    return;
+  }
+  confirmarAsa(g.lado, g.t, g.previo);
+}
+
+/** Aplica un valor nuevo de inicio o fin: un `ajustar` (una sola edición) o, sin trozos, el borrador. El monitor enseña el cambio:
+ * el principio del rango, o el último segundo y medio antes del fin (como Escenas). */
+async function confirmarAsa(lado, t, previo = monitorAhora()) {
+  const e = estadoFragmento();
+  if (!e) return false;
+  const ent = lado === "entrada" ? t : e.entrada, sal = lado === "salida" ? t : e.salida;
+  irEnMonitor(lado === "entrada" ? ent : Math.max(ent, sal - 1.5), true);
+  if (!e.r) {
+    CJ.frag.borrador.entrada_s = ent; CJ.frag.borrador.salida_s = sal;
+    pintarFragmento();
+    return true;
+  }
+  const ok = await editarFragmento({ accion: "ajustar", refs: [e.r.ref], [lado]: t }, ent);
+  if (!ok && CJ.previa !== null) restaurarMonitor(previo);               // el motor no lo acepta: el monitor vuelve a donde estaba
+  return ok;
+}
+
+/** ← y → con el asa enfocada: 0,1 s (con Mayús, 1 s); Inicio y Fin, hasta el límite. Cada pulsación es una edición. */
+function asaTecla(ev, lado) {
+  const d = ev.key === "ArrowLeft" ? -1 : ev.key === "ArrowRight" ? 1 : 0, extremo = ev.key === "Home" ? 0 : ev.key === "End" ? 1 : -1;
+  if ((!d && extremo < 0) || CJ.asa || ev.ctrlKey || ev.metaKey || ev.altKey || (typeof EDL !== "undefined" && EDL.ocupado)) return;
+  const e = estadoFragmento();
+  if (!e || !e.dur) return;
+  if (typeof ev.preventDefault === "function") ev.preventDefault();
+  const [lo, hi] = limitesDeAsa(lado, e), actual = lado === "entrada" ? e.entrada : e.salida;
+  const t = extremo >= 0 ? (extremo ? hi : lo) : aCentesimas(limitar(actual + d * (ev.shiftKey ? FRAG_PASO_GRANDE_S : FRAG_PASO_S), lo, hi));
+  if (Math.abs(t - actual) >= 0.005) confirmarAsa(lado, t);
+}
+
+/** Clic en la barra: el monitor va a ese punto del vídeo (no tras soltar un asa). */
+function clicBarraFragmento(ev) {
+  if (performance.now() - CJ.finAsa < 150) return;
+  const e = estadoFragmento();
+  if (!e || !e.dur) return;
+  const r = $("#frag-barra").getBoundingClientRect();
+  if (!r.width) return;
+  irEnMonitor(limitar((ev.clientX - r.left) / r.width, 0, 1) * e.dur);
+}
+
+function iniciarFragmento() {
+  const ap = (id, tipo, f) => { const e = $(id); if (e) e.addEventListener(tipo, f); };
+  for (const est of FRAG_ESTADOS) ap(`#frag-estado-${est}`, "click", () => cambiarEstadoFragmento(est));
+  ap("#frag-voz", "change", cambiarVozFragmento);
+  ap("#frag-tras", "change", cambiarTrasFragmento);
+  ap("#frag-comentario", "change", cambiarComentarioFragmento);
+  ap("#frag-trozo", "change", () => elegirTrozoFragmento($("#frag-trozo").value));
+  ap("#frag-anadir", "click", anadirFragmento);
+  ap("#frag-barra", "click", clicBarraFragmento);
+  for (const lado of ["entrada", "salida"]) {
+    ap(`#frag-asa-${lado}`, "pointerdown", ev => asaPulsar(ev, lado));
+    ap(`#frag-asa-${lado}`, "keydown", ev => asaTecla(ev, lado));
+  }
+}
+
 function iniciarCajon() {
   const b = $("#tl-cajon"), lista = $("#cajon-lista");
   if (!b || !lista) return;
@@ -566,6 +990,7 @@ function iniciarCajon() {
   };
   lista.addEventListener("scroll", repintar);
   window.addEventListener("resize", repintar);
+  iniciarFragmento();
   alternarCajon(leerCajon(), false);
 }
 iniciarCajon();

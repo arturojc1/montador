@@ -105,6 +105,7 @@ try {
         <video id="lin-vb" playsinline preload="auto" muted hidden></video>
         <video id="lin-vm" class="previa-material" playsinline preload="auto" hidden></video>
         <img id="lin-foto" alt="" hidden>
+        <div id="lin-negro" class="lin-negro" aria-hidden="true"></div>
       </div>
       <audio id="lin-audio" preload="auto"></audio>
       <div id="lin-ayuda" class="lin-ayuda" role="dialog" aria-label="Atajos de teclado" hidden>
@@ -184,7 +185,32 @@ try {
       </div>
       <div id="cajon" class="cajon" hidden>
         <div class="cajon-cab"><span id="cajon-titulo" class="rotulo">Material del segmento</span><span id="cajon-estado" class="cajon-estado" role="status"></span><button id="cajon-usar" type="button" class="primario" hidden title="Sustituye el clip elegido por lo que estás probando">Usar aquí</button><button id="cajon-parar" type="button" hidden title="Deja de probar (Esc o mover el cabezal)">Parar</button></div>
-        <div id="cajon-lista" class="cajon-lista"><div id="cajon-lienzo" class="cajon-lienzo"></div></div>
+        <div class="cajon-cuerpo">
+          <div id="cajon-lista" class="cajon-lista"><div id="cajon-lienzo" class="cajon-lienzo"></div></div>
+          <section id="frag" class="frag" aria-label="Fragmento" hidden>
+            <div class="frag-cab">
+              <span class="rotulo">Fragmento</span>
+              <select id="frag-trozo" class="frag-trozo" aria-label="Trozo de este vídeo que se edita" title="Este vídeo tiene varios trozos en el montaje: elige cuál se edita" hidden></select>
+              <span id="frag-tiempos" class="frag-tiempos"></span>
+              <button id="frag-anadir" type="button" class="primario" hidden title="Mete este rango en el montaje como un trozo nuevo, en su hora">Añadir al montaje</button>
+            </div>
+            <div id="frag-barra" class="frag-barra" title="El vídeo entero. Arrastra las asas para cambiar el inicio y el fin; clic: ir a ese punto del vídeo">
+              <div id="frag-rango" class="frag-rango"></div>
+              <div id="frag-asa-entrada" class="frag-asa entrada" role="slider" tabindex="0" aria-label="Inicio del fragmento" title="Inicio (← → ajustan 0,1 s; con Mayús, 1 s)"></div>
+              <div id="frag-asa-salida" class="frag-asa salida" role="slider" tabindex="0" aria-label="Fin del fragmento" title="Fin (← → ajustan 0,1 s; con Mayús, 1 s)"></div>
+            </div>
+            <div class="frag-fila">
+              <div id="frag-estado" class="grupo estado" role="group" aria-label="Estado">
+                <button id="frag-estado-elegido" type="button" data-estado="elegido">Elegir</button>
+                <button id="frag-estado-descartado" type="button" data-estado="descartado">Descartar</button>
+                <button id="frag-estado-propuesto" type="button" data-estado="propuesto">Propuesto</button>
+              </div>
+              <label class="casilla"><input type="checkbox" id="frag-voz"> <span class="rotulo">Con voz</span></label>
+              <label class="frag-orden"><span class="etq">Orden</span> <select id="frag-tras" title="Dónde va en el montaje: en su hora (orden cronológico) o fuera de orden"></select></label>
+              <input id="frag-comentario" class="frag-comentario" type="text" maxlength="2000" aria-label="Comentario" title="Nota sobre este fragmento (no cambia el montaje)" placeholder="Comentario">
+            </div>
+          </section>
+        </div>
       </div>
       <div class="tl-cuerpo">
         <div id="tl-herr" class="tl-herr" role="toolbar" aria-label="Herramientas de la línea" aria-orientation="vertical">
@@ -528,5 +554,6 @@ try {
 <script src="edicion_linea.js"></script>
 <script src="inspector.js"></script>
 <script src="cajon.js"></script>
+<script src="banco.js"></script>
 </body>
 </html>

@@ -2725,6 +2725,644 @@ class TestCambioDeToma(unittest.TestCase):
             self.assertEqual(a["foto"]["pausados"], [True, True])
 
 
+PARIDAD_FUNDIDOS = [(300, 0.5, 1), (60, 1, 1), (30, 1, 1), (15, 1, 0.5), (90, 0, 0.3), (90, 0.3, 0)]      # (fotogramas, entrada, salida)
+
+ARNES_EFECTOS = r"""
+const fs = require("fs"), vm = require("vm");
+function U() {
+  const guardado = {};
+  return new Proxy(function () {}, {
+    get(t, k) {
+      if (k in guardado) return guardado[k];
+      if (k === Symbol.toPrimitive) return () => 0;
+      if (k === Symbol.iterator) return function* () {};
+      if (k === "then") return undefined;
+      if (k === "length") return 0;
+      return (guardado[k] = U());
+    },
+    set(t, k, v) { guardado[k] = v; return true; },
+    apply() { return U(); },
+    construct() { return U(); },
+  });
+}
+async function fetch() { return { status: 200, json: async () => ({}) }; }
+let ahora = 1000;
+const PARIDAD = JSON.parse(process.argv[process.argv.length - 2]);
+// un style que anota cada escritura (para comprobar que un clip sin efectos no escribe nada)
+function estilo(escrituras) { return new Proxy({}, { set(t, k, v) { t[k] = v; if (escrituras) escrituras.push([k, v]); return true; } }); }
+function video(nombre) {
+  const clases = new Set(), v = {
+    nombre, hidden: true, dataset: {}, style: estilo(), readyState: 0, seeking: false, paused: true, muted: true, volume: 1, _ct: 0,
+    classList: { add: c => clases.add(c), remove: c => clases.delete(c), contains: c => clases.has(c),
+                 toggle: (c, on) => { if (on) clases.add(c); else clases.delete(c); } },
+    get currentTime() { return v._ct; }, set currentTime(x) { v._ct = x; },
+    set src(s) { v._src = s; v.readyState = 0; }, get src() { return v._src; },
+    play() { v.paused = false; return Promise.resolve(); }, pause() { v.paused = true; },
+    addEventListener() {}, removeEventListener() {},
+    cargar(ct) { v.readyState = 4; v._ct = ct; },
+  };
+  return v;
+}
+const va = video("a"), vb = video("b");
+const foto = { hidden: true, dataset: {}, style: estilo(), src: "" };
+const escNegro = [], negro = { style: estilo(escNegro) };
+const audio = { dataset: {}, style: {}, muted: false, volume: 1, paused: true, readyState: 4, currentTime: 0, play() { audio.paused = false; return Promise.resolve(); }, pause() { audio.paused = true; } };
+const els = { "#lin-va": va, "#lin-vb": vb, "#lin-foto": foto, "#lin-negro": negro, "#lin-audio": audio };
+const document = U();
+document.querySelector = sel => els[sel] || (els[sel] = U());
+const window = U(); window.__TAURI__ = undefined;
+let rafs = [];
+const ctx = vm.createContext({
+  document, window, location: { hash: "" }, fetch, confirm: () => true, performance: { now: () => ahora },
+  setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(),
+  requestAnimationFrame: f => { rafs.push(f); return rafs.length; }, cancelAnimationFrame: () => {},
+  console, Date, Math, JSON, Promise, Map, Set, Array, Object, Number, String, Infinity, Symbol,
+});
+vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
+const run = code => vm.runInContext(code, ctx);
+const esperar = () => new Promise(r => setImmediate(r));
+const musica = { audio: "m.mp3", ganancia_db: -6, duracion_s: 200, desde_s: 0 };
+const seg = { id: "d1", titulo: "Día 1", inicio_s: 0, apertura_s: 0, musica };
+const segF = { id: "f1", titulo: "Fotos", inicio_s: 30, apertura_s: 0, musica: null };
+const toma = (archivo, entrada, extra = {}) => ({ archivo, proxy: "proxies/" + archivo, entrada_s: entrada, salida_s: entrada + 10, voz: false, ancla: null, ...extra });
+const fot = (archivo, extra = {}) => ({ archivo, id: "i" + archivo[0], giro: 0, ...extra });
+const adelantar = (s) => { ahora += s * 1000; run(`pintarLinea()`); };
+const quietos = () => ({ delante: [va, vb].filter(v => v.classList.contains("delante")).map(v => v.nombre) });
+(async () => {
+  for (let k = 0; k < 20; k++) await esperar();
+  run(`L.items = [
+    { clave: "d1#0", tipo: "video", seg: ${JSON.stringify(seg)}, ini: 0, fin: 10, toma: ${JSON.stringify(toma("A.mp4", 10))} },
+    { clave: "d1#1", tipo: "video", seg: ${JSON.stringify(seg)}, ini: 10, fin: 20, toma: ${JSON.stringify(toma("B.mp4", 20, { sonido: "ambiente", nivel_db: -6, volumen_db: -30, duck_db: -20, fundido_entrada_s: 1, fundido_salida_s: 1, zoom: "acercar", zoom_pct: 10, fundido_img_entrada_s: 2, fundido_img_salida_s: 2 }))} },
+    { clave: "d1#2", tipo: "video", seg: ${JSON.stringify(seg)}, ini: 20, fin: 30, toma: ${JSON.stringify(toma("C.mp4", 40, { voz: true, sonido: "voz", voz_inicio_s: 41, voz_fin_s: 48, zoom: "ninguno" }))} },
+    { clave: "f1#0", tipo: "foto", seg: ${JSON.stringify(segF)}, ini: 30, fin: 40, foto: ${JSON.stringify(fot("a.jpg", { zoom: "alejar", zoom_pct: 20, fundido_img_salida_s: 1 }))} },
+    { clave: "f1#1", tipo: "foto", seg: ${JSON.stringify(segF)}, ini: 40, fin: 50, foto: ${JSON.stringify(fot("b.jpg", { zoom: null }))} },
+    { clave: "f1#2", tipo: "foto", seg: ${JSON.stringify(segF)}, ini: 50, fin: 60, foto: ${JSON.stringify(fot("c.jpg", { zoom: null, fundido_img_entrada_s: 1 }))} },
+    { clave: "f1#3", tipo: "foto", seg: ${JSON.stringify(segF)}, ini: 60, fin: 70, foto: ${JSON.stringify(fot("d.jpg", { zoom: "ninguno" }))} },
+  ]; L.total = 70; L.t = 0; st.pestana = "linea";`);
+  const res = { constantes: run(`EFECTOS_CONST`) };
+  const m = (modo, pct, t, d) => run(`factorZoom(${JSON.stringify(modo)}, ${pct}, ${t}, ${d})`);
+  res.zoom = { acercar: [m("acercar", 10, 0, 10), m("acercar", 10, 5, 10), m("acercar", 10, 10, 10)],
+               alejar: [m("alejar", 10, 0, 10), m("alejar", 10, 5, 10), m("alejar", 10, 10, 10)],
+               defecto: m("acercar", undefined, 10, 10), ninguno: m("ninguno", 10, 5, 10), fuera: [m("acercar", 10, -3, 10), m("acercar", 10, 99, 10)] };
+  const f = (t, d, e, s) => run(`opacidadFundido(${t}, ${d}, ${e}, ${s})`);
+  res.fundido = { entrada: [f(0, 10, 2, 0), f(1, 10, 2, 0), f(2, 10, 2, 0), f(9, 10, 2, 0)], salida: [f(5, 10, 0, 2), f(9, 10, 0, 2), f(10, 10, 0, 2)],
+                  ninguno: f(0, 10, 0, 0), acotado: [f(2, 4, 3, 3), f(1.2, 4, 3, 3)] };   // 3 + 3 > 4: 2 y 2 → en t = 1 vale 0,5; en 2, 1; en 1,2 → 0,6
+  res.paridad = { zoom: {}, fundidos: PARIDAD.map(([n, e, s]) => Array.from({ length: n }, (_, i) => f(i / 25, n / 25, e, s))) };
+  for (const [modo, pct] of [["acercar", 8], ["alejar", 20]]) for (const i of [0, 1, 45, 89]) res.paridad.zoom[`${modo} ${i}`] = m(modo, pct, i / 30, 3);
+  const g = (t, d, nivel) => run(`gananciaAmbiente(${JSON.stringify(nivel == null ? {} : { nivel_db: nivel })}, ${t}, ${d}, 1)`);
+  res.ambiente = { defecto: g(5, 10), nivel: g(5, 10, -6), entrada: [g(0, 10), g(0.1, 10), g(0.2, 10)], salida: [g(9.9, 10), g(10, 10)], corta: g(0.5, 1) };
+
+  // --- reproducir un clip sin efectos: no se escribe nada nuevo ---
+  run(`buscarLinea(2)`); va.cargar(12); run(`pintarLinea()`);
+  run(`reproducirLinea()`); escNegro.length = 0;
+  for (let i = 0; i < 5; i++) adelantar(0.5);
+  res.sin_efectos = { negro: escNegro.length, ef: run(`L.efNegro === 0`), will: va.style.willChange === undefined, transform: va.style.transform,
+                      muda: va.muted, delante: quietos().delante };
+
+  // --- el clip B: zoom, fundido y ambiente, solo mientras suena ---
+  run(`pausarLinea(); buscarLinea(15)`);                         // en pausa: neutro
+  for (const v of [va, vb]) { v.readyState = 4; v.seeking = false; } run(`pintarLinea()`);
+  res.pausa_b = { transform: [[va, vb].find(v => v.classList.contains("delante")).style.transform], negro: escNegro.slice(-1) };
+  run(`reproducirLinea()`);
+  // el <video> de la toma actual: el que tiene su src (delante o, durante un cambio, detrás)
+  const estadoB = (src = "B.mp4") => { const v = [va, vb].find(e => e._src && e._src.includes(src)) || va;
+    return { transform: v.style.transform, will: v.style.willChange === undefined ? "" : v.style.willChange, muted: v.muted, vol: v.volume, delante: v.classList.contains("delante") }; };
+  // en la frontera: el entrante (B) se coloca detrás; se fuerza hasta que pase delante
+  run(`buscarLinea(10.0)`);
+  for (const v of [va, vb]) if (v.readyState === 0 || v.readyState) v.readyState = 4;
+  for (let i = 0; i < 6; i++) { adelantar(0.016); for (const v of [va, vb]) { v.readyState = 4; v.seeking = false; } }
+  res.b_inicio = { ...estadoB(), negro: run(`L.efNegro`) };
+  adelantar(1.0);                                               // t ≈ 11,1: fundido a mitad
+  res.b_fundido = { negro: run(`L.efNegro`), vel: negro.style.opacity, will_negro: negro.style.willChange, ...estadoB() };
+  adelantar(4.0);                                               // t ≈ 15,1: zoom 1 + 0,1·(5,1/10)
+  res.b_medio = { ...estadoB(), negro: run(`L.efNegro`), musica: audio.volume };
+  // ambiente: nivel -6 dB sobre la música (ganancia -6 dB → 0,501); sin ducking de la música
+  res.b_ambiente = { vol: estadoB().vol, esperado: Math.pow(10, -6 / 20) * Math.pow(10, -6 / 20), musica: audio.volume, musica_esperada: Math.pow(10, -6 / 20), muted: estadoB().muted };
+  run(`buscarLinea(19)`); for (let i = 0; i < 6; i++) { adelantar(0.016); for (const v of [va, vb]) { v.readyState = 4; v.seeking = false; } }
+  res.b_salida = { negro: run(`L.efNegro`), transform: estadoB().transform };
+  // pausar: todo neutro
+  run(`pausarLinea()`);
+  res.b_pausa = { velo: run(`L.efNegro`), negro: negro.style.opacity, will_negro: negro.style.willChange, will: [va.style.willChange, vb.style.willChange].map(w => w || ""), transform: estadoB().transform };
+
+  // --- al cambiar de clip (a C, con voz y sin efectos): neutro ---
+  run(`reproducirLinea(); buscarLinea(15)`); for (let i = 0; i < 6; i++) { adelantar(0.016); for (const v of [va, vb]) { v.readyState = 4; v.seeking = false; } }
+  res.antes_de_c = estadoB().will === "transform";
+  run(`buscarLinea(23)`); for (let i = 0; i < 6; i++) { adelantar(0.3); for (const v of [va, vb]) { v.readyState = 4; v.seeking = false; } }      // sin fotograma, se cambia al vencer el tope
+  res.en_c = { negro: negro.style.opacity, will: [va.style.willChange, vb.style.willChange].map(w => w || ""), muted: estadoB("C.mp4").muted };
+  run(`pausarLinea()`);
+
+  // --- en pausa: el monitor enseña el efecto en el punto del cabezal; al llegar al final, el del final ---
+  run(`buscarLinea(11)`); va.seeking = vb.seeking = false; va.readyState = vb.readyState = 4; run(`pintarLinea()`);
+  res.cabezal = { negro: run(`L.efNegro`), transform: estadoB().transform, will: estadoB().will };
+  run(`buscarLinea(15)`);
+  res.cabezal_medio = { negro: run(`L.efNegro`), transform: estadoB().transform };
+  run(`L.items.length`); run(`globalThis.__items = L.items; L.items = L.items.slice(0, 4); L.total = 40; buscarLinea(39)`); run(`reproducirLinea()`); adelantar(2);
+  res.final = { jugando: run(`L.jugando`), negro: run(`L.efNegro`), transform: foto.style.transform };
+  run(`L.items = globalThis.__items; L.total = 70`);
+  // al salir de la Línea, neutro
+  run(`buscarLinea(10.5); quitarEfectoLinea()`);
+  res.salir = { negro: negro.style.opacity, velo: run(`L.efNegro`) };
+
+  // --- fotos ---
+  const t0 = r => foto.style.transform;
+  run(`buscarLinea(30)`);
+  res.foto_pausa = foto.style.transform;                         // zoom propio en pausa: neutro
+  run(`reproducirLinea()`); adelantar(0.016);
+  res.foto_inicio = { transform: foto.style.transform, will: foto.style.willChange, negro: run(`L.efNegro`) };
+  adelantar(4.984);                                              // t = 35: alejar a la mitad → 1 + 0,2·0,5
+  res.foto_medio = foto.style.transform;
+  adelantar(4.5);                                                // t = 39,5: fundido de salida 1 s → opacidad 0,5
+  res.foto_salida = { negro: run(`L.efNegro`) };
+  adelantar(1.5);                                                // t = 41: foto sin zoom propio → el lento de siempre
+  res.foto_lenta = { transform: foto.style.transform, negro: negro.style.opacity };
+  run(`pausarLinea(); buscarLinea(45)`);
+  res.foto_lenta_pausa = foto.style.transform;                   // la lenta sigue también en pausa (como siempre)
+  run(`reproducirLinea()`); run(`buscarLinea(50.5)`);
+  res.foto_solo_fundido = { transform: foto.style.transform, negro: run(`L.efNegro`) };   // fundido 1 s desde negro; zoom lento
+  run(`buscarLinea(65)`);
+  res.foto_ninguno = { transform: foto.style.transform };
+  run(`pausarLinea()`);
+  res.foto_fin = { negro: negro.style.opacity, will: foto.style.willChange || "" };
+  // la fórmula del zoom de una foto sin zoom propio sale de ZOOM_POR_S
+  res.fuente = { sin_numero_magico: !run(`pintarLinea.toString()`).includes("0.008") };
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+def _efectos():
+    import json
+    r = subprocess.run([NODE, "-e", ARNES_EFECTOS, "--", json.dumps(PARIDAD_FUNDIDOS), JS], capture_output=True, text=True, timeout=60,
+                       stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestEfectosEnLaLinea(unittest.TestCase):
+    """La vista previa de la Línea aproxima el zoom, los fundidos de imagen y el sonido ambiente con las fórmulas del motor."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.r = _efectos()
+
+    def test_constantes_iguales_a_las_del_motor(self):
+        import re
+        from montador import elecciones, fotos
+        c = self.r["constantes"]
+        self.assertEqual(c["NIVEL_DEFECTO_DB"], elecciones.NIVEL_DEFECTO_DB)
+        self.assertEqual(c["NIVEL_MIN_DB"], elecciones.NIVEL_MIN_DB)
+        self.assertEqual((c["ZOOM_PCT_MIN"], c["ZOOM_PCT_MAX"], c["ZOOM_PCT_DEFECTO"]),
+                         (elecciones.ZOOM_PCT_MIN, elecciones.ZOOM_PCT_MAX, elecciones.ZOOM_PCT_DEFECTO))
+        self.assertEqual(c["FUNDIDO_IMG_MAX_S"], elecciones.FUNDIDO_IMG_MAX_S)
+        self.assertEqual(c["ZOOM_POR_S"], fotos.ZOOM_POR_S)
+        # el fundido del ambiente vive en render.py (que importa mucho): se lee del texto, si ya está
+        with open(os.path.join(RAIZ, "montador", "render.py"), encoding="utf-8") as f:
+            m = re.search(r"^FUNDIDO_AMBIENTE_S\s*=\s*([\d.]+)", f.read(), re.M)
+        self.assertIsNotNone(m, "render.py ya no define FUNDIDO_AMBIENTE_S")
+        self.assertEqual(c["FUNDIDO_AMBIENTE_S"], float(m.group(1)))
+        # los rangos que usa el inspector salen de la misma tabla
+        with open(os.path.join(RAIZ, "montador", "estudio_web", "inspector.js"), encoding="utf-8") as f:
+            ins = f.read()
+        for k in ("NIVEL_MIN_DB", "NIVEL_DEFECTO_DB", "ZOOM_PCT_MIN", "ZOOM_PCT_MAX", "ZOOM_PCT_DEFECTO", "FUNDIDO_IMG_MAX_S"):
+            self.assertIn(f"EFECTOS_CONST.{k}", ins)
+
+    def test_las_formulas_dan_lo_mismo_que_los_filtros_del_render(self):
+        import re
+        from unittest import mock
+        from montador import render
+        self.assertEqual(render.FPS, 25)                              # los tiempos de `paridad` van a 25 fps
+        for modo, pct in (("acercar", 8), ("alejar", 20)):
+            with mock.patch.object(render, "perspective_zoom", lambda z: z):
+                expr = render.zoom_de({"zoom": modo, "zoom_pct": pct}, 90)
+            for i in (0, 1, 45, 89):
+                motor = eval(expr.replace("in", "n"), {"n": i + 1})
+                self.assertAlmostEqual(self.r["paridad"]["zoom"][f"{modo} {i}"], motor, places=4)
+        for k, (frames, e, s) in enumerate(PARIDAD_FUNDIDOS):
+            filtros = render.fundidos_imagen({"fundido_img_entrada_s": e, "fundido_img_salida_s": s}, frames)
+            alfa, pasos = [1.0] * frames, []
+            for f in filtros:
+                m = re.fullmatch(r"fade=t=(in|out):s=(\d+):n=(\d+)", f)
+                self.assertIsNotNone(m, f)
+                tipo, s0, n = m.group(1), int(m.group(2)), int(m.group(3))
+                pasos.append(n)
+                for i in range(frames):
+                    a = min(1, max(0, (i - s0) / n))
+                    alfa[i] = min(alfa[i], a if tipo == "in" else 1 - a)
+            tolerancia = 1.5 / min(pasos)                            # el render cuenta en fotogramas enteros
+            for i in range(frames):
+                self.assertAlmostEqual(self.r["paridad"]["fundidos"][k][i], alfa[i], delta=tolerancia, msg=f"caso {k}, fotograma {i}")
+
+    def test_zoom_con_la_formula_del_motor(self):
+        z = self.r["zoom"]
+        self.assertEqual(z["acercar"], [1, 1.05, 1.1])
+        self.assertEqual(z["alejar"], [1.1, 1.05, 1])
+        self.assertEqual(z["defecto"], 1.08)                      # el 8 % por defecto
+        self.assertEqual(z["ninguno"], 1)
+        self.assertEqual(z["fuera"], [1, 1.1])                   # el tiempo se acota a la toma
+
+    def test_fundido_lineal_y_acotado(self):
+        f = self.r["fundido"]
+        self.assertEqual(f["entrada"], [0, 0.5, 1, 1])
+        self.assertEqual(f["salida"], [1, 0.5, 0])
+        self.assertEqual(f["ninguno"], 1)
+        self.assertEqual(f["acotado"], [1, 0.6])                  # 3 + 3 s en una toma de 4: se reducen a 2 + 2
+
+    def test_ambiente_nivel_y_fundidos_de_0_2_s(self):
+        a = self.r["ambiente"]
+        self.assertAlmostEqual(a["defecto"], 10 ** (-12 / 20))
+        self.assertAlmostEqual(a["nivel"], 10 ** (-6 / 20))
+        self.assertEqual(a["entrada"][0], 0)
+        self.assertAlmostEqual(a["entrada"][1], 0.5 * 10 ** (-12 / 20))
+        self.assertAlmostEqual(a["entrada"][2], 10 ** (-12 / 20))
+        self.assertAlmostEqual(a["salida"][0], 0.5 * 10 ** (-12 / 20))
+        self.assertEqual(a["salida"][1], 0)
+        self.assertAlmostEqual(a["corta"], 10 ** (-12 / 20))      # en una toma de 1 s, 0,2 s caben
+
+    def test_un_clip_sin_efectos_no_escribe_nada_nuevo(self):
+        s = self.r["sin_efectos"]
+        self.assertEqual(s["negro"], 0)
+        self.assertTrue(s["ef"])
+        self.assertTrue(s["will"])
+        self.assertEqual(s["transform"], "scale(1)")
+        self.assertTrue(s["muda"])
+
+    def test_en_pausa_se_ve_el_efecto_del_cabezal(self):
+        r = self.r
+        self.assertEqual(r["pausa_b"]["transform"][0], "scale(1.05)")             # t = 15: mitad del acercar 10 %
+        self.assertEqual(r["cabezal"]["negro"], 0.5)                              # t = 11: mitad del fundido de 2 s
+        self.assertEqual(r["cabezal"]["transform"], "scale(1.01)")
+        self.assertEqual(r["cabezal"]["will"], "")                                # sin capas en pausa
+        self.assertEqual(r["cabezal_medio"], {"negro": 0, "transform": "scale(1.05)"})
+        self.assertEqual(r["b_pausa"]["will"], ["", ""])
+        self.assertEqual(r["b_pausa"]["will_negro"], "")
+        self.assertEqual(r["b_pausa"]["negro"], str(r["b_pausa"]["velo"]))        # pausar no hace saltar la imagen
+
+    def test_al_llegar_al_final_se_queda_como_acaba(self):
+        self.assertEqual(self.r["final"], {"jugando": False, "negro": 1, "transform": "rotate(0deg) scale(1)"})
+
+    def test_al_salir_de_la_linea_queda_neutro(self):
+        self.assertEqual(self.r["salir"], {"negro": "0", "velo": 0})
+
+    def test_clip_con_zoom_y_fundido_mientras_se_reproduce(self):
+        r = self.r
+        self.assertEqual(r["b_inicio"]["will"], "transform")
+        self.assertGreater(r["b_inicio"]["negro"], 0.9)           # empieza a negro
+        self.assertAlmostEqual(r["b_fundido"]["negro"], 0.45, delta=0.06)
+        self.assertEqual(r["b_fundido"]["will_negro"], "opacity")
+        self.assertEqual(r["b_fundido"]["vel"], str(r["b_fundido"]["negro"]))
+        self.assertEqual(r["b_medio"]["negro"], 0)                # pasado el fundido, sin velo
+        z = float(r["b_medio"]["transform"][6:-1])
+        self.assertAlmostEqual(z, 1 + 0.1 * 5.1 / 10, delta=0.003)
+        self.assertGreater(r["b_salida"]["negro"], 0.4)           # fundido de salida de 2 s: a 1 s del final, mitad
+        self.assertLess(r["b_salida"]["negro"], 0.6)
+
+    def test_ambiente_suena_a_su_nivel_sin_bajar_la_musica(self):
+        a = self.r["b_ambiente"]
+        self.assertFalse(a["muted"])
+        self.assertAlmostEqual(a["vol"], a["esperado"], places=2)
+        self.assertAlmostEqual(a["musica"], a["musica_esperada"], places=2)      # la música no baja (sin ducking)
+
+    def test_al_cambiar_de_clip_vuelve_a_neutro(self):
+        r = self.r
+        self.assertTrue(r["antes_de_c"])
+        self.assertEqual(r["en_c"]["negro"], "0")
+        self.assertEqual(r["en_c"]["will"], ["", ""])
+        self.assertFalse(r["en_c"]["muted"])                      # la voz de C (frase de 1 a 8 s) suena como siempre
+
+    def test_fotos(self):
+        r = self.r
+        self.assertEqual(r["foto_pausa"], "rotate(0deg) scale(1.2)")              # en pausa, el zoom del cabezal
+        self.assertEqual(r["foto_inicio"]["will"], "transform")
+        self.assertAlmostEqual(float(r["foto_inicio"]["transform"][len("rotate(0deg) scale("):-1]), 1.2, delta=0.001)   # alejar 20 %: empieza en 1,2
+        self.assertEqual(r["foto_medio"], "rotate(0deg) scale(1.1)")
+        self.assertAlmostEqual(r["foto_salida"]["negro"], 0.5, delta=0.01)
+        self.assertEqual(r["foto_lenta"]["negro"], "0")
+        self.assertEqual(r["foto_lenta"]["transform"], "rotate(0deg) scale(1.008)")               # 0,008 · 1 s
+        self.assertEqual(r["foto_lenta_pausa"], "rotate(0deg) scale(1.04)")                       # sin zoom propio: el lento de siempre, también en pausa
+        self.assertEqual(r["foto_solo_fundido"]["transform"], "rotate(0deg) scale(1.004)")
+        self.assertAlmostEqual(r["foto_solo_fundido"]["negro"], 0.5, delta=0.01)
+        self.assertEqual(r["foto_ninguno"]["transform"], "rotate(0deg) scale(1)")                 # «ninguno»: foto quieta
+        self.assertEqual(r["foto_fin"]["negro"], "0")
+        self.assertEqual(r["foto_fin"]["will"], "")
+
+    def test_el_zoom_lento_de_las_fotos_sale_de_la_constante(self):
+        self.assertTrue(self.r["fuente"]["sin_numero_magico"])
+
+
+# --- los cruces entre clips y fotos, fotograma a fotograma: lo que se ve es siempre lo de delante -----------------------------
+ARNES_CRUCES = ARNES_EFECTOS.split("const va = video")[0] + r"""
+function mundo(a, b) {
+  const va = video("a"), vb = video("b");
+  for (const v of [va, vb]) { v.rvfc = []; v.requestVideoFrameCallback = f => v.rvfc.push(f); }
+  const foto = { hidden: true, dataset: {}, style: estilo(), complete: true, onload: null,
+                 set src(s) { this._src = s; this.complete = false; }, get src() { return this._src; },
+                 cargar() { this.complete = true; if (this.onload) this.onload(); } };
+  const negro = { style: estilo() };
+  const els = { "#lin-va": va, "#lin-vb": vb, "#lin-foto": foto, "#lin-negro": negro };
+  const document = U(); document.querySelector = sel => els[sel] || (els[sel] = U());
+  const window = U(); window.__TAURI__ = undefined;
+  let ahora = 1000;
+  const ctx = vm.createContext({ document, window, location: { hash: "" }, fetch, confirm: () => true, performance: { now: () => ahora },
+    setTimeout: () => 0, clearTimeout: () => {}, getComputedStyle: () => U(), requestAnimationFrame: () => 1, cancelAnimationFrame: () => {},
+    console, Date, Math, JSON, Promise, Map, Set, Array, Object, Number, String, Infinity, Symbol });
+  vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
+  const run = code => vm.runInContext(code, ctx);
+  const item = (k, o) => {
+    const comun = { clave: "d1#" + k, seg: { id: "d1", inicio_s: 0, apertura_s: 0 }, ini: k * 10, fin: k * 10 + 10 };
+    return o.tipo === "foto" ? { ...comun, tipo: "foto", foto: { archivo: k + ".jpg", id: "i" + k, giro: 0, zoom: null, ...o.efectos } }
+      : { ...comun, tipo: "video", toma: { archivo: k + ".mp4", proxy: "p/" + k + ".mp4", entrada_s: 5, salida_s: 15, voz: false, ...o.efectos } };
+  };
+  ctx.__items = [item(0, a), item(1, b)];
+  run(`L.items = __items; L.total = 20; st.pestana = "linea"`);
+  const listos = () => { for (const v of [va, vb]) { v.readyState = 4; v.seeking = false; } };
+  const paso = (dt) => { ahora += dt * 1000; run(`pintarLinea()`); };
+  const ver = () => {
+    const d = [va, vb].find(v => v.classList.contains("delante") && !v.hidden), el = d || foto;
+    return { t: run(`tiempoLinea()`), que: d ? d.nombre : "foto", negro: Number(negro.style.opacity || 0), transform: el.style.transform,
+             will: el.style.willChange || "", velo_will: negro.style.willChange || "" };
+  };
+  return { va, vb, foto, run, paso, ver, listos };
+}
+(async () => {
+  for (let k = 0; k < 5; k++) await new Promise(r => setImmediate(r));
+  const CASOS = JSON.parse(process.argv[process.argv.length - 2]), res = {};
+  for (const [nombre, a, b] of CASOS) {
+    const m = mundo(a, b), cuadros = { antes: [], pendiente: [], despues: [] };
+    m.run(`buscarLinea(9.7)`); m.listos(); if (m.foto.onload) m.foto.cargar(); m.paso(0); m.run(`reproducirLinea()`); m.paso(0.05); m.listos(); m.paso(0.05);
+    cuadros.antes.push(m.ver());
+    if (b.tipo !== "foto" && a.tipo === "foto") { m.va.readyState = m.vb.readyState = 0; }
+    m.paso(0.25);                                                        // cruza el corte (t ≈ 10,05)
+    if (b.tipo !== "foto" && a.tipo === "foto") { m.va.readyState = m.vb.readyState = 1; m.paso(0); }
+    for (let i = 0; i < 4; i++) { cuadros.pendiente.push(m.ver()); m.paso(0.05); }
+    // ahora lo nuevo ya tiene imagen
+    if (b.tipo === "foto") m.foto.cargar();
+    else { m.listos(); for (const v of [m.va, m.vb]) for (const f of v.rvfc.splice(0)) f(); }
+    m.paso(0.05);
+    for (let i = 0; i < 3; i++) { cuadros.despues.push(m.ver()); m.paso(0.05); }
+    res[nombre] = cuadros;
+  }
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+_SALE = {"fundido_img_salida_s": 1}
+_ENTRA = {"fundido_img_entrada_s": 1}
+_ZA = {"zoom": "acercar", "zoom_pct": 10}
+_ZB = {"zoom": "alejar", "zoom_pct": 10}
+CRUCES = [(f"{ta}-{tb} {que}{' zoom' if zoom else ''}", {"tipo": ta, "efectos": {**ea, **(_ZA if zoom else {})}},
+           {"tipo": tb, "efectos": {**eb, **(_ZB if zoom else {})}})
+          for ta in ("video", "foto") for tb in ("video", "foto")
+          for que, ea, eb in (("salida-nada", _SALE, {}), ("salida-entrada", _SALE, _ENTRA), ("nada-entrada", {}, _ENTRA))
+          for zoom in (False, True)]
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestCrucesConEfectos(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import json
+        r = subprocess.run([NODE, "-e", ARNES_CRUCES, "--", "[]", json.dumps(CRUCES), JS], capture_output=True, text=True,
+                           timeout=90, stdin=subprocess.DEVNULL)
+        if r.returncode != 0:
+            raise AssertionError(r.stderr)
+        cls.r = json.loads(r.stdout.strip().splitlines()[-1])
+
+    @staticmethod
+    def _escala(transform):
+        return float(transform.split("scale(")[1][:-1])
+
+    def test_lo_que_se_ve_es_siempre_lo_de_delante(self):
+        for nombre, a, b in CRUCES:
+            with self.subTest(nombre):
+                c, ea, eb = self.r[nombre], a["efectos"], b["efectos"]
+                final_a = 1 if "fundido_img_salida_s" in ea else 0
+                negro_b = lambda t: max(0, 1 - (t - 10)) if "fundido_img_entrada_s" in eb else 0
+                escala_final_a = 1.1 if "zoom" in ea else (1.08 if a["tipo"] == "foto" else 1)
+
+                def escala_b(t):
+                    if "zoom" in eb:
+                        return 1 + 0.1 * (1 - (t - 10) / 10)
+                    return 1 + 0.008 * (t - 10) if b["tipo"] == "foto" else 1
+                for q in c["pendiente"]:
+                    if a["tipo"] == b["tipo"]:
+                        # sigue delante lo saliente, como acaba: ni reaparece a plena luz ni se adelanta lo del entrante
+                        self.assertEqual(q["que"], c["antes"][0]["que"])
+                        self.assertAlmostEqual(q["negro"], final_a, places=2)
+                        self.assertAlmostEqual(self._escala(q["transform"]), escala_final_a, places=3)
+                        self.assertEqual(q["will"], c["antes"][0]["will"])            # sin recomponer lo que se ve
+                    else:
+                        # lo nuevo ya está puesto pero sin imagen: el mayor de los dos negros
+                        self.assertAlmostEqual(q["negro"], max(final_a, negro_b(q["t"])), places=2)
+                for q in c["despues"]:
+                    if a["tipo"] == b["tipo"] == "video":
+                        self.assertNotEqual(q["que"], c["antes"][0]["que"])
+                    self.assertAlmostEqual(q["negro"], negro_b(q["t"]), places=2)
+                    self.assertAlmostEqual(self._escala(q["transform"]), escala_b(q["t"]), places=3)
+                self.assertEqual(len({q["will"] for q in c["despues"]}), 1)
+                velos = [q["velo_will"] for fase in ("antes", "pendiente", "despues") for q in c[fase]]
+                if "opacity" in velos:                                                # una vez puesto, no va y viene
+                    self.assertEqual(velos[velos.index("opacity"):], ["opacity"] * (len(velos) - velos.index("opacity")))
+
+
+# --- un salto dentro del clip que se ve: el velo y la escala esperan al fotograma nuevo -----------------------------------------
+ARNES_SALTOS = ARNES_CRUCES.split("(async () => {\n  for (let k = 0; k < 5")[0] + r"""
+(async () => {
+  for (let k = 0; k < 5; k++) await new Promise(r => setImmediate(r));
+  const clip = efectos => ({ tipo: "video", efectos });
+  const conSeek = m => { for (const v of [m.va, m.vb]) Object.defineProperty(v, "currentTime", { get: () => v._ct, set: x => { v._ct = x; v.seeking = true; } }); };
+  const listo = m => { m.listos(); };
+  const preparar = (efectos, t) => {
+    const m = mundo(clip(efectos), clip({}));
+    m.run(`buscarLinea(${t})`); listo(m); m.paso(0); conSeek(m); listo(m);
+    return m;
+  };
+  const efectos = { fundido_img_salida_s: 1, zoom: "acercar", zoom_pct: 10 }, res = {};
+  { // bucle dentro del clip: de su final (a negro) al principio
+    const m = preparar(efectos, 9);
+    m.run(`L.marcas = { a: 2, b: 9.98 }; L.bucle = true; hayMarcas = () => true; reproducirLinea()`);
+    m.paso(0.05); m.paso(0.9);
+    res.antes = m.ver();
+    m.paso(0.05);                                          // cruza la marca de salida: salta a 2 y busca
+    res.buscando = [m.ver()]; m.paso(0.1); res.buscando.push(m.ver());
+    listo(m); m.paso(0.05); res.llega = m.ver();
+  }
+  { // salto en pausa, del final (a negro) al principio
+    const m = preparar(efectos, 9.9);
+    res.p_antes = m.ver();
+    m.run(`buscarLinea(2)`); res.p_buscando = m.ver(); res.p_pendiente = m.run(`L.raf`) > 0 && m.run(`L.espera !== null`);
+    listo(m); m.paso(0.016);                               // el fotograma del rAF
+    res.p_llega = m.ver(); res.p_acabado = m.run(`L.espera === null`);
+  }
+  { // un seek que no acaba
+    const m = preparar(efectos, 9.9);
+    m.run(`buscarLinea(2)`); m.paso(1.0); res.n_antes = m.ver(); m.paso(0.6); res.n_vencido = m.ver();
+    res.n_parado = m.run(`L.espera !== null && performance.now() - L.espera.desde >= CAMBIO_MAX_MS`);
+  }
+  { // sin efectos no se espera nada
+    const m = preparar({}, 9);
+    m.run(`buscarLinea(2)`); res.sin = m.run(`L.espera === null`);
+  }
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestSaltoDentroDelClip(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import json
+        r = subprocess.run([NODE, "-e", ARNES_SALTOS, "--", "[]", JS], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        if r.returncode != 0:
+            raise AssertionError(r.stderr)
+        cls.r = json.loads(r.stdout.strip().splitlines()[-1])
+
+    def test_en_bucle_no_asoma_el_fotograma_final_a_plena_luz(self):
+        r = self.r
+        self.assertGreater(r["antes"]["negro"], 0.9)
+        for q in r["buscando"]:
+            self.assertEqual((q["negro"], q["transform"]), (r["antes"]["negro"], r["antes"]["transform"]))
+        self.assertEqual(r["llega"]["negro"], 0)
+        self.assertLess(float(r["llega"]["transform"][6:-1]), 1.03)
+
+    def test_en_pausa_acaba_pintando_el_punto_nuevo(self):
+        r = self.r
+        self.assertTrue(r["p_pendiente"])
+        self.assertEqual(r["p_buscando"]["negro"], r["p_antes"]["negro"])
+        self.assertEqual(r["p_buscando"]["transform"], r["p_antes"]["transform"])
+        self.assertEqual((r["p_llega"]["negro"], r["p_llega"]["transform"]), (0, "scale(1.02)"))
+        self.assertTrue(r["p_acabado"])
+
+    def test_un_seek_que_no_acaba_no_deja_la_imagen_en_negro(self):
+        r = self.r
+        self.assertGreater(r["n_antes"]["negro"], 0.8)
+        self.assertEqual((r["n_vencido"]["negro"], r["n_vencido"]["transform"]), (0, "scale(1.02)"))
+        self.assertTrue(r["n_parado"])
+
+    def test_sin_efectos_no_se_espera_nada(self):
+        self.assertTrue(self.r["sin"])
+
+
+# --- recargar la Línea tras editar: sonando sigue donde iba y el monitor enseña el clip que ahora toca ------------------------
+ARNES_RECARGA = ARNES_CRUCES.split("(async () => {\n  for (let k = 0; k < 5")[0] + r"""
+const linea = clips => {
+  let t = 0;
+  const tomas = clips.map(([n, dur, extra]) => { const tm = { archivo: n + ".mp4", proxy: "p/" + n + ".mp4", entrada_s: 5, salida_s: 5 + dur,
+    t_segmento_s: t, voz: false, ...extra }; t += dur; return tm; });
+  return { duracion_s: t, titulo: "P", segmentos: [{ id: "d1", tipo: "clips", inicio_s: 0, duracion_s: t, apertura_s: 0, errores: [], tomas, fotos: [] }] };
+};
+const tic = async () => { for (let k = 0; k < 10; k++) await new Promise(r => setImmediate(r)); };
+const ABC = [["A", 10], ["B", 10], ["C", 10]];
+async function preparar(t, jugando) {
+  const m = mundo({ tipo: "video" }, { tipo: "video" });
+  m.run(`pedirSeguro = async () => ({ status: 200, d: __datos }); vigente = () => true;
+    pintarPista = () => {}; pintarSeleccion = () => {}; pintarListaSegmentos = () => {}; refrescarPila = () => {}; lanzarLigeros = () => {};`);
+  m.escrito = [];
+  for (const v of [m.va, m.vb]) {
+    Object.defineProperty(v, "currentTime", { get: () => v._ct, set: x => { v._ct = x; m.escrito.push(v.nombre + " t=" + x); } });
+    Object.defineProperty(v, "src", { get: () => v._src, set: x => { v._src = x; m.escrito.push(v.nombre + " src=" + x); } });
+  }
+  m.cargar = async clips => { m.run(`__datos = ${JSON.stringify(linea(clips))}`); await m.run(`cargarLinea(null, 0)`); await tic(); };
+  m.asentar = () => { for (let i = 0; i < 4; i++) { m.listos(); for (const v of [m.va, m.vb]) for (const f of v.rvfc.splice(0)) f(); m.paso(0); } };
+  m.delante = () => { const v = [m.va, m.vb].find(v => v.classList.contains("delante")); return { que: v.nombre, src: String(v._src).split("/").pop() }; };
+  await m.cargar(ABC);
+  m.run(`buscarLinea(${t})`); m.asentar();
+  if (jugando) { m.run(`reproducirLinea()`); m.paso(0); m.asentar(); }
+  return m;
+}
+(async () => {
+  await tic();
+  const res = {};
+  { // ▶ en 1 s, edición de zoom a los 7 s
+    const m = await preparar(1, true);
+    m.paso(6); m.va._ct = 11; m.escrito.length = 0;
+    await m.cargar([["A", 10, { zoom: "acercar" }], ["B", 10], ["C", 10]]);
+    res.zoom = { t: m.run(`tiempoLinea()`), jugando: m.run(`L.jugando`), escrito: m.escrito.slice(), delante: m.delante() };
+  }
+  for (const jugando of [true, false]) { // mover: B, A, C con el cabezal sobre la primera posición
+    const m = await preparar(1, jugando);
+    const antes = m.delante(); m.run(`L.seleccion = new Set(["d1#0"]); L.ancla = "d1#0"`);
+    m.escrito.length = 0;
+    await m.cargar([["B", 10], ["A", 10], ["C", 10]]); m.asentar();
+    res["mover" + jugando] = { antes, despues: m.delante(), sel: m.run(`[...L.seleccion, L.ancla]`),
+                               recargas: m.escrito.filter(e => e.includes(" src=") && e.includes("B.mp4")) };
+  }
+  { // sustituir el clip visible y deshacer
+    const m = await preparar(1, false);
+    await m.cargar([["D", 10], ["B", 10], ["C", 10]]); m.asentar();
+    res.sustituir = m.delante();
+    await m.cargar(ABC); m.asentar();
+    res.deshacer = m.delante();
+  }
+  { // insertar otro antes: el visible cambia de índice y es el mismo <video>, sin recargarlo ni moverlo
+    const m = await preparar(1, true);
+    const antes = m.delante(); m.va._ct = 6; m.escrito.length = 0;
+    await m.cargar([["Z", 0.4], ...ABC]); m.asentar();
+    res.insertar = { antes, despues: m.delante(), delante: m.escrito.filter(e => e.startsWith(antes.que + " ")),
+                     clave: m.run(`L.cargado.get(L.delante)`) };
+    res.natural = [m.run(`cruceNatural({}, L.items[0], false)`), m.run(`cruceNatural(L.items[0], L.items[1], false)`)];
+  }
+  { // sonando por 25 s, una edición deja solo A (10 s)
+    const m = await preparar(25, true);
+    m.escrito.length = 0;
+    await m.cargar([["A", 10]]);
+    const puntos = m.escrito.filter(e => e.includes(" t=")).map(e => Number(e.split(" t=")[1]));    // antes de repintar nada más
+    m.asentar();
+    res.acortar = { jugando: m.run(`L.jugando`), t: m.run(`L.t`), delante: m.delante(), puntos };
+  }
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestRecargaTrasEditar(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import json
+        r = subprocess.run([NODE, "-e", ARNES_RECARGA, "--", "[]", JS], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        if r.returncode != 0:
+            raise AssertionError(r.stderr)
+        cls.r = json.loads(r.stdout.strip().splitlines()[-1])
+
+    def test_editar_sonando_sigue_donde_iba_sin_buscar(self):
+        z = self.r["zoom"]
+        self.assertAlmostEqual(z["t"], 7, places=2)
+        self.assertTrue(z["jugando"])
+        self.assertEqual(z["escrito"], [])                       # ni currentTime ni src
+        self.assertEqual(z["delante"]["src"], "A.mp4")
+
+    def test_mover_cambia_el_monitor_al_clip_que_ahora_toca(self):
+        for k in ("movertrue", "moverfalse"):
+            with self.subTest(k):
+                m = self.r[k]
+                self.assertEqual((m["antes"]["src"], m["despues"]["src"]), ("A.mp4", "B.mp4"))
+                self.assertNotEqual(m["antes"]["que"], m["despues"]["que"])      # el precargado, sin parpadeo
+                self.assertEqual(m["recargas"], [])                              # y sin recargarlo
+                self.assertEqual(m["sel"], ["d1#1", "d1#1"])                     # la selección sigue a su clip
+
+    def test_sustituir_y_deshacer(self):
+        self.assertEqual(self.r["sustituir"]["src"], "D.mp4")
+        self.assertEqual(self.r["deshacer"]["src"], "A.mp4")
+
+    def test_insertar_antes_no_toca_el_video_que_se_ve(self):
+        i = self.r["insertar"]
+        self.assertEqual(i["despues"], i["antes"])
+        self.assertEqual(i["delante"], [])
+        self.assertEqual(i["clave"], "d1#1")
+
+    def test_acortar_la_linea_sonando_se_para_en_su_final(self):
+        a = self.r["acortar"]
+        self.assertEqual((a["jugando"], a["t"], a["delante"]["src"]), (False, 10, "A.mp4"))
+        self.assertTrue(a["puntos"])
+        self.assertAlmostEqual(a["puntos"][-1], 15, places=1)    # la salida de A (5 + 10), no 30 s de su original
+
+    def test_un_clip_que_ya_no_esta_no_cuenta_como_cruce_natural(self):
+        self.assertEqual(self.r["natural"], [False, True])
+
+
 ARNES_COMPILAR = r"""
 const fs = require("fs"), vm = require("vm");
 const enApp = process.argv[process.argv.length - 3] === "app";
@@ -3922,7 +4560,7 @@ const A = "d1/A.mp4@20.0", B = "d1/B.mp4@20.0", C = "d1/C.mp4@20.0";
 
   // sonido
   fetches.length = 0;
-  const cas = fila("Con sonido").children.find(c => c.tag === "label").children[0];
+  const cas = fila("Con voz").children.find(c => c.tag === "label").children[0];
   cas.checked = true; cas.oy.change(); await pausa();
   res.voz = editar();
 
@@ -4009,7 +4647,7 @@ const A = "d1/A.mp4@20.0", B = "d1/B.mp4@20.0", C = "d1/C.mp4@20.0";
   const dv = fila("Música bajo el clip").children[1]; dv.value = "0"; dv.oy.change(); await pausa();
   res.varios_duck = editar();
   sel("d1#0", "d1#2"); fetches.length = 0;
-  boton("Sin sonido").oy.click(); await pausa(); sel("d1#0", "d1#2");
+  boton("Sin voz").oy.click(); await pausa(); sel("d1#0", "d1#2");
   boton("Descartados").oy.click(); await pausa(); sel("d1#0", "d1#2");
   boton("Volver a su hora").oy.click(); await pausa();
   res.varios_comunes = editar();
@@ -4123,6 +4761,99 @@ const A = "d1/A.mp4@20.0", B = "d1/B.mp4@20.0", C = "d1/C.mp4@20.0";
   boton("Ver en Escenas").oy.click(); await pausa();
   res.escenas = { ir: run(`globalThis.__irA`), resaltada: tarjeta.cl.has("resaltado"), visto: tarjeta.visto === true };
 
+  // --- Efectos: sonido, zoom y fundidos de imagen ---
+  const cargarEf = async (extraA, mut) => { datosLinea = linea(extraA); if (mut) mut(datosLinea); await run(`cargarLinea(null, st.seqNav)`); await pausa(); };
+  const valorSel = etq => fila(etq).children[1].value;
+  const opcionesSel = etq => fila(etq).children[1].children.map(o => [o.value, o.textContent]);
+  await cargarEf({ voz: false, sonido: "ambiente", nivel_db: -6, zoom: "acercar", zoom_pct: 12, fundido_img_entrada_s: 0.5 });
+  sel("d1#0");
+  res.ef_etq = etiquetas().slice(etiquetas().indexOf("Sonido del clip"), etiquetas().indexOf("Estado"));
+  res.ef_valores = { sonido: valorSel("Sonido del clip"), zoom: valorSel("Zoom"), nivel: textoFila("Nivel del ambiente"), pct: textoFila("Cantidad de zoom"),
+                     entra: textoFila("Entra desde negro"), sale: textoFila("Sale a negro"),
+                     nivel_rango: [rango("Nivel del ambiente").min, rango("Nivel del ambiente").max, rango("Nivel del ambiente").value],
+                     pct_rango: [rango("Cantidad de zoom").min, rango("Cantidad de zoom").max, rango("Cantidad de zoom").value],
+                     fund_rango: [rango("Entra desde negro").min, rango("Entra desde negro").max, rango("Entra desde negro").step] };
+  res.ef_opciones = { sonido: opcionesSel("Sonido del clip"), zoom: opcionesSel("Zoom") };
+  fetches.length = 0;
+  fila("Sonido del clip").children[1].value = "mudo"; fila("Sonido del clip").children[1].oy.change(); await pausa();
+  res.ef_sel_sonido = editar();
+  sel("d1#0"); fetches.length = 0; fila("Zoom").children[1].value = "alejar"; fila("Zoom").children[1].oy.change(); await pausa();
+  res.ef_sel_zoom = editar();
+  sel("d1#0"); fetches.length = 0; timers.length = 0;
+  const rn = rango("Nivel del ambiente"); rn.value = "-18"; rn.oy.input();
+  res.ef_nivel_local = [run(`L.items[0].toma.nivel_db`), textoFila("Nivel del ambiente")];
+  await disparar(); res.ef_nivel = editar();
+  sel("d1#0"); fetches.length = 0; timers.length = 0;
+  const rp = rango("Cantidad de zoom"); rp.value = "15"; rp.oy.input(); await disparar(); res.ef_pct = editar();
+  sel("d1#0"); fetches.length = 0; timers.length = 0;
+  const rf2 = rango("Sale a negro"); rf2.value = "0.75"; rf2.oy.input(); res.ef_sale_txt = textoFila("Sale a negro"); await disparar(); res.ef_fundido = editar();
+  sel("d1#0"); fetches.length = 0; timers.length = 0;
+  const rf0 = rango("Entra desde negro"); rf0.value = "0"; rf0.oy.input(); res.ef_entra_cero = textoFila("Entra desde negro"); await disparar(); res.ef_fundido0 = editar();
+  // sin ambiente no hay nivel; sin zoom, tampoco la cantidad
+  await cargarEf({}); sel("d1#0");
+  res.ef_sin = { sonido: valorSel("Sonido del clip"), nivel: etiquetas().includes("Nivel del ambiente"), pct: etiquetas().includes("Cantidad de zoom"), zoom: valorSel("Zoom") };
+  // una foto: «Predeterminado» (zoom lento) y sin sonido
+  await cargarEf({}); sel("f1#0");
+  res.ef_foto = { etq: etiquetas().slice(etiquetas().indexOf("Zoom"), etiquetas().indexOf("Compases por foto")), zoom: valorSel("Zoom"), opciones: opcionesSel("Zoom"),
+                  sec: secciones().map(tituloSec) };
+  fetches.length = 0; fila("Zoom").children[1].value = "acercar"; fila("Zoom").children[1].oy.change(); await pausa();
+  res.ef_foto_zoom = editar();
+  await cargarEf({}, d => { Object.assign(d.segmentos[1].fotos[0], { zoom: "alejar", zoom_pct: 10 }); }); sel("f1#0");
+  res.ef_foto_propio = { zoom: valorSel("Zoom"), pct: textoFila("Cantidad de zoom") };
+  fetches.length = 0; fila("Zoom").children[1].value = "predeterminado"; fila("Zoom").children[1].oy.change(); await pausa();
+  res.ef_foto_pred = editar();
+  sel("f1#0"); fetches.length = 0; timers.length = 0;
+  const rff = rango("Sale a negro"); rff.value = "0.5"; rff.oy.input(); await disparar(); res.ef_foto_fundido = editar();
+  // varias fotos: un solo cambio con todas
+  sel("f1#0", "f1#1"); fetches.length = 0; fila("Zoom").children[1].value = "ninguno"; fila("Zoom").children[1].oy.change(); await pausa();
+  res.ef_fotos_varias = editar();
+  // varios clips: un solo cambio con las dos refs
+  await cargarEf({ voz: false, sonido: "ambiente" }); sel("d1#0", "d1#2");
+  res.ef_varios_sonido = valorSel("Sonido del clip"); res.ef_varios_opciones = opcionesSel("Sonido del clip");
+  fetches.length = 0; fila("Zoom").children[1].value = "acercar"; fila("Zoom").children[1].oy.change(); await pausa();
+  res.ef_varios_zoom = editar();
+  // una selección mixta: la nota, la sección y dos llamadas en secuencia (clips y luego fotos), con el aviso de los dos pasos
+  await cargarEf({}); sel("d1#0", "f1#0");
+  res.ef_mixta = { cuenta: hallar(insp(), e => e.className === "ins-cuenta")[0].textContent, sec: secciones().map(tituloSec),
+                   etq: etiquetas(), zoom_opciones: opcionesSel("Zoom") };
+  fetches.length = 0; fila("Zoom").children[1].value = "acercar"; fila("Zoom").children[1].oy.change(); await pausa();
+  res.ef_mixta_zoom = editar();
+  res.ef_mixta_aviso = els["#lin-estado"].textContent;
+  res.ef_mixta_seleccion = run(`[...L.seleccion].sort()`);
+  sel("d1#0", "f1#0"); fetches.length = 0; timers.length = 0;
+  const rm = rango("Entra desde negro"); rm.value = "0.4"; rm.oy.input(); await disparar();
+  res.ef_mixta_fundido = editar();
+  sel("d1#0", "f1#0"); fetches.length = 0;
+  fila("Sonido del clip").children[1].value = "ambiente"; fila("Sonido del clip").children[1].oy.change(); await pausa();
+  res.ef_mixta_sonido = editar();
+  // en ambiente los controles de la voz no salen; con voz y ambiente elegidos, solo cambian los de voz
+  await cargarEf({ voz: false, sonido: "ambiente", volumen_db: -30 }); sel("d1#0");
+  res.ef_amb = { etq: etiquetas(), nota: hallar(insp(), e => e.className === "ins-ayuda").map(e => e.textContent) };
+  sel("d1#0", "d1#2"); fetches.length = 0; timers.length = 0;
+  const va_ = rango("Volumen"); res.ef_amb_vol = va_.value; va_.value = "-9"; va_.oy.input(); await disparar();
+  res.ef_amb_varios = { editar: editar(), ambiente: run(`L.items[0].toma.volumen_db`) };
+  // la apertura suena entera: sin selector de sonido, con sus controles de volumen
+  await cargarEf({ voz: false, ancla: "apertura" }); sel("d1#0");
+  res.ef_apertura = { etq: etiquetas(), nota: hallar(insp(), e => e.className === "ins-ayuda").map(e => e.textContent) };
+  sel("d1#0", "d1#2"); fetches.length = 0;
+  fila("Sonido del clip").children[1].value = "mudo"; fila("Sonido del clip").children[1].oy.change(); await pausa();
+  res.ef_apertura_varios = editar();
+  // valores distintos: «Varios» en los deslizadores
+  await cargarEf({ voz: false, sonido: "ambiente", nivel_db: -3, zoom: "acercar", zoom_pct: 15, fundido_img_entrada_s: 1 },
+    d => Object.assign(d.segmentos[0].tomas[2], { voz: false, sonido: "ambiente", zoom: "acercar" }));
+  sel("d1#0", "d1#2");
+  res.ef_varios_rangos = ["Nivel del ambiente", "Cantidad de zoom", "Entra desde negro", "Sale a negro"].map(textoFila);
+  // la segunda parte de una selección mixta falla: se avisa de que la primera quedó hecha
+  await cargarEf({}); sel("d1#0", "f1#0");
+  let n_ = 0; respEditar = { get status() { return n_++ ? 400 : 200; }, d: { lote: "L1", cambios: [], errores: ["no se pudo"] } };
+  fila("Zoom").children[1].value = "acercar"; fila("Zoom").children[1].oy.change(); await pausa();
+  res.ef_medio = els["#lin-estado"].textContent;
+  // si el motor rechaza, el selector vuelve a lo que había
+  await cargarEf({}); sel("d1#0"); respEditar = { status: 400, d: { errores: ["no"] } };
+  fila("Zoom").children[1].value = "acercar"; fila("Zoom").children[1].oy.change(); await pausa();
+  res.ef_rechazo = valorSel("Zoom");
+  respEditar = { status: 200, d: { lote: "L1", cambios: [] } };
+
   // --- el tiempo va en los controles del visor ---
   run(`pintarMarcoLinea(75.3, null)`);
   res.tiempo = [els["#lin-tiempo .d"].textContent, els["#lin-tiempo .f"].textContent, els["#lin-tiempo .t"].textContent];
@@ -4177,7 +4908,7 @@ class TestInspector(unittest.TestCase):
     def test_filas_de_dos_columnas(self):
         r = self.r
         css = open(os.path.join(RAIZ, "montador", "estudio_web", "estudio.css"), encoding="utf-8").read()
-        for e in ("Entrada", "Salida", "Duración", "En el montaje", "Con sonido", "Volumen", "Estado", "Posición"):
+        for e in ("Entrada", "Salida", "Duración", "En el montaje", "Con voz", "Volumen", "Estado", "Posición"):
             self.assertIn(e, r["etiquetas"])
         self.assertRegex(css, r"\.ins-etq \{[^}]*flex: 0 0 9em")
         self.assertRegex(css, r"\.ins-fila \{[^}]*min-height: 28px")
@@ -4186,23 +4917,128 @@ class TestInspector(unittest.TestCase):
 
     def test_secciones_plegables_recordadas(self):
         r = self.r
-        self.assertEqual(r["sec_titulos"], ["Clip", "Sonido", "Montaje"])
-        self.assertEqual(r["sec_abiertas"], [True, True, True])
+        self.assertEqual(r["sec_titulos"], ["Clip", "Sonido", "Efectos", "Montaje"])
+        self.assertEqual(r["sec_abiertas"], [True, True, True, True])
         self.assertEqual(r["sec_guardado"], {"sonido": False})
-        self.assertEqual(r["sec_otro_clip"], [["Clip", True], ["Sonido", False], ["Montaje", True]])
-        self.assertEqual(r["sec_foto"], [["Foto", True], ["Segmento", True]])
+        self.assertEqual(r["sec_otro_clip"], [["Clip", True], ["Sonido", False], ["Efectos", True], ["Montaje", True]])
+        self.assertEqual(r["sec_foto"], [["Foto", True], ["Efectos", True], ["Segmento", True]])
         self.assertEqual(r["sec_guardado_foto"], {"sonido": False})
-        self.assertEqual(r["sec_recarga"], [["Foto", True], ["Segmento", True]])
+        self.assertEqual(r["sec_recarga"], [["Foto", True], ["Efectos", True], ["Segmento", True]])
         self.assertEqual(r["sec_reabierta"], {})
-        self.assertEqual(r["sec_roto"], [True, True, True])           # un valor guardado roto no estropea nada
+        self.assertEqual(r["sec_roto"], [True, True, True, True])           # un valor guardado roto no estropea nada
 
     def test_sin_sonido_oculta_controles(self):
         s = self.r["sinsonido"]
-        self.assertEqual(s["etq"], ["Entrada", "Salida", "Duración", "En el montaje", "Con sonido", "Estado", "Ancla", "Posición", "Comentario"])
-        self.assertEqual((s["rangos"], s["selects"]), (0, 2))          # solo Estado y Ancla: ni volumen, fundidos ni música
+        self.assertEqual(s["etq"], ["Entrada", "Salida", "Duración", "En el montaje", "Con voz",
+                                    "Sonido del clip", "Zoom", "Entra desde negro", "Sale a negro", "Estado", "Ancla", "Posición", "Comentario"])
+        # Sonido del clip, Zoom, Estado y Ancla; y los dos fundidos de imagen: ni volumen, fundidos de sonido ni música
+        self.assertEqual((s["rangos"], s["selects"]), (2, 4))
         self.assertEqual(s["nota"], ["Este clip no lleva sonido"])
         self.assertEqual(self.r["apertura_suena"], [True, True])       # la apertura suena aunque no sea «voz»
         self.assertEqual(self.r["con_sonido"], [True, True, True, 0])
+
+    def test_efectos_valores_y_controles(self):
+        r = self.r
+        self.assertEqual(r["ef_etq"], ["Sonido del clip", "Nivel del ambiente", "Zoom", "Cantidad de zoom", "Entra desde negro", "Sale a negro"])
+        v = r["ef_valores"]
+        self.assertEqual((v["sonido"], v["zoom"]), ("ambiente", "acercar"))
+        self.assertEqual((v["nivel"], v["pct"], v["entra"], v["sale"]), ("−6 dB", "12 %", "0,5 s", "Sin fundido"))
+        self.assertEqual(v["nivel_rango"], ["-30", "0", "-6"])
+        self.assertEqual(v["pct_rango"], ["2", "20", "12"])
+        self.assertEqual(v["fund_rango"], ["0", "1", "0.05"])
+        self.assertEqual(r["ef_opciones"]["sonido"], [["mudo", "Mudo"], ["ambiente", "Ambiente"], ["voz", "Voz"]])
+        self.assertEqual(r["ef_opciones"]["zoom"], [["ninguno", "Ninguno"], ["acercar", "Acercar"], ["alejar", "Alejar"]])
+
+    def test_efectos_un_clip_llama_a_editar(self):
+        r = self.r
+        A = "d1/A.mp4@20.0"
+        self.assertEqual(r["ef_sel_sonido"], [{"accion": "sonido", "refs": [A], "modo": "mudo"}])
+        self.assertEqual(r["ef_sel_zoom"], [{"accion": "zoom", "refs": [A], "modo": "alejar"}])
+        self.assertEqual(r["ef_nivel_local"], [-18, "−18 dB"])
+        self.assertEqual(r["ef_nivel"], [{"accion": "sonido", "refs": [A], "modo": "ambiente", "nivel_db": -18}])
+        self.assertEqual(r["ef_pct"], [{"accion": "zoom", "refs": [A], "modo": "acercar", "pct": 15}])
+        self.assertEqual(r["ef_sale_txt"], "0,75 s")
+        self.assertEqual(r["ef_fundido"], [{"accion": "fundido_imagen", "refs": [A], "salida_s": 0.75}])
+        self.assertEqual(r["ef_entra_cero"], "Sin fundido")
+        self.assertEqual(r["ef_fundido0"], [{"accion": "fundido_imagen", "refs": [A], "entrada_s": 0}])
+
+    def test_efectos_sin_ambiente_ni_zoom_no_hay_nivel_ni_cantidad(self):
+        self.assertEqual(self.r["ef_sin"], {"sonido": "voz", "nivel": False, "pct": False, "zoom": "ninguno"})
+
+    def test_efectos_de_una_foto(self):
+        r = self.r
+        self.assertEqual(r["ef_foto"]["etq"], ["Zoom", "Entra desde negro", "Sale a negro"])      # las fotos no tienen sonido
+        self.assertEqual(r["ef_foto"]["zoom"], "predeterminado")
+        self.assertEqual(r["ef_foto"]["opciones"], [["predeterminado", "Predeterminado (lento)"], ["ninguno", "Ninguno"],
+                                                     ["acercar", "Acercar"], ["alejar", "Alejar"]])
+        self.assertEqual(r["ef_foto"]["sec"], ["Foto", "Efectos", "Segmento"])
+        self.assertEqual(r["ef_foto_zoom"], [{"accion": "foto_zoom", "sid": "f1", "archivos": ["a.jpg"], "modo": "acercar"}])
+        self.assertEqual(r["ef_foto_propio"], {"zoom": "alejar", "pct": "10 %"})
+        self.assertEqual(r["ef_foto_pred"], [{"accion": "foto_zoom", "sid": "f1", "archivos": ["a.jpg"], "modo": "predeterminado"}])
+        self.assertEqual(r["ef_foto_fundido"], [{"accion": "foto_fundido_imagen", "sid": "f1", "archivos": ["a.jpg"], "salida_s": 0.5}])
+        self.assertEqual(r["ef_fotos_varias"], [{"accion": "foto_zoom", "sid": "f1", "archivos": ["a.jpg", "b.jpg"], "modo": "ninguno"}])
+
+    def test_efectos_de_varios_clips_en_un_solo_cambio(self):
+        r = self.r
+        self.assertEqual(r["ef_varios_sonido"], "")                                              # ambiente y voz: «Varios»
+        self.assertEqual(r["ef_varios_opciones"][0], ["", "Varios"])
+        self.assertEqual(r["ef_varios_zoom"], [{"accion": "zoom", "refs": ["d1/A.mp4@20.0", "d1/C.mp4@20.0"], "modo": "acercar"}])
+
+    def test_efectos_con_clips_y_fotos_son_dos_llamadas_en_secuencia(self):
+        r = self.r
+        m = r["ef_mixta"]
+        self.assertEqual(m["cuenta"], "2 elegidos")
+        self.assertEqual(m["sec"], ["Efectos"])
+        self.assertIn("Sonido del clip", m["etq"])
+        self.assertEqual([o[0] for o in m["zoom_opciones"]], ["", "ninguno", "acercar", "alejar"])   # sin «predeterminado»: no vale en clips
+        self.assertEqual(r["ef_mixta_zoom"], [
+            {"accion": "zoom", "refs": ["d1/A.mp4@20.0"], "modo": "acercar"},
+            {"accion": "foto_zoom", "sid": "f1", "archivos": ["a.jpg"], "modo": "acercar"}])
+        self.assertIn("dos pasos", r["ef_mixta_aviso"])
+        self.assertIn("deshacer dos veces", r["ef_mixta_aviso"])
+        self.assertEqual(r["ef_mixta_seleccion"], ["d1#0", "f1#0"])                                 # siguen elegidos los dos
+        self.assertEqual(r["ef_mixta_fundido"], [
+            {"accion": "fundido_imagen", "refs": ["d1/A.mp4@20.0"], "entrada_s": 0.4},
+            {"accion": "foto_fundido_imagen", "sid": "f1", "archivos": ["a.jpg"], "entrada_s": 0.4}])
+        self.assertEqual(r["ef_mixta_sonido"], [{"accion": "sonido", "refs": ["d1/A.mp4@20.0"], "modo": "ambiente"}])   # el sonido, solo a los clips
+
+    def test_en_ambiente_los_controles_de_voz_no_salen(self):
+        r = self.r
+        for e in ("Volumen", "Música bajo el clip", "Fundido al entrar", "Fundido al salir"):
+            self.assertNotIn(e, r["ef_amb"]["etq"])
+        self.assertIn("Nivel del ambiente", r["ef_amb"]["etq"])
+        self.assertTrue(any("En ambiente solo cuenta su nivel" in n for n in r["ef_amb"]["nota"]))
+
+    def test_voz_y_ambiente_elegidos_el_volumen_solo_va_a_la_voz(self):
+        r = self.r
+        self.assertEqual(r["ef_amb_vol"], "0")                    # el valor es el del clip con voz, no el −30 del ambiente
+        self.assertEqual(r["ef_amb_varios"], {"editar": [{"accion": "volumen", "refs": ["d1/C.mp4@20.0"], "db": -9}], "ambiente": -30})
+
+    def test_la_apertura_suena_entera_y_no_se_elige_su_sonido(self):
+        r = self.r
+        self.assertNotIn("Sonido del clip", r["ef_apertura"]["etq"])
+        self.assertIn("Volumen", r["ef_apertura"]["etq"])
+        self.assertIn("La apertura suena siempre entera.", r["ef_apertura"]["nota"])
+        self.assertEqual(r["ef_apertura_varios"], [{"accion": "sonido", "refs": ["d1/C.mp4@20.0"], "modo": "mudo"}])
+
+    def test_deslizadores_con_valores_distintos_dicen_varios(self):
+        self.assertEqual(self.r["ef_varios_rangos"], ["Varios", "Varios", "Varios", "Sin fundido"])
+
+    def test_si_falla_la_segunda_parte_se_dice_que_la_primera_quedo(self):
+        self.assertIn("no se pudo", self.r["ef_medio"])
+        self.assertIn("La primera parte quedó hecha: se quita con un ↶.", self.r["ef_medio"])
+
+    def test_efectos_rechazados_devuelven_el_selector(self):
+        self.assertEqual(self.r["ef_rechazo"], "ninguno")
+
+    def test_efectos_en_el_html_y_css(self):
+        web = os.path.join(RAIZ, "montador", "estudio_web")
+        html = open(os.path.join(web, "index.html"), encoding="utf-8").read()
+        css = open(os.path.join(web, "estudio.css"), encoding="utf-8").read()
+        self.assertIn('id="lin-negro"', html)
+        self.assertRegex(css, r"video\.previa-material \{ z-index: 4")          # la previa del cajón tapa el velo: se ve sin efectos
+        self.assertRegex(css, r"\.lin-negro \{[^}]*opacity: 0")
+        self.assertNotRegex(css, r"\.lin-negro \{[^}]*(border|outline)[^}]*\}")
 
     def test_clip_cabecera(self):
         css = open(os.path.join(RAIZ, "montador", "estudio_web", "estudio.css"), encoding="utf-8").read()
@@ -5189,10 +6025,10 @@ document.createElement = () => new El();
 document.addEventListener = (tipo, f) => { if (tipo === "keydown") teclas.push(f); };
 const window = U(); window.addEventListener = () => {}; window.__TAURI__ = undefined; window.innerHeight = 0;
 // un `matches` que evalúa de verdad el selector (solo «etiqueta» y «etiqueta:not([type=x])», separados por comas)
-class HTMLElement { constructor(tag, type, propio) { this.tag = tag; this.type = type; this.isContentEditable = false; this.propio = !!propio; }
+class HTMLElement { constructor(tag, type, propio, deslizador) { this.tag = tag; this.type = type; this.isContentEditable = false; this.propio = !!propio; this.deslizador = !!deslizador; }
   matches(sel) { return sel.split(",").some(p => { const m = /^\s*(\w+)(?::not\(\[type=(\w+)\]\))?\s*$/.exec(p);
     return !!m && m[1] === this.tag && !(m[2] && this.type === m[2]); }); }
-  closest(sel) { return this.propio && sel.includes("separator") ? this : null; } }
+  closest(sel) { return (this.propio && sel.includes("separator")) || (this.deslizador && sel.includes('role="slider"')) ? this : null; } }
 async function fetch() { return { status: 200, json: async () => ({}) }; }
 let ahora = 1000;
 const ctx = vm.createContext({
@@ -5233,6 +6069,15 @@ const tecla = (key, extra = {}) => { const ev = { key, ctrlKey: false, metaKey: 
   run(`st.pestana = "fotos"; L.t = 10`); tecla("ArrowRight"); res.otra_pestana = run(`L.t`);
   run(`st.pestana = "linea"; L.t = 10`); tecla("ArrowRight", { ctrlKey: true }); res.con_ctrl = run(`L.t`);
   const ev = tecla("ArrowLeft"); res.flecha = [run(`L.t`), ev.hechos];
+  // un asa del panel Fragmento con el foco: solo ← → Inicio Fin son suyas; Espacio y Ctrl+Z siguen siendo de la Línea
+  const asa = new HTMLElement("div", null, false, true);
+  res.asa = {};
+  for (const k of ["ArrowRight", "ArrowLeft", "Home", "End"]) { run(`L.t = 10`); const e2 = tecla(k, { target: asa }); res.asa[k] = [run(`L.t`), e2.hechos, e2.parado]; }
+  run(`L.t = 10; L.jugando = false`); const esp = tecla(" ", { target: asa }); res.asa.espacio = [run(`L.jugando`), esp.hechos]; tecla(" ");
+  const cz = tecla("z", { ctrlKey: true, target: asa }); res.asa.ctrl_z = cz.hechos;
+  run(`L.pila.hay_rehacer = true`);
+  const czs = tecla("z", { ctrlKey: true, shiftKey: true, target: asa }); res.asa.ctrl_mayus_z = czs.hechos;
+  run(`L.t = 10; L.jugando = false`);
   // montaje de prueba: dos segmentos, el primero con tres clips (0-4, 4-9, 9-12) y el segundo con dos (12-20, 20-30)
   run(`(() => {
     const s1 = { id: "a", inicio_s: 0, duracion_s: 12 }, s2 = { id: "b", inicio_s: 12, duracion_s: 18 };
@@ -5297,6 +6142,11 @@ class TestOrdenes(unittest.TestCase):
         self.assertEqual(r["otra_pestana"], 10)                        # la zona «linea» solo con la pestaña Línea visible
         self.assertEqual(r["con_ctrl"], 10)                            # Ctrl+→ no es →
         self.assertEqual(r["flecha"], [5, 1])                          # y la orden hecha cancela el comportamiento del navegador
+        for k in ("ArrowRight", "ArrowLeft", "Home", "End"):
+            self.assertEqual(r["asa"][k], [10, 0, False], k)           # con el foco en un asa, sus teclas (← → Inicio Fin) no mueven el cabezal ni se consumen
+        self.assertEqual(r["asa"]["espacio"], [True, 1])               # pero Espacio sigue reproduciendo,
+        self.assertGreaterEqual(r["asa"]["ctrl_z"], 1)                 # Ctrl+Z deshace
+        self.assertGreaterEqual(r["asa"]["ctrl_mayus_z"], 1)           # y Ctrl+Mayús+Z rehace
 
     def test_title_sale_del_registro(self):
         r = self.r
@@ -6064,8 +6914,10 @@ _PREFIJO_CAJON = _PREFIJO_CAJON.replace(
     r"""const almacen = {};
 const pedidosMaterial = [];
 let datosMaterial = {}, datosLinea2 = null;
-for (const id of ["#cajon", "#cajon-lista", "#cajon-lienzo", "#cajon-titulo", "#cajon-estado", "#tl-cajon", "#lin-vm", "#lin-aviso", "#cajon-usar", "#cajon-parar", "#lin-audio"]) els[id] = new El();
-els["#cajon"].hidden = true;
+for (const id of ["#cajon", "#cajon-lista", "#cajon-lienzo", "#cajon-titulo", "#cajon-estado", "#tl-cajon", "#lin-vm", "#lin-aviso", "#cajon-usar", "#cajon-parar", "#lin-audio",
+                  "#frag", "#frag-trozo", "#frag-tiempos", "#frag-anadir", "#frag-barra", "#frag-rango", "#frag-asa-entrada", "#frag-asa-salida", "#frag-estado-elegido",
+                  "#frag-estado-descartado", "#frag-estado-propuesto", "#frag-voz", "#frag-tras", "#frag-comentario"]) els[id] = new El();
+els["#cajon"].hidden = true; els["#frag"].hidden = true; els["#frag-trozo"].hidden = true; els["#frag-anadir"].hidden = true;
 els["#cajon-usar"].hidden = true; els["#cajon-parar"].hidden = true;
 els["#lin-audio"].paused = true; els["#lin-audio"].playes = 0;
 els["#lin-audio"].play = () => { els["#lin-audio"].paused = false; els["#lin-audio"].playes++; return Promise.resolve(); };
@@ -6422,7 +7274,7 @@ def _cajon_gestos():
 
 def _cajon():
     import json
-    r = subprocess.run([NODE, "-e", ARNES_CAJON, "--", JS + "|" + JS_CAJON], capture_output=True, text=True, timeout=60,
+    r = subprocess.run([NODE, "-e", ARNES_CAJON, "--", JS + "|" + JS_EDICION + "|" + JS_CAJON], capture_output=True, text=True, timeout=60,
                        stdin=subprocess.DEVNULL)
     if r.returncode != 0:
         raise AssertionError(r.stderr)
@@ -6538,6 +7390,462 @@ class TestCajonGestos(unittest.TestCase):
         self.assertIsNone(re.search(r"^\.ficha(?:\.[\w-]+)*(?::\w+)? \{[^}]*(position: absolute|height: 62px|touch-action)", self.css, re.M))
 
 
+# --- el panel «Fragmento» del cajón -------------------------------------------------------------------------------------------
+ARNES_FRAGMENTO = ARNES_CAJON_GESTOS.split("\nconst toma = (archivo")[0] + r"""
+const toma = (archivo, t, compases, extra = {}) => ({ archivo, entrada_s: 20, salida_s: 20 + compases * 2, trozo_entrada_s: 20, t_segmento_s: t,
+  compases, duracion_clip_s: 60, trozo_salida_s: 30, voz: false, ancla: null, proxy: "proxies/" + archivo, ...extra });
+const MUS = { audio: "musica/x.mp3", desde_s: 10, duracion_s: 8, ganancia_db: 0, compases: [0, 2, 4, 6, 8] };
+const lineaG = () => ({ titulo: "P", duracion_s: 12, segmentos: [
+  { id: "d1", tipo: "clips", titulo: "Día 1", inicio_s: 0, duracion_s: 8, apertura_s: 0, musica: MUS, tomas: [toma("A.mp4", 0, 2, { voz: true, comentario: "nota" }),
+    toma("B.mp4", 4, 2, { tras: { archivo: "A.mp4", entrada_s: 20 } })], fotos: [], errores: [] },
+  { id: "d2", tipo: "clips", titulo: "Día 2", inicio_s: 8, duracion_s: 4, apertura_s: 0, musica: null, tomas: [toma("D.mp4", 0, 2)], fotos: [], errores: [] }] });
+const vid = (archivo, fecha, dur, rangos) => ({ archivo, proxy: "proxies/" + archivo, duracion_s: dur, fecha: "2026-11-10T" + fecha, hora: fecha.slice(0, 5), descripcion: "", dia: 1, rangos });
+const R = (ref, ent, sal, estado) => ({ ref, entrada_s: ent, salida_s: sal, estado });
+const A = "d1/A.mp4@20.0", B = "d1/B.mp4@20.0", C5 = "d1/C.mp4@5.0", C40 = "d1/C.mp4@40.0";
+const material = () => ({
+  d1: [vid("A.mp4", "09:00:00", 100, [R(A, 20, 30, "elegido")]), vid("B.mp4", "09:01:00", 40, [R(B, 20, 30, "elegido")]),
+       vid("C.mp4", "09:02:30", 80, [R(C5, 5, 9, "propuesto"), R(C40, 40, 50, "descartado")]), vid("F.mp4", "09:30:00", 30, []),
+       vid("G.mp4", "09:40:00", 30.035, [R("d1/G.mp4@10.0", 10, 15, "elegido")])],
+  d2: [vid("D.mp4", "10:00:00", 50, [])],
+});
+const fichasEn = () => els["#cajon-lienzo"].children.filter(c => !c.quitado);
+const ficha = archivo => fichasEn().find(f => f.dataset.archivo === archivo);
+const editar = () => fetches.filter(f => f.ruta.includes("/api/editar")).map(f => f.body);
+const recargas = () => fetches.filter(f => f.ruta.includes("/api/linea")).length;
+const ev = (x, extra = {}) => ({ button: 0, pointerId: 1, clientX: x, clientY: 5, ...extra });
+El.prototype.setAttribute = function (k, v) { (this.attrs = this.attrs || {})[k] = String(v); };
+const E_ = id => els[id ? "#frag-" + id : "#frag"];
+const vmEl = els["#lin-vm"];
+let desenfoques = 0;
+for (const l of ["entrada", "salida"]) E_("asa-" + l).blur = () => { desenfoques++; };
+vmEl.currentTime = 0;
+E_("barra").getBoundingClientRect = () => ({ left: 0, width: 200, top: 0, bottom: 14 });          // 200 px = todo el vídeo (con A: 0,5 s por px)
+const moverA = x => { for (const f of docOy.pointermove || []) f(ev(x)); };
+const soltarEn = async x => { for (const f of docOy.pointerup || []) f(ev(x)); await pausa(); };
+const arrastrar = async (lado, x0, x1) => {          // pulsa el asa, la mueve en 20 pasos hasta x1 y suelta
+  E_("asa-" + lado).oy.pointerdown(ev(x0));
+  for (let k = 1; k <= 20; k++) moverA(x0 + (x1 - x0) * k / 20);
+  fotograma();
+  await soltarEn(x1);
+};
+const foto = () => ({
+  visible: !E_("").hidden, tiempos: E_("tiempos").textContent, rango: [E_("rango").style.left, E_("rango").style.width, E_("rango").className],
+  asas: [E_("asa-entrada").style.left, E_("asa-salida").style.left],
+  trozo_oculto: E_("trozo").hidden, anadir_oculto: E_("anadir").hidden,
+  estados: ["elegido", "descartado", "propuesto"].map(e => [e, E_("estado-" + e).classList.contains("activo"), E_("estado-" + e).disabled]),
+  voz: [E_("voz").checked, E_("voz").disabled], tras: [E_("tras").value, E_("tras").disabled], comentario: [E_("comentario").value, E_("comentario").disabled],
+  aria: [E_("asa-entrada").attrs, E_("asa-salida").attrs, ["elegido", "descartado", "propuesto"].map(e => (E_("estado-" + e).attrs || {})["aria-pressed"])],
+});
+const res = {};
+(async () => {
+  run(`buscarLinea = () => { cerrarPrevia(); }; pintarPista = () => {}; pintarListaSegmentos = () => {}; pintarFichas = () => {};`);   // la buscarLinea de verdad cierra la previa
+  run(`st.pestana = "linea"; st.proyecto = { titulo: "P" }; L.pps = 10;`);
+  datosLinea = lineaG(); datosMaterial = material();
+  await run(`cargarLinea(null, st.seqNav)`); await pausa();
+  run(`alternarCajon(true)`); await pausa();
+  res.sin_ficha = foto();
+
+  // --- un trozo elegido: el monitor empieza en él y el panel lo enseña ---
+  ficha("A.mp4").oy.click();
+  res.a = foto(); res.a_t = vmEl.currentTime; res.a_titulo = E_("rango").title;
+  res.a_opciones = E_("tras").children.map(o => [o.value, o.textContent]);
+
+  // --- cada control manda su acción ---
+  fetches.length = 0;
+  E_("estado-elegido").oy.click(); res.estado_igual = editar().length;                        // ya lo está: nada
+  E_("estado-descartado").oy.click(); await pausa(); res.estado = editar(); res.recargas_estado = recargas();
+  fetches.length = 0; E_("voz").checked = false; E_("voz").oy.change(); await pausa(); res.voz = editar();
+  fetches.length = 0; E_("comentario").value = "hola"; E_("comentario").oy.change(); await pausa(); res.comentario = editar();
+  fetches.length = 0; E_("comentario").value = "nota "; E_("comentario").oy.change(); await pausa(); res.comentario_igual = editar();   // el mismo texto (sin contar espacios): nada
+  fetches.length = 0; E_("tras").value = B; E_("tras").oy.change(); await pausa(); res.tras_clip = editar();
+  fetches.length = 0; E_("tras").value = "inicio"; E_("tras").oy.change(); await pausa(); res.tras_inicio = editar();
+  fetches.length = 0; E_("tras").value = ""; E_("tras").oy.change(); await pausa(); res.tras_su_hora = editar();
+  fetches.length = 0; E_("tras").value = "fuera:X.mp4"; E_("tras").oy.change(); await pausa(); res.tras_fuera = editar();
+  res.sigue_la_previa = { previa: run(`CJ.previa`), oculto: vmEl.hidden, panel: foto().visible };            // recargar la Línea no cierra la previsualización
+
+  // --- el orden actual de un clip que va tras otro ---
+  ficha("B.mp4").oy.click();
+  res.b = foto(); res.b_opciones = E_("tras").children.map(o => o.value);
+
+  // --- asas: nada hasta soltar; un gesto, una edición ---
+  ficha("A.mp4").oy.click();
+  fetches.length = 0; rafs.length = 0;
+  E_("asa-salida").oy.pointerdown(ev(60));
+  for (let k = 1; k <= 40; k++) moverA(60 + k);
+  res.mov = { llamadas: fetches.length, rafs: rafs.length, pausado: vmEl.paused, oyentes: [(docOy.pointermove || []).length, (docOy.pointerup || []).length, (docOy.pointercancel || []).length] };
+  fotograma();
+  res.mov_visual = { t: vmEl.currentTime, tiempos: E_("tiempos").textContent, asa: E_("asa-salida").style.left, ancho: E_("rango").style.width };
+  datosMaterial = material(); datosMaterial.d1[0].rangos = [R(A, 20, 50, "elegido")];
+  await soltarEn(100);
+  res.salida = editar(); res.salida_recargas = recargas();
+  res.salida_monitor = { t: vmEl.currentTime, pausado: vmEl.paused };
+  res.salida_panel = foto();                                                            // llegó el material nuevo: 20–50 s
+  res.salida_limpio = { gesto: run(`CJ.asa`), oyentes: [(docOy.pointermove || []).length, (docOy.pointerup || []).length, (docOy.pointercancel || []).length] };
+
+  // límites: el mínimo de un compás (2 s), el principio y el final del vídeo
+  fetches.length = 0; await arrastrar("entrada", 40, 190); res.entrada_tope = editar();                      // más allá del fin: 50 − 2
+  fetches.length = 0; await arrastrar("entrada", 40, -300); res.entrada_cero = editar();                     // por detrás del principio: 0
+  fetches.length = 0; await arrastrar("salida", 100, 5); res.salida_minimo = editar();                       // por debajo del inicio: 20 + 2
+  fetches.length = 0; await arrastrar("salida", 100, 900); res.salida_fin = editar();                        // más allá del vídeo: 100
+  // sin moverse, o devolviendo el asa a su sitio: nada
+  fetches.length = 0;
+  E_("asa-salida").oy.pointerdown(ev(100)); await soltarEn(100); res.sin_mover = editar().length;
+  E_("asa-salida").oy.pointerdown(ev(100)); moverA(130); moverA(100); fotograma(); await soltarEn(100); res.vuelta_al_sitio = editar().length;
+
+  // el clic que sigue a soltar un asa no mueve el monitor; un clic en la barra, sí
+  vmEl.currentTime = 7; E_("barra").oy.click(ev(80)); res.clic_tras_asa = vmEl.currentTime;
+  await new Promise(r => setTimeout(r, 200));
+  E_("barra").oy.click(ev(80)); res.clic_barra = vmEl.currentTime;
+
+  // --- teclado ---
+  datosMaterial = material(); await run(`cargarLinea(null, st.seqNav)`); await pausa(); ficha("A.mp4").oy.click(); fetches.length = 0;
+  const tecla = (lado, key, extra = {}) => E_("asa-" + lado).oy.keydown({ key, preventDefault() {}, ...extra });
+  tecla("salida", "ArrowRight"); await pausa(); tecla("salida", "ArrowLeft", { shiftKey: true }); await pausa();
+  tecla("entrada", "ArrowRight", { shiftKey: true }); await pausa(); tecla("salida", "a"); await pausa();
+  res.teclado = editar();
+  desenfoques = 0; await arrastrar("salida", 60, 70); res.blur_al_soltar = desenfoques;         // el foco de un arrastre con puntero no se queda en el asa
+  fetches.length = 0;
+  tecla("salida", "End"); await pausa(); tecla("entrada", "Home"); await pausa(); tecla("entrada", "Home", { ctrlKey: true }); await pausa();
+  res.teclado_extremos = editar();
+
+  // --- rechazo del motor: el mensaje va a la barra de estado, no se recarga y el panel vuelve a lo que hay ---
+  fetches.length = 0;
+  respEditar = { status: 400, d: { errores: ["solapa con otro trozo del mismo vídeo"] } };
+  const antes = foto();
+  vmEl.currentTime = 11; vmEl.paused = false;
+  await arrastrar("salida", 60, 90);
+  res.rechazo_monitor = [vmEl.currentTime, vmEl.paused];                                  // el monitor vuelve a donde estaba
+  res.rechazo = { texto: els["#lin-estado"].textContent, error: els["#lin-estado"].classList.contains("error"), editar: editar().length, recargas: recargas(),
+                  igual: JSON.stringify(foto()) === JSON.stringify(antes), previa: run(`CJ.previa`), conservar: run(`CJ.conservar`) };
+  const entradaAntes = run(`CJ.frag.entrada`);
+  await arrastrar("entrada", 40, 60); res.rechazo_entrada = [entradaAntes, run(`CJ.frag.entrada`)];       // y el trozo que se sigue es el de antes
+  respEditar = { status: 200, d: { lote: "L1", cambios: [] } };
+
+  // --- Escape, puntero perdido, botón soltado fuera, otro botón, edición en curso y otro segmento: el asa vuelve sin editar ---
+  fetches.length = 0;
+  vmEl.currentTime = 11; vmEl.paused = false; desenfoques = 0;
+  E_("asa-salida").oy.pointerdown(ev(60)); moverA(90); fotograma();
+  res.monitor_arrastrando = [vmEl.currentTime, vmEl.paused];
+  res.esc = [run(`cancelarGestoCajon()`), run(`CJ.asa`), E_("tiempos").textContent === antes.tiempos];
+  res.esc_monitor = [vmEl.currentTime, vmEl.paused, desenfoques];
+  E_("asa-salida").oy.pointerdown(ev(60)); moverA(90);
+  for (const f of docOy.pointercancel || []) f();
+  res.cancel = [run(`CJ.asa`), (docOy.pointermove || []).length];
+  E_("asa-salida").oy.pointerdown(ev(60)); E_("asa-salida").oy.lostpointercapture(); res.perdida = run(`CJ.asa`);
+  E_("asa-salida").oy.pointerdown(ev(60)); moverA(80); for (const f of docOy.pointermove || []) f(ev(90, { buttons: 0 })); res.sin_boton = run(`CJ.asa`);
+  E_("asa-salida").oy.pointerdown(ev(60, { button: 2 })); res.boton_derecho = run(`CJ.asa`);
+  run(`EDL.ocupado = true`); E_("asa-salida").oy.pointerdown(ev(60)); res.ocupado = run(`CJ.asa`); tecla("salida", "ArrowRight"); run(`EDL.ocupado = false`);
+  E_("asa-salida").oy.pointerdown(ev(60)); moverA(80); run(`CJ.sid = "d2"`);
+  await soltarEn(80); run(`CJ.sid = "d1"`);
+  res.otro_segmento = { asa: run(`CJ.asa`), panel: foto().visible };
+  res.sin_ediciones = editar().length;
+
+  // --- límites con milésimas: las centésimas hacia dentro ---
+  res.lim = [run(`limitesDeAsa("salida", { entrada: 7.865, salida: 12, min: 2.003, dur: 30.035 })`), run(`limitesDeAsa("entrada", { entrada: 7.865, salida: 12.135, min: 2.003, dur: 30.035 })`),
+             run(`limitesDeAsa("entrada", { entrada: 0, salida: 2.57, min: 2, dur: 30 })`)];
+  ficha("G.mp4").oy.click(); fetches.length = 0;
+  await arrastrar("salida", 30, 900); res.g_salida = editar();                           // 30,035 de vídeo: ni 30,04
+  res.g_aria = foto().aria;
+
+  // --- varios trozos: el selector elige cuál se edita ---
+  ficha("C.mp4").oy.click();
+  res.c = foto(); res.c_t = vmEl.currentTime;
+  res.c_selector = E_("trozo").children.map(o => [o.value, o.textContent]); res.c_seleccionado = E_("trozo").value;
+  res.c_otros = run(`CJ.frag.otros.length`);
+  E_("trozo").value = C40; E_("trozo").oy.change();
+  res.c2 = foto(); res.c2_t = vmEl.currentTime; res.c2_otros = run(`CJ.frag.otros.length`);
+  fetches.length = 0; E_("estado-elegido").oy.click(); await pausa(); res.c2_estado = editar();
+  fetches.length = 0; E_("asa-entrada").oy.pointerdown(ev(100)); moverA(110); await soltarEn(110); res.c2_asa = editar();       // 0,4 s por px: 40 + 4
+  E_("trozo").value = C5; E_("trozo").oy.change();
+  res.c_propuesto = foto();                                                             // un propuesto no enseña voz, orden ni comentario que no tiene
+  fetches.length = 0; E_("estado-descartado").oy.click(); await pausa(); res.c1_estado = editar();
+
+  // --- sin trozos: rango + «Añadir al montaje» ---
+  ficha("F.mp4").oy.click();
+  res.f = foto(); res.f_t = vmEl.currentTime;
+  fetches.length = 0;
+  E_("asa-salida").oy.pointerdown(ev(5)); for (let k = 1; k <= 10; k++) moverA(5 + k * 4); fotograma(); await soltarEn(45);   // 0,15 s por px
+  res.f_asa = { editar: editar().length, tiempos: foto().tiempos };                     // el borrador cambia en memoria; el motor no se entera
+  await arrastrar("entrada", 0, 10); res.f_entrada = foto().tiempos;
+  E_("voz").checked = true; E_("voz").oy.change();
+  E_("tras").value = "inicio"; E_("tras").oy.change();
+  res.f_tras_opciones = E_("tras").children.map(o => o.value);
+  fetches.length = 0; datosMaterial = material(); datosMaterial.d1[3].rangos = [R("d1/F.mp4@1.5", 1.5, 10.05, "elegido")];
+  E_("anadir").oy.click(); await pausa();
+  res.f_nuevo = editar();
+  res.f_despues = foto();                                                               // ya tiene trozo: el panel lo edita
+  fetches.length = 0; E_("estado-descartado").oy.click(); await pausa(); res.f_estado = editar();
+  // con un clip al que ir detrás
+  datosMaterial = material(); await run(`cargarLinea(null, st.seqNav)`); await pausa(); ficha("F.mp4").oy.click();
+  E_("tras").value = B; E_("tras").oy.change(); fetches.length = 0; E_("anadir").oy.click(); await pausa(); res.f_nuevo_tras = editar();
+
+  // --- un comentario tecleado y sin confirmar se guarda al cerrar el panel ---
+  datosMaterial = material(); await run(`cargarLinea(null, st.seqNav)`); await pausa(); ficha("A.mp4").oy.click(); fetches.length = 0;
+  E_("comentario").value = "pendiente";
+  run(`buscarLinea(2)`); await pausa();
+  res.comentario_al_cerrar = { editar: editar(), panel: foto().visible, previa: run(`CJ.previa`), oculto: vmEl.hidden };
+  // sin fichas (error del material) se cierra todo, también el monitor
+  ficha("A.mp4").oy.click(); fetches.length = 0;
+  run(`vaciarCajon("No se pudo cargar el material")`);
+  res.vaciado = { panel: foto().visible, previa: run(`CJ.previa`), oculto: vmEl.hidden, frag: run(`CJ.frag`) };
+  datosMaterial = material(); run(`CJ.sid = null; alternarCajon(false); alternarCajon(true)`); await pausa();
+
+  // --- probar es solo mirar: sin panel ---
+  datosMaterial = material(); await run(`cargarLinea(null, st.seqNav)`); await pausa();
+  run(`seleccionar("d1#0")`);
+  const probar = f => f.children[0].children.find(c => c.className === "ficha-probar" && !c.quitado);
+  probar(ficha("B.mp4")).oy.click({ stopPropagation() {} });
+  res.probando = foto().visible;
+  run(`cerrarPrevia()`);
+  ficha("A.mp4").oy.click(); res.abierta = foto().visible; run(`buscarLinea(2)`); res.cabezal = [foto().visible, vmEl.hidden];
+  ficha("A.mp4").oy.click(); run(`alternarCajon(false)`); res.cerrar_cajon = foto().visible;
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+def _fragmento():
+    import json
+    r = subprocess.run([NODE, "-e", ARNES_FRAGMENTO, "--", JS + "|" + JS_EDICION + "|" + JS_CAJON], capture_output=True, text=True, timeout=60,
+                       stdin=subprocess.DEVNULL)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+REF_A = "d1/A.mp4@20.0"
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestCajonFragmento(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.r = _fragmento()
+        with open(os.path.join(WEB, "estudio.css"), encoding="utf-8") as f:
+            cls.css = f.read()
+        with open(os.path.join(WEB, "index.html"), encoding="utf-8") as f:
+            cls.html = f.read()
+
+    def test_aparece_al_elegir_una_ficha_con_su_trozo(self):
+        r = self.r
+        self.assertFalse(r["sin_ficha"]["visible"])
+        a = r["a"]
+        self.assertTrue(a["visible"])
+        self.assertEqual(r["a_t"], 20)                                                   # el monitor empieza en el trozo que edita el panel
+        self.assertEqual(a["tiempos"], "20,00 – 30,00 s · Rango 10,00 s")
+        self.assertEqual(a["rango"], ["20.00%", "10.00%", "frag-rango elegido"])         # sobre el vídeo entero (100 s)
+        self.assertEqual(a["asas"], ["20.00%", "30.00%"])
+        self.assertTrue(a["trozo_oculto"] and a["anadir_oculto"])                        # un solo trozo: sin selector ni «Añadir»
+        self.assertEqual(a["estados"], [["elegido", True, False], ["descartado", False, False], ["propuesto", False, False]])
+        self.assertEqual((a["voz"], a["comentario"], a["tras"]), ([True, False], ["nota", False], ["", False]))   # los datos del clip en la Línea
+
+    def test_orden_con_los_textos_de_escenas(self):
+        r = self.r
+        self.assertEqual(r["a_opciones"], [["", "En su hora"], ["inicio", "Al principio del segmento"], ["d1/B.mp4@20.0", "Después de 09:01 B.mp4 (20,0 s)"]])
+        self.assertEqual(r["b"]["tras"], ["d1/A.mp4@20.0", False])                       # B va tras A: lo marca
+        self.assertEqual(r["b_opciones"], ["", "inicio", "d1/A.mp4@20.0"])               # y no se ofrece a sí mismo
+
+    def test_cada_control_manda_su_accion(self):
+        r = self.r
+        self.assertEqual(r["estado_igual"], 0)
+        self.assertEqual(r["estado"], [{"accion": "estado", "refs": [REF_A], "estado": "descartado"}])
+        self.assertEqual(r["voz"], [{"accion": "voz", "refs": [REF_A], "on": False}])
+        self.assertEqual(r["comentario"], [{"accion": "comentario", "refs": [REF_A], "texto": "hola"}])
+        self.assertEqual(r["comentario_igual"], [])
+        self.assertEqual(r["tras_clip"], [{"accion": "mover", "refs": [REF_A], "tras": "d1/B.mp4@20.0"}])
+        self.assertEqual(r["tras_inicio"], [{"accion": "mover", "refs": [REF_A], "inicio": True}])
+        self.assertEqual(r["tras_su_hora"], [{"accion": "mover", "refs": [REF_A], "en_su_hora": True}])
+        self.assertEqual(r["tras_fuera"], [])                                            # «ya no está elegido» no es un destino
+
+    def test_editar_recarga_y_conserva_la_previsualizacion(self):
+        r = self.r
+        self.assertEqual(r["recargas_estado"], 1)                                        # una recarga de la Línea por edición
+        self.assertEqual(r["sigue_la_previa"], {"previa": "A.mp4", "oculto": False, "panel": True})     # buscarLinea cierra la previa; con una edición del panel, no
+
+    def test_arrastrar_un_asa_no_llama_hasta_soltar(self):
+        r = self.r
+        self.assertEqual(r["mov"], {"llamadas": 0, "rafs": 1, "pausado": True, "oyentes": [1, 1, 1]})     # 40 movimientos: ni una llamada y un fotograma pendiente
+        v = r["mov_visual"]
+        self.assertEqual(v["t"], 50)                                                     # el monitor salta al punto del asa (30 s + 40 px · 0,5 s/px)
+        self.assertEqual((v["tiempos"], v["asa"], v["ancho"]), ("20,00 – 50,00 s · Rango 30,00 s", "50.00%", "30.00%"))
+
+    def test_soltar_manda_una_sola_edicion(self):
+        r = self.r
+        self.assertEqual(r["salida"], [{"accion": "ajustar", "refs": [REF_A], "salida": 50}])
+        self.assertEqual(r["salida_recargas"], 1)
+        self.assertEqual(r["salida_monitor"], {"t": 48.5, "pausado": False})            # enseña el último segundo y medio antes del fin y reproduce
+        self.assertEqual(r["salida_panel"]["tiempos"], "20,00 – 50,00 s · Rango 30,00 s")                # con el material nuevo
+        self.assertEqual(r["salida_limpio"], {"gesto": None, "oyentes": [0, 0, 0]})
+
+    def test_limites_del_video_y_minimo_de_un_compas(self):
+        r = self.r
+        self.assertEqual(r["entrada_tope"], [{"accion": "ajustar", "refs": [REF_A], "entrada": 48}])     # el inicio no pasa del fin (50) menos el compás (2 s)
+        self.assertEqual(r["entrada_cero"], [{"accion": "ajustar", "refs": [REF_A], "entrada": 0}])
+        self.assertEqual(r["salida_minimo"], [{"accion": "ajustar", "refs": [REF_A], "salida": 22}])
+        self.assertEqual(r["salida_fin"], [{"accion": "ajustar", "refs": [REF_A], "salida": 100}])        # ni más allá del vídeo
+        self.assertEqual((r["sin_mover"], r["vuelta_al_sitio"]), (0, 0))
+
+    def test_clic_en_la_barra_lleva_el_monitor(self):
+        self.assertEqual(self.r["clic_tras_asa"], 7)                                    # el clic que sigue a soltar un asa no mueve nada
+        self.assertEqual(self.r["clic_barra"], 40)                                      # 80 px de 200 → 40 s de 100
+
+    def test_flechas_en_el_asa(self):
+        self.assertEqual(self.r["teclado"], [{"accion": "ajustar", "refs": [REF_A], "salida": 30.1},
+                                              {"accion": "ajustar", "refs": [REF_A], "salida": 29},        # con Mayús, 1 s
+                                              {"accion": "ajustar", "refs": [REF_A], "entrada": 21}])      # y otra tecla no hace nada
+
+    def test_rechazo_del_motor_va_a_la_barra_sin_recargar(self):
+        r = self.r["rechazo"]
+        self.assertEqual(r["texto"], "solapa con otro trozo del mismo vídeo")
+        self.assertTrue(r["error"])
+        self.assertEqual((r["editar"], r["recargas"]), (1, 0))                           # se intentó una vez y no se recargó
+        self.assertTrue(r["igual"])                                                      # el panel vuelve a lo que había
+        self.assertEqual((r["previa"], r["conservar"]), ("A.mp4", False))
+
+    def test_aria_de_las_asas_y_de_los_estados(self):
+        a = self.r["a"]["aria"]
+        self.assertEqual(a[0], {"aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": "20", "aria-valuetext": "20,00 s"})
+        self.assertEqual(a[1]["aria-valuetext"], "30,00 s")
+        self.assertEqual(a[2], ["true", "false", "false"])                              # aria-pressed en Elegir, Descartar y Propuesto
+
+    def test_el_asa_suelta_el_foco_y_hay_extremos_de_teclado(self):
+        r = self.r
+        self.assertEqual(r["blur_al_soltar"], 1)
+        self.assertEqual(r["teclado_extremos"], [{"accion": "ajustar", "refs": [REF_A], "salida": 100},     # Fin: hasta el final del vídeo
+                                                  {"accion": "ajustar", "refs": [REF_A], "entrada": 0}])   # Inicio; con Ctrl no es del asa
+
+    def test_centesimas_hacia_dentro(self):
+        r = self.r
+        self.assertEqual(r["lim"], [[9.87, 30.03], [0, 10.13], [0, 0.57]])
+        self.assertEqual(r["g_salida"], [{"accion": "ajustar", "refs": ["d1/G.mp4@10.0"], "salida": 30.03}])   # nunca pasa del vídeo (30,035)
+
+    def test_rechazo_y_cancelacion_devuelven_el_monitor_y_el_trozo(self):
+        r = self.r
+        self.assertEqual(r["rechazo_monitor"], [11, False])
+        self.assertEqual(r["rechazo_entrada"][0], r["rechazo_entrada"][1])               # el trozo que se sigue no cambia si el motor rechaza
+        self.assertNotEqual(r["monitor_arrastrando"][0], 11)
+        self.assertEqual(r["monitor_arrastrando"][1], True)                              # mientras se arrastra, en pausa en el punto del asa
+        self.assertEqual(r["esc_monitor"][:2], [11, False])                              # Esc: donde estaba y sonando como antes
+        self.assertEqual(r["esc_monitor"][2], 1)
+
+    def test_comentario_sin_confirmar_se_guarda_al_cerrar_y_sin_fichas_se_cierra_todo(self):
+        c = self.r["comentario_al_cerrar"]
+        self.assertEqual(c["editar"], [{"accion": "comentario", "refs": [REF_A], "texto": "pendiente"}])
+        self.assertEqual((c["panel"], c["previa"], c["oculto"]), (False, None, True))
+        v = self.r["vaciado"]
+        self.assertEqual((v["panel"], v["previa"], v["oculto"], v["frag"]), (False, None, True, None))
+
+    def test_gestos_cancelados_no_editan(self):
+        r = self.r
+        self.assertEqual(r["esc"], [True, None, True])
+        self.assertEqual(r["cancel"], [None, 0])
+        self.assertIsNone(r["perdida"])
+        self.assertIsNone(r["sin_boton"])
+        self.assertIsNone(r["boton_derecho"])
+        self.assertIsNone(r["ocupado"])                                                  # con una edición en curso, ni asas ni flechas
+        self.assertEqual(r["otro_segmento"]["asa"], None)
+        self.assertEqual(r["sin_ediciones"], 0)
+
+    def test_varios_trozos_el_selector_cambia_de_objetivo(self):
+        r = self.r
+        self.assertEqual(r["c_selector"], [["d1/C.mp4@5.0", "1. 5,0–9,0 s · propuesto"], ["d1/C.mp4@40.0", "2. 40,0–50,0 s · descartado"]])
+        self.assertEqual((r["c_seleccionado"], r["c"]["trozo_oculto"], r["c_t"]), ("d1/C.mp4@5.0", False, 5))     # empieza por el propuesto
+        self.assertEqual(r["c"]["rango"][2], "frag-rango propuesto")
+        self.assertEqual(r["c_otros"], 1)                                                # el otro trozo, tenue sobre la barra
+        self.assertEqual(r["c2"]["tiempos"], "40,00 – 50,00 s · Rango 10,00 s")
+        self.assertEqual((r["c2_t"], r["c2"]["rango"][2], r["c2_otros"]), (40, "frag-rango descartado", 1))
+        self.assertEqual(r["c2_estado"], [{"accion": "estado", "refs": ["d1/C.mp4@40.0"], "estado": "elegido"}])
+        self.assertEqual(r["c2_asa"], [{"accion": "ajustar", "refs": ["d1/C.mp4@40.0"], "entrada": 44}])
+        self.assertEqual(r["c1_estado"], [{"accion": "estado", "refs": ["d1/C.mp4@5.0"], "estado": "descartado"}])
+
+    def test_un_trozo_no_elegido_no_ensena_datos_que_no_tiene(self):
+        c = self.r["c_propuesto"]
+        self.assertEqual(c["estados"], [["elegido", False, False], ["descartado", False, False], ["propuesto", True, False]])
+        self.assertEqual((c["voz"], c["tras"], c["comentario"]), ([False, True], ["", True], ["", True]))   # desactivados, no inventados
+
+    def test_sin_trozos_define_un_rango_y_lo_anade(self):
+        r = self.r
+        f = r["f"]
+        self.assertEqual(r["f_t"], 0)
+        self.assertTrue(f["tiempos"].startswith("0,00 – 4,05 s"))                        # dos compases (4 s + margen) desde su primer hueco
+        self.assertEqual((f["anadir_oculto"], f["trozo_oculto"], f["rango"][2]), (False, True, "frag-rango borrador"))
+        self.assertTrue(all(e[1] is False and e[2] is True for e in f["estados"]))
+        self.assertEqual((f["comentario"][1], f["voz"][1]), (True, False))
+        self.assertEqual(r["f_asa"]["editar"], 0)                                        # el borrador solo cambia en memoria
+        self.assertTrue(r["f_asa"]["tiempos"].startswith("0,00 – 10,05 s"))
+        self.assertTrue(r["f_entrada"].startswith("1,50 – 10,05 s"))
+        self.assertEqual(r["f_tras_opciones"], ["", "inicio", "d1/A.mp4@20.0", "d1/B.mp4@20.0"])
+        self.assertEqual(r["f_nuevo"], [{"accion": "nuevo", "sid": "d1", "archivo": "F.mp4", "entrada_s": 1.5, "salida_s": 10.05, "voz": True, "inicio": True}])
+        self.assertEqual((r["f_despues"]["anadir_oculto"], r["f_despues"]["rango"][2]), (True, "frag-rango elegido"))   # al llegar el trozo nuevo, el panel lo edita
+        self.assertEqual(r["f_estado"], [{"accion": "estado", "refs": ["d1/F.mp4@1.5"], "estado": "descartado"}])
+        self.assertEqual(r["f_nuevo_tras"], [{"accion": "nuevo", "sid": "d1", "archivo": "F.mp4", "entrada_s": 0, "salida_s": 4.05, "tras": "d1/B.mp4@20.0"}])
+
+    def test_probar_cerrar_y_mover_el_cabezal_cierran_el_panel(self):
+        r = self.r
+        self.assertFalse(r["probando"])
+        self.assertTrue(r["abierta"])
+        self.assertEqual(r["cabezal"], [False, True])
+        self.assertFalse(r["cerrar_cajon"])
+
+    def test_html_y_css(self):
+        for i in ("frag", "frag-barra", "frag-rango", "frag-asa-entrada", "frag-asa-salida", "frag-trozo", "frag-anadir", "frag-voz", "frag-tras", "frag-comentario",
+                  "frag-estado-elegido", "frag-estado-descartado", "frag-estado-propuesto"):
+            self.assertIn(f'id="{i}"', self.html)
+        self.assertRegex(self.html, r'id="frag-asa-entrada"[^>]*role="slider"')
+        self.assertRegex(self.css, r"\.frag-asa \{[^}]*touch-action: none")
+        tramo = self.css[self.css.index("el cuerpo del cajón"):self.css.index("arrastrar una ficha del cajón")]
+        self.assertNotRegex(tramo, r"--acento")                                          # nada de bordes ni contornos del acento
+        self.assertNotRegex(tramo, r"outline")
+
+
+# --- el autoguardado de Escenas conserva los campos de efectos del trozo --------------------------------------------------------
+ARNES_CAMPOS = ARNES_EDICION.split("// 2 segmentos de 120 bpm")[0] + r"""
+(async () => {
+  for (let k = 0; k < 40; k++) await esperar();
+  const EFECTOS = { sonido: "ambiente", nivel_db: -9, zoom: "acercar", zoom_pct: 12, fundido_img_entrada_s: 0.5, fundido_img_salida_s: 0.25 };
+  ctx.__trozos = [
+    { archivo: "A.mp4", entrada_s: 1, salida_s: 5, estado: "elegido", ancla: null, voz: false, origen: "propuesta", ...EFECTOS, _id: 1, _el: null, fecha: "x" },
+    { archivo: "B.mp4", entrada_s: 2, salida_s: 6, estado: "elegido", ancla: null, voz: true, origen: "propuesta", volumen_db: -3, _id: 2 }];
+  run(`st.esc.trozos = __trozos`);
+  run(`ajustar(st.esc.trozos[0], "salida_s", 7, false, false)`);             // se edita otra cosa
+  const cuerpo = run(`paraServidor()`);
+  // ambiente → «Con voz» → sin voz: el servidor quitó `sonido` al marcar la voz y no debe volver
+  run(`cambiar(st.esc.trozos[0], { voz: true })`);
+  const conVoz = run(`paraServidor()`)[0];
+  run(`cambiar(st.esc.trozos[0], { voz: false })`);
+  console.log(JSON.stringify({ cuerpo, efectos: EFECTOS, conVoz, sinVoz: run(`paraServidor()`)[0] }));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestAutoguardadoConservaEfectos(unittest.TestCase):
+    def test_marcar_voz_quita_el_ambiente_y_desmarcarla_no_lo_resucita(self):
+        import json
+        r = subprocess.run([NODE, "-e", ARNES_CAMPOS, "--", JS], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        d = json.loads(r.stdout.strip().splitlines()[-1])
+        for cuerpo, voz in ((d["conVoz"], True), (d["sinVoz"], False)):
+            self.assertEqual(cuerpo["voz"], voz)
+            self.assertNotIn("sonido", cuerpo)
+            self.assertNotIn("nivel_db", cuerpo)
+            self.assertEqual(cuerpo["zoom"], "acercar")                      # lo demás se conserva
+
+    def test_los_campos_de_efectos_viajan_en_el_guardado(self):
+        import json
+        r = subprocess.run([NODE, "-e", ARNES_CAMPOS, "--", JS], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        d = json.loads(r.stdout.strip().splitlines()[-1])
+        a, b = d["cuerpo"]
+        self.assertEqual(a["salida_s"], 7)
+        for k, v in d["efectos"].items():
+            self.assertEqual(a[k], v, k)                                   # mover un asa no borra sonido, zoom ni fundidos de imagen
+        self.assertNotIn("sonido", json.dumps(b))                          # y un trozo sin efectos no inventa ninguno
+        self.assertEqual(b["volumen_db"], -3)
+        with open(os.path.join(WEB, "estudio.js"), encoding="utf-8") as f:
+            self.assertIn("E.trozos = d.trozos.map(t => ({ ...t, _id: st.sigId++ }))", f.read())   # al cargar se conserva todo lo que trae el trozo
+
+
 @unittest.skipUnless(NODE, "no hay node")
 class TestCajonMaterial(unittest.TestCase):
     @classmethod
@@ -6633,7 +7941,7 @@ console.log(JSON.stringify([vm.runInContext('rutaAOp("GET", "/api/material?sid=d
         self.assertIn("C.mp4", p["aviso"])
         self.assertEqual(p["clave"], "C.mp4")                                  # la previa se guarda por archivo, no por referencia
         self.assertIn("C.mp4", p["titulo"])                                    # y el nombre entero va en la cabecera del cajón
-        self.assertEqual(self.r["previa_a"], 0)
+        self.assertEqual(self.r["previa_a"], 10)                              # con un trozo elegido, el monitor empieza en él (lo que edita el panel), no en el hueco libre
 
     def test_mover_el_cabezal_o_reproducir_cierra_la_previa(self):
         self.assertEqual(self.r["previa_cerrada"], {"oculto": True, "pausado": True, "activa": False})

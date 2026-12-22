@@ -2,6 +2,7 @@
 //! y lo del Claude de la app (el binario, el tope de acciones por encargo y la conversación de cada proyecto).
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -55,6 +56,9 @@ pub struct Ajustes {
     pub sesiones_claude: BTreeMap<String, String>,
     /// Calidad de los proxies de previsualización: «normal» o «ligera».
     pub calidad_previa: String,
+    /// Sesión que no deja huella (modo banco): no anota recientes ni se escribe nunca. No va al fichero.
+    #[serde(skip)]
+    pub solo_lectura: bool,
 }
 
 /// `claude` del PATH si está; si no, `~/.local/bin/claude`.
@@ -76,6 +80,7 @@ impl Default for Ajustes {
             pasos_claude: PASOS_CLAUDE,
             sesiones_claude: BTreeMap::new(),
             calidad_previa: "normal".into(),
+            solo_lectura: false,
         }
     }
 }
@@ -111,12 +116,23 @@ pub fn cargar_de(ruta: &Path) -> Ajustes {
     a
 }
 
+/// Los ajustes de una sesión de la app. `banco` es `MONTADOR_BANCO`: con el modo banco puesto se leen como siempre, pero
+/// quedan de solo lectura, para que el proyecto de banco no pase a ser «el último abierto» ni se guarde nada.
+pub fn cargar_sesion(ruta: &Path, banco: Option<&OsStr>) -> Ajustes {
+    let mut a = cargar_de(ruta);
+    a.solo_lectura = banco.is_some_and(|b| !b.is_empty());
+    a
+}
+
 /// Guarda los ajustes de una vez: se escribe un fichero aparte y se renombra encima.
 pub fn guardar(a: &Ajustes) -> io::Result<()> {
     guardar_en(&ruta(), a)
 }
 
 pub fn guardar_en(ruta: &Path, a: &Ajustes) -> io::Result<()> {
+    if a.solo_lectura {
+        return Ok(());
+    }
     let carpeta = ruta.parent().ok_or_else(|| io::Error::other("ruta de ajustes sin carpeta"))?;
     fs::create_dir_all(carpeta)?;
     let temporal = carpeta.join(format!(".ajustes.json.{}.tmp", std::process::id()));
@@ -136,6 +152,9 @@ pub fn guardar_en(ruta: &Path, a: &Ajustes) -> io::Result<()> {
 
 /// Pone `p` el primero de los recientes, sin repetirlo y con 10 como mucho.
 pub fn anotar_reciente(a: &mut Ajustes, p: &Path) {
+    if a.solo_lectura {
+        return;
+    }
     a.recientes.retain(|r| r != p);
     a.recientes.insert(0, p.to_path_buf());
     a.recientes.truncate(MAX_RECIENTES);
@@ -267,6 +286,35 @@ mod tests {
         let a = Ajustes { calidad_previa: "ligera".into(), ..Ajustes::default() };
         guardar_en(&f, &a).unwrap();
         assert_eq!(cargar_de(&f).calidad_previa, "ligera");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn en_modo_banco_no_se_anota_ni_se_escribe_nada() {
+        let d = carpeta("banco");
+        let f = d.join("ajustes.json");
+        let de_arturo = r#"{"tema": "claro", "recientes": ["/de/verdad"]}"#;
+        fs::write(&f, de_arturo).unwrap();
+        let mut a = cargar_sesion(&f, Some(OsStr::new("banco=1&corrida=x")));
+        assert_eq!(a.recientes, vec![PathBuf::from("/de/verdad")]);
+        anotar_reciente(&mut a, Path::new("/el/banco"));
+        assert_eq!(a.recientes, vec![PathBuf::from("/de/verdad")]);
+        a.tema = "oscuro".into();
+        a.zoom = 1.5;
+        a.sesiones_claude.insert("/el/banco".into(), "u".into());
+        guardar_en(&f, &a).unwrap();
+        assert_eq!(fs::read_to_string(&f).unwrap(), de_arturo);
+        // sin fichero tampoco se crea
+        let nuevo = d.join("sub").join("ajustes.json");
+        guardar_en(&nuevo, &cargar_sesion(&nuevo, Some(OsStr::new("1")))).unwrap();
+        assert!(!nuevo.parent().unwrap().exists());
+        // sin la variable (o vacía), como siempre
+        for banco in [None, Some(OsStr::new(""))] {
+            let mut a = cargar_sesion(&f, banco);
+            anotar_reciente(&mut a, Path::new("/otro"));
+            guardar_en(&f, &a).unwrap();
+            assert_eq!(cargar_de(&f).recientes[0], PathBuf::from("/otro"));
+        }
         let _ = fs::remove_dir_all(&d);
     }
 

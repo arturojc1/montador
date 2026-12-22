@@ -144,6 +144,59 @@ class TestResumen(unittest.TestCase):
             ("Fotos de fotos", ["nuevo orden de fotos"], False),
             ("Fotos de fotos", ["4 compases por foto"], False)])
 
+    def test_efectos_salen_con_texto_legible(self):
+        r = resumen([accion("a", "trozo sonido", [cambio(self.R, self.R, voz=(True, False), sonido=(None, "ambiente"),
+                                                         nivel_db=(None, -6))]),
+                     accion("b", "trozo zoom", [cambio(self.R, self.R, zoom=(None, "acercar"), zoom_pct=(None, 12))]),
+                     accion("c", "trozo fundido-imagen", [cambio(self.R, self.R, fundido_img_entrada_s=(None, 0.5),
+                                                                  fundido_img_salida_s=(None, 1))])])
+        self.assertEqual(r["filas"][0]["cambios"], ["sonido: ambiente", "sonido ambiente a −6 dB", "zoom: acercar 12 %",
+                                                    "fundido de imagen de entrada 0,5 s", "fundido de imagen de salida 1,0 s"])
+
+    def test_efectos_volver_a_lo_de_siempre(self):
+        r = resumen([accion("a", "trozo sonido", [cambio(self.R, self.R, voz=(False, True), sonido=("ambiente", None),
+                                                         nivel_db=(-6, None))]),
+                     accion("b", "trozo zoom", [cambio(self.R, self.R, zoom=("alejar", None), zoom_pct=(5, None))]),
+                     accion("c", "trozo fundido-imagen", [cambio(self.R, self.R, fundido_img_entrada_s=(0.5, None))])])
+        self.assertEqual(r["filas"][0]["cambios"], ["con voz", "sin zoom",
+                                                    "sin fundido de imagen de entrada"])
+
+    def test_quitar_el_ambiente_no_habla_del_nivel(self):
+        for orden, campos, esperado in (
+                ("trozo sonido", {"sonido": ("ambiente", None), "nivel_db": (-6, None)}, ["sin sonido ambiente"]),
+                ("trozo sonido", {"sonido": ("ambiente", None)}, ["sin sonido ambiente"]),
+                ("trozo voz", {"voz": (False, True), "sonido": ("ambiente", None), "nivel_db": (-6, None)}, ["con voz"])):
+            r = resumen([accion("a", orden, [cambio(self.R, self.R, **campos)])])
+            self.assertEqual(r["filas"][0]["cambios"], esperado, campos)
+
+    def test_zoom_solo_modo_o_solo_porcentaje(self):
+        r = resumen([accion("a", "trozo zoom", [cambio(self.R, self.R, zoom=("acercar", "alejar"))])])
+        self.assertEqual(r["filas"][0]["cambios"], ["zoom: alejar"])
+        r = resumen([accion("a", "trozo zoom", [cambio(self.R, self.R, zoom_pct=(8.5, 12.5))])])
+        self.assertEqual(r["filas"][0]["cambios"], ["zoom 12,5 %"])
+
+    def test_quitar_el_zoom_no_habla_del_porcentaje(self):
+        foto = "fotos/IMG_1.jpg"
+        for orden, ref, despues, esperado in (
+                ("trozo zoom", self.R, None, "sin zoom"), ("trozo zoom", self.R, "ninguno", "sin zoom"),
+                ("foto zoom", foto, None, "zoom lento de siempre"), ("foto zoom", foto, "ninguno", "sin zoom")):
+            r = resumen([accion("a", orden, [cambio(ref, ref, zoom=("acercar", despues), zoom_pct=(12, None))])])
+            self.assertEqual(r["filas"][0]["cambios"], [esperado], (orden, despues))
+
+    def test_efectos_de_fotos_y_dividir(self):
+        r = resumen([accion("z", "foto zoom", [cambio("fotos/IMG_1.jpg", "fotos/IMG_1.jpg", zoom=(None, "acercar"),
+                                                      zoom_pct=(None, 10))]),
+                     accion("f", "foto fundido-imagen", [cambio("fotos/IMG_1.jpg", "fotos/IMG_1.jpg",
+                                                                fundido_img_salida_s=(None, 0.5))])])
+        self.assertEqual([(f["nombre"], f["cambios"]) for f in r["filas"]],
+                         [("IMG_1", ["zoom: acercar 10 %", "fundido de imagen de salida 0,5 s"])])
+        mitad = "dia1/GX011193.MP4@15.4"
+        div = accion("d", "trozo dividir", [
+            cambio(self.R, self.R, salida_s=(20.0, 15.4), fundido_img_salida_s=(0.5, None)),
+            {"ref_antes": None, "ref": mitad, "campos": {"entrada_s": {"antes": None, "despues": 15.4},
+                                                          "salida_s": {"antes": None, "despues": 20.0}}}])
+        self.assertEqual(resumen([div])["filas"][0]["cambios"], ["dividido en 0:15,4"])
+
     def test_errores_y_comprobar(self):
         r = resumen([{"orden": "montador trozo ajustar x", "resultado": "",
                       "datos": {"tipo": "trozo ajustar", "ok": False, "errores": ["no cabe"]}},
@@ -176,9 +229,17 @@ class TestEstadoYPeticiones(unittest.TestCase):
                                  'estadoDeOrden("ls -la")',
                                  'estadoDeOrden("montador trozo nuevo dia1 GX011150.MP4 --entrada 5 --compases 2 --json")',
                                  'estadoDeOrden("montador trozo sustituir dia1/GX011193.MP4@11.9 --por dia1/GX011150.MP4@5 --json")',
-                                 'estadoDeOrden("montador segmento material dia1 --json")'),
+                                 'estadoDeOrden("montador segmento material dia1 --json")',
+                                 'estadoDeOrden("montador trozo sonido dia1/GX011193.MP4@11.9 ambiente --nivel-db -8 --json")',
+                                 'estadoDeOrden("montador trozo zoom dia1/GX011193.MP4@11.9 acercar --pct 10 --json")',
+                                 'estadoDeOrden("montador trozo fundido-imagen dia1/GX011193.MP4@11.9 --salida 0.5 --json")',
+                                 'estadoDeOrden("montador foto zoom fotos/IMG_1.jpg alejar --json")',
+                                 'estadoDeOrden("montador foto fundido-imagen fotos/IMG_1.jpg --entrada 1 --json")'),
                          ["Ajustando GX011193…", "Comprobando dia1…", "Leyendo la línea…", "Trabajando…", "Añadiendo GX011150…",
-                          "Sustituyendo GX011193…", "Mirando el material de dia1…"])
+                          "Sustituyendo GX011193…", "Mirando el material de dia1…",
+                          "Ajustando el sonido de GX011193…", "Ajustando el zoom de GX011193…",
+                          "Ajustando los fundidos de imagen de GX011193…", "Ajustando el zoom de IMG_1…",
+                          "Ajustando los fundidos de imagen de IMG_1…"])
 
     def test_peticiones(self):
         self.assertEqual(evaluar('peticionesRapidas([])', 'peticionesRapidas([{tipo: "video"}])',

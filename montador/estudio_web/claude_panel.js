@@ -108,6 +108,12 @@ function textoCambio(campo, antes, despues) {
     case "duck_db": return `música bajo la voz ${dB(despues == null ? -14 : despues)}`;
     case "fundido_entrada_s": return despues ? `fundido de entrada ${numeroComa(despues)} s` : "sin fundido de entrada";
     case "fundido_salida_s": return despues ? `fundido de salida ${numeroComa(despues)} s` : "sin fundido de salida";
+    case "sonido": return despues ? `sonido: ${despues}` : null;                // al volver a «voz»/«mudo» ya lo dice «voz»
+    case "nivel_db": return `sonido ambiente a ${dB(despues == null ? -12 : despues)}`;
+    case "zoom": return despues && despues !== "ninguno" ? `zoom: ${despues}` : "sin zoom";
+    case "zoom_pct": return `zoom ${numeroComa(despues == null ? 8 : despues, Number.isInteger(despues == null ? 8 : despues) ? 0 : 1)} %`;
+    case "fundido_img_entrada_s": return despues ? `fundido de imagen de entrada ${numeroComa(despues)} s` : "sin fundido de imagen de entrada";
+    case "fundido_img_salida_s": return despues ? `fundido de imagen de salida ${numeroComa(despues)} s` : "sin fundido de imagen de salida";
     case "comentario": return despues ? "comentario" : "sin comentario";
     case "giro": return `girada ${despues || 0}°`;
     case "elegida": return despues ? "puesta" : "quitada";
@@ -188,8 +194,24 @@ function resumenCambios(acciones, fichas, titulo = s => s) {
     const fotoElegida = cambiado.includes("elegida");
     for (const k of cambiado) {
       if (ambos && (k === "entrada_s" || k === "salida_s")) continue;
-      if (g.dividido && (k === "salida_s" || k === "fundido_salida_s")) continue;
+      if (g.dividido && (k === "salida_s" || k === "fundido_salida_s" || k === "fundido_img_salida_s")) continue;
       if (fotoElegida && k === "orden") continue;
+      if (k === "voz" && cambiado.includes("sonido") && g.ultimos.sonido) continue;    // «sonido: ambiente» ya lo cuenta
+      const conZoom = cambiado.includes("zoom") && g.ultimos.zoom && g.ultimos.zoom !== "ninguno";
+      if (k === "zoom_pct" && conZoom) continue;                                       // va junto al zoom
+      const sinZoom = cambiado.includes("zoom") && (g.ultimos.zoom == null || g.ultimos.zoom === "ninguno");
+      if (k === "zoom_pct" && sinZoom) continue;                                       // el porcentaje se va con el zoom
+      // en una foto (ref sin @entrada), sin campo no es «quieta» sino el zoom lento de siempre
+      const esFoto = String(g.ref).includes("/") && !String(g.ref).includes("@");
+      if (k === "zoom" && g.ultimos.zoom == null && esFoto) { textos.push("zoom lento de siempre"); continue; }
+      if (k === "zoom" && conZoom && cambiado.includes("zoom_pct")) {
+        const pct = g.ultimos.zoom_pct == null ? 8 : g.ultimos.zoom_pct;
+        textos.push(`zoom: ${g.ultimos.zoom} ${numeroComa(pct, Number.isInteger(pct) ? 0 : 1)} %`);
+        continue;
+      }
+      const sinAmbiente = cambiado.includes("sonido") && g.ultimos.sonido == null;
+      if (k === "nivel_db" && sinAmbiente && g.ultimos.nivel_db == null) continue;    // el nivel se va con el ambiente
+      if (k === "sonido" && sinAmbiente && !cambiado.includes("voz")) { textos.push("sin sonido ambiente"); continue; }
       const t = textoCambio(k, g.primeros[k], g.ultimos[k]);
       if (t) textos.push(t);
     }
@@ -218,6 +240,8 @@ const VERBOS_ORDEN = {
   "trozo ajustar": "Ajustando", "trozo voz": "Cambiando la voz de", "trozo estado": "Cambiando el estado de",
   "trozo mover": "Moviendo", "trozo dividir": "Dividiendo", "trozo ancla": "Anclando", "trozo comentario": "Comentando",
   "trozo volumen": "Ajustando el volumen de", "trozo duck": "Ajustando la música bajo", "trozo fundidos": "Ajustando los fundidos de",
+  "trozo sonido": "Ajustando el sonido de", "trozo zoom": "Ajustando el zoom de", "trozo fundido-imagen": "Ajustando los fundidos de imagen de",
+  "foto zoom": "Ajustando el zoom de", "foto fundido-imagen": "Ajustando los fundidos de imagen de",
   "trozo ver": "Mirando", "trozo nuevo": "Añadiendo", "trozo sustituir": "Sustituyendo", "segmento material": "Mirando el material de", "segmento comprobar": "Comprobando", "foto orden": "Ordenando las fotos de",
   "foto estado": "Cambiando la foto", "foto girar": "Girando", "foto final": "Eligiendo la foto del cierre:",
   "foto compases": "Cambiando los compases por foto de", "linea": "Leyendo la línea", "deshacer": "Deshaciendo el último cambio",

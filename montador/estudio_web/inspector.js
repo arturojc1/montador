@@ -121,6 +121,23 @@ function insEditar(cuerpo, refs) {
   return p;
 }
 
+/** Varias ediciones seguidas (clips y fotos de una selección mezclada, o fotos de varios segmentos): cada una es un cambio
+ * del motor con su propio «deshacer». Se recarga la línea tras cada una; si una falla, no se manda el resto. */
+function insEditarGrupos(cuerpos, refs) {
+  if (cuerpos.length === 1) return insEditar(cuerpos[0], refs);
+  const p = INS.cadena.then(async () => {
+    for (let i = 0; i < cuerpos.length; i++) if (!(await aplicarEdicion(cuerpos[i], refs))) {
+      // lo anterior quedó hecho: que se sepa, junto al motivo del rechazo
+      if (i) estadoLinea(`${$("#lin-estado").textContent} · ${i === 1 ? "La primera parte quedó hecha: se quita con un ↶." : `Las ${i} primeras partes quedaron hechas: se quitan con ${i} ↶.`}`, true);
+      return false;
+    }
+    estadoLinea(`Aplicado en ${cuerpos.length === 2 ? "dos" : cuerpos.length} pasos: para deshacerlo hay que deshacer ${cuerpos.length === 2 ? "dos veces" : `${cuerpos.length} veces`}.`, false);
+    return true;
+  });
+  INS.cadena = p.catch(() => {});
+  return p;
+}
+
 /** Un valor de un deslizador: se aplica a la vista previa al momento y se guarda 400 ms después del último movimiento. */
 function insProgramar(campo, valor, refs, construir, restaurar) {
   const f = INS.campos[campo] || (INS.campos[campo] = { volando: false, sucio: false, timer: 0 });
@@ -137,7 +154,10 @@ async function insEnviar(campo) {
   while (f.sucio && !f.timer) {
     f.sucio = false; f.volando = true;
     let ok = false;
-    try { ok = await insEditar(f.construir(f.valor), f.refs); } finally { f.volando = false; }
+    try {
+      const c = f.construir(f.valor);
+      ok = Array.isArray(c) ? await insEditarGrupos(c, f.refs) : await insEditar(c, f.refs);
+    } finally { f.volando = false; }
     if (!ok && !f.sucio) { if (f.restaurar) f.restaurar(); f.restaurar = null; if (!f.timer) pintarInspector(); }
     else if (ok) f.restaurar = null;
   }
@@ -165,11 +185,12 @@ function insValor(campo, real, refs) {
 }
 
 /** Un deslizador con etiqueta de valor. `local(v)` aplica el valor a las tomas en memoria y devuelve cómo deshacerlo. */
-function insRango(campo, { min, max, paso, valor, texto, refs, cuerpo, local }) {
+function insRango(campo, { min, max, paso, valor, texto, refs, cuerpo, local, varios = false }) {
   const r = ins("input", "ins-rango"), t = ins("span", "ins-valor");
   r.type = "range"; r.min = String(min); r.max = String(max); r.step = String(paso);
   const v0 = insValor(campo, valor, refs);
-  r.value = String(v0); t.textContent = texto(v0);
+  const f = INS.campos[campo], pendiente = !!f && (f.sucio || f.volando) && f.refs.join("|") === refs.join("|");
+  r.value = String(v0); t.textContent = varios && !pendiente ? "Varios" : texto(v0);
   r.addEventListener("input", () => {
     const v = Number(r.value);
     t.textContent = texto(v);
@@ -181,12 +202,15 @@ function insRango(campo, { min, max, paso, valor, texto, refs, cuerpo, local }) 
 
 /** Aplica a las tomas en memoria un cambio de `campo` y devuelve la función que lo deshace. */
 function insLocal(xs, campo) {
-  const antes = xs.map(x => x.toma[campo]);
+  const antes = xs.map(x => insDe(x)[campo]);
   return v => {
-    for (const x of xs) x.toma[campo] = v;
-    return () => xs.forEach((x, i) => { if (antes[i] === undefined) delete x.toma[campo]; else x.toma[campo] = antes[i]; });
+    for (const x of xs) insDe(x)[campo] = v;
+    return () => xs.forEach((x, i) => { if (antes[i] === undefined) delete insDe(x)[campo]; else insDe(x)[campo] = antes[i]; });
   };
 }
+
+/** Los datos del clip (la toma) o de la foto de un elemento de la línea. */
+function insDe(x) { return x.tipo === "foto" ? x.foto : x.toma; }
 
 // --- los paneles ---------------------------------------------------------------------------------------------------
 
@@ -194,24 +218,28 @@ function insAyuda() {
   return ins("p", "ins-ayuda", "Elige un clip o una foto en la línea de tiempo para ver y editar sus datos. Con Ctrl o Mayús eliges varios a la vez.");
 }
 
-/** Volumen, música bajo el clip y (con un solo clip) fundidos: lo que vale para uno o para varios. Un clip que no suena
- * (ni voz ni apertura) no tiene nada de esto que ajustar: solo se dice que no lleva sonido. */
+/** Volumen, música bajo el clip y (con un solo clip) fundidos: son de la voz (y de la apertura). Un clip sin voz no tiene
+ * nada de esto que ajustar: ni el mudo ni el «ambiente», que suena a su nivel (sección Efectos) con fundidos fijos. De varios
+ * elegidos, solo se cambian los que llevan voz (`refs` son todos los elegidos, para que sigan elegidos). */
 function insSonido(xs, refs, unico) {
   const caja = ins("div", "ins-grupo");
-  const t0 = xs[0].toma, localVol = insLocal(xs, "volumen_db");
-  const sinSonido = xs.every(x => !x.toma.voz && x.toma.ancla !== "apertura");
-  if (sinSonido) {
-    caja.append(ins("p", "ins-ayuda", xs.length > 1 ? "Estos clips no llevan sonido" : "Este clip no lleva sonido"));
+  const conVoz = xs.filter(x => x.toma.voz || x.toma.ancla === "apertura");
+  if (!conVoz.length) {
+    const ambiente = xs.every(x => insSonidoDe(x) === "ambiente");
+    caja.append(ins("p", "ins-ayuda", ambiente
+      ? "En ambiente solo cuenta su nivel (en Efectos): el volumen, la música bajo el clip y los fundidos de sonido son de la voz."
+      : xs.length > 1 ? "Estos clips no llevan voz" : "Este clip no lleva sonido"));
     return caja;
   }
+  const t0 = conVoz[0].toma, localVol = insLocal(conVoz, "volumen_db"), refsVoz = conVoz.map(refDe);
   const [rv, tv] = insRango("volumen", { min: -30, max: 0, paso: 1, valor: t0.volumen_db || 0, texto: textoVolumen, refs,
-    cuerpo: (v, r) => ({ accion: "volumen", refs: r, db: v }), local: localVol });
+    cuerpo: v => ({ accion: "volumen", refs: refsVoz, db: v }), local: localVol });
   caja.append(insFila("Volumen", rv, tv));
   const duck = insSelect([[-14, "Normal"], [-20, "Más baja"], [0, "Sin bajar"]], t0.duck_db == null ? -14 : t0.duck_db, v => {
     const db = Number(v);
-    const restaurar = insLocal(xs, "duck_db")(db);
+    const restaurar = insLocal(conVoz, "duck_db")(db);
     // si el motor lo rechaza, el valor local vuelve a lo que había (como los deslizadores)
-    insEditar({ accion: "duck", refs, db }, refs).then(ok => { if (!ok) { restaurar(); pintarInspector(); } },
+    insEditar({ accion: "duck", refs: refsVoz, db }, refs).then(ok => { if (!ok) { restaurar(); pintarInspector(); } },
       () => { restaurar(); pintarInspector(); });
   });
   duck.title = "Cuánto baja la música mientras habla este clip";
@@ -222,6 +250,105 @@ function insSonido(xs, refs, unico) {
     const [rs, ts] = insRango("fundido_salida", { min: 0, max: 1, paso: 0.05, valor: t0.fundido_salida_s || 0, texto: textoFundido, refs,
       cuerpo: (v, r) => ({ accion: "fundidos", refs: r, salida_s: v }), local: insLocal(xs, "fundido_salida_s") });
     caja.append(insFila("Fundido al entrar", re, te), insFila("Fundido al salir", rs, ts));
+  }
+  return caja;
+}
+
+// --- Efectos: sonido, zoom y fundidos de imagen ------------------------------------------------------------------------
+
+const INS_ZOOMS = [["ninguno", "Ninguno"], ["acercar", "Acercar"], ["alejar", "Alejar"]];
+const INS_SONIDOS = [["mudo", "Mudo"], ["ambiente", "Ambiente"], ["voz", "Voz"]];
+
+function textoNivel(db) { return `${String(db).replace("-", "−")} dB`; }
+function textoPorcentaje(p) { return `${String(Math.round(p * 10) / 10).replace(".", ",")} %`; }
+function textoFundidoImagen(s) { return s > 0 ? `${textoSegundos(s)} s` : "Sin fundido"; }
+
+/** Lo que suena de un clip: `voz` manda sobre el ambiente (como el motor). */
+function insSonidoDe(x) { const t = x.toma; return t.voz ? "voz" : t.sonido === "ambiente" ? "ambiente" : "mudo"; }
+
+/** El valor común de `f(x)` en todos los elegidos, o undefined si difieren. */
+function insComun(xs, f) { const v = f(xs[0]); return xs.every(x => f(x) === v) ? v : undefined; }
+
+/** Un selector que enseña «Varios» si los elegidos no coinciden (volver a elegir «Varios» no hace nada). */
+function insSelectComun(opciones, comun, alCambiar) {
+  const ops = comun === undefined ? [["", "Varios"], ...opciones] : opciones;
+  return insSelect(ops, comun === undefined ? "" : comun, v => { if (v !== "") alCambiar(v); });
+}
+
+/** Las ediciones de una selección: una para los clips (`hacerClip(refs)`) y una por cada segmento de fotos
+ * (`hacerFoto(sid, archivos)`); sin `hacerFoto`, las fotos se dejan como están. */
+function insCuerpos(xs, hacerClip, hacerFoto) {
+  const cuerpos = [], clips = xs.filter(x => x.tipo !== "foto");
+  if (clips.length) cuerpos.push(hacerClip(clips.map(refDe)));
+  if (!hacerFoto) return cuerpos;
+  const porSegmento = new Map();
+  for (const x of xs) if (x.tipo === "foto") {
+    if (!porSegmento.has(x.seg.id)) porSegmento.set(x.seg.id, []);
+    porSegmento.get(x.seg.id).push(x.foto.archivo);
+  }
+  for (const [sid, archivos] of porSegmento) cuerpos.push(hacerFoto(sid, archivos));
+  return cuerpos;
+}
+
+/** Aplica ya los cuerpos de un selector; si el motor los rechaza, el selector vuelve a lo que había. */
+function insAplicarSelect(cuerpos, refs) {
+  insEditarGrupos(cuerpos, refs).then(ok => { if (!ok) pintarInspector(); }, () => pintarInspector());
+}
+
+/** Efectos de los elegidos (clips, fotos o ambos): sonido (solo los clips), zoom y fundidos de imagen. */
+function insEfectos(xs, refs) {
+  const caja = ins("div", "ins-grupo");
+  const clips = xs.filter(x => x.tipo !== "foto"), fotos = xs.filter(x => x.tipo === "foto");
+  // la apertura suena siempre entera: el sonido por toma no le hace nada
+  const sonoros = clips.filter(x => x.toma.ancla !== "apertura");
+  if (sonoros.length < clips.length) caja.append(ins("p", "ins-ayuda", sonoros.length
+    ? "La apertura suena siempre entera: el sonido se cambia solo en los demás." : "La apertura suena siempre entera."));
+  if (sonoros.length) {
+    const comun = insComun(sonoros, insSonidoDe);
+    const sel = insSelectComun(INS_SONIDOS, comun, modo => insAplicarSelect(
+      insCuerpos(sonoros, r => ({ accion: "sonido", refs: r, modo })), refs));
+    sel.title = "Qué se oye del clip: nada, el sonido de fondo bajo la música o la voz de siempre";
+    caja.append(insFila("Sonido del clip", sel));
+    if (comun === "ambiente") {
+      const nivelDe = x => x.toma.nivel_db == null ? EFECTOS_CONST.NIVEL_DEFECTO_DB : x.toma.nivel_db;
+      const [rn, tn] = insRango("efecto_nivel", { min: EFECTOS_CONST.NIVEL_MIN_DB, max: 0, paso: 1, texto: textoNivel, refs,
+        valor: nivelDe(sonoros[0]), varios: insComun(sonoros, nivelDe) === undefined,
+        cuerpo: v => insCuerpos(sonoros, r => ({ accion: "sonido", refs: r, modo: "ambiente", nivel_db: v })),
+        local: insLocal(sonoros, "nivel_db") });
+      rn.title = "Cuánto suena el clip respecto a la música";
+      caja.append(insFila("Nivel del ambiente", rn, tn));
+    }
+  }
+  // zoom: «Predeterminado» (el lento de siempre) solo existe en las fotos
+  const soloFotos = !clips.length;
+  const modoDe = x => { const z = insDe(x).zoom; return z || (x.tipo === "foto" ? "predeterminado" : "ninguno"); };
+  const modo = insComun(xs, modoDe);
+  const opciones = soloFotos ? [["predeterminado", "Predeterminado (lento)"], ...INS_ZOOMS] : INS_ZOOMS;
+  const zoom = insSelectComun(opciones, modo, m => insAplicarSelect(
+    insCuerpos(xs, r => ({ accion: "zoom", refs: r, modo: m }),
+      (sid, archivos) => ({ accion: "foto_zoom", sid, archivos, modo: m })), refs));
+  zoom.title = "Acerca o aleja la imagen poco a poco durante todo el clip";
+  caja.append(insFila("Zoom", zoom));
+  if (modo === "acercar" || modo === "alejar") {
+    const pctDe = x => insDe(x).zoom_pct == null ? EFECTOS_CONST.ZOOM_PCT_DEFECTO : insDe(x).zoom_pct;
+    const [rz, tz] = insRango("efecto_zoom_pct", { min: EFECTOS_CONST.ZOOM_PCT_MIN, max: EFECTOS_CONST.ZOOM_PCT_MAX, paso: 1, texto: textoPorcentaje, refs,
+      valor: pctDe(xs[0]), varios: insComun(xs, pctDe) === undefined,
+      cuerpo: v => insCuerpos(xs, r => ({ accion: "zoom", refs: r, modo, pct: v }),
+        (sid, archivos) => ({ accion: "foto_zoom", sid, archivos, modo, pct: v })),
+      local: insLocal(xs, "zoom_pct") });
+    rz.title = "Cuánto crece (o encoge) la imagen entre el principio y el final";
+    caja.append(insFila("Cantidad de zoom", rz, tz));
+  }
+  // fundidos de imagen: desde y hacia negro
+  for (const [clave, etq, campo, arg] of [["entrada", "Entra desde negro", "fundido_img_entrada_s", "entrada_s"],
+                                         ["salida", "Sale a negro", "fundido_img_salida_s", "salida_s"]]) {
+    const [rf, tf] = insRango(`efecto_fundido_${clave}`, { min: 0, max: EFECTOS_CONST.FUNDIDO_IMG_MAX_S, paso: 0.05, texto: textoFundidoImagen, refs,
+      valor: insDe(xs[0])[campo] || 0, varios: insComun(xs, x => insDe(x)[campo] || 0) === undefined,
+      cuerpo: v => insCuerpos(xs, r => ({ accion: "fundido_imagen", refs: r, [arg]: v }),
+        (sid, archivos) => ({ accion: "foto_fundido_imagen", sid, archivos, [arg]: v })),
+      local: insLocal(xs, campo) });
+    rf.title = clave === "entrada" ? "La imagen aparece desde negro al empezar el clip" : "La imagen se funde a negro al acabar el clip";
+    caja.append(insFila(etq, rf, tf));
   }
   return caja;
 }
@@ -273,7 +400,8 @@ function insPanelClip(x) {
   const voz = ins("input"); voz.type = "checkbox"; voz.checked = !!tm.voz;
   voz.addEventListener("change", () => insEditar({ accion: "voz", refs, on: voz.checked }, refs));
   const lv = ins("label", "casilla"); lv.append(voz);
-  caja.append(insSeccion("sonido", "Sonido", insFila("Con sonido", lv), insSonido([x], refs, true)));
+  caja.append(insSeccion("sonido", "Sonido", insFila("Con voz", lv), insSonido([x], refs, true)));
+  caja.append(insSeccion("efectos", "Efectos", insEfectos([x], refs)));
   const pos = ins("span", "ins-valor", insPosicion(x.toma));
   pos.title = pos.textContent;
   const com = ins("textarea", "ins-comentario"); com.rows = 2; com.value = tm.comentario || "";
@@ -331,7 +459,8 @@ function insPanelFoto(xs) {
     hijos.push(cab, insFila("En el montaje", ins("span", "ins-valor", seg(x.fin - x.ini))));
   } else hijos.push(ins("div", "ins-cuenta", `${xs.length} fotos elegidas`));
   hijos.push(insAccionesFotos(xs));
-  caja.append(insSeccion("foto", "Foto", ...hijos), insSeccion("segmento", "Segmento", insCompasesPorFoto(xs[0].seg, refs)));
+  caja.append(insSeccion("foto", "Foto", ...hijos), insSeccion("efectos", "Efectos", insEfectos(xs, refs)),
+    insSeccion("segmento", "Segmento", insCompasesPorFoto(xs[0].seg, refs)));
   return caja;
 }
 
@@ -339,16 +468,19 @@ function insPanelVarios(xs) {
   const caja = ins("div", "ins-panel");
   if (xs.every(x => x.tipo === "foto")) return insPanelFoto(xs);
   if (xs.some(x => x.tipo === "foto")) {
-    caja.append(ins("div", "ins-cuenta", `${xs.length} elegidos`), ins("p", "ins-ayuda", "Hay clips y fotos mezclados: elige solo una clase para editarlos a la vez."));
+    caja.append(ins("div", "ins-cuenta", `${xs.length} elegidos`),
+      ins("p", "ins-ayuda", "Hay clips y fotos mezclados: aquí solo se pueden cambiar los efectos; lo demás, eligiendo solo clips o solo fotos."),
+      insSeccion("efectos", "Efectos", insEfectos(xs, xs.map(refDe))));
     return caja;
   }
   const refs = xs.map(refDe);
   caja.append(ins("div", "ins-cuenta", `${xs.length} clips elegidos`));
   const botones = (etq, pares) => { const c = ins("div", "ins-botones"); for (const [t, f] of pares) c.append(insBoton(t, f)); return insFila(etq, c); };
   caja.append(insSeccion("sonido", "Sonido",
-    botones("Sonido", [["Con sonido", () => insEditar({ accion: "voz", refs, on: true }, refs)],
-      ["Sin sonido", () => insEditar({ accion: "voz", refs, on: false }, refs)]]),
+    botones("Voz", [["Con voz", () => insEditar({ accion: "voz", refs, on: true }, refs)],
+      ["Sin voz", () => insEditar({ accion: "voz", refs, on: false }, refs)]]),
     insSonido(xs, refs, false)));
+  caja.append(insSeccion("efectos", "Efectos", insEfectos(xs, refs)));
   caja.append(insSeccion("montaje", "Montaje",
     botones("Estado", [["Elegidos", () => insEditar({ accion: "estado", refs, estado: "elegido" }, refs)],
       ["Descartados", () => insEditar({ accion: "estado", refs, estado: "descartado" }, refs)]]),

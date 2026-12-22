@@ -62,6 +62,23 @@ El estudio tiene además un **cajón de material** en la Línea (botón «Materi
 se arrastran a un hueco entre clips (insertar) o sobre un clip (sustituir) y con un clip elegido se pueden probar las alternativas
 (ver la [guía](docs/GUIA.md#el-cajón-de-material)).
 
+En el cajón, al elegir un vídeo se abre además el panel **«Fragmento»**, donde se edita su trozo (dónde empieza y
+acaba, estado, voz, orden y comentario) o se añade uno nuevo. Cada clip tiene en el inspector una sección **«Efectos»**:
+sonido (mudo, ambiente o voz), zoom y fundidos de imagen a negro (las fotos, zoom y fundidos). Por la línea de órdenes:
+
+```sh
+bin/montador trozo sonido REF… mudo|ambiente|voz [--nivel-db N]        # −30 a 0 dB respecto a la música (−12)
+bin/montador trozo zoom REF… ninguno|acercar|alejar [--pct N]          # 2 a 20 % (8)
+bin/montador trozo fundido-imagen REF… [--entrada S] [--salida S]      # 0 a 1 s; 0 lo quita
+bin/montador foto zoom REF… ninguno|acercar|alejar|predeterminado [--pct N]
+bin/montador foto fundido-imagen REF… [--entrada S] [--salida S]
+```
+
+`REF` es `<segmento>/<archivo>@<entrada>` en un trozo y `<segmento>/<archivo>` en una foto.
+
+`bin/montador banco crear --desde <copia de montaje/> --destino <carpeta>` genera un proyecto de prueba para medir la
+fluidez de la Línea; la app lo mide con `MONTADOR_BANCO` puesto (ver [tools/banco/LEEME.md](tools/banco/LEEME.md)).
+
 ## App de escritorio
 
 `app/` es una app de escritorio con la misma interfaz que el estudio web, más:

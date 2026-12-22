@@ -6,6 +6,9 @@ El zoom es subpíxel y sin temblor: cada foto se escala y encaja una sola vez y 
 (interpolación cúbica, coordenadas en coma flotante evaluadas en cada fotograma) toma en cada fotograma el
 rectángulo centrado de tamaño W/z × H/z, con z = 1 + ZOOM_POR_S·t. No hay redondeo de posición a píxeles enteros
 (lo que hace temblar a `zoompan`). No necesita numpy.
+
+Una foto con `zoom` propio (acercar, alejar o ninguno) usa ese en vez del zoom lento; sus fundidos de imagen van
+detrás (ver render.zoom_de y render.fundidos_imagen).
 """
 import os
 import re
@@ -73,6 +76,8 @@ def plan(eleccion, tramo, catalogo, que="segmento"):
         f = {"archivo": nombre, "ruta": e.get("ruta"), "t_segmento_s": round(t0, 3), "dur_s": round(t1 - t0, 3)}
         if (eleccion.get("giros") or {}).get(nombre):
             f["giro"] = eleccion["giros"][nombre]
+        # zoom y fundidos de imagen de la foto (solo los que dice el autor; sin `zoom`, el zoom lento de siempre)
+        f.update((eleccion.get("efectos") or {}).get(nombre) or {})
         fotos.append(f)
     dur_final = fotos[-1]["dur_s"]
     if not AVISO_FINAL_S[0] <= dur_final <= AVISO_FINAL_S[1]:
@@ -87,23 +92,26 @@ def _s(x):
 def zoom_perspective(W, H, ritmo=ZOOM_POR_S, fps=FPS):
     """Filtro `perspective` del zoom lento centrado: en el fotograma n, el rectángulo de la imagen de tamaño
     W/z × H/z (z = 1 + ritmo·n/fps) va al cuadro entero, con coordenadas en coma flotante."""
-    s = f"(1-1/(1+{ritmo}*in/{fps}))/2"
-    x_a, x_b = f"W*{s}", f"W-W*{s}"
-    y_a, y_b = f"H*{s}", f"H-H*{s}"
-    return (f"perspective=x0='{x_a}':y0='{y_a}':x1='{x_b}':y1='{y_a}':x2='{x_a}':y2='{y_b}':"
-            f"x3='{x_b}':y3='{y_b}':interpolation=cubic:sense=source:eval=frame")
+    return render.perspective_zoom(f"1+{ritmo}*in/{fps}")
 
 
-def cadena_foto(i, frames, W, H, orientacion=1, ritmo=ZOOM_POR_S, giro=0):
+def cadena_foto(i, frames, W, H, orientacion=1, ritmo=ZOOM_POR_S, giro=0, efectos=None):
     """[i:v] (un único fotograma) -> [v{i}]: enderezada (EXIF y giro del autor), encajada en W×H sobre negro (una
     vez), repetida `frames` veces y con el zoom lento subpíxel. `setparams=range=tv`: el JPEG llega marcado como rango
     completo y el RGB saldría convertido a yuvj420p; todos los fragmentos tienen que ser iguales para unirse sin
-    recodificar."""
+    recodificar.
+
+    efectos: la foto del plan; su `zoom`, si lo tiene, sustituye al zoom lento ("ninguno": quieta), y sus fundidos
+    de imagen no cambian los fotogramas."""
+    efectos = efectos or {}
+    zoom = render.zoom_de(efectos, frames) if efectos.get("zoom") else zoom_perspective(W, H, ritmo)
+    zoom = f"{zoom}," if zoom else ""
+    fundidos = "".join(f"{f}," for f in render.fundidos_imagen(efectos, frames))
     return (f"[{i}:v]{ROTACION.get(orientacion, '')}{GIRO.get(giro or 0, '')}"
             f"scale={W}:{H}:force_original_aspect_ratio=decrease:"
             f"flags=lanczos,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=gbrp,"
-            f"loop=loop={frames - 1}:size=1:start=0,setpts=N/{FPS}/TB,{zoom_perspective(W, H, ritmo)},"
-            f"trim=end_frame={frames},setparams=range=tv,format=yuv420p[v{i}]")
+            f"loop=loop={frames - 1}:size=1:start=0,setpts=N/{FPS}/TB,{zoom}"
+            f"trim=end_frame={frames},{fundidos}setparams=range=tv,format=yuv420p[v{i}]")
 
 
 def segmento_fotos(p, seg, eleccion, tramo, salida, alto=540, hueco_f=0):
@@ -130,7 +138,8 @@ def segmento_fotos(p, seg, eleccion, tramo, salida, alto=540, hueco_f=0):
     def foto(i, j):
         f = pl["fotos"][i]
         return (["-noautorotate", "-i", f["ruta"]],
-                cadena_foto(j, frames_fotos[i], W, H, orientacion_exif(f["ruta"]), giro=f.get("giro", 0)), [])
+                cadena_foto(j, frames_fotos[i], W, H, orientacion_exif(f["ruta"]), giro=f.get("giro", 0),
+                            efectos=f), [])
     # el vídeo por tandas de pocas fotos (cada JPEG se decodifica entero: decenas a la vez agotan la memoria) y un
     # paso solo de audio con el vídeo copiado
     with render.directorio_de_trabajo(salida) as tomas_dir:

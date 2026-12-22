@@ -49,9 +49,16 @@ function enControlPropio(el) {
   return !!el && typeof el.closest === "function" && !!el.closest(SELECTOR_PROPIO);
 }
 
+/** ¿Es una tecla propia de un control deslizante (← → Inicio Fin) con el foco en uno? El resto (Espacio, Ctrl+Z…) sigue siendo de la Línea. */
+function teclaDeDeslizador(ev) {
+  const el = ev.target;
+  return !!el && typeof el.closest === "function" && !!el.closest('[role="slider"]') && !(ev.ctrlKey || ev.metaKey || ev.altKey)
+    && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(ev.key);
+}
+
 /** Ejecuta la orden de `zona` (o global) cuyo atajo es el del evento. Devuelve si hubo una; el que llama hace `preventDefault`. */
 function despachar(ev, zona) {
-  if (enCampo(ev.target) || enControlPropio(ev.target)) return false;
+  if (enCampo(ev.target) || enControlPropio(ev.target) || teclaDeDeslizador(ev)) return false;
   const k = teclaDe(ev);
   if (!k) return false;
   const o = ORDENES.find(x => (x.zona === zona || x.zona === "global") && x.teclas.includes(k) && (!x.disponible || x.disponible()));

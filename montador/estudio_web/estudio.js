@@ -8,7 +8,8 @@
 "use strict";
 
 const CAMPOS = ["archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen", "comentario", "tras",
-  "volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s"];
+  "volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s",
+  "sonido", "nivel_db", "zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s"];     // lo que guarda el autoguardado de Escenas: lo que no esté aquí se borraría
 const RETARDO_VISTA = 350;   // ms tras el último cambio antes de pedir /vista
 const EPS = 0.005;
 const MARGEN_2C = 0.05;      // s de holgura al dimensionar n compases (como elecciones.MARGEN_2C)
@@ -474,6 +475,7 @@ async function irA(p, sid, { preguntar = true, alCargar } = {}) {
   const nav = ++st.seqNav;
   desactivar();
   pararLinea();
+  if (p !== "linea") quitarEfectoLinea();
   if (st.pestana) descartarCambios(st.pestana);
   st.pestana = p;
   for (const q of PESTANAS) $(`#p-${q}`).hidden = q !== p;
@@ -883,6 +885,8 @@ function aplicarFiltro(solo) {
 
 function cambiar(tz, cambios) {
   Object.assign(tz, cambios);
+  // con voz no hay ambiente (el motor lo quita al guardar): que desmarcarla después no lo resucite desde la memoria
+  if (cambios.voz === true) { delete tz.sonido; delete tz.nivel_db; }
   pintar(tz);
   tocado(true);
 }
@@ -1884,7 +1888,10 @@ const L = { pila: { hay_deshacer: undefined, hay_rehacer: false }, datos: null, 
             marcas: { a: null, b: null },    // entrada y salida sobre la regla (s; siempre a < b); solo la vista previa
             bucle: false,                    // 🔁: al llegar a la marca de salida, vuelve a la de entrada (único mecanismo de bucle de la Línea)
             tPrev: null,                     // el instante del fotograma anterior al reproducir (para detectar que se cruza la salida)
-            medidor: { musica: NaN, voz: NaN } };            // lo último escrito en el medidor (solo se toca el DOM al cambiar)
+            medidor: { musica: NaN, voz: NaN },              // lo último escrito en el medidor (solo se toca el DOM al cambiar)
+            efNegro: 0, veloListo: false,                    // el negro puesto en el velo del fundido y si tiene `will-change`
+            xDelante: null, relevo: null,                    // lo que enseña el elemento de delante, y el cambio a una foto o desde ella que aún carga
+            espera: null };                                  // un salto en el clip de delante que aún no tiene su fotograma
 const DUCK = Math.pow(10, -14 / 20);   // la música baja 14 dB bajo las voces (como el render)
 const FUNDIDO_ENTRADA = 0.4, FUNDIDO_SALIDA = 3.0, DERIVA_MAX = 0.3;
 const DERIVA_VIDEO = 0.5, GRACIA_MS = 1000, CAMBIO_MAX_MS = 1500;   // vídeo: deriva tolerada, arranque sin seeks, tope de espera del cambio
@@ -1914,6 +1921,110 @@ function duckToma(tm) {
   const db = tm.duck_db == null ? -14 : tm.duck_db;
   if (tm._dk !== db) { tm._dk = db; tm._dg = Math.pow(10, db / 20); }
   return tm._dg;
+}
+
+// --- efectos de la vista previa: constantes y fórmulas del motor (montador/elecciones.py, fotos.py y render.py) --------
+// Un test (tests/test_estudio_js.py) lee los valores de Python y comprueba que coinciden con éstos. La vista previa
+// es una aproximación: el render es la referencia.
+const EFECTOS_CONST = {
+  NIVEL_DEFECTO_DB: -12,     // sonido ambiente: nivel respecto a la música si el trozo no dice otro (elecciones.NIVEL_DEFECTO_DB)
+  NIVEL_MIN_DB: -30,         // y su rango, de −30 a 0 dB (elecciones.NIVEL_MIN_DB)
+  FUNDIDO_AMBIENTE_S: 0.2,   // fundido del ambiente al entrar y al salir de la toma (render.FUNDIDO_AMBIENTE_S)
+  ZOOM_PCT_DEFECTO: 8,       // zoom: escala final respecto a la inicial, en % (elecciones.ZOOM_PCT_DEFECTO)
+  ZOOM_PCT_MIN: 2,
+  ZOOM_PCT_MAX: 20,
+  FUNDIDO_IMG_MAX_S: 1,      // fundido de imagen desde y hacia negro: de 0 a 1 s (elecciones.FUNDIDO_IMG_MAX_S)
+  ZOOM_POR_S: 0.008,         // zoom lento de las fotos sin zoom propio (fotos.ZOOM_POR_S)
+};
+
+/** Factor de zoom de la imagen en el instante `t` de una toma de `d` s: acercar 1 → 1 + pct/100, alejar al revés;
+ * «ninguno» (o cualquier otro) deja 1. */
+function factorZoom(modo, pct, t, d) {
+  const p = (pct > 0 ? pct : EFECTOS_CONST.ZOOM_PCT_DEFECTO) / 100, k = d > 0 ? limitar(t / d, 0, 1) : 0;
+  return modo === "acercar" ? 1 + p * k : modo === "alejar" ? 1 + p * (1 - k) : 1;
+}
+
+/** Opacidad (0–1) de la imagen en el instante `t` de una toma de `d` s con fundidos desde y hacia negro: rampas lineales;
+ * si entre los dos superan la toma, se acotan en proporción. */
+function opacidadFundido(t, d, entrada, salida) {
+  let fe = entrada > 0 ? entrada : 0, fs = salida > 0 ? salida : 0;
+  if (fe + fs > d && fe + fs > 0) { const k = Math.max(d, 0) / (fe + fs); fe *= k; fs *= k; }
+  return limitar(Math.min(1, fe > 0 ? t / fe : 1, fs > 0 ? (d - t) / fs : 1), 0, 1);
+}
+
+/** Ganancia lineal (0–1) del sonido «ambiente» en el instante `t` de una toma de `d` s: su nivel (dB respecto a la música,
+ * que aquí vale `refMusica`) con fundidos de 0,2 s al entrar y al salir. */
+function gananciaAmbiente(tm, t, d, refMusica) {
+  const db = tm.nivel_db == null ? EFECTOS_CONST.NIVEL_DEFECTO_DB : tm.nivel_db;
+  const f = Math.min(EFECTOS_CONST.FUNDIDO_AMBIENTE_S, d / 2);
+  const rampa = f > 0 ? Math.min(1, Math.max(0, t / f), Math.max(0, (d - t) / f)) : 1;
+  return limitar(refMusica * Math.pow(10, db / 20) * rampa, 0, 1);
+}
+
+/** El nivel de la música del segmento (lineal, sin sus fundidos ni el ducking): la referencia del ambiente. */
+function nivelMusicaRef(seg) {
+  const m = seg && seg.musica;
+  return m && m.audio ? Math.min(1, Math.pow(10, (m.ganancia_db || 0) / 20)) : 1;
+}
+
+/** Los efectos de imagen de `x` (clip o foto) con el cabezal en `t`, o null si no tiene ninguno (un clip sin efectos no
+ * hace nada nuevo por fotograma). Vale igual reproduciendo que en pausa: el monitor enseña el efecto en ese punto; en pausa
+ * solo se calcula al parar o al mover el cabezal. `z` es null si no hay zoom propio (un vídeo sin zoom o una foto con el
+ * zoom lento de siempre); `op` es la opacidad de la imagen. */
+function efectoImagen(x, t) {
+  const o = x.tipo === "foto" ? x.foto : x.toma;
+  const modo = o.zoom || null;
+  const conZoom = modo === "acercar" || modo === "alejar" || (modo === "ninguno" && x.tipo === "foto");
+  const fe = o.fundido_img_entrada_s > 0 ? o.fundido_img_entrada_s : 0, fs = o.fundido_img_salida_s > 0 ? o.fundido_img_salida_s : 0;
+  if (!conZoom && !fe && !fs) return null;
+  const d = x.fin - x.ini, tt = limitar(t - x.ini, 0, d);
+  return { z: conZoom ? factorZoom(modo, o.zoom_pct, tt, d) : null, op: opacidadFundido(tt, d, fe, fs) };
+}
+
+function transformVideo(x, ef) { return `scale(${ef && ef.z != null ? escalaToma(x.toma) * ef.z : escalaToma(x.toma)})`; }
+
+function transformFoto(x, t, ef) {
+  const g = x.foto.giro || 0;
+  // sin zoom propio, el lento de siempre (fotos.ZOOM_POR_S)
+  const zoom = x.foto.zoom ? (ef && ef.z != null ? ef.z : 1) : 1 + EFECTOS_CONST.ZOOM_POR_S * limitar(t - x.ini, 0, x.fin - x.ini);
+  return `rotate(${g}deg) scale(${(g % 180 ? 9 / 16 : 1) * zoom})`;
+}
+
+function negroDe(ef) { return ef ? Math.round((1 - ef.op) * 1000) / 1000 : 0; }
+
+/** `will-change` de la imagen (vídeo o foto): solo escribe si cambia. */
+function prepararCapa(el, si) {
+  const v = si ? "transform" : "";
+  if ((el.style.willChange || "") !== v) el.style.willChange = v;
+}
+
+/** El fundido a negro es un velo negro encima (`#lin-negro`), para que no se asome el otro vídeo del doble búfer. Su
+ * `will-change` se pone con el primer efecto y se queda mientras se reproduce (no va y viene en cada corte). */
+function ponerVelo(negro, conEfecto) {
+  const listo = L.jugando && (L.veloListo || conEfecto);
+  if (listo !== L.veloListo) { L.veloListo = listo; $("#lin-negro").style.willChange = listo ? "opacity" : ""; }
+  if (negro !== L.efNegro) { L.efNegro = negro; $("#lin-negro").style.opacity = String(negro); }
+}
+
+/** ¿Se pasa de `antes` a `x` por el corte, reproduciendo (y no por un salto del cabezal)? */
+function cruceNatural(antes, x, forzar) {
+  const i = L.jugando && !forzar && antes ? L.items.indexOf(antes) : -1;
+  return i >= 0 && L.items.indexOf(x) === i + 1;
+}
+
+/** Mientras lo nuevo no se ve, lo de delante se queda como acaba su clip (cruce natural) o como estaba (salto). */
+function negroSaliente(antes, natural) { return natural ? negroDe(efectoImagen(antes, antes.fin)) : L.efNegro; }
+
+/** Al parar: sin `will-change` en ninguna capa (la imagen se queda como está). */
+function quitarCapas() {
+  for (const el of [...videosLinea(), $("#lin-foto")]) prepararCapa(el, false);
+  if (L.veloListo) { L.veloListo = false; $("#lin-negro").style.willChange = ""; }
+}
+
+/** Todo neutro (al salir de la Línea): sin velo ni `will-change`. */
+function quitarEfectoLinea() {
+  quitarCapas();
+  L.efNegro = 0; $("#lin-negro").style.opacity = "0";
 }
 
 // --- cabeceras de pista: ocultar el vídeo y silenciar voces o música (solo la vista previa, nunca el render) ---------
@@ -2091,6 +2202,7 @@ async function cargarLinea(sid, nav) {
   if (seq !== L.seqCarga || !vigente(nav)) return;
   if (status !== 200) { estadoLinea(errores(d, status).join(" · "), true); return; }
   estadoLinea("");
+  const viejos = L.items;
   L.datos = d; L.total = d.duracion_s; L.items = [];
   for (const s of d.segmentos) {
     const fin = s.inicio_s + s.duracion_s;
@@ -2102,16 +2214,65 @@ async function cargarLinea(sid, nav) {
   }
   const errs = d.segmentos.flatMap(s => s.errores.map(e => `${s.titulo || s.id}: ${e}`));
   erroresLinea(errs);
-  for (const k of [...L.seleccion]) if (!L.items.some(x => x.clave === k)) L.seleccion.delete(k);
-  if (L.ancla && !L.seleccion.has(L.ancla)) L.ancla = null;
+  const nuevaClave = remapearClaves(viejos);
+  L.seleccion = new Set([...L.seleccion].map(nuevaClave).filter(k => k !== null));
+  L.ancla = L.ancla && nuevaClave(L.ancla);
+  L.resalta = L.resalta && nuevaClave(L.resalta);
+  remapearMonitor(viejos, nuevaClave);
   pintarPista();
   pintarSeleccion();
   pintarListaSegmentos();
   lanzarLigeros();
   refrescarPila();
   if (typeof invalidarCajon === "function") invalidarCajon();
+  // sonando no se busca nada: el reloj sigue y el repintado pone lo que haya ahora bajo el cabezal (si es el mismo clip no se
+  // toca ni el vídeo ni la música; si la edición lo ha movido, la música no salta y la imagen cambia sin parpadeo)
+  if (L.jugando) {
+    if (tiempoLinea() < L.total) pintarLinea();
+    else { pausarLinea(); buscarLinea(L.total); }      // la edición la ha dejado más corta que por donde iba: se para en su final
+    return;
+  }
   const s = d.segmentos.find(x => x.id === sid);
   buscarLinea(s && sid !== d.segmentos[0].id ? s.inicio_s : Math.min(L.t, L.total));
+}
+
+/** Qué clip o foto es, al margen de su posición (las claves `segmento#índice` son posicionales). */
+function identidadDe(x) {
+  if (x.tipo === "foto") return `f|${x.seg.id}|${x.foto.archivo}`;
+  const tm = x.toma;
+  return `v|${x.seg.id}|${tm.archivo}|${tm.trozo_entrada_s != null ? tm.trozo_entrada_s : tm.entrada_s}`;
+}
+
+/** Tras recargar: de la clave de antes a la que tiene ahora ese mismo clip (la más cercana si está repetido), o null. */
+function remapearClaves(viejos) {
+  return clave => {
+    const antes = viejos.find(x => x.clave === clave);
+    if (!antes) return null;
+    const id = identidadDe(antes), iguales = L.items.filter(x => identidadDe(x) === id);
+    iguales.sort((a, b) => Math.abs(a.k - antes.k) - Math.abs(b.k - antes.k));
+    return iguales.length ? iguales[0].clave : null;
+  };
+}
+
+/** Lo que el monitor recuerda por clave, al día tras recargar: cada <video> conserva su clip si sigue siendo el mismo (con
+ * su clave nueva, sin recargarlo) y olvida el que ya no está, para que no se enseñe en el sitio de otro. */
+function remapearMonitor(viejos, nuevaClave) {
+  const nuevo = clave => L.items.find(x => x.clave === clave);
+  for (const v of videosLinea()) {
+    const clave = L.cargado.get(v);
+    if (clave === undefined) continue;
+    const antes = viejos.find(x => x.clave === clave), ahora = nuevo(nuevaClave(clave));
+    // el de detrás espera en su entrada: si cambió, se vuelve a colocar (el de delante lo corrige la deriva)
+    if (ahora && (v === L.delante || ahora.toma.entrada_s === antes.toma.entrada_s)) L.cargado.set(v, ahora.clave);
+    else L.cargado.delete(v);
+  }
+  if (L.cambio) {
+    if (L.cargado.has(L.cambio.v)) L.cambio.clave = L.cargado.get(L.cambio.v);
+    else abandonarCambio();
+  }
+  if (L.xDelante) L.xDelante = nuevo(nuevaClave(L.xDelante.clave)) || { ...L.xDelante, clave: null };
+  if (L.relevo) L.relevo.clave = nuevaClave(L.relevo.clave);
+  L.espera = null;
 }
 
 /** La barra de estado de la pestaña Línea: «Cargando el montaje…» y los errores de carga (antes iban en el resumen). */
@@ -2799,8 +2960,19 @@ function pintarLinea() {
     else {
       if (L.cambio) abandonarCambio();
       v = videoPara(x);
-      if (!L.delante) { ponerDelante(v); L.gracia = ahora + GRACIA_MS; }
-      else {
+      const antes = L.xDelante, natural = cruceNatural(antes, x, forzar);
+      if (!L.delante) {
+        // desde una foto (o al empezar): el vídeo va delante ya, pero hasta que tenga imagen se mantiene el negro de antes
+        ponerDelante(v); L.gracia = ahora + GRACIA_MS;
+        L.relevo = antes ? { clave: x.clave, negro: negroSaliente(antes, natural), desde: ahora } : null;
+      } else {
+        L.relevo = null;
+        // los efectos que se ven son los del vídeo de delante: el saliente se queda con los de su final hasta que se cambie
+        if (natural && antes.tipo !== "foto") {
+          const fin = efectoImagen(antes, antes.fin);
+          if (fin) L.delante.style.transform = transformVideo(antes, fin);
+          ponerVelo(negroDe(fin), !!fin);
+        }
         L.cambio = { v, clave: x.clave, desde: ahora, alineado: false, armado: false, presentado: false, limpiar: null };
         L.delante.muted = true;
         L.gracia = ahora + GRACIA_MS;
@@ -2809,7 +2981,9 @@ function pintarLinea() {
     const cambio = L.cambio && L.cambio.v === v ? L.cambio : null;
     const desde = x.toma.entrada_s + (t - x.ini);
     v.hidden = false;
-    v.style.transform = `scale(${escalaToma(x.toma)})`;
+    const ef = efectoImagen(x, t);
+    prepararCapa(v, L.jugando && !!ef);
+    prepararCapa(img, false);
     if (cambio) {
       // el entrante se coloca una sola vez (suele estar ya en su entrada, precargado)
       if (!cambio.alineado && v.readyState >= 1 && !v.seeking) {
@@ -2827,12 +3001,23 @@ function pintarLinea() {
         v.currentTime = desde; L.gracia = ahora + GRACIA_MS;
       }
     }
+    // tras un salto dentro del clip que se ve, mientras busca sigue en pantalla el fotograma de antes: ni se baja el velo
+    // ni se cambia la escala hasta que llegue el nuevo (o venza CAMBIO_MAX_MS). Sin efectos no se mira nada más.
+    let retener = false;
+    if ((ef || L.efNegro) && !cambio && v.seeking && L.xDelante && L.xDelante.clave === x.clave) {
+      if (!L.espera || L.espera.v !== v || (forzar && ahora - L.espera.desde >= CAMBIO_MAX_MS)) L.espera = { v, desde: ahora };
+      retener = ahora - L.espera.desde < CAMBIO_MAX_MS;
+    } else L.espera = null;
+    if (!retener) v.style.transform = transformVideo(x, ef);      // durante un cambio, `v` está detrás: se prepara sin verse
     vozActiva = x.toma.ancla === "apertura"
       || (x.toma.voz && x.toma.voz_inicio_s != null && desde >= x.toma.voz_inicio_s && desde <= x.toma.voz_fin_s);
     const silenciada = L.pistas.a1.silencio;
-    v.muted = !vozActiva || silenciada;
-    if (vozActiva) {
-      const vol = volumenToma(x.toma, desde);
+    // «ambiente»: suena todo el rango de la toma a su nivel bajo la música, sin ducking (vozActiva sigue en false)
+    const ambiente = !vozActiva && !x.toma.voz && x.toma.sonido === "ambiente";
+    v.muted = !(vozActiva || ambiente) || silenciada;
+    if (vozActiva || ambiente) {
+      const vol = vozActiva ? volumenToma(x.toma, desde)
+        : gananciaAmbiente(x.toma, t - x.ini, x.fin - x.ini, nivelMusicaRef(x.seg));
       if (Math.abs(v.volume - vol) > 0.004) v.volume = vol;
       nivelVoz = silenciada ? 0 : vol;
     }
@@ -2845,9 +3030,19 @@ function pintarLinea() {
         const saliente = L.delante;
         reiniciarCambio(cambio); L.cambio = null;
         ponerDelante(v);
-        if (saliente && saliente !== v) { saliente.pause(); saliente.muted = true; }
+        // ya detrás, se puede limpiar sin recomponer lo que se ve
+        if (saliente && saliente !== v) { saliente.pause(); saliente.muted = true; prepararCapa(saliente, false); }
         L.gracia = ahora + GRACIA_MS;
       }
+    }
+    if (!L.cambio) {
+      // `v` es el de delante (quizá desde este mismo paso): sus efectos, ya en este instante
+      L.xDelante = x;
+      let negro = negroDe(ef);
+      const r = L.relevo;
+      if (r && r.clave === x.clave && L.jugando && (v.readyState < 2 || v.seeking) && ahora - r.desde < CAMBIO_MAX_MS) negro = Math.max(negro, r.negro);
+      else L.relevo = null;
+      ponerVelo(retener ? Math.max(negro, L.efNegro) : negro, !!ef);
     }
     // precarga la siguiente toma en el <video> de detrás (en su entrada), con tiempo; no durante un cambio
     const sig = L.items[L.items.indexOf(x) + 1];
@@ -2857,15 +3052,29 @@ function pintarLinea() {
       cargarEn(libre, sig);
     }
   } else {
-    L.cambio = null; L.delante = null;
+    L.cambio = null; L.delante = null; L.espera = null;
     for (const v of [va, vb]) { v.hidden = true; v.classList.remove("delante"); if (!v.paused) v.pause(); }
+    for (const v of [va, vb]) prepararCapa(v, false);
     if (x && x.tipo === "foto" && x.foto.id) {
+      const antes = L.xDelante, ef = efectoImagen(x, t);
+      if (antes && antes.clave !== x.clave) {
+        const natural = cruceNatural(antes, x, forzar);
+        L.relevo = { clave: x.clave, negro: negroSaliente(antes, natural), foto: antes.tipo === "foto" };
+        // de foto a foto, la anterior sigue en pantalla mientras carga la nueva: se queda como acaba
+        if (natural && antes.tipo === "foto") img.style.transform = transformFoto(antes, antes.fin, efectoImagen(antes, antes.fin));
+      }
+      L.xDelante = x;
       const src = url(`vistas/${x.foto.id}.jpg`);
-      if (img.dataset.src !== src) { img.dataset.src = src; img.src = src; }
-      const g = x.foto.giro || 0, zoom = 1 + 0.008 * (t - x.ini);
-      img.style.transform = `rotate(${g}deg) scale(${(g % 180 ? 9 / 16 : 1) * zoom})`;
+      if (img.dataset.src !== src) {
+        img.dataset.src = src; img.src = src;
+        img.onload = img.onerror = () => { if (!L.jugando) pintarLinea(); };
+      }
+      const r = L.relevo && L.relevo.clave === x.clave && img.complete === false ? L.relevo : null;
+      if (!r) L.relevo = null;
+      if (!r || !r.foto) { img.style.transform = transformFoto(x, t, ef); prepararCapa(img, L.jugando && !!ef); }
+      ponerVelo(!r ? negroDe(ef) : r.foto ? r.negro : Math.max(r.negro, negroDe(ef)), !!ef);
       img.hidden = false;
-    } else img.hidden = true;
+    } else { img.hidden = true; prepararCapa(img, false); L.xDelante = null; L.relevo = null; ponerVelo(0, false); }
   }
   const nivelMusica = pintarMusicaLinea(t, x, vozActiva);
   pintarMedidorLinea(nivelMusica, nivelVoz);
@@ -2876,7 +3085,8 @@ function pintarLinea() {
   iconoPlayLinea();
   // en pausa, un cambio de toma pendiente (seek del entrante sin acabar) se resuelve en los fotogramas siguientes; si no,
   // el visor se quedaría con la toma anterior hasta el siguiente gesto. Acaba al resolverse o al vencer CAMBIO_MAX_MS.
-  if (L.jugando || L.cambio) { cancelAnimationFrame(L.raf); L.raf = requestAnimationFrame(pintarLinea); }
+  // (lo mismo con un salto que aún busca, para acabar pintando su efecto)
+  if (L.jugando || L.cambio || (L.espera && ahora - L.espera.desde < CAMBIO_MAX_MS)) { cancelAnimationFrame(L.raf); L.raf = requestAnimationFrame(pintarLinea); }
 }
 
 /** Pone la música del segmento y devuelve su nivel lineal en el cabezal (0 si no suena o está silenciada en la vista previa). */
@@ -2922,6 +3132,7 @@ function pausarLinea() {
   L.t = tiempoLinea(); L.jugando = false;
   cancelAnimationFrame(L.raf);
   for (const v of videosLinea()) v.pause();
+  quitarCapas();
   if (L.cambio) reiniciarCambio(L.cambio);
   $("#lin-audio").pause();
   pintarLinea();
