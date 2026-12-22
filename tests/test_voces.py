@@ -1,11 +1,13 @@
-import importlib.util, json, os, shutil, subprocess, sys, tempfile, time, unittest
+import json, os, shutil, subprocess, sys, tempfile, time, unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from montador import proyecto, voces  # noqa: E402
+from montador import proyecto, transcribe, voces  # noqa: E402
 
-HAY_WHISPER = importlib.util.find_spec("faster_whisper") is not None
+HAY_MODELO = voces.python_de_voces() is not None and os.path.isdir(os.path.expanduser(
+    "~/.cache/huggingface/hub/models--" + voces.MODELO.replace("/", "--")))
 
 
 def _ffmpeg(*args):
@@ -26,28 +28,42 @@ def _entrada(ruta, ident, dur=3.0, **extra):
     return e
 
 
-class _Pal:
-    def __init__(self, inicio, fin, palabra, prob):
-        self.start, self.end, self.word, self.probability = inicio, fin, palabra, prob
-
-
-class _Seg:
-    def __init__(self, inicio, fin, texto):
-        self.start, self.end, self.text = inicio, fin, texto
-        self.avg_logprob, self.no_speech_prob = -0.1, 0.05
-        self.words = [_Pal(inicio, fin, texto.strip(), 0.9)]
+def _palabras(texto, inicio=0.0, cada=0.5, prob=0.9):
+    return [{"inicio_s": round(inicio + i * cada, 2), "fin_s": round(inicio + (i + 1) * cada, 2), "palabra": p,
+             "prob": prob} for i, p in enumerate(texto.split())]
 
 
 class MotorFalso:
-    """Imita WhisperModel.transcribe: cuenta las llamadas y apunta el idioma."""
+    """Imita a voces.Motor: cuenta las llamadas y apunta el idioma."""
 
     def __init__(self):
-        self.llamadas = []
+        self.llamadas, self.cerrado = [], False
 
-    def transcribe(self, wav, language=None, **kw):
-        assert os.path.exists(wav)
-        self.llamadas.append(language)
-        return iter([_Seg(0.0, 2.5, " ¡Qué bonito es esto!")]), None
+    def transcribir(self, ruta, idioma):
+        self.llamadas.append(idioma)
+        if os.path.basename(ruta) == "roto.mp4":
+            raise RuntimeError("ffmpeg no pudo extraer el audio (moov atom not found)")
+        return _palabras("¡Qué bonito es esto!")
+
+    def cerrar(self):
+        self.cerrado = True
+
+
+# Un «transcribe.py» de mentira para probar el diálogo entre los dos procesos sin cargar ningún modelo.
+PROCESO_FALSO = """
+import json, sys
+modo = sys.argv[1]
+if modo == "sin-modelo":
+    print(json.dumps({"error": "OSError: no está en la caché"}), flush=True); sys.exit()
+print(json.dumps({"listo": "cpu"}), flush=True)
+for linea in sys.stdin:
+    p = json.loads(linea)
+    if modo == "se-cae":
+        sys.stderr.write("ruido\\nKilled por falta de memoria\\n"); sys.exit(9)
+    if "malo" in p["ruta"]:
+        print(json.dumps({"error": "ffmpeg no pudo extraer el audio"}), flush=True); continue
+    print(json.dumps({"palabras": [{"inicio_s": 0, "fin_s": 2.5, "palabra": p["idioma"], "prob": 0.9}]}), flush=True)
+"""
 
 
 def _trans(ident, segmentos):
@@ -128,6 +144,24 @@ class TestFrases(unittest.TestCase):
         res = voces.frases(trans, catalogo, d=self.d)
         self.assertEqual((res[0]["estado"], res[0]["inicio_s"], res[0]["fin_s"]), ("elegida", 2.2, 4.5))
         self.assertEqual(voces.cargar_frases(self.d)[0]["fin_s"], 4.5)
+
+    def test_lo_marcado_pasa_a_la_frase_que_ocupa_su_sitio(self):
+        # Al cambiar de modelo los cortes se mueven un poco y con ellos el id: lo que eligió el autor no se pierde.
+        cat = [{"id": "a", "archivo": "a.mp4", "ruta": "/x/a.mp4", "dia": 1, "fecha": "2026-11-10T10:00:00"}]
+        voces.frases([_trans("a", [_seg(2.0, 5.0, "Que frío hace hoy"), _seg(10.0, 13.0, "Vamos ya para casa"),
+                                   _seg(30.0, 33.0, "Esto lo quiero")])], cat, d=self.d)
+        datos = voces.cargar_frases(self.d)
+        datos[0].update(estado="elegida", inicio_s=2.5, fin_s=4.5, inicio_autor_s=2.5, fin_autor_s=4.5,
+                        inicio_auto_s=2.0, fin_auto_s=5.0)
+        datos[1]["estado"] = "descartada"
+        datos[2]["estado"] = "elegida"
+        voces.guardar_frases(self.d, datos)
+        res = voces.frases([_trans("a", [_seg(2.2, 5.1, "¡Qué frío hace hoy!"), _seg(9.8, 13.2, "Vámonos ya para casa."),
+                                         _seg(20.0, 23.0, "Una frase nueva aquí")])], cat, d=self.d)
+        self.assertEqual([(f["texto"], f.get("estado"), f["inicio_s"]) for f in res],
+                         [("¡Qué frío hace hoy!", "elegida", 2.5), ("Vámonos ya para casa.", "descartada", 9.8),
+                          ("Una frase nueva aquí", None, 20.0), ("Esto lo quiero", "elegida", 30.0)])
+        self.assertEqual((res[0]["inicio_auto_s"], res[0]["fin_auto_s"]), (2.2, 5.1))
 
     def test_frases_conserva_las_de_un_original_ausente(self):
         cat = [{"id": "a", "archivo": "a.mp4", "ruta": "/no/existe/a.mp4", "dia": 1,
@@ -286,34 +320,104 @@ class TestTranscribir(unittest.TestCase):
         self.assertIn(aviso[0], em["problemas_auto"])
         self.assertFalse(os.path.exists(voces.ruta_cache(self.d, em)))
 
-    def test_sin_whisper_ni_modelo_falla_claro(self):
-        e = _entrada(self.wav, "voz_uno")
-        with self.assertRaises(RuntimeError) as cm:
-            voces.transcribir(self.d, [e], modelo="modelo-que-no-existe")
-        self.assertIn("Whisper", str(cm.exception))
+    def test_segmentar_por_frases_y_silencios(self):
+        ps = _palabras("Vamos a ver el lago ahora.") + _palabras("Ya. Vale.", 3.2) + _palabras("Mira qué vista tenemos", 9.0)
+        segs = voces.segmentar(ps)
+        self.assertEqual([(s["texto"], s["inicio_s"], s["fin_s"]) for s in segs],
+                         [("Vamos a ver el lago ahora. Ya. Vale.", 0.0, 4.2), ("Mira qué vista tenemos", 9.0, 11.0)])
+        self.assertEqual(segs[0]["confianza"], 0.9)
+        largas = voces.segmentar(_palabras("uno dos tres cuatro cinco. " * 4))      # frases de 2,5 s: cada una, la suya
+        self.assertEqual([s["fin_s"] - s["inicio_s"] for s in largas], [2.5] * 4)
+        self.assertEqual(voces.segmentar([]), [])
 
-    @unittest.skipUnless(HAY_WHISPER, "faster_whisper no está disponible")
+    def test_una_frase_corta_y_entera_coge_el_silencio_de_al_lado(self):
+        # Las marcas van justas a la voz: dicha deprisa, «¿Y el ternerito cuándo se lo ponen?» dura 1,4 s.
+        ps = _palabras("Vale.", 2.0) + _palabras("¿Y el ternerito cuándo se lo ponen?", 6.0, 0.2) \
+            + _palabras("Pues no lo sé.", 9.0, 0.3) + _palabras("Agur.", 13.0)
+        self.assertEqual([(s["inicio_s"], s["fin_s"]) for s in voces.segmentar(ps)],
+                         [(2.0, 2.5), (6.0, 8.0), (9.0, 11.0), (13.0, 13.5)])
+        # la última no puede crecer hacia delante (ahí puede acabar el clip): crece hacia atrás
+        self.assertEqual([(s["inicio_s"], s["fin_s"]) for s in voces.segmentar(ps[:-1])][-1], (8.2, 10.2))
+
+    def _proceso(self, modo):
+        guion = os.path.join(self._tmp.name, "falso.py")
+        with open(guion, "w", encoding="utf-8") as f:
+            f.write(PROCESO_FALSO)
+        with mock.patch.object(voces, "_TRANSCRIBE", guion), \
+                mock.patch.dict(os.environ, MONTADOR_PYTHON_VOCES=sys.executable):
+            m = voces.Motor(modo)
+        self.addCleanup(m.cerrar)
+        return m
+
+    def test_motor_habla_con_su_proceso_y_lo_cierra(self):
+        m = self._proceso("bien")
+        self.assertEqual(m.transcribir("/x/a 'b'.mp4", "de")[0]["palabra"], "de")
+        with self.assertRaisesRegex(RuntimeError, "ffmpeg") as cm:
+            m.transcribir("/x/malo.mp4", "de")
+        self.assertNotIsInstance(cm.exception, voces.MotorCaido)
+        self.assertEqual(m.transcribir("/x/c.mp4", "es")[0]["palabra"], "es")      # un fallo no lo deja inservible
+        m.cerrar()
+        self.assertEqual(m._p.returncode, 0)
+
+    def test_si_el_proceso_se_cae_se_para_y_se_dice(self):
+        m = self._proceso("se-cae")
+        e = _entrada(self.wav, "voz_uno")
+        with self.assertRaisesRegex(voces.MotorCaido, "Killed por falta de memoria"):
+            voces.transcribir(self.d, [e], motor=m)
+        self.assertEqual(e["problemas"], [])                  # no es culpa del fichero
+
+    def test_sin_python_o_sin_modelo_falla_claro(self):
+        with self.assertRaisesRegex(RuntimeError, "no está en la caché.*--sin-voces"):
+            self._proceso("sin-modelo")
+        with mock.patch.dict(os.environ, MONTADOR_PYTHON_VOCES="/no/existe/python"):
+            with self.assertRaisesRegex(RuntimeError, "MONTADOR_PYTHON_VOCES.*--sin-voces"):
+                voces.transcribir(self.d, [_entrada(self.wav, "voz_uno")])
+
+    def test_transcribir_cierra_el_motor_que_abre(self):
+        motor = MotorFalso()
+        with mock.patch.object(voces, "Motor", lambda modelo: motor):
+            voces.transcribir(self.d, [_entrada(self.wav, "voz_uno")])
+        self.assertTrue(motor.cerrado)
+
+    @unittest.skipUnless(HAY_MODELO, "no está Cohere Transcribe en este equipo")
     def test_transcribir_real_corto(self):
         e = _entrada(self.wav, "voz_uno")
-        try:
-            res = voces.transcribir(self.d, [e])
-        except RuntimeError as err:
-            if "caché" in str(err):
-                self.skipTest(str(err))
-            raise
-        self.assertIsInstance(res, list)
+        res = voces.transcribir(self.d, [e])
+        self.assertEqual(e["problemas"], [])
         self.assertIsInstance(res[0]["segmentos"], list)
         self.assertIsInstance(voces.frases(res, [e], d=self.d), list)
 
 
-class MotorQueFalla(MotorFalso):
-    """Falla en la segunda llamada, como si Whisper rompiera con un fichero."""
+class TestTrozosDeAudio(unittest.TestCase):
+    """Lo que transcribe.py calcula sin el modelo."""
 
-    def transcribe(self, wav, language=None, **kw):
+    def test_ventanas_cortan_en_el_silencio(self):
+        import numpy as np
+        hz = transcribe.HZ
+        audio = np.full(60 * hz, 0.5, np.float32)
+        audio[int(23.0 * hz):int(23.3 * hz)] = 0
+        vs = transcribe.ventanas(audio)
+        self.assertTrue(23.0 <= vs[0][1] / hz <= 23.3, vs)
+        self.assertEqual((vs[0][0], vs[-1][1]), (0, len(audio)))
+        for (a, b), (c, _) in zip(vs, vs[1:]):
+            self.assertEqual(b, c)
+        self.assertTrue(all(0 < b - a <= 28 * hz for a, b in vs))
+        self.assertEqual(transcribe.ventanas(audio[:0]), [])
+
+    def test_la_confianza_va_con_su_palabra(self):
+        piezas = [("▁Mir", 0.8), ("a", 0.6), ("▁-", 0.1), ("▁eso", 0.5)]
+        marcas = [{"text": t, "timestamp": (0, 1)} for t in ("Mira", "eso", "otra")]
+        self.assertEqual([round(m["prob"], 3) for m in transcribe.con_probabilidad(marcas, piezas, 0.3)], [0.7, 0.5, 0.3])
+
+
+class MotorQueFalla(MotorFalso):
+    """Falla en la segunda llamada, como si el modelo rompiera con un fichero."""
+
+    def transcribir(self, ruta, idioma):
         if len(self.llamadas) == 1:
-            self.llamadas.append(language)
-            raise RuntimeError("Whisper se ha atragantado")
-        return super().transcribe(wav, language=language, **kw)
+            self.llamadas.append(idioma)
+            raise RuntimeError("el modelo se ha atragantado")
+        return super().transcribir(ruta, idioma)
 
 
 class TestCLI(unittest.TestCase):
@@ -325,17 +429,13 @@ class TestCLI(unittest.TestCase):
             fx = fixtures.crear(os.path.join(base, "fx"))
             d = proyecto.nuevo("Prueba", [fx["material"]], destino=base)
             motor = MotorQueFalla()
-            original = voces._cargar_modelo
-            voces._cargar_modelo = lambda modelo: motor
-            try:
-                out, err = io.StringIO(), io.StringIO()
-                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                    rc = cli.main(["catalogar", "--sin-proxies", "--proyecto", d])
-            finally:
-                voces._cargar_modelo = original
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.object(voces, "Motor", lambda modelo: motor), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = cli.main(["catalogar", "--sin-proxies", "--proyecto", d])
             self.assertEqual(rc, 0, err.getvalue())
             self.assertIn("No se pudo transcribir 1 fichero(s)", out.getvalue())
-            self.assertIn("Whisper se ha atragantado", out.getvalue())
+            self.assertIn("el modelo se ha atragantado", out.getvalue())
             self.assertEqual(len(motor.llamadas), 4)
             self.assertTrue(os.path.exists(os.path.join(d, "frases.json")))
             con_aviso = [e for e in catalogo.cargar(d)
@@ -357,7 +457,7 @@ class TestCLI(unittest.TestCase):
             self.assertFalse(os.path.isdir(os.path.join(d, ".cache", "transcripciones")))
             r = subprocess.run([lanzador, "catalogar", "--sin-proxies"], cwd=d, env=env,
                                capture_output=True, text=True)
-            if not HAY_WHISPER:
+            if not HAY_MODELO:
                 self.assertEqual(r.returncode, 1)
                 self.assertIn("--sin-voces", r.stderr)
                 return

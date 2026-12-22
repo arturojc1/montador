@@ -5,7 +5,7 @@
 set -euo pipefail
 RAIZ="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 PY_SUIZA="/home/arturojc/Vídeos/Suiza '26/Montaje/.venv/bin/python"
-PY_PROPIO="$RAIZ/.venv/bin/python"     # el venv de la caja (Python del sistema + numpy y faster-whisper)
+PY_PROPIO="$RAIZ/.venv/bin/python"     # el venv de la caja (Python del sistema + numpy)
 if [ -x "$PY_PROPIO" ]; then PY_DEF="$PY_PROPIO"; else PY_DEF="$PY_SUIZA"; fi
 PY="${MONTADOR_PYTHON:-$PY_DEF}"
 exec "$PY" -I -c 'import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); runpy.run_module("montador", run_name="__main__", alter_sys=True)' "$RAIZ" "$@"

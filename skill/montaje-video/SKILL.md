@@ -11,7 +11,7 @@ Arturo pasa una o varias carpetas con vídeos, fotos y audio, y recibe un montaj
 1. **Arturo decide el contenido, tú la técnica.** La estructura, el título, el tono, las escenas, las frases, las fotos y la música las decide él: en la lluvia de ideas y en el estudio. Ni la prisa ni un «confío en ti» te dejan saltarte esas dos fases. Cuando hay prisa, se acortan, pero no desaparecen (ver «Con prisa»).
 2. **Nada en alta sin un «sí, renderiza» explícito** que llegue después de que haya visto la versión en baja. `montador final` exige `--confirmado`, y solo lo pasas con ese sí. Vale para **cualquier perfil** (1080 o 4K) y **cualquier alcance** (todo, un segmento o un tramo): cada exportación pide su propio sí, y un «sí» a una no cubre otra distinta.
 3. **Los originales no se tocan:** ni se mueven, ni se renombran, ni se copian, ni se borran.
-4. **No instales ni descargues nada sin permiso.** Eso incluye modelos de Whisper (solo `small` de la caché) y canciones.
+4. **No instales ni descargues nada sin permiso.** Eso incluye modelos de voz (solo el Cohere Transcribe de la caché) y canciones.
 5. **Las versiones se llaman «<Título> vN»**, en `Vídeos/Montajes/<Título>/`. Nunca «(anterior)» y nunca se sobrescribe.
 6. **No digas que has escuchado la música o el audio.** El ritmo y el estribillo los confirma Arturo de oído cuando salen marcados `revisar`.
 7. Antes de agrupar por días, **confírmale el desfase de los relojes** que proponga el catálogo. No sigas con un valor por defecto «si no dice nada».
@@ -38,7 +38,7 @@ Arturo pasa una o varias carpetas con vídeos, fotos y audio, y recibe un montaj
 - Pregúntale el **título** del vídeo y la carpeta de música, si no te los ha dado. No deduzcas el título del nombre de una carpeta.
 
 **2. Catálogo.**
-- Lanza `catalogar`. Con voces, Whisper tarda: díselo antes de lanzarlo (en CPU puede ser una hora o más con mucho material). Si tiene prisa, ofrece `--sin-voces`.
+- Lanza `catalogar`. Con voces tarda: díselo antes de lanzarlo (en el procesador, entre 10 y 20 segundos por cada minuto de vídeo). Si tiene prisa, ofrece `--sin-voces`.
 - **Abre las hojas de contacto (`hojas/`) y escribe tú** `descripcion`, `momentos` («m:ss – texto»), `calidad` y `etiquetas` en `catalogo.json`. Nunca inventes una descripción sin haber mirado la hoja.
 - Lanza `musica analizar`.
 - **Para y enséñale:**
@@ -79,7 +79,7 @@ Arturo pasa una o varias carpetas con vídeos, fotos y audio, y recibe un montaj
 
 ## Con prisa
 - Junta las preguntas en un solo mensaje: título, estructura propuesta con un segmento por día y una canción para cada uno, desfases y canciones dudosas. Espera la respuesta.
-- Lanza `catalogar --sin-voces` si no hay tiempo para Whisper.
+- Lanza `catalogar --sin-voces` si no hay tiempo para transcribir.
 - Ofrécele revisar en el estudio solo lo esencial (la música y quitar las tomas que no quiera) y montar en baja enseguida.
 - Lo que **no** cambia: él aprueba la estructura y dice «listo» en el estudio antes de montar. La alta va solo con «sí, renderiza», sea cual sea el perfil o el alcance.
 

@@ -22,12 +22,17 @@ Los originales nunca se tocan. Todo lo que se genera va a una carpeta `montaje/`
 ## Requisitos
 
 - Linux (probado en Ubuntu), **Python 3.12 o posterior** y **ffmpeg** (con `ffprobe`).
-- Un entorno virtual en `.venv/` con `numpy` y, para transcribir las voces, `faster-whisper`:
+- Un entorno virtual en `.venv/` con `numpy`:
 
   ```sh
   python3 -m venv .venv
-  .venv/bin/pip install numpy faster-whisper
+  .venv/bin/pip install numpy
   ```
+
+- Para transcribir las voces (opcional), Cohere Transcribe 2.0 Nano en la caché de Hugging Face y un Python con PyTorch,
+  torchaudio y una versión de Transformers que lo admita. Montador usa el de `MONTADOR_PYTHON_VOCES`; si no está puesta,
+  `.venv-voces/` y, si no existe, el entorno de Bardia (`~/Documentos/Bardia/.venv-cohere-gpu`). Va en la tarjeta gráfica
+  si hay 1,3 GB libres y, si no, en el procesador, que pide 4,5 GB de memoria libre.
 
   `bin/montador` usa ese `.venv`. Con `MONTADOR_PYTHON` se le puede indicar otro Python.
 - Para la app de escritorio: Rust, `tauri-cli` 2 y las librerías de WebKitGTK y GStreamer (ver
@@ -111,5 +116,4 @@ aislamiento está en [`app/README.md`](app/README.md).
 cd app/src-tauri && cargo test                     # la app
 ```
 
-Fallos conocidos que no son de este código: `test_montaje.test_rutas_con_apostrofo` y dos errores de
-`test_voces` que dependen del entorno.
+Tienen que pasar todos: no hay fallos conocidos.

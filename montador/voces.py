@@ -1,14 +1,13 @@
-"""Voces: transcripción con Whisper (con caché) y propuesta de frases destacadas.
+"""Voces: transcripción con Cohere Transcribe (con caché) y propuesta de frases destacadas.
 
 - `transcribir(d, entradas)` escribe `<d>/.cache/transcripciones/<id>.json` y devuelve las transcripciones.
-  Solo usa el modelo de Whisper que ya está en la caché local: nunca descarga nada.
+  Solo usa el modelo que ya está en la caché local: nunca descarga nada. Transcribe `transcribe.py`, en otro proceso.
 - `frases(transcripciones, catalogo, d)` puntúa las frases y escribe `<d>/frases.json` (versionado).
 
 `d` es el directorio del proyecto (`montaje/`), como en `catalogo.proxies`/`hojas`.
 """
 import contextlib
 import json
-import math
 import os
 import re
 import subprocess
@@ -40,7 +39,15 @@ FALLO_VOZ = "no se pudo transcribir la voz"
 _RX_RISAS = re.compile(r"\b(?:j[aeij]){2,}\b|\b(?:j[aei]\s*){3,}|\b(?:h[ae]){2,}\b|\brisas?\b|\[risas\]",
                        re.IGNORECASE)
 
-_modelos = {}
+MODELO = "CohereLabs/cohere-transcribe-2.0-nano"
+SILENCIO_S = 1.5            # un silencio mayor separa dos segmentos
+PALABRAS_MIN = 4            # una frase con estas palabras merece llegar a DUR_MIN_S aunque se diga más deprisa
+CONFIANZA_BAJA = 0.75       # la de Transcribe va casi siempre de aquí a 1: por debajo no puntúa
+_RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_TRANSCRIBE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "transcribe.py")
+# El venv propio de las voces, si lo hay, y el de Bardia, que ya tiene PyTorch y Transformers con este modelo.
+PYTHONS_VOCES = (os.path.join(_RAIZ, ".venv-voces", "bin", "python"),
+                 os.path.expanduser("~/Documentos/Bardia/.venv-cohere-gpu/bin/python"))
 
 
 # ---------------------------------------------------------------- utilidades
@@ -90,51 +97,99 @@ def _huella(ruta):
     return {"tamano": st.st_size, "mtime_ns": st.st_mtime_ns}
 
 
-def _cargar_modelo(modelo):
-    """WhisperModel desde la caché local. RuntimeError en español si falta el paquete o el modelo."""
-    if modelo in _modelos:
-        return _modelos[modelo]
-    os.environ.setdefault("HF_HUB_OFFLINE", "1")  # no salir a la red bajo ningún concepto
-    try:
-        from faster_whisper import WhisperModel
-    except ImportError:
-        raise RuntimeError("no está faster_whisper (Whisper) en este Python: usa el lanzador bin/montador "
-                           "o cataloga con --sin-voces") from None
-    try:
-        m = WhisperModel(modelo, device="cpu", compute_type="int8", local_files_only=True)
-    except Exception as err:
-        raise RuntimeError(f"no se pudo cargar el modelo «{modelo}» de Whisper desde la caché local "
-                           f"(no descargo nada): {type(err).__name__}: {err}. Cataloga con --sin-voces "
-                           "o pide permiso para descargarlo") from None
-    _modelos[modelo] = m
-    return m
+def python_de_voces():
+    """El Python con PyTorch y Transformers que transcribe, o None: MONTADOR_PYTHON_VOCES si está puesta; si no, el
+    primero que exista de PYTHONS_VOCES."""
+    fijo = os.environ.get("MONTADOR_PYTHON_VOCES")
+    if fijo:
+        return fijo if os.path.exists(fijo) else None
+    return next((p for p in PYTHONS_VOCES if os.path.exists(p)), None)
 
 
-def _confianza(seg):
-    lp = getattr(seg, "avg_logprob", None)
-    if lp is None:
-        return None
-    return round(max(0.0, min(1.0, math.exp(lp))), 3)
+class MotorCaido(RuntimeError):
+    """El proceso que transcribe se ha cerrado: no tiene sentido seguir con los demás ficheros."""
 
 
-def _transcribir_uno(motor, ruta, idioma):
-    with tempfile.TemporaryDirectory() as t:
-        wav = os.path.join(t, "a.wav")
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-nostdin", "-i", ruta, "-vn", "-ac", "1",
-                        "-ar", "16000", wav], check=True, capture_output=True)
-        segs, _ = motor.transcribe(wav, language=idioma, vad_filter=True, word_timestamps=True)
-        res = []
-        for s in segs:
-            texto = (s.text or "").strip()
-            if not texto:
-                continue
-            palabras = [{"inicio_s": round(w.start, 2), "fin_s": round(w.end, 2), "palabra": w.word.strip(),
-                         "prob": round(w.probability, 3)} for w in (getattr(s, "words", None) or [])]
-            res.append({"inicio_s": round(s.start, 2), "fin_s": round(s.end, 2), "texto": texto,
-                        "confianza": _confianza(s),
-                        "prob_sin_voz": round(getattr(s, "no_speech_prob", 0.0) or 0.0, 3),
-                        "palabras": palabras})
-        return res
+class Motor:
+    """Cohere Transcribe en su propio proceso (`transcribe.py`), con el modelo cargado mientras dure."""
+
+    def __init__(self, modelo):
+        python = python_de_voces()
+        if python is None:
+            raise RuntimeError("no encuentro un Python con PyTorch y Transformers para transcribir las voces: indícalo "
+                               "en MONTADOR_PYTHON_VOCES o cataloga con --sin-voces")
+        self._errores = tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace")
+        env = dict(os.environ, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")  # no salir a la red bajo ningún concepto
+        self._p = subprocess.Popen([python, "-I", _TRANSCRIBE, modelo], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                   stderr=self._errores, text=True, encoding="utf-8", env=env)
+        try:
+            r = self._leer()
+        except BaseException:
+            self.cerrar()
+            raise
+        if "error" in r:
+            self.cerrar()
+            raise RuntimeError(f"no se pudo cargar el modelo «{modelo}» de Transcribe (no descargo nada): {r['error']}. "
+                               "Cataloga con --sin-voces si quieres seguir sin las frases")
+        self.donde = r["listo"]
+
+    def _leer(self):
+        linea = self._p.stdout.readline()
+        if linea:
+            return json.loads(linea)
+        self._errores.seek(0)
+        lineas = [x.strip() for x in self._errores.read().splitlines() if x.strip()]
+        raise MotorCaido("el proceso que transcribe las voces se ha cerrado" + (f": {lineas[-1][-300:]}" if lineas else ""))
+
+    def transcribir(self, ruta, idioma):
+        """Las palabras de `ruta`: [{inicio_s, fin_s, palabra, prob}]."""
+        try:
+            self._p.stdin.write(json.dumps({"ruta": ruta, "idioma": idioma}) + "\n")
+            self._p.stdin.flush()
+        except OSError:
+            pass                    # ya no está: lo cuenta _leer
+        r = self._leer()
+        if "error" in r:
+            raise RuntimeError(r["error"])
+        return r["palabras"]
+
+    def cerrar(self):
+        """Cierra el proceso; si no se va solo, lo termina."""
+        with contextlib.suppress(OSError):
+            self._p.stdin.close()
+        try:
+            self._p.wait(5)
+        except subprocess.TimeoutExpired:
+            self._p.kill()
+            self._p.wait()
+        self._p.stdout.close()
+        self._errores.close()
+
+
+def _acaba_frase(palabra):
+    return palabra.rstrip("»\"')").endswith(FIN_FRASE)
+
+
+def segmentar(palabras):
+    """Las palabras sueltas en segmentos: se corta al acabar una frase o en un silencio de más de SILENCIO_S. Los que
+    duran menos de DUR_MIN_S se juntan con el vecino si están seguidos y el resultado no pasa de DUR_IDEAL_S. Las marcas
+    del modelo van justas a la voz: una frase corta pero entera coge del silencio de al lado lo que le falte."""
+    juntos = []
+    for t in _cortar(palabras, lambda i: _acaba_frase(palabras[i]["palabra"])
+                     or palabras[i + 1]["inicio_s"] - palabras[i]["fin_s"] > SILENCIO_S):
+        if juntos and (_dur(t) < DUR_MIN_S or _dur(juntos[-1]) < DUR_MIN_S) \
+                and t[0]["inicio_s"] - juntos[-1][-1]["fin_s"] <= SILENCIO_S \
+                and t[-1]["fin_s"] - juntos[-1][0]["inicio_s"] <= DUR_IDEAL_S[1]:
+            juntos[-1] = juntos[-1] + t
+        else:
+            juntos.append(t)
+    res = [_pieza({"confianza": round(sum(w["prob"] for w in t) / len(t), 3)}, t) for t in juntos]
+    for i, s in enumerate(res):
+        if len(s["palabras"]) >= PALABRAS_MIN and s["fin_s"] - s["inicio_s"] < DUR_MIN_S:
+            if i + 1 < len(res):
+                s["fin_s"] = round(min(res[i + 1]["inicio_s"], s["inicio_s"] + DUR_MIN_S), 2)
+            s["inicio_s"] = round(max(res[i - 1]["fin_s"] if i else 0.0, min(s["inicio_s"], s["fin_s"] - DUR_MIN_S)), 2)
+    return res
 
 
 # ---------------------------------------------------------------- transcripción
@@ -158,13 +213,6 @@ def _leer_cache(ruta, huella, modelo, idioma):
     return None
 
 
-def _detalle(err):
-    if isinstance(err, subprocess.CalledProcessError):
-        lineas = [x for x in (err.stderr or b"").decode("utf-8", "replace").splitlines() if x.strip()]
-        return "ffmpeg no pudo extraer el audio" + (f" ({lineas[-1].strip()})" if lineas else "")
-    return f"{type(err).__name__}: {err}"
-
-
 def _anotar(e, problema):
     for clave in ("problemas", "problemas_auto"):
         lista = e.setdefault(clave, [])
@@ -172,15 +220,15 @@ def _anotar(e, problema):
             lista.append(problema)
 
 
-def transcribir(d, entradas, modelo="small", motor=None, progreso=None, errores=None):
+def transcribir(d, entradas, modelo=MODELO, motor=None, progreso=None, errores=None):
     """Transcribe los vídeos/audios con voz de `entradas` en el idioma de proyecto.json.
     Usa la caché `.cache/transcripciones/<id>.json` mientras el original no cambie (tamaño y mtime),
     ni el modelo ni el idioma. Devuelve la lista de transcripciones (una por entrada transcribible):
     {id, archivo, ruta, modelo, idioma, tamano, mtime_ns, segmentos: [{inicio_s, fin_s, texto,
     confianza, prob_sin_voz, palabras: [{inicio_s, fin_s, palabra, prob}]}]}.
-    `motor`: objeto con `.transcribe` como WhisperModel (para tests); si no, el modelo de la caché.
+    `motor`: objeto con `.transcribir` como Motor (para tests); si no, se abre uno y se cierra al acabar.
     `progreso`: función opcional que recibe un texto por cada fichero que se transcribe.
-    Si falla un fichero (ffmpeg o Whisper), se anota «no se pudo transcribir la voz: …» en sus `problemas`
+    Si falla un fichero (ffmpeg o el modelo), se anota «no se pudo transcribir la voz: …» en sus `problemas`
     y `problemas_auto`, se añade (archivo, motivo) a la lista `errores` si se da, y se sigue con el resto.
     Las entradas ausentes con transcripción en caché la conservan (sin comprobar la huella)."""
     from . import proyecto
@@ -192,19 +240,28 @@ def transcribir(d, entradas, modelo="small", motor=None, progreso=None, errores=
             if t is not None:
                 res.append(t)
     validas = [e for e in entradas if transcribible(e)]
+    with contextlib.ExitStack() as al_acabar:
+        _transcribir_validas(d, validas, modelo, idioma, motor, progreso, errores, res, al_acabar)
+    return res
+
+
+def _transcribir_validas(d, validas, modelo, idioma, motor, progreso, errores, res, al_acabar):
     for i, e in enumerate(validas, 1):
         cache = ruta_cache(d, e)
         huella = _huella(e["ruta"])
         t = _leer_cache(cache, huella, modelo, idioma)
         if t is None:
             if motor is None:
-                motor = _cargar_modelo(modelo)
+                motor = Motor(modelo)
+                al_acabar.callback(motor.cerrar)
             if progreso:
                 progreso(f"[{i}/{len(validas)}] transcribiendo {e.get('archivo') or e['ruta']}")
             try:
-                segmentos = _transcribir_uno(motor, e["ruta"], idioma)
+                segmentos = segmentar(motor.transcribir(e["ruta"], idioma))
+            except MotorCaido:
+                raise
             except Exception as err:  # un fichero malo no para el resto
-                motivo = _detalle(err)
+                motivo = str(err)
                 _anotar(e, f"{FALLO_VOZ}: {motivo}")
                 if errores is not None:
                     errores.append((e.get("archivo") or e["ruta"], motivo))
@@ -213,7 +270,6 @@ def transcribir(d, entradas, modelo="small", motor=None, progreso=None, errores=
                  "modelo": modelo, "idioma": idioma, **huella, "segmentos": segmentos}
             _escribir_json(cache, t, indent=None)
         res.append(t)
-    return res
 
 
 # ---------------------------------------------------------------- frases
@@ -232,7 +288,7 @@ def puntuar(seg):
     texto = seg["texto"]
     dur = seg["fin_s"] - seg["inicio_s"]
     conf = seg.get("confianza")
-    conf = 0.5 if conf is None else conf
+    conf = 0.5 if conf is None else max(0.0, (conf - CONFIANZA_BAJA) / (1 - CONFIANZA_BAJA))
     motivos = []
     p = PESOS["duracion"] * _f_duracion(dur) + PESOS["confianza"] * conf
     if "!" in texto or "¡" in texto:
@@ -285,7 +341,7 @@ def partir(seg):
     ps = [w for w in seg.get("palabras") or [] if w.get("palabra")]
     if seg["fin_s"] - seg["inicio_s"] <= DUR_MAX_S or not ps:
         return [seg]
-    trozos = _cortar(ps, lambda i: ps[i]["palabra"].rstrip("»\"')").endswith(FIN_FRASE))
+    trozos = _cortar(ps, lambda i: _acaba_frase(ps[i]["palabra"]))
     paso = []
     for t in trozos:
         if _dur(t) <= DUR_MAX_S:
@@ -305,7 +361,7 @@ def partir(seg):
 
 def _candidata(seg):
     dur = seg["fin_s"] - seg["inicio_s"]
-    if not (DUR_MIN_S <= dur <= DUR_MAX_S):
+    if not (DUR_MIN_S <= round(dur, 2) <= DUR_MAX_S):
         return False
     if (seg.get("prob_sin_voz") or 0.0) > MAX_PROB_SIN_VOZ:
         return False
@@ -332,6 +388,26 @@ def aplicar_limites_del_autor(f):
     if all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in (a, b)) and a < b:
         f["inicio_s"], f["fin_s"] = a, b
     return f
+
+
+def _heredar(nuevas, viejas):
+    """Lo que el autor marcó en frases que ya no salen con el mismo id (otro modelo corta en otro sitio) pasa a la nueva
+    del mismo clip que más coincida en el tiempo. Devuelve las marcadas que no coinciden con ninguna, para conservarlas."""
+    ids, sueltas = {f["id"] for f in nuevas}, []
+    for v in viejas:
+        marca = {k: x for k, x in v.items() if k not in CAMPOS_FRASE}
+        if not marca or v.get("id") in ids:
+            continue
+        def comun(f):
+            return min(f["fin_s"], v["fin_s"]) - max(f["inicio_s"], v["inicio_s"])
+        f = max((f for f in nuevas if f["entrada"] == v.get("entrada")), key=comun, default=None)
+        if f is None or comun(f) <= 0 or any(k not in CAMPOS_FRASE for k in f):
+            sueltas.append(dict(v))
+            continue
+        if "inicio_auto_s" in marca:
+            marca.update(inicio_auto_s=f["inicio_s"], fin_auto_s=f["fin_s"])
+        f.update(marca)
+    return sueltas
 
 
 def frases(transcripciones, catalogo, d=None, fallidos=()):
@@ -364,7 +440,10 @@ def frases(transcripciones, catalogo, d=None, fallidos=()):
                 for k, v in (por_id_vieja.get(f["id"]) or {}).items():
                     if k not in CAMPOS_FRASE:
                         f[k] = v
+            sueltas = _heredar(res, [f for f in viejas if f.get("entrada") in {x["entrada"] for x in res}])
+            for f in res:
                 aplicar_limites_del_autor(f)
+            res.extend(sueltas)
             # Las frases de originales que ya no están (disco desenchufado…) se conservan tal cual, marcadas
             # «ausente», si su entrada sigue en el catálogo o si tienen algo anotado.
             nuevas = {f["entrada"] for f in res}
