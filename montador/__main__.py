@@ -7,7 +7,8 @@ import subprocess
 import sys
 import time
 
-from . import catalogo, edicion, elecciones, estudio, montaje, musica, propuesta, proxies, proyecto, render, rpc, voces
+from . import (banco, catalogo, edicion, elecciones, estudio, montaje, musica, propuesta, proxies, proyecto, render, rpc,
+               voces)
 
 
 def cmd_nuevo(args):
@@ -487,6 +488,11 @@ def cmd_foto_compases(args):
     _editar(args, lambda d: edicion.fotos_compases(d, args.sid, args.n))
 
 
+def cmd_banco_crear(args):
+    niveles = [n.strip().upper() for n in args.niveles.split(",") if n.strip()] if args.niveles else None
+    banco.crear(args.desde, args.destino, niveles=niveles, proxies=args.proxies)
+
+
 def cmd_deshacer(args):
     if args.forzar and os.environ.get("MONTADOR_SIN_FORZAR"):
         raise edicion.ErrorEdicion("forzar solo se puede desde el botón Deshacer")
@@ -724,6 +730,16 @@ def construir_parser():
     q = comun(st.add_parser("material", help="los vídeos del segmento por hora de rodaje, con lo que ya se usa de cada uno"))
     q.add_argument("sid", metavar="SID")
     q.set_defaults(func=cmd_segmento_material)
+
+    p = sub.add_parser("banco", help="banco de pruebas de fluidez de la Línea de tiempo (proyecto de prueba generado)")
+    st = p.add_subparsers(dest="accion", required=True, metavar="accion")
+    q = st.add_parser("crear", help="genera el banco en --destino desde una COPIA del proyecto (solo se lee)")
+    q.add_argument("--desde", required=True, metavar="COPIA", help="carpeta montaje/ de una copia del proyecto real")
+    q.add_argument("--destino", required=True, metavar="CARPETA", help="carpeta del banco (no debe existir como proyecto)")
+    q.add_argument("--niveles", metavar="N0,N1,…", help=f"niveles a generar ({', '.join(banco.NIVELES)}); por defecto todos")
+    q.add_argument("--proxies", choices=banco.PROXIES, default="normal",
+                   help="240: enlaza también los proxies ligeros (calidad «ligera»); 540 es otro nombre de «normal»")
+    q.set_defaults(func=cmd_banco_crear)
 
     p = comun(sub.add_parser("deshacer", help="restaura la instantánea del último lote (o de --lote)"))
     p.add_argument("--lote", help="id del lote; por defecto, el último")
