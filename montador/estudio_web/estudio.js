@@ -70,7 +70,7 @@ function num(x, dec = 1) { return Number(x).toFixed(dec).replace(".", ","); }
 function seg(x, dec = 1) { return num(x, dec) + " s"; }
 function hora(fecha) { return (fecha || "").slice(11, 19); }
 function mmss(x) {
-  const m = Math.floor(x / 60), s = x - 60 * m;
+  const n = Math.round(x * 10), m = Math.floor(n / 600), s = (n - 600 * m) / 10;      // se redondea antes: 369,9999 es 6:10,0
   return `${m}:${s < 10 ? "0" : ""}${s.toFixed(1).replace(".", ",")}`;
 }
 /** Décimas enteras de segundo -> «m:ss» y la décima aparte (el contador de la Línea muestra los decimales en el acento). */

@@ -3315,6 +3315,7 @@ async function preparar(t, jugando) {
     m.run(`buscarLinea(9.5)`); m.listos(); m.paso(0); m.run(`reproducirLinea()`);
     for (let i = 0; i < 12; i++) { m.paso(0.1); m.asentar ? m.asentar() : m.listos(); }
     res.pie = { escrito, lienzos };
+    res.mmss = [0, 9.96, 59.96, 61.25, 369.99999999999994, 370, 725.4].map(x => m.run(`mmss(${x})`));
   }
   { // sonando por 25 s, una edición deja solo A (10 s)
     const m = await preparar(25, true);
@@ -3364,6 +3365,9 @@ class TestRecargaTrasEditar(unittest.TestCase):
         self.assertEqual(i["despues"], i["antes"])
         self.assertEqual(i["delante"], [])
         self.assertEqual(i["clave"], "d1#1")
+
+    def test_mmss_redondea_antes_de_separar(self):
+        self.assertEqual(self.r["mmss"], ["0:00,0", "0:10,0", "1:00,0", "1:01,3", "6:10,0", "6:10,0", "12:05,4"])
 
     def test_sonando_en_el_pie_solo_se_escribe_transform(self):
         """Fluidez: left, width, height o cambiar clases en cada fotograma repintan el pie y el vídeo va a tirones."""
