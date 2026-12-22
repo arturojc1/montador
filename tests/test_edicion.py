@@ -99,11 +99,30 @@ class TestEdicion(te.Base):
                 edicion.sonido(self.d, ["s1/A.MP4@10.0"], args[0], nivel_db=args[1])
         self.assertEqual(self.bytes(), antes)
 
-    def test_voz_on_off_quita_el_sonido_ambiente(self):
+    def test_voz_on_quita_el_ambiente_y_su_nivel_y_se_deshace_exacto(self):
         edicion.sonido(self.d, ["s1/A.MP4@10.0"], "ambiente", nivel_db=-6)
+        ambiente = self.bytes()
         edicion.fijar_voz(self.d, ["s1/A.MP4@10.0"], True)
         t = self.trozos()[0]
-        self.assertEqual((t["voz"], "sonido" in t), (True, False))
+        self.assertEqual((t["voz"], "sonido" in t, "nivel_db" in t), (True, False, False))
+        edicion.deshacer(self.d)
+        self.assertEqual(self.bytes(), ambiente)
+
+    def test_voz_off_no_toca_el_ambiente(self):
+        edicion.sonido(self.d, ["s1/A.MP4@10.0"], "ambiente", nivel_db=-6)
+        antes = self.bytes()
+        edicion.fijar_voz(self.d, ["s1/A.MP4@10.0"], False)
+        self.assertEqual(self.bytes(), antes)
+
+    def test_sonido_mudo_o_voz_quitan_el_nivel(self):
+        for modo in ("mudo", "voz"):
+            edicion.sonido(self.d, ["s1/A.MP4@10.0"], "ambiente", nivel_db=-6)
+            edicion.sonido(self.d, ["s1/A.MP4@10.0"], modo)
+            t = self.trozos()[0]
+            self.assertFalse({"sonido", "nivel_db"} & set(t), (modo, t))
+            edicion.deshacer(self.d)
+            self.assertEqual(self.trozos()[0]["nivel_db"], -6)
+            edicion.deshacer(self.d)
 
     def test_zoom_con_varios_refs_y_deshacer(self):
         self.poner([te.trozo("A.MP4", 10.0, 18.0), te.trozo("B.MP4", 5.0, 9.0)])
@@ -704,15 +723,20 @@ class TestMaterial(te.Base):
         self.poner([te.trozo("A.MP4", 10.0, 18.0)])
 
     def test_material_por_orden_de_grabacion_con_rangos(self):
-        self.poner([te.trozo("A.MP4", 10.0, 18.0), te.trozo("A.MP4", 30.0, 34.0, estado="propuesto"),
-                    te.trozo("A.MP4", 40.0, 44.0, estado="descartado")])
+        t3 = dict(te.trozo("A.MP4", 40.0, 44.0, estado="descartado", voz=True), comentario="nota")
+        t3["tras"] = "inicio"
+        t2 = dict(te.trozo("A.MP4", 30.0, 34.0, estado="propuesto"), tras={"archivo": "A.MP4", "entrada_s": 10.0})
+        self.poner([te.trozo("A.MP4", 10.0, 18.0), t2, t3])
         m = edicion.material(self.d, "s1")
         self.assertEqual([x["archivo"] for x in m], ["B.MP4", "A.MP4", "Móvil/C.MP4"])
         a = m[1]
         self.assertEqual(a["rangos"], [
-            {"ref": "s1/A.MP4@10.0", "entrada_s": 10.0, "salida_s": 18.0, "estado": "elegido"},
-            {"ref": "s1/A.MP4@30.0", "entrada_s": 30.0, "salida_s": 34.0, "estado": "propuesto"},
-            {"ref": "s1/A.MP4@40.0", "entrada_s": 40.0, "salida_s": 44.0, "estado": "descartado"}])
+            {"ref": "s1/A.MP4@10.0", "entrada_s": 10.0, "salida_s": 18.0, "estado": "elegido", "voz": False,
+             "tras": None, "comentario": ""},
+            {"ref": "s1/A.MP4@30.0", "entrada_s": 30.0, "salida_s": 34.0, "estado": "propuesto", "voz": False,
+             "tras": {"archivo": "A.MP4", "entrada_s": 10.0}, "comentario": ""},
+            {"ref": "s1/A.MP4@40.0", "entrada_s": 40.0, "salida_s": 44.0, "estado": "descartado", "voz": True,
+             "tras": "inicio", "comentario": "nota"}])
         self.assertEqual((a["duracion_s"], a["hora"], a["dia"], a["descripcion"]), (60.0, "10:00", 1, "clip A.MP4"))
         self.assertIn("fecha", a)
         self.assertIn("proxy", a)
@@ -1183,6 +1207,23 @@ class TestFotos(te.Base):
             edicion.deshacer(self.d)
         self.assertEqual(self.bytes_fotos(), antes)
         self.assertNotIn("efectos", self.datos())
+
+    def test_zoom_predeterminado_de_fotos_vuelve_al_lento(self):
+        edicion.foto_zoom(self.d, "fotos", ["F1.jpg", "F2.jpg"], "acercar", pct=12)
+        edicion.fotos_compases(self.d, "fotos", 2)
+        edicion.foto_fundido_imagen(self.d, "fotos", ["F1.jpg"], entrada_s=0.5)
+        antes = self.bytes_fotos()
+        edicion.foto_zoom(self.d, "fotos", ["F1.jpg", "F2.jpg"], "predeterminado")
+        self.assertEqual(self.datos()["efectos"], {"F1.jpg": {"fundido_img_entrada_s": 0.5}})
+        edicion.deshacer(self.d)
+        self.assertEqual(self.bytes_fotos(), antes)
+        edicion.foto_zoom(self.d, "fotos", ["F1.jpg"], "ninguno")
+        edicion.foto_zoom(self.d, "fotos", ["F1.jpg"], "predeterminado")
+        self.assertNotIn("zoom", self.datos()["efectos"]["F1.jpg"])
+        with self.assertRaises(ErrorEdicion):
+            edicion.foto_zoom(self.d, "fotos", ["F1.jpg"], "predeterminado", pct=8)
+        with self.assertRaises(ErrorEdicion):                    # solo las fotos tienen zoom «predeterminado»
+            edicion.zoom(self.d, ["s1/A.MP4@10.0"], "predeterminado")
 
     def test_zoom_ninguno_de_una_foto_se_conserva(self):
         edicion.foto_zoom(self.d, "fotos", "F1.jpg", "acercar", pct=15)

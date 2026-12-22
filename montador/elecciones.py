@@ -17,9 +17,11 @@ y, opcionales (OPCIONALES):
   volumen_db           volumen del sonido propio del clip, de −30 a 0 dB (sin campo: 0, sin cambio)
   duck_db              cuánto baja la música cuando suena su voz: −20, −14 (por defecto) o 0
   fundido_entrada_s, fundido_salida_s   fundido del sonido propio al entrar y al salir, de 0 a 1 s (sin campo: el de siempre)
-  sonido               "mudo" | "ambiente" | "voz": qué se oye del clip. Sin campo se deduce de `voz` (voz → "voz", si
-                       no "mudo"); un valor igual al deducido no se guarda
-  nivel_db             nivel del sonido «ambiente» respecto a la música, de −30 a 0 dB (sin campo: −12)
+  sonido               "ambiente": se oye el audio del clip en toda la toma (con `voz` en false). `voz` manda: con `voz`
+                       true se oye la voz y `sonido` no cuenta; sin ninguno de los dos, el clip va mudo. Los valores
+                       "voz" y "mudo" son derivados: se aceptan pero se ignoran y no se guardan (`sonido_de`)
+  nivel_db             nivel del sonido «ambiente» respecto a la música, de −30 a 0 dB (sin campo: −12); solo cuenta
+                       con sonido efectivo «ambiente»
   zoom                 "ninguno" | "acercar" | "alejar": zoom lento de la imagen a lo largo de la toma (sin campo: ninguno)
   zoom_pct             de 2 a 20: cuánto cambia la escala entre el principio y el final de la toma (sin campo: 8)
   fundido_img_entrada_s, fundido_img_salida_s   fundido de la imagen desde y hacia negro, de 0 a 1 s (sin campo: 0)
@@ -252,8 +254,31 @@ def _num_finito(x):
 
 
 def sonido_de(t):
-    """El sonido efectivo de un trozo: su campo `sonido` o, sin él, el que sale de `voz`."""
-    return t.get("sonido") or ("voz" if t.get("voz") else "mudo")
+    """El sonido efectivo de un trozo o una toma: «voz» si `voz` es true (manda); si no, «ambiente» si `sonido` lo
+    dice; si no, «mudo». Un `sonido` «voz» o «mudo» escrito a mano se ignora (es lo que se deduce de `voz`)."""
+    if t.get("voz"):
+        return "voz"
+    return "ambiente" if t.get("sonido") == "ambiente" else "mudo"
+
+
+def efectos_de(t, voz=None):
+    """Los campos de efectos de un trozo que valen para el montaje: los de `EFECTOS` que tiene, salvo `sonido` y
+    `nivel_db` si su sonido efectivo no es «ambiente» (`voz` true manda, y sin ambiente el nivel no cuenta).
+    `voz`: para forzar el valor de `voz` (la apertura suena siempre entera, con su sonido)."""
+    ambiente = sonido_de(t if voz is None else dict(t, voz=voz)) == "ambiente"
+    return {k: t[k] for k in EFECTOS if k in t and (ambiente or k not in ("sonido", "nivel_db"))}
+
+
+def normalizar_sonido(t):
+    """Copia del trozo sin la basura de sonido que deja un interruptor de voz: con `voz` true, sin `sonido` ni
+    `nivel_db`; y un `sonido` «voz» o «mudo» (derivado de `voz`) no se guarda."""
+    x = dict(t)
+    if x.get("voz") is True:
+        x.pop("sonido", None)
+        x.pop("nivel_db", None)
+    elif x.get("sonido") in ("voz", "mudo"):
+        del x["sonido"]
+    return x
 
 
 def _imagen_invalida(t):
@@ -442,7 +467,7 @@ def cargar(d, segmento_id):
 
 def limpiar(trozos):
     res = []
-    for t in trozos:
+    for t in (normalizar_sonido(t) for t in trozos):
         x = {k: (round(float(t[k]), 3) if k in ("entrada_s", "salida_s") else t[k]) for k in CAMPOS}
         if (t.get("comentario") or "").strip():
             x["comentario"] = t["comentario"].strip()
@@ -692,7 +717,7 @@ def componer(trozos, tramo, catalogo, voces):
             toma["tras"] = c["tras"]
         if c.get("comentario"):
             toma["comentario"] = c["comentario"]
-        toma.update({k: c[k] for k in EFECTOS if k in c})
+        toma.update(efectos_de(c))
         if f:
             vs = f[1]
             # la voz nunca sale de la toma: si la toma corta la frase, se oye solo lo que cae dentro
@@ -727,7 +752,7 @@ def componer(trozos, tramo, catalogo, voces):
                          "trozo_entrada_s": round(t["entrada_s"], 3),
                          "trozo_salida_s": round(t["salida_s"], 3),
                          **({"comentario": t["comentario"]} if t.get("comentario") else {}),
-                         **{k: t[k] for k in EFECTOS if k in t}})
+                         **efectos_de(t, voz=True)})
     return {"tomas": tomas, "avisos": avisos, "falta_s": falta, "sobra_s": sobra, "apertura_s": apertura_s}
 
 

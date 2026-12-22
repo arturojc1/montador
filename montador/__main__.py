@@ -467,7 +467,7 @@ def _fotos_de_refs(refs):
 
 
 def cmd_foto_zoom(args):
-    refs, modo = _refs_y_valor(args, elecciones.ZOOMS)
+    refs, modo = _refs_y_valor(args, elecciones.ZOOMS + ("predeterminado",))
     sid, archivos = _fotos_de_refs(refs)
     _editar(args, lambda d: edicion.foto_zoom(d, sid, archivos, modo, pct=args.pct))
 
@@ -699,8 +699,8 @@ def construir_parser():
     q.add_argument("ref", metavar="REF")
     q.add_argument("grados", type=int, choices=[-90, 90])
     q.set_defaults(func=cmd_foto_girar)
-    q = comun(st.add_parser("zoom", help="zoom de la foto: ninguno, acercar o alejar (sin él, el zoom lento de siempre)"))
-    q.add_argument("refs_y_valor", nargs="+", metavar="REF… ninguno|acercar|alejar")
+    q = comun(st.add_parser("zoom", help="zoom de la foto: ninguno, acercar, alejar o predeterminado (el zoom lento de siempre)"))
+    q.add_argument("refs_y_valor", nargs="+", metavar="REF… ninguno|acercar|alejar|predeterminado")
     q.add_argument("--pct", type=float, metavar="N", help="de 2 a 20: cuánto cambia la escala (por defecto 8)")
     q.set_defaults(func=cmd_foto_zoom)
     q = comun(st.add_parser("fundido-imagen", help="fundido de la foto desde y hacia negro (0 a 1 s)"))

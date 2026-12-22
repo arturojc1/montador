@@ -527,6 +527,19 @@ class TestProponer(unittest.TestCase):
         with self.assertRaises(ValueError):
             pr.proponer(rehacer=["no-existe"])
 
+    def test_rehacer_fotos_descarta_giros_y_efectos(self):
+        pr = self.nuevo([{"id": "f", "tipo": "fotos", "titulo": "Fotos", "dias": [2], "cancion": "Clics",
+                          "excluidos": []}], [foto("IMG_1.jpg", "2026-11-11T10:00:00")])
+        pr.proponer()
+        datos = pr.leer("f.json")
+        datos.update(giros={"IMG_1.jpg": 90}, efectos={"IMG_1.jpg": {"zoom": "acercar", "zoom_pct": 12}})
+        elecciones.guardar_fotos(pr.d, "f", datos)
+        pr.proponer()                                                  # sin --rehacer no se toca
+        self.assertEqual(pr.leer("f.json")["efectos"], {"IMG_1.jpg": {"zoom": "acercar", "zoom_pct": 12}})
+        pr.proponer(rehacer=["f"])                                     # con --rehacer, como los giros, se pierden
+        d = pr.leer("f.json")
+        self.assertFalse({"giros", "efectos"} & set(d), d)
+
     def test_frases_entran_con_voz(self):
         fr = [frase("GoPro/GX001.MP4", 10.0, 13.0, 0.8, "¡Mira qué vista!"),
               frase("GoPro/GX002.MP4", 4.0, 7.5, 0.3, "esto no"),
@@ -786,16 +799,56 @@ class TestEfectosDelTrozo(unittest.TestCase):
             for v in (-0.1, 1.1, "x", True, None):
                 self.assertTrue(any(k in e for e in self.errores(**{k: v})), (k, v))
 
-    def test_sonido_de_se_deduce_de_voz(self):
+    def test_sonido_de_voz_manda(self):
         self.assertEqual(elecciones.sonido_de({"voz": True}), "voz")
         self.assertEqual(elecciones.sonido_de({"voz": False}), "mudo")
-        self.assertEqual(elecciones.sonido_de({"voz": True, "sonido": "ambiente"}), "ambiente")
-        self.assertEqual(elecciones.sonido_de({"voz": False, "sonido": "voz"}), "voz")
+        self.assertEqual(elecciones.sonido_de({"voz": False, "sonido": "ambiente"}), "ambiente")
+        self.assertEqual(elecciones.sonido_de({"voz": True, "sonido": "ambiente"}), "voz")        # voz true manda
+        for derivado in ("voz", "mudo"):
+            self.assertEqual(elecciones.sonido_de({"voz": False, "sonido": derivado}), "mudo", derivado)
+            self.assertEqual(elecciones.sonido_de({"voz": True, "sonido": derivado}), "voz", derivado)
+
+    def test_normalizar_sonido(self):
+        n = elecciones.normalizar_sonido
+        self.assertEqual(n({"voz": True, "sonido": "ambiente", "nivel_db": -6, "zoom": "acercar"}),
+                         {"voz": True, "zoom": "acercar"})
+        self.assertEqual(n({"voz": False, "sonido": "ambiente", "nivel_db": -6}),
+                         {"voz": False, "sonido": "ambiente", "nivel_db": -6})
+        self.assertEqual(n({"voz": False, "sonido": "voz"}), {"voz": False})
+        self.assertEqual(n({"voz": False, "sonido": "mudo"}), {"voz": False})
+        t = {"voz": True, "sonido": "ambiente"}
+        n(t)
+        self.assertIn("sonido", t)                       # no toca el original
+
+    def test_limpiar_no_guarda_basura_de_sonido(self):
+        x = elecciones.limpiar([dict(trozo("A.MP4", 0.0, 4.0, voz=True), sonido="ambiente", nivel_db=-6),
+                                dict(trozo("B.MP4", 0.0, 4.0), sonido="voz")])
+        self.assertFalse({"sonido", "nivel_db"} & set(x[0]) | {"sonido"} & set(x[1]), x)
+
+    def test_toma_con_voz_y_ambiente_a_mano_es_de_voz(self):
+        incoherente = dict(trozo("A.MP4", 0.0, 4.0, voz=True), sonido="ambiente", nivel_db=-6, zoom="acercar")
+        fr = [{"archivo": "A.MP4", "inicio_s": 1.0, "fin_s": 2.0, "texto": "hola"}]
+        r = componer([incoherente], tramo(None), CAT, fr)
+        t = r["tomas"][0]
+        self.assertEqual((t["voz"], "voz_inicio_s" in t, "sonido" in t, "nivel_db" in t, t["zoom"]),
+                         (True, True, False, False, "acercar"))
+
+    def test_ambiente_no_hace_frase_ni_voz(self):
+        t = dict(trozo("A.MP4", 0.0, 4.0), sonido="ambiente", nivel_db=-6)
+        fr = [{"archivo": "A.MP4", "inicio_s": 1.0, "fin_s": 2.0, "texto": "hola"}]
+        x = componer([t], tramo(None), CAT, fr)["tomas"][0]
+        self.assertEqual((x["voz"], x["sonido"], x["nivel_db"]), (False, "ambiente", -6))
+        self.assertFalse({"voz_inicio_s", "voz_fin_s", "voz_texto"} & set(x))
+
+    def test_nivel_huerfano_no_entra_en_el_edl(self):
+        for extra in ({"nivel_db": -6}, {"nivel_db": -6, "sonido": "mudo"}, {"nivel_db": -6, "sonido": "voz"}):
+            x = componer([dict(trozo("A.MP4", 0.0, 4.0), **extra)], tramo(None), CAT, [])["tomas"][0]
+            self.assertFalse({"nivel_db", "sonido"} & set(x), (extra, x))
 
     def test_limpiar_conserva_los_campos_nuevos(self):
         campos = dict(sonido="ambiente", nivel_db=-6, zoom="acercar", zoom_pct=12, fundido_img_entrada_s=0.5,
                       fundido_img_salida_s=0.25)
-        x = elecciones.limpiar([dict(trozo("A.MP4", 0.0, 4.0), **campos)])[0]
+        x = elecciones.limpiar([dict(trozo("A.MP4", 0.0, 4.0), **campos)])[0]      # voz false: el ambiente se guarda
         for k, v in campos.items():
             self.assertEqual(x[k], v, k)
         sin = elecciones.limpiar([trozo("A.MP4", 0.0, 4.0)])[0]

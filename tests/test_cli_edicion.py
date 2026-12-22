@@ -306,6 +306,11 @@ class TestCliEdicion(te.Base):
             self.assertEqual(r.returncode, 2, (args, r.stdout, r.stderr))
         self.assertEqual(self.run_cli("deshacer", "--json").returncode, 0)
         self.assertNotIn("fundido_img_salida_s", self.leer("estudio/fotos.json")["efectos"]["F1.jpg"])
+        r = self.run_cli("foto", "zoom", "fotos/F1.jpg", "predeterminado", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("F1.jpg", self.leer("estudio/fotos.json")["efectos"])
+        self.assertEqual(self.run_cli("foto", "zoom", "fotos/F1.jpg", "predeterminado", "--pct", "8", "--json").returncode, 2)
+        self.assertEqual(self.run_cli("trozo", "zoom", REF, "predeterminado", "--json").returncode, 2)
 
     def test_render_no_existe_en_trozo(self):
         r = self.run_cli("trozo", "montar")

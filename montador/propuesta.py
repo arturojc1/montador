@@ -450,6 +450,7 @@ def _proponer_segmento(d, p, seg, rehace, entradas, canciones, frases, idx, me):
         lineas.append(f"{sid}: ya tiene estudio/{sid}.json; no lo toco (usa --rehacer {sid})")
     elif tipo == "fotos":
         fotos = [el.clave(e, idx) for e in mat]
+        # --rehacer parte de cero: ni los giros ni los efectos de imagen (zoom, fundidos) de las fotos se conservan
         datos = {"fotos": fotos, "final": fotos[-1] if fotos else None, "compases_por_foto": cpf}
         errores = el.validar_fotos(datos)
         if errores: raise ValueError("; ".join(errores))

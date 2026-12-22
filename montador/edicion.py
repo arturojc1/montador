@@ -723,8 +723,13 @@ def _efectos_de_fotos(d, sid, archivos, campos):
 
 
 def foto_zoom(d, sid, archivos, modo, pct=None):
-    """Zoom de una o varias fotos del segmento: «ninguno», «acercar» o «alejar» (con `pct`, de 2 a 20, por defecto 8).
-    Una foto sin ningún zoom guardado hace el zoom lento de siempre; con uno explícito (también «ninguno») hace ese."""
+    """Zoom de una o varias fotos del segmento: «ninguno», «acercar» o «alejar» (con `pct`, de 2 a 20, por defecto 8)
+    o «predeterminado» (se quitan `zoom` y `zoom_pct`: vuelve el zoom lento de siempre). Una foto sin ningún zoom
+    guardado hace el zoom lento de siempre; con uno explícito (también «ninguno») hace ese."""
+    if modo == "predeterminado":
+        if pct is not None:
+            raise ErrorEdicion("pct solo vale con acercar o alejar")
+        return _efectos_de_fotos(d, sid, archivos, {"zoom": None, "zoom_pct": None})
     return _efectos_de_fotos(d, sid, archivos, _zoom_campos(modo, pct, False))
 
 
@@ -1095,10 +1100,11 @@ def _a_propuesto(t):
 
 
 def fijar_voz(d, refs, on):
-    """Con o sin voz. Quita el `sonido` explícito del trozo (p. ej. «ambiente»): el interruptor manda y el sonido
-    vuelve a deducirse de `voz`."""
-    return _editar(d, refs, lambda k, t, c, a: {"voz": bool(on), "sonido": None} if "sonido" in t
-                   else {"voz": bool(on)})
+    """Con o sin voz. Con voz, quita el `sonido` ambiente y su `nivel_db` del trozo (`voz` manda: ya no hay ambiente
+    que guardar); sin voz, un trozo en ambiente sigue en ambiente."""
+    if on:
+        return _editar(d, refs, lambda k, t, c, a: {"voz": True, "sonido": None, "nivel_db": None})
+    return _editar(d, refs, lambda k, t, c, a: {"voz": False})
 
 
 def fijar_estado(d, refs, estado):
@@ -1234,8 +1240,8 @@ def _nivel(nivel_db):
 def sonido(d, refs, modo, nivel_db=None):
     """Qué se oye del clip: «mudo», «ambiente» (el audio de la toma entera, a `nivel_db` de la música; por defecto
     −12) o «voz» (la frase con el ducking de siempre). «voz» y «mudo» son el interruptor `voz` (activado o no) y no
-    dejan campo `sonido`; «ambiente» deja `sonido: "ambiente"` con `voz` apagada, y `nivel_db` solo si no es el de
-    por defecto. `nivel_db` solo vale con «ambiente»."""
+    dejan campo `sonido` ni `nivel_db`; «ambiente» deja `sonido: "ambiente"` con `voz` apagada, y `nivel_db` solo si
+    no es el de por defecto (sin `nivel_db` se respeta el que hubiera). `nivel_db` solo vale con «ambiente»."""
     if modo not in elecciones.SONIDOS:
         raise ErrorEdicion(f"sonido no válido: {modo!r} ({', '.join(elecciones.SONIDOS)})")
     if nivel_db is not None and modo != "ambiente":
@@ -1245,7 +1251,9 @@ def sonido(d, refs, modo, nivel_db=None):
 
     def mutar(k, t, ctx, avisos):
         nuevos = {"voz": modo == "voz", "sonido": "ambiente" if modo == "ambiente" else None}
-        if nivel_db is not None:
+        if modo != "ambiente":
+            nuevos["nivel_db"] = None
+        elif nivel_db is not None:
             nuevos["nivel_db"] = None if nivel_db == elecciones.NIVEL_DEFECTO_DB else nivel_db
         return nuevos
     return _editar(d, refs, mutar)

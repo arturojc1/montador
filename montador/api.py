@@ -82,11 +82,12 @@ EFECTOS_FOTO_POR_DEFECTO.pop("nivel_db")
 
 def _limpiar(trozos):
     """Quita los campos de pantalla: solo quedan los de elecciones.CAMPOS y OPCIONALES (los que falten los señala
-    validar)."""
+    validar), y la basura de sonido (con `voz` true no cuentan `sonido` ni `nivel_db`)."""
     if not isinstance(trozos, list):
         return trozos
     campos = elecciones.CAMPOS + elecciones.OPCIONALES
-    return [{k: t[k] for k in campos if k in t} if isinstance(t, dict) else t for t in trozos]
+    return [elecciones.normalizar_sonido({k: t[k] for k in campos if k in t}) if isinstance(t, dict) else t
+            for t in trozos]
 
 
 def reducir_energia(energia, maximo=MAX_PUNTOS_ENERGIA):
@@ -415,7 +416,7 @@ class Api:
 
     def api_material(self, sid):
         """El cajón de material: los vídeos del segmento por orden de grabación, cada uno con sus trozos del estudio
-        como `rangos` [{ref, entrada_s, salida_s, estado}] (vacío si no tiene ninguno). Barato: no compone nada.
+        como `rangos` [{ref, entrada_s, salida_s, estado, voz, tras (None, "inicio" o {archivo, entrada_s}), comentario}] (vacío si no tiene ninguno). Barato: no compone nada.
         {sid, material: [{archivo, id, proxy, hoja, duracion_s, fecha, hora, dia, descripcion, rangos}]}."""
         from .edicion import ref_de
         seg = self._segmento(sid, "clips")
@@ -426,7 +427,8 @@ class Api:
         for t in trozos:
             por_archivo.setdefault(t["archivo"], []).append(
                 {"ref": ref_de(sid, t), "entrada_s": t["entrada_s"], "salida_s": t["salida_s"],
-                 "estado": t.get("estado")})
+                 "estado": t.get("estado"), "voz": bool(t.get("voz")), "tras": t.get("tras"),
+                 "comentario": t.get("comentario") or ""})
         res = []
         for e in propuesta.material(seg, entradas, "video"):
             f = self._ficha(e, idx, {})

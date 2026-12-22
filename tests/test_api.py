@@ -507,3 +507,56 @@ class TestEditarEfectos(te.Base):
         f0 = next(x for x in r["segmentos"] if x["id"] == "fotos")["fotos"][0]
         self.assertEqual((f0["archivo"], f0["zoom"], f0["zoom_pct"]), ("F1.jpg", "alejar", 3))
         self.assertEqual(self.a.llamar("linea", {})[1]["segmentos"][0]["tomas"][1]["sonido"], "mudo")
+
+    # --- una sola autoridad sonido/voz al guardar desde la página (Escenas) -------------------------------------------
+
+    def guardar(self, *trozos):
+        s, r = self.a.llamar("guardar", {"sid": "s1", "trozos": list(trozos)})
+        self.assertEqual(s, 200, r)
+        return self.trozos()
+
+    def test_guardar_conserva_el_ambiente_con_voz_false(self):
+        t = dict(te.trozo("A.MP4", 10.0, 18.0), sonido="ambiente", nivel_db=-6, zoom="acercar", zoom_pct=12,
+                 fundido_img_entrada_s=0.5, pantalla="x")
+        g, = self.guardar(t)
+        self.assertEqual((g["voz"], g["sonido"], g["nivel_db"], g["zoom"], g["zoom_pct"], g["fundido_img_entrada_s"]),
+                         (False, "ambiente", -6, "acercar", 12, 0.5))
+        self.assertNotIn("pantalla", g)
+
+    def test_guardar_con_voz_true_descarta_ambiente_y_nivel(self):
+        # el interruptor de voz de Escenas sobre un clip en ambiente: voz true manda y no queda basura
+        t = dict(te.trozo("A.MP4", 10.0, 18.0, voz=True), sonido="ambiente", nivel_db=-6, zoom="alejar")
+        g, = self.guardar(t)
+        self.assertEqual((g["voz"], "sonido" in g, "nivel_db" in g, g["zoom"]), (True, False, False, "alejar"))
+
+    def test_guardar_ignora_sonido_voz_o_mudo_escritos_a_mano(self):
+        for derivado in ("voz", "mudo"):
+            g, = self.guardar(dict(te.trozo("A.MP4", 10.0, 18.0), sonido=derivado))
+            self.assertNotIn("sonido", g, derivado)
+
+    def test_combinacion_incoherente_a_mano_es_de_voz_en_la_vista_y_en_la_linea(self):
+        te.escribir(self.fichero(), {"segmento": "s1", "trozos": [
+            dict(te.trozo("A.MP4", 10.0, 18.0, voz=True), sonido="ambiente", nivel_db=-6)]})
+        s, r = self.a.llamar("vista", {"sid": "s1", "trozos": self.trozos()})
+        t = r["tomas"][0]
+        self.assertEqual((s, t["voz"], "sonido" in t, "nivel_db" in t), (200, True, False, False))     # no hay ambiente
+        s, r = self.a.llamar("linea", {})
+        self.assertEqual(r["segmentos"][0]["tomas"][0]["sonido"], "voz")
+
+    def test_foto_zoom_predeterminado(self):
+        self.editar(accion="foto_zoom", sid="fotos", archivo="F1.jpg", modo="acercar", pct=10)
+        s, r = self.editar(accion="foto_zoom", sid="fotos", archivo="F1.jpg", modo="predeterminado")
+        self.assertEqual(s, 200, r)
+        self.assertNotIn("efectos", self.leer("estudio/fotos.json"))
+        s, r = self.editar(accion="foto_zoom", sid="fotos", archivo="F1.jpg", modo="predeterminado", pct=8)
+        self.assertEqual(s, 400)
+        s, r = self.editar(accion="zoom", refs=self.refs, modo="predeterminado")
+        self.assertEqual(s, 400)
+
+    def test_material_lleva_voz_tras_y_comentario(self):
+        te.escribir(self.fichero(), {"segmento": "s1", "trozos": [
+            dict(te.trozo("A.MP4", 10.0, 18.0, estado="propuesto", voz=True), comentario="ojo", tras="inicio")]})
+        s, r = self.a.llamar("material", {"sid": "s1"})
+        a = next(v for v in r["material"] if v["archivo"] == "A.MP4")
+        self.assertEqual((s, a["rangos"][0]["voz"], a["rangos"][0]["tras"], a["rangos"][0]["comentario"]),
+                         (200, True, "inicio", "ojo"))
