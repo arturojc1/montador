@@ -544,8 +544,9 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
   top: 3px; bottom: 3px; background: var(--base); background-clip: padding-box; border: solid transparent; border-width: 0 1px;
   border-radius: var(--radio); }
 .tl-clip.apertura { background: repeating-linear-gradient(135deg, var(--clip) 0 6px, var(--clip-raya) 6px 12px); background-clip: padding-box; }
-/* el clip bajo el cabezal, aclarado: una lámina de 1 px de ancho que el JS estira y mueve con `transform` */
-.tl-activo { position: absolute; left: 0; width: 1px; top: calc(var(--tl-regla) + var(--tl-seg) + 3px); height: calc(var(--tl-video) - 6px);
+/* el clip bajo el cabezal, aclarado: una lámina de 100 px que el JS estira y mueve con `transform` (100 y no 1: la base se redondea a
+   píxeles de pantalla antes de estirarla, y con escala 2,34 una de 1 px se quedaba en el 85 % del clip). 7 px: 3 + 3 y el hilo de la pista */
+.tl-activo { position: absolute; left: 0; width: 100px; top: calc(var(--tl-regla) + var(--tl-seg) + 3px); height: calc(var(--tl-video) - 7px);
   background: rgba(255, 255, 255, .16); transform: scaleX(0); transform-origin: 0 0; will-change: transform; pointer-events: none; z-index: 2; }
 /* bloque seleccionado: oscurecido y con una marca, sin bordes de acento */
 .tl-clip { cursor: pointer; }

@@ -3377,7 +3377,7 @@ class TestRecargaTrasEditar(unittest.TestCase):
         self.assertGreater(len(e["tl-cabezal"]), 10)                         # se mueve en cada fotograma
         self.assertEqual(e["tl-cabezal"][0][1], "translateX(95px)")
         self.assertEqual([v for _, v in e["tl-activo"]],                     # y la lámina, solo en el corte: A (0-10 s) y B (10-20 s)
-                         ["translateX(1px) scaleX(98)", "translateX(101px) scaleX(98)"])
+                         ["translateX(1px) scaleX(0.98)", "translateX(101px) scaleX(0.98)"])
 
     def test_acortar_la_linea_sonando_se_para_en_su_final(self):
         a = self.r["acortar"]
@@ -5958,6 +5958,10 @@ class TestDistribucionLinea(unittest.TestCase):
         for sel in (r"\.tl-cabezal", r"\.tl-activo", r"\.tl-med-barra i"):
             self.assertRegex(self.css, sel + r" \{[^}]*will-change: transform", sel)
         self.assertNotRegex(self.css, r"\.tl-clip[\w.]*\.activo")       # el clip activo no cambia de clase
+        with open(os.path.join(WEB, "estudio.js"), encoding="utf-8") as f:
+            ancho = re.search(r"const ANCHO_LAMINA = (\d+);", f.read()).group(1)
+        self.assertRegex(self.css, r"\.tl-activo \{[^}]*width: %spx" % ancho)        # la escala del JS cuenta con ese ancho
+        self.assertGreaterEqual(int(ancho), 100)                                      # con 1 px, el redondeo de pantalla se multiplica
         self.assertRegex(self.css, r"\.tl-clip \{[^}]*content-visibility: auto")     # los bloques fuera de la vista, gratis
 
     def test_sin_nota_de_atajos_y_boton_ayuda(self):

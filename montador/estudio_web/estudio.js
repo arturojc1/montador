@@ -2783,11 +2783,12 @@ function moverCabezalLinea(t) {
 
 /** El aclarado del clip bajo el cabezal: una lámina aparte que se coloca con `transform`, sin tocar el bloque del clip (cambiarle
  * la clase en cada corte repintaba la línea de tiempo entera y retrasaba el cambio de vídeo ~100 ms). */
+const ANCHO_LAMINA = 100;             // px: el `width` de .tl-activo
 function situarActivo(x) {
   const o = $("#tl-activo");
   if (!o) return;
   // 1 px por lado: el hueco entre bloques
-  o.style.transform = x ? `translateX(${x_(x.ini) + 1}px) scaleX(${Math.max(x_(x.fin) - x_(x.ini) - 2, 0)})` : "scaleX(0)";
+  o.style.transform = x ? `translateX(${x_(x.ini) + 1}px) scaleX(${Math.max(x_(x.fin) - x_(x.ini) - 2, 0) / ANCHO_LAMINA})` : "scaleX(0)";
 }
 
 /** Arrastrar sobre la regla o las pistas mueve el cabezal (scrub). */
