@@ -7416,13 +7416,29 @@ ARNES_CAMPOS = ARNES_EDICION.split("// 2 segmentos de 120 bpm")[0] + r"""
     { archivo: "B.mp4", entrada_s: 2, salida_s: 6, estado: "elegido", ancla: null, voz: true, origen: "propuesta", volumen_db: -3, _id: 2 }];
   run(`st.esc.trozos = __trozos`);
   run(`ajustar(st.esc.trozos[0], "salida_s", 7, false, false)`);             // se edita otra cosa
-  console.log(JSON.stringify({ cuerpo: run(`paraServidor()`), efectos: EFECTOS }));
+  const cuerpo = run(`paraServidor()`);
+  // ambiente → «Con voz» → sin voz: el servidor quitó `sonido` al marcar la voz y no debe volver
+  run(`cambiar(st.esc.trozos[0], { voz: true })`);
+  const conVoz = run(`paraServidor()`)[0];
+  run(`cambiar(st.esc.trozos[0], { voz: false })`);
+  console.log(JSON.stringify({ cuerpo, efectos: EFECTOS, conVoz, sinVoz: run(`paraServidor()`)[0] }));
 })().catch(e => { console.error(e && e.stack || e); process.exit(1); });
 """
 
 
 @unittest.skipUnless(NODE, "no hay node")
 class TestAutoguardadoConservaEfectos(unittest.TestCase):
+    def test_marcar_voz_quita_el_ambiente_y_desmarcarla_no_lo_resucita(self):
+        import json
+        r = subprocess.run([NODE, "-e", ARNES_CAMPOS, "--", JS], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        d = json.loads(r.stdout.strip().splitlines()[-1])
+        for cuerpo, voz in ((d["conVoz"], True), (d["sinVoz"], False)):
+            self.assertEqual(cuerpo["voz"], voz)
+            self.assertNotIn("sonido", cuerpo)
+            self.assertNotIn("nivel_db", cuerpo)
+            self.assertEqual(cuerpo["zoom"], "acercar")                      # lo demás se conserva
+
     def test_los_campos_de_efectos_viajan_en_el_guardado(self):
         import json
         r = subprocess.run([NODE, "-e", ARNES_CAMPOS, "--", JS], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)

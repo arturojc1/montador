@@ -884,6 +884,8 @@ function aplicarFiltro(solo) {
 
 function cambiar(tz, cambios) {
   Object.assign(tz, cambios);
+  // con voz no hay ambiente (el motor lo quita al guardar): que desmarcarla después no lo resucite desde la memoria
+  if (cambios.voz === true) { delete tz.sonido; delete tz.nivel_db; }
   pintar(tz);
   tocado(true);
 }
