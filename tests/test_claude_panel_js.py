@@ -158,8 +158,16 @@ class TestResumen(unittest.TestCase):
                                                          nivel_db=(-6, None))]),
                      accion("b", "trozo zoom", [cambio(self.R, self.R, zoom=("alejar", None), zoom_pct=(5, None))]),
                      accion("c", "trozo fundido-imagen", [cambio(self.R, self.R, fundido_img_entrada_s=(0.5, None))])])
-        self.assertEqual(r["filas"][0]["cambios"], ["con voz", "sonido ambiente a −12 dB", "sin zoom", "zoom 8 %",
+        self.assertEqual(r["filas"][0]["cambios"], ["con voz", "sin zoom", "zoom 8 %",
                                                     "sin fundido de imagen de entrada"])
+
+    def test_quitar_el_ambiente_no_habla_del_nivel(self):
+        for orden, campos, esperado in (
+                ("trozo sonido", {"sonido": ("ambiente", None), "nivel_db": (-6, None)}, ["sin sonido ambiente"]),
+                ("trozo sonido", {"sonido": ("ambiente", None)}, ["sin sonido ambiente"]),
+                ("trozo voz", {"voz": (False, True), "sonido": ("ambiente", None), "nivel_db": (-6, None)}, ["con voz"])):
+            r = resumen([accion("a", orden, [cambio(self.R, self.R, **campos)])])
+            self.assertEqual(r["filas"][0]["cambios"], esperado, campos)
 
     def test_zoom_solo_modo_o_solo_porcentaje(self):
         r = resumen([accion("a", "trozo zoom", [cambio(self.R, self.R, zoom=("acercar", "alejar"))])])

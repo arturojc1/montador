@@ -204,6 +204,9 @@ function resumenCambios(acciones, fichas, titulo = s => s) {
         textos.push(`zoom: ${g.ultimos.zoom} ${numeroComa(pct, Number.isInteger(pct) ? 0 : 1)} %`);
         continue;
       }
+      const sinAmbiente = cambiado.includes("sonido") && g.ultimos.sonido == null;
+      if (k === "nivel_db" && sinAmbiente && g.ultimos.nivel_db == null) continue;    // el nivel se va con el ambiente
+      if (k === "sonido" && sinAmbiente && !cambiado.includes("voz")) { textos.push("sin sonido ambiente"); continue; }
       const t = textoCambio(k, g.primeros[k], g.ultimos[k]);
       if (t) textos.push(t);
     }
