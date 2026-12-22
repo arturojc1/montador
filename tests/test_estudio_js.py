@@ -2682,7 +2682,7 @@ class TestCambioDeToma(unittest.TestCase):
             self.assertEqual(a["arranque"]["delante"], ["a"])
             self.assertEqual(a["arranque"]["plays"], 1)
             self.assertIn("B.mp4", a["arranque"]["precarga_b"])
-            self.assertEqual(a["precarga_entrada"], 20)           # el precargado ya está en su entrada
+            self.assertEqual(a["precarga_entrada"], 19.9)         # el precargado, sonando, espera 0,1 s antes de su entrada
 
     def test_sin_seek_por_deriva_en_el_arranque_ni_buscando(self):
         for a in (self.rvfc, self.eventos):
@@ -2786,7 +2786,7 @@ const seg = { id: "d1", titulo: "Día 1", inicio_s: 0, apertura_s: 0, musica };
 const segF = { id: "f1", titulo: "Fotos", inicio_s: 30, apertura_s: 0, musica: null };
 const toma = (archivo, entrada, extra = {}) => ({ archivo, proxy: "proxies/" + archivo, entrada_s: entrada, salida_s: entrada + 10, voz: false, ancla: null, ...extra });
 const fot = (archivo, extra = {}) => ({ archivo, id: "i" + archivo[0], giro: 0, ...extra });
-const adelantar = (s) => { ahora += s * 1000; run(`pintarLinea()`); };
+const adelantar = (s) => { ahora += s * 1000; if (!audio.paused) audio.currentTime += s; run(`pintarLinea()`); };
 const quietos = () => ({ delante: [va, vb].filter(v => v.classList.contains("delante")).map(v => v.nombre) });
 (async () => {
   for (let k = 0; k < 20; k++) await esperar();
@@ -3387,6 +3387,169 @@ class TestRecargaTrasEditar(unittest.TestCase):
 
     def test_un_clip_que_ya_no_esta_no_cuenta_como_cruce_natural(self):
         self.assertEqual(self.r["natural"], [False, True])
+
+
+# --- el reloj de la Línea espera a la música y la sigue; el vídeo entrante arranca un poco antes del corte ---------------------
+ARNES_RELOJ = ARNES_CRUCES.split("(async () => {\n  for (let k = 0; k < 5")[0] + r"""
+// La música simulada: tras play() (o tras un salto) tarda `retraso` ms en sonar y luego avanza a `ritmo` veces el tiempo real.
+function conMusica(opciones = {}) {
+  const m = mundo({ tipo: "video" }, { tipo: "video" }), seeks = [];
+  const a = { dataset: {}, readyState: 4, seeking: false, paused: true, muted: false, volume: 1, retraso: 100, ritmo: 1, _ct: 0, espera: 0, seeks,
+    get currentTime() { return a._ct; }, set currentTime(x) { a._ct = x; a.seeking = true; a.espera = a.retraso; seeks.push(x); },
+    set src(x) { a._src = x; }, get src() { return a._src; },
+    play() { a.paused = false; a.espera = a.retraso; return Promise.resolve(); }, pause() { a.paused = true; },
+    avanzar(ms) { if (a.seeking) a.seeking = false;
+      if (a.paused) return; const e = Math.min(ms, a.espera); a.espera -= e; a._ct += (ms - e) / 1000 * a.ritmo; } };
+  Object.assign(a, opciones);
+  m.pieza("#lin-audio", a);
+  m.run(`for (const x of L.items) { x.seg = L.items[0].seg; x.seg.musica = { audio: "c.mp3", desde_s: 30, duracion_s: 20, ganancia_db: 0 }; }`);
+  m.a = a;
+  m.t = () => m.run(`tiempoLinea()`);
+  m.desfase = () => (a._ct - 30 - m.t()) * 1000;                       // ms; negativo = la música va por detrás del cabezal
+  m.cuadros = (n, cada) => { for (let i = 0; i < n; i++) { a.avanzar(16); m.paso(0.016); if (cada) cada(i); } };
+  m.run(`buscarLinea(1)`); m.listos(); a.avanzar(16); m.paso(0);
+  return m;
+}
+(async () => {
+  for (let k = 0; k < 5; k++) await new Promise(r => setImmediate(r));
+  const res = {};
+  { // ▶ con la música tardando 100 ms
+    const m = conMusica(); const ts = [];
+    m.run(`reproducirLinea()`); m.cuadros(4, () => ts.push(m.t()));
+    res.espera = ts.slice(); m.cuadros(30, () => ts.push(m.t()));
+    res.arranque = { desfase: m.desfase(), avanza: ts.every((t, i) => !i || t >= ts[i - 1]), mayor: Math.max(...ts.slice(1).map((t, i) => t - ts[i])) };
+  }
+  { // la música nunca suena: el cabezal no se queda parado
+    const m = conMusica({ retraso: 1e9 }); m.run(`reproducirLinea()`); m.cuadros(100); res.muda = m.t();
+  }
+  { // sin música: el reloj de siempre, sin esperar a nada
+    const m = conMusica(); m.run(`L.items[0].seg.musica = null; reproducirLinea()`); m.cuadros(10); res.sin = m.t();
+  }
+  { // salto sonando: también espera, y un salto corto (0,2 s) mueve la música en vez de deshacerse
+    const m = conMusica(); m.run(`reproducirLinea()`); m.cuadros(40); m.a.seeks.length = 0;
+    const antes = m.t(); m.run(`buscarLinea(${antes + 0.2})`); m.cuadros(40);
+    res.salto = { seeks: m.a.seeks.length, avance: m.t() - antes, desfase: m.desfase() };
+  }
+  { // la música va un 3 % más lenta: el cabezal la sigue sin saltos
+    const m = conMusica({ ritmo: 0.97 }); m.run(`reproducirLinea()`); m.cuadros(40); const ts = []; m.a.seeks.length = 0;
+    m.cuadros(300, () => ts.push(m.t()));
+    const d = ts.slice(1).map((t, i) => (t - ts[i]) * 1000);
+    res.lenta = { desfase: m.desfase(), min: Math.min(...d), max: Math.max(...d), seeks: m.a.seeks.length };
+  }
+  { // currentTime da un pico suelto de −150 ms: no se nota en el cabezal; y si se congela, tampoco lo arrastra
+    const m = conMusica(); m.run(`reproducirLinea()`); m.cuadros(60);
+    const ct = m.a._ct; m.a._ct = ct - 0.15; m.paso(0.016); m.a._ct = ct + 0.016; m.cuadros(20); res.pico = m.desfase();
+    const t = m.t(); for (let i = 0; i < 10; i++) m.paso(0.016); res.congelada = m.t() - t;
+  }
+  { // pausar durante la espera deja el cabezal donde estaba
+    const m = conMusica(); m.run(`reproducirLinea()`); m.cuadros(3); m.run(`pausarLinea()`);
+    res.pausa = { t: m.run(`L.t`), arranque: m.run(`L.arranque`) };
+  }
+  const rvfc = m => { for (const v of [m.va, m.vb]) for (const f of v.rvfc.splice(0)) f(); };
+  { // el corte (10 s): el entrante arranca antes, mudo y detrás, y pasa delante en el mismo paso en que se cruza
+    const m = mundo({ tipo: "video" }, { tipo: "video" });
+    m.run(`buscarLinea(9.5)`); m.listos(); m.paso(0); m.listos(); m.run(`reproducirLinea()`); m.paso(0.35);
+    const foto = () => ({ delante: m.ver().que, b_suena: !m.vb.paused, b_mudo: m.vb.muted });
+    res.lejos = foto(); m.paso(0.08); res.cerca = foto(); m.paso(0.03); rvfc(m); m.paso(0.02); res.listo = foto();
+    m.paso(0.03); res.cruzado = { t: m.t ? 0 : m.run(`tiempoLinea()`), ...foto(), a_parado: m.va.paused, adelanto: m.run(`L.adelanto`) };
+    res.aprende = [m.run(`L.latencias`), m.run(`adelantoCorte()`)];                          // tardó 30 ms: al siguiente, 50 (el mínimo)
+    res.topes = [[0.09], [0.2, 0.03]].map(l => m.run(`L.latencias = ${JSON.stringify(l)}; adelantoCorte()`));
+  }
+  { // la precarga: en pausa en su entrada; sonando, antes de ella; y los metadatos tardíos no deshacen un salto
+    const m = mundo({ tipo: "video" }, { tipo: "video" }), oyentes = [];
+    m.run(`buscarLinea(2)`); m.listos(); m.run(`L.cargado.delete(videosLinea()[1])`); m.paso(0); res.precarga = [m.vb._ct];
+    m.run(`reproducirLinea()`); m.paso(0.1); res.precarga.push(m.vb._ct);
+    m.run(`L.cargado.delete(videosLinea()[1])`); m.vb.dataset.src = ""; m.vb.addEventListener = (n, f) => oyentes.push([n, f]);
+    m.paso(0.1); m.vb.readyState = 1; m.run(`buscarLinea(13)`);
+    for (const [n, f] of oyentes) if (n === "loadedmetadata") f();
+    res.metadatos = [oyentes.length > 0, m.vb._ct];
+  }
+  { // con música, el vídeo sale un poco después que ella
+    const m = conMusica(); m.run(`reproducirLinea()`); m.cuadros(1); const p = [!m.a.paused, !m.va.paused]; m.cuadros(3); res.orden = [...p, !m.va.paused];
+  }
+  for (const [nombre, accion] of [["pausa", `pausarLinea()`], ["salto", `buscarLinea(3)`]]) { // se arrepiente antes del corte
+    const m = mundo({ tipo: "video" }, { tipo: "video" });
+    m.run(`buscarLinea(9.5)`); m.listos(); m.paso(0); m.listos(); m.run(`reproducirLinea()`); m.paso(0.46);
+    const antes = !m.vb.paused; m.vb._ct = 5.03; m.run(accion); m.listos(); m.paso(0);
+    res["arrepentido_" + nombre] = { antes, b_parado: m.vb.paused, b_en: m.vb.currentTime, adelanto: m.run(`L.adelanto`), delante: m.ver().que };
+  }
+  console.log(JSON.stringify(res));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+@unittest.skipUnless(NODE, "no hay node")
+class TestRelojSigueALaMusica(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import json
+        r = subprocess.run([NODE, "-e", ARNES_RELOJ, "--", "[]", JS], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        if r.returncode != 0:
+            raise AssertionError(r.stderr)
+        cls.r = json.loads(r.stdout.strip().splitlines()[-1])
+
+    def test_el_cabezal_espera_a_que_suene_la_musica(self):
+        self.assertEqual(self.r["espera"], [1, 1, 1, 1])
+        a = self.r["arranque"]
+        self.assertLess(abs(a["desfase"]), 5)
+        self.assertTrue(a["avanza"])
+        self.assertLess(a["mayor"], 0.04)
+
+    def test_si_la_musica_no_llega_a_sonar_el_cabezal_sigue(self):
+        self.assertGreater(self.r["muda"], 1.8)
+        self.assertLess(self.r["muda"], 2.2)                     # 1,6 s menos la espera máxima (0,6 s)
+
+    def test_sin_musica_no_se_espera(self):
+        self.assertAlmostEqual(self.r["sin"], 1.16, places=3)
+
+    def test_un_salto_corto_sonando_mueve_la_musica(self):
+        s = self.r["salto"]
+        self.assertEqual(s["seeks"], 1)
+        self.assertGreater(s["avance"], 0.6)
+        self.assertLess(abs(s["desfase"]), 5)
+
+    def test_sigue_a_una_musica_mas_lenta_sin_saltos(self):
+        x = self.r["lenta"]
+        self.assertLess(abs(x["desfase"]), 20)
+        self.assertEqual(x["seeks"], 0)
+        self.assertGreater(x["min"], 15)                         # cada paso de 16 ms, entre 15 y 17: nada que se vea
+        self.assertLess(x["max"], 17)
+
+    def test_ni_un_pico_ni_una_congelacion_arrastran_el_cabezal(self):
+        self.assertLess(abs(self.r["pico"]), 5)
+        self.assertGreater(self.r["congelada"], 0.15)
+
+    def test_pausar_mientras_espera(self):
+        self.assertEqual(self.r["pausa"], {"t": 1, "arranque": None})
+
+    def test_el_entrante_arranca_antes_y_el_corte_cae_en_su_sitio(self):
+        r = self.r
+        self.assertEqual(r["lejos"], {"delante": "a", "b_suena": False, "b_mudo": True})
+        self.assertEqual(r["cerca"], {"delante": "a", "b_suena": True, "b_mudo": True})
+        self.assertEqual(r["listo"]["delante"], "a")             # ya tiene imagen, pero aún no es su turno
+        self.assertGreaterEqual(r["cruzado"]["t"], 10)
+        self.assertEqual((r["cruzado"]["delante"], r["cruzado"]["a_parado"], r["cruzado"]["adelanto"]), ("b", True, None))
+
+    def test_si_no_se_llega_al_corte_el_entrante_vuelve_a_su_entrada(self):
+        for k in ("pausa", "salto"):
+            with self.subTest(k):
+                x = self.r["arrepentido_" + k]
+                self.assertEqual(x, {"antes": True, "b_parado": True, "b_en": 5 if k == "pausa" else 4.9, "adelanto": None, "delante": "a"})
+
+    def test_el_adelanto_sale_de_lo_que_tardaron_los_ultimos(self):
+        self.assertAlmostEqual(self.r["aprende"][0][0], 0.03, places=3)
+        self.assertEqual(self.r["aprende"][1], 0.05)
+        self.assertAlmostEqual(self.r["topes"][0], 0.106, places=3)
+        self.assertEqual(self.r["topes"][1], 0.16)
+
+    def test_sonando_se_precarga_antes_de_la_entrada(self):
+        self.assertEqual(self.r["precarga"], [5, 4.9])
+
+    def test_unos_metadatos_tardios_no_deshacen_un_salto(self):
+        self.assertEqual(self.r["metadatos"], [True, 8])          # 13 s es el segundo 3 de B, que entra en el 5
+
+    def test_el_video_sale_despues_que_la_musica(self):
+        self.assertEqual(self.r["orden"], [True, False, True])
 
 
 ARNES_COMPILAR = r"""
