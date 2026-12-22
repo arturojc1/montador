@@ -138,10 +138,9 @@ class TestHuellaSinEfectos(unittest.TestCase):
                 ("fotos", 1080, 12): "2d08d6ce29e9534ba5ec294e0263eb387e672540aab3f40d92dc82db73316a1d"}
 
     def setUp(self):
-        for pa in (mock.patch.object(montaje, "_fuentes", lambda x: {"/x/c.wav": [1, 2]}),
-                   mock.patch.object(render, "VERSION_RENDER", 6)):     # la del código con el que se calcularon (la actual es otra: 7)
-            pa.start()
-            self.addCleanup(pa.stop)
+        pa = mock.patch.object(montaje, "_fuentes", lambda x: {"/x/c.wav": [1, 2]})
+        pa.start()
+        self.addCleanup(pa.stop)
 
     def x(self, tipo):
         edl = ({"segmento": "dia1", "tipo": "clips", "titulo": "t", "frames": 200, "tomas": json.loads(json.dumps(self.TOMAS)),
@@ -167,6 +166,144 @@ class TestHuellaSinEfectos(unittest.TestCase):
             x = self.x("fotos")
             x["edl"]["fotos"][0][campo] = valor
             self.assertNotEqual(montaje.huella(x, 540), base, campo)
+
+
+class TestEfectosImagen(unittest.TestCase):
+    """Zoom y fundidos de imagen del trozo y de la foto: van dentro de la cadena de cada toma, sin cambiar sus
+    fotogramas; sin campos, los filtros son los de siempre."""
+    W, H = 384, 216
+    BASE = ("[0:v]tpad=stop_mode=clone:stop_duration=2,fps=25,trim=end_frame=50,setpts=PTS-STARTPTS,"
+            "scale=960:540:")
+    CADENAS = {(1920, 1080): BASE + "flags=lanczos:out_range=tv,setsar=1,format=yuv420p[v0]",
+               (1440, 1080): BASE + "force_original_aspect_ratio=increase:flags=lanczos:out_range=tv,"
+                                    "crop=960:540,setsar=1,format=yuv420p[v0]",
+               (1080, 1920): BASE + "force_original_aspect_ratio=decrease:flags=lanczos:out_range=tv,"
+                                    "pad=960:540:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p[v0]"}
+    S = "(1-1/(1+0.008*in/25))/2"
+    FOTO = ("[0:v]transpose=1,scale=960:540:force_original_aspect_ratio=decrease:flags=lanczos,"
+            "pad=960:540:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=gbrp,loop=loop=49:size=1:start=0,"
+            f"setpts=N/25/TB,perspective=x0='W*{S}':y0='H*{S}':x1='W-W*{S}':y1='H*{S}':x2='W*{S}':"
+            f"y2='H-H*{S}':x3='W-W*{S}':y3='H-H*{S}':interpolation=cubic:sense=source:eval=frame,"
+            "trim=end_frame=50,setparams=range=tv,format=yuv420p[v0]")
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+
+    def cadena_de(self, toma, w=1920, h=1080, frames=50):
+        """La cadena de la pasada intermedia de `toma`."""
+        with mock.patch.object(render, "ffmpeg") as ff, mock.patch.object(render, "dimensiones", lambda r: (w, h)):
+            render._toma_intermedia(0, dict(toma, ruta="a.mp4", entrada_s=0.0), frames, 960, 540, 540, "i.mp4", "t")
+        args = ff.call_args[0][0]
+        return args[args.index("-filter_complex") + 1]
+
+    # --- grafo ------------------------------------------------------------------------------------------------------
+
+    def test_sin_campos_los_filtros_son_los_de_antes(self):
+        for (w, h), esperada in self.CADENAS.items():
+            for toma in ({}, {"zoom": "ninguno", "zoom_pct": 12, "fundido_img_entrada_s": 0,
+                              "fundido_img_salida_s": 0}):
+                self.assertEqual(self.cadena_de(toma, w, h), esperada, (w, h, toma))
+        for efectos in (None, {"archivo": "F.jpg", "dur_s": 2.0}):
+            self.assertEqual(fotos.cadena_foto(0, 50, 960, 540, 1, giro=90, efectos=efectos), self.FOTO)
+
+    def test_zoom_de_la_toma(self):
+        base = self.CADENAS[(1920, 1080)][:-len("[v0]")]
+        cad = self.cadena_de({"zoom": "acercar", "zoom_pct": 12})
+        self.assertTrue(cad.startswith(base + ",perspective="), cad)
+        self.assertIn("(1-1/(1+0.12*(in-1)/50))/2", cad)
+        self.assertNotIn("zoompan", cad)
+        self.assertNotIn("fade", cad)
+        self.assertIn("(1-1/(1+0.08*(1-(in-1)/50)))/2", self.cadena_de({"zoom": "alejar"}))   # 8 % por defecto
+
+    def test_fundidos_de_la_toma(self):
+        cola = lambda toma, frames=50: self.cadena_de(toma, frames=frames).split("format=yuv420p", 1)[1]
+        self.assertEqual(cola({"fundido_img_entrada_s": 0.4}), ",fade=t=in:s=0:n=10[v0]")
+        self.assertEqual(cola({"fundido_img_salida_s": 0.4}), ",fade=t=out:s=40:n=10[v0]")
+        self.assertEqual(cola({"fundido_img_entrada_s": 0.4, "fundido_img_salida_s": 0.8}),
+                         ",fade=t=in:s=0:n=10,fade=t=out:s=30:n=20[v0]")
+        # no caben (1 + 1 s en 1 s de toma): se acotan en proporción
+        self.assertEqual(cola({"fundido_img_entrada_s": 1.0, "fundido_img_salida_s": 1.0}, 25),
+                         ",fade=t=in:s=0:n=13,fade=t=out:s=13:n=12[v0]")
+        self.assertEqual(cola({"fundido_img_entrada_s": 0.75, "fundido_img_salida_s": 0.25}, 20),
+                         ",fade=t=in:s=0:n=15,fade=t=out:s=15:n=5[v0]")
+
+    def test_efectos_detras_del_realce_y_en_vertical(self):
+        cad = self.cadena_de({"zoom": "acercar", "realce_cara": {"cx": 0.5, "cy": 0.4, "rx": 0.25, "ry": 0.45}})
+        self.assertLess(cad.index("overlay="), cad.index("perspective="))     # la cara se amplía con la imagen
+        self.assertTrue(cad.endswith("eval=frame[v0]"), cad)
+        cad = self.cadena_de({"zoom": "acercar"}, 1080, 1920)
+        self.assertLess(cad.index("pad=960:540"), cad.index("perspective="))  # sobre el cuadro ya encajado
+
+    def test_foto_con_zoom_y_fundidos(self):
+        cad = fotos.cadena_foto(0, 50, 960, 540, 1, giro=90,
+                                efectos={"zoom": "alejar", "zoom_pct": 10, "fundido_img_entrada_s": 0.4,
+                                         "fundido_img_salida_s": 0.4})
+        self.assertNotIn("0.008", cad)
+        self.assertIn("(1-1/(1+0.1*(1-(in-1)/50)))/2", cad)
+        self.assertIn("transpose=1,scale=", cad)
+        self.assertLess(cad.index("pad="), cad.index("perspective="))
+        self.assertTrue(cad.endswith("trim=end_frame=50,fade=t=in:s=0:n=10,fade=t=out:s=40:n=10,"
+                                     "setparams=range=tv,format=yuv420p[v0]"), cad)
+        quieta = fotos.cadena_foto(0, 50, 960, 540, 1, efectos={"zoom": "ninguno"})
+        self.assertNotIn("perspective", quieta)
+        self.assertNotIn("fade", quieta)
+        # sin zoom propio, los fundidos no quitan el zoom lento de siempre
+        self.assertIn("1+0.008*in/25", fotos.cadena_foto(0, 50, 960, 540, 1,
+                                                         efectos={"fundido_img_salida_s": 0.4}))
+
+    # --- fotogramas -------------------------------------------------------------------------------------------------
+
+    def grises(self, ruta):
+        """Los fotogramas de `ruta` en el plano Y tal cual (negro = 16)."""
+        r = subprocess.run(["ffmpeg", "-v", "error", "-i", ruta, "-vf", "extractplanes=y", "-f", "rawvideo",
+                            "-pix_fmt", "gray", "-"], capture_output=True, check=True)
+        n = self.W * self.H
+        return [r.stdout[k:k + n] for k in range(0, len(r.stdout), n)]
+
+    def marco(self):
+        """Vídeo de 2 s: un cuadro blanco centrado de media anchura sobre gris; su anchura mide la escala."""
+        ruta = os.path.join(self.tmp, "marco.mp4")
+        render.ffmpeg(["-f", "lavfi", "-i", f"color=c=0x404040:s={self.W}x{self.H}:r=25:d=2,"
+                       f"drawbox=x=96:y=54:w=192:h=108:color=white:t=fill,format=yuv420p",
+                       "-c:v", "libx264", "-qp", "0", ruta])
+        return ruta
+
+    def toma(self, ruta, frames, **campos):
+        destino = os.path.join(self.tmp, "toma.mp4")
+        render._toma_intermedia(0, dict(campos, ruta=ruta, entrada_s=0.0), frames, self.W, self.H, 540, destino, "t")
+        return self.grises(destino)
+
+    def ancho(self, cuadro):
+        fila = cuadro[(self.H // 2) * self.W:(self.H // 2 + 1) * self.W]
+        return sum(v > 150 for v in fila)
+
+    def test_toma_real_zoom_y_fundidos_sin_cambiar_fotogramas(self):
+        ruta = self.marco()
+        sin = self.toma(ruta, 40)
+        con = self.toma(ruta, 40, zoom="acercar", zoom_pct=20, fundido_img_entrada_s=0.4,
+                        fundido_img_salida_s=0.4)
+        self.assertEqual((len(sin), len(con)), (40, 40))
+        self.assertLess(max(con[0]), 18)                               # negro de verdad, no gris
+        self.assertLess(sum(con[-1]) / len(con[-1]), 40)               # casi negro (1/10 de luz)
+        solo = self.toma(ruta, 40, zoom="acercar", zoom_pct=20)
+        self.assertEqual(self.ancho(solo[0]), self.ancho(sin[0]))      # empieza en el encuadre normal
+        self.assertAlmostEqual(self.ancho(solo[-1]), 192 * (1 + 0.2 * 39 / 40), delta=2)
+        lejos = self.toma(ruta, 40, zoom="alejar", zoom_pct=20)
+        self.assertAlmostEqual(self.ancho(lejos[0]), 192 * 1.2, delta=2)
+        self.assertAlmostEqual(self.ancho(lejos[-1]), 192 * 1.005, delta=2)
+
+    def test_foto_real_con_efectos_dura_lo_mismo(self):
+        foto = os.path.join(self.tmp, "f.png")
+        render.ffmpeg(["-f", "lavfi", "-i", "color=white:s=300x500", "-frames:v", "1", foto])
+        destino = os.path.join(self.tmp, "foto.mp4")
+        for efectos in ({}, {"zoom": "alejar", "fundido_img_entrada_s": 0.2, "fundido_img_salida_s": 0.2}):
+            cad = fotos.cadena_foto(0, 30, self.W, self.H, 1, giro=90, efectos=efectos)
+            render.ffmpeg(["-i", foto, "-filter_complex", cad, "-map", "[v0]", "-r", "25", destino])
+            cuadros = self.grises(destino)
+            self.assertEqual(len(cuadros), 30)
+        self.assertLess(max(cuadros[0]), 18)
+        self.assertGreater(max(cuadros[15]), 225)
 
 
 class TestMontaje(unittest.TestCase):

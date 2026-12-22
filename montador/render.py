@@ -60,7 +60,9 @@ TANDA_TOMAS = 4
 # antes en un fichero aparte (solo audio) y el paso final abre ese.
 TANDA_AMBIENTE = 8
 INTERMEDIA_CRF = {540: "16", 1080: "10", 2160: "12"}   # tomas sueltas antes de unirlas: casi sin pérdida
-VERSION_RENDER = 7         # súbela si cambia el render: invalida las huellas de los segmentos (7: sonido ambiente; 6: transición, techo y color horneados, tandas)
+# Los efectos (sonido ambiente, zoom y fundidos de imagen) no la suben: sus campos van en el EDL y ya cambian la huella,
+# y subirla obligaría a volver a renderizar los montajes que no los llevan.
+VERSION_RENDER = 6         # súbela si cambia el render: invalida las huellas de los segmentos (6: transición, techo y color horneados, tandas)
 HORIZONTAL_MIN = 1.2       # w/h desde el que una toma no 16:9 se recorta para llenar el cuadro (4:3 = 1,33)
 
 
@@ -340,7 +342,55 @@ def _realce(i, rc, W, H):
             f"[o{i}][a{i}]overlay=format=auto,format=yuv420p[v{i}]")
 
 
-def _cadena_video(i, w, h, frames, W, H, luz=False, realce=None):
+# --- zoom y fundidos de imagen --------------------------------------------------------------------------------------
+
+def perspective_zoom(z):
+    """Filtro `perspective` de un zoom centrado subpíxel: en cada fotograma, el rectángulo de la imagen de tamaño
+    W/z × H/z (`z`: expresión de ffmpeg con `in`, el número de fotograma desde 1) va al cuadro entero, con
+    coordenadas en coma flotante (`zoompan` redondea a píxeles enteros y tiembla)."""
+    s = f"(1-1/({z}))/2"
+    x_a, x_b = f"W*{s}", f"W-W*{s}"
+    y_a, y_b = f"H*{s}", f"H-H*{s}"
+    return (f"perspective=x0='{x_a}':y0='{y_a}':x1='{x_b}':y1='{y_a}':x2='{x_a}':y2='{y_b}':"
+            f"x3='{x_b}':y3='{y_b}':interpolation=cubic:sense=source:eval=frame")
+
+
+def zoom_de(c, frames):
+    """El filtro del zoom que pide la toma o foto `c` a lo largo de sus `frames` fotogramas; None sin zoom.
+    Con t/d la fracción recorrida: acercar z = 1 + pct/100·t/d; alejar z = 1 + pct/100·(1 − t/d)."""
+    modo = c.get("zoom")
+    if modo not in ("acercar", "alejar"):
+        return None
+    pct = c.get("zoom_pct")
+    k = (elecciones.ZOOM_PCT_DEFECTO if pct is None else pct) / 100
+    avance = f"(in-1)/{frames}"
+    return perspective_zoom(f"1+{k:g}*{avance}" if modo == "acercar" else f"1+{k:g}*(1-{avance})")
+
+
+def fundidos_imagen(c, frames):
+    """Los filtros de fundido desde y hacia negro de `c` (lineales, en fotogramas enteros; no cambian la duración).
+    Si entrada y salida no caben en la toma, se acotan en proporción."""
+    entrada = float(c.get("fundido_img_entrada_s") or 0)
+    salida = float(c.get("fundido_img_salida_s") or 0)
+    d = frames / FPS
+    if entrada + salida > d:
+        k = d / (entrada + salida)
+        entrada, salida = entrada * k, salida * k
+    n_e = min(frames, max(1, int(entrada * FPS + 0.5))) if entrada > 0 else 0
+    n_s = min(frames - n_e, max(1, int(salida * FPS + 0.5))) if salida > 0 else 0
+    res = [f"fade=t=in:s=0:n={n_e}"] if n_e else []
+    if n_s:
+        res.append(f"fade=t=out:s={frames - n_s}:n={n_s}")
+    return res
+
+
+def efectos_imagen(c, frames):
+    """Los filtros de imagen (zoom y fundidos) de la toma `c`, en orden; [] sin campos."""
+    z = zoom_de(c, frames)
+    return ([z] if z else []) + fundidos_imagen(c, frames)
+
+
+def _cadena_video(i, w, h, frames, W, H, luz=False, realce=None, efectos=()):
     f = f"tpad=stop_mode=clone:stop_duration=2,fps={FPS},trim=end_frame={frames},setpts=PTS-STARTPTS"
     fin = f"r{i}" if realce else f"v{i}"
     if abs(w / h - 16 / 9) < 0.02:
@@ -360,7 +410,11 @@ def _cadena_video(i, w, h, frames, W, H, luz=False, realce=None):
         if luz:
             f += "," + LUZ
         cad = f"[{i}:v]{f},format=yuv420p[{fin}]"
-    return cad + (";" + _realce(i, realce, W, H) if realce else "")
+    cad += ";" + _realce(i, realce, W, H) if realce else ""
+    if efectos:       # detrás de todo (encuadre, luz y realce ya puestos): el zoom amplía la imagen terminada
+        fin_v = f"[v{i}]"
+        cad = cad.removesuffix(fin_v) + "," + ",".join(efectos) + fin_v
+    return cad
 
 
 def _ganancia_duck(rangos):
@@ -503,11 +557,12 @@ def segmento_clips(p, seg, edl, tramo, salida, alto=540, hueco_f=0):
 
 def _toma_intermedia(i, c, frames, W, H, alto, destino, que):
     """Renderiza la toma `c` sola (un único decodificador del original) a W×H, 25 fps y `frames` fotogramas, con
-    su luz y su realce, en `destino`. Así el grafo del segmento no abre todos los originales a la vez: con
+    su luz, su realce, su zoom y sus fundidos de imagen, en `destino`. Así el grafo del segmento no abre todos los originales a la vez: con
     originales grandes (5K HEVC de GoPro) decenas de decodificadores simultáneos agotan la memoria."""
     ruta = c["ruta"]
     w, h = dimensiones(ruta)
-    cad = _cadena_video(0, w, h, frames, W, H, c.get("corregir_luz"), c.get("realce_cara"))
+    cad = _cadena_video(0, w, h, frames, W, H, c.get("corregir_luz"), c.get("realce_cara"),
+                        efectos_imagen(c, frames))
     hilos = HILOS_TOMA.get(alto, {})
     ffmpeg([*(["-threads", str(hilos["entrada"])] if hilos else []),
             "-ss", f"{c['entrada_s']:.3f}", "-t", f"{frames / FPS + 0.5:.3f}", "-i", ruta,
