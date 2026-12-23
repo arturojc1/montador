@@ -15,7 +15,8 @@ import time
 
 from . import audio, color, elecciones, optica, proxies, render
 
-VERSION = 2
+VERSION = 3
+MAX_CAUDAL = "4M"         # tope de las copias: el grano no se comprime, y sin tope cuesta el quíntuple de reproducir
 CARPETA = os.path.join(".cache", "corregidos")
 TOPE_BYTES = 2 * 1024 ** 3
 FOTOGRAMA_LADO = 768
@@ -146,7 +147,7 @@ def hacer(d, e, toma, ligero=False):
                 vf, af = _filtros_video(d, e, cor, entrada, ligero, trf), audio.filtros(cor.get("audio"))
                 _ffmpeg(destino, ["-threads", "2", *entrada, "-map", "0:v:0", "-map", "0:a:0?",
                               *(["-vf", ",".join(vf)] if vf else []), *(["-af", ",".join(af)] if af else []),
-                              "-c:v", "libx264", "-preset", "superfast", "-crf", "21", "-bf", "0", "-g", "12",
+                              "-c:v", "libx264", "-preset", "superfast", "-crf", "21", "-maxrate", MAX_CAUDAL, "-bufsize", MAX_CAUDAL, "-bf", "0", "-g", "12",
                               "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
                               "-color_range", "tv", "-threads", "3", "-c:a", "aac", "-b:a", "128k", "-ac", "2",
                               "-movflags", "+faststart", "-map_metadata", "-1"])
