@@ -270,6 +270,7 @@ const VERBOS_ORDEN = {
   "trozo volumen": "Ajustando el volumen de", "trozo duck": "Ajustando la música bajo", "trozo fundidos": "Ajustando los fundidos de",
   "trozo sonido": "Ajustando el sonido de", "trozo zoom": "Ajustando el zoom de", "trozo fundido-imagen": "Ajustando los fundidos de imagen de",
   "trozo color": "Corrigiendo el color de", "foto color": "Corrigiendo el color de", "trozo audio": "Corrigiendo el sonido de", "trozo optica": "Estabilizando", "trozo velocidad": "Cambiando la velocidad de",
+  "trozo titulo": "Escribiendo sobre", "foto titulo": "Escribiendo sobre", "trozo frase": "Corrigiendo la frase",
   "trozo deslizar": "Buscando otro momento de", "trozo rodar": "Moviendo el corte de",
   "foto zoom": "Ajustando el zoom de", "foto fundido-imagen": "Ajustando los fundidos de imagen de",
   "trozo ver": "Mirando", "trozo nuevo": "Añadiendo", "trozo sustituir": "Sustituyendo", "segmento material": "Mirando el material de", "segmento comprobar": "Comprobando", "foto orden": "Ordenando las fotos de",

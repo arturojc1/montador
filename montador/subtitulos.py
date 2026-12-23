@@ -42,6 +42,9 @@ def _trozos(texto):
     return res
 
 
+VISTO_MIN_S = 0.5
+
+
 def partir(a, b, texto):
     """[(desde, hasta, texto)]: la frase que se dice de `a` a `b`, en rótulos; el tiempo se reparte según las letras."""
     texto = " ".join(str(texto or "").split())
@@ -66,9 +69,12 @@ def de_toma(toma):
     v, e, s = velocidad.de(toma), toma["entrada_s"], toma["salida_s"]
     res = []
     for ini, fin, texto, *_ in toma.get("voz_frases") or ():
-        for a, b, x in partir(ini, fin, texto):
+        partes = partir(ini, fin, texto)
+        for a, b, x in partes:
+            entera = b - a
             a, b = max(a, e), min(b, s)
-            if b - a > 0.15:
+            # lo que asoma de un rótulo cortado sin tiempo de leerse no se pone; una frase corta entera, sí
+            if b - a > 0 and ((b - a) / v >= VISTO_MIN_S or b - a >= entera - 0.05):
                 res.append((round((a - e) / v, 3), round((b - e) / v, 3), x))
     return res
 

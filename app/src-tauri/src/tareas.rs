@@ -38,9 +38,11 @@ const ESPERA_TERM: Duration = Duration::from_secs(3);
 
 /// Los extras que admite `montador final --extras` (la lista cerrada). Es una copia de `EXTRAS` de `montador/montaje.py`:
 /// un test (`extras_coinciden_con_montaje_py`) la compara con el fichero para que no se desfasen.
-pub const EXTRAS: [&str; 6] = ["copia1080", "capitulos", "miniaturas", "movil", "previa", "mlt"];
+pub const EXTRAS: [&str; 7] = ["copia1080", "capitulos", "miniaturas", "movil", "previa", "mlt", "subtitulos"];
+/// Los volúmenes de `montador final --volumen` (`VOLUMENES` de `montaje.py`).
+pub const VOLUMENES: [&str; 3] = ["normal", "youtube", "tv"];
 /// El orden en que el montador los hace (`ORDEN_EXTRAS` de `montaje.py`) y en que se nombran en la confirmación.
-const ORDEN_EXTRAS: [&str; 6] = ["copia1080", "previa", "movil", "mlt", "capitulos", "miniaturas"];
+const ORDEN_EXTRAS: [&str; 7] = ["copia1080", "previa", "movil", "mlt", "capitulos", "subtitulos", "miniaturas"];
 
 /// Lo que la página pide al exportar. Rust lo valida con listas cerradas (`validar_opciones`) antes de pintar nada.
 #[derive(Debug, Clone, Deserialize)]
@@ -51,6 +53,9 @@ pub struct OpcionesExportar {
     pub desde: Option<f64>,
     pub hasta: Option<f64>,
     pub extras: Vec<String>,
+    /// Sin él (una página de antes), como sale de la mezcla.
+    #[serde(default)]
+    pub volumen: Option<String>,
 }
 
 /// ¿Es un id de segmento aceptable? `^[A-Za-z0-9_-]{1,64}$`.
@@ -89,6 +94,9 @@ pub fn validar_opciones(o: &OpcionesExportar) -> Result<(), String> {
             }
         }
         otro => return Err(format!("alcance no válido: {otro}")),
+    }
+    if let Some(v) = o.volumen.as_deref().filter(|v| !VOLUMENES.contains(v)) {
+        return Err(format!("volumen no válido: {v}"));
     }
     for (i, e) in o.extras.iter().enumerate() {
         if !EXTRAS.contains(&e.as_str()) {
@@ -174,6 +182,9 @@ pub fn orden_tarea_con(
         }
         // siempre explícito, aunque esté vacío: `--extras ""` es «ninguno»; sin él el CLI pondría los de por defecto
         nuevas.extend(["--extras".into(), o.extras.join(",")]);
+        if let Some(v) = volumen_pedido(o) {
+            nuevas.extend(["--volumen".into(), v.into()]);
+        }
         let pos = args.len() - 1;
         args.splice(pos..pos, nuevas);
     }
@@ -207,6 +218,19 @@ pub fn murio_sin_memoria(codigo: Option<i32>, senal: Option<i32>, marca_sin_memo
     codigo == Some(137) || senal == Some(libc::SIGKILL) || marca_sin_memoria
 }
 
+/// El volumen al que hay que llevar la final, si no es el de la mezcla.
+fn volumen_pedido(o: &OpcionesExportar) -> Option<&str> {
+    o.volumen.as_deref().filter(|v| *v != "normal")
+}
+
+fn nombre_volumen(v: &str) -> &str {
+    match v {
+        "youtube" => "volumen para YouTube",
+        "tv" => "volumen para televisión",
+        otro => otro,
+    }
+}
+
 fn nombre_extra(e: &str) -> &str {
     match e {
         "copia1080" => "copia 1080p",
@@ -215,6 +239,7 @@ fn nombre_extra(e: &str) -> &str {
         "movil" => "versión de móvil",
         "previa" => "previsualización 540p",
         "mlt" => "proyecto de Shotcut",
+        "subtitulos" => "subtítulos",
         otro => otro,
     }
 }
@@ -246,8 +271,9 @@ pub fn texto_confirmacion_final(titulo: &str, aviso_previa: bool, opciones: Opti
                 ),
                 _ => "todo el montaje".to_string(),
             };
-            let nombres: Vec<&str> =
-                ORDEN_EXTRAS.iter().filter(|e| o.extras.iter().any(|x| x == *e)).map(|e| nombre_extra(e)).collect();
+            let nombres: Vec<&str> = (volumen_pedido(o).map(nombre_volumen).into_iter())
+                .chain(ORDEN_EXTRAS.iter().filter(|e| o.extras.iter().any(|x| x == *e)).map(|e| nombre_extra(e)))
+                .collect();
             let con = match nombres.as_slice() {
                 [] => String::new(),
                 [uno] => format!(", con {uno}"),
@@ -280,6 +306,7 @@ pub fn texto_de_tarea(tipo: &str, opciones: Option<&OpcionesExportar>) -> String
                     _ => "todo el montaje".to_string(),
                 },
             ];
+            partes.extend(volumen_pedido(o).map(|v| nombre_volumen(v).to_string()));
             partes.extend(ORDEN_EXTRAS.iter().filter(|e| o.extras.iter().any(|x| x == *e)).map(|e| nombre_extra(e).to_string()));
             partes.join(" · ")
         }

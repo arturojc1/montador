@@ -223,8 +223,8 @@ class Edicion(tc.Base):
             r = subprocess.run([os.path.join(tc.RAIZ, "bin", "montador"), *args, "--proyecto", self.d, "--json"], capture_output=True, text=True, env=env)
             self.assertEqual(r.returncode, codigo, r.stdout + r.stderr)
             return r
-        cli("trozo", "titulo", A, "--texto", "Día 1\\nLa Farfada", "--estilo", "rotulo", "--desde", "1")
-        self.assertEqual(self.trozos()[0]["titulo"], {"texto": "Día 1\nLa Farfada", "estilo": "rotulo", "desde_s": 1.0})
+        cli("trozo", "titulo", A, "--texto", "Día 1\\nLa Farfada", "--estilo", "rotulo", "--desde", "1", "--color", "ffcc00")
+        self.assertEqual(self.trozos()[0]["titulo"], {"texto": "Día 1\nLa Farfada", "estilo": "rotulo", "color": "#ffcc00", "desde_s": 1.0})
         cli("trozo", "titulo", A, "--quitar")
         cli("trozo", "titulo", A, codigo=2)
         cli("linea", "--subtitulos", "on")

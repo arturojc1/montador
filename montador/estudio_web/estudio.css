@@ -415,6 +415,15 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 /* el fotograma corregido mientras se ajusta (solo en pausa): encima del vídeo y de la foto, debajo del velo */
 .lin-pantalla canvas.lin-color { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; z-index: 2; pointer-events: none; }
 .lin-pantalla canvas.lin-color[hidden] { display: none; }
+/* el título (una imagen transparente) y el subtítulo: encima de la imagen y debajo del velo. En reposo, opacidad 0: nunca se esconden de otra forma */
+.lin-pantalla img.lin-titulo { z-index: 2; opacity: 0; pointer-events: none; }
+.lin-pantalla { container-type: size; }
+/* el recuadro 16:9 de la imagen dentro del visor; el subtítulo, con las medidas del estilo «subtitulo» de titulos.py (54 de 1080 de alto) */
+.lin-cuadro { --alto: min(100cqh, 56.25cqw); position: absolute; left: 50%; top: 50%; width: calc(var(--alto) * 16 / 9); height: var(--alto); transform: translate(-50%, -50%); z-index: 2; pointer-events: none; }
+.lin-rotulo { position: absolute; left: 10.4%; right: 10.4%; bottom: 5.35%; margin: 0; text-align: center; white-space: pre-line; color: #fff; --trazo: calc(var(--alto) * .0028);
+  font: 400 calc(var(--alto) * .0364) / calc(var(--alto) * .05) "Nimbus Sans", sans-serif;
+  text-shadow: var(--trazo) 0 #000c, calc(-1 * var(--trazo)) 0 #000c, 0 var(--trazo) #000c, 0 calc(-1 * var(--trazo)) #000c,
+    calc(var(--trazo) * .7) calc(var(--trazo) * .7) #000c, calc(var(--trazo) * -.7) calc(var(--trazo) * .7) #000c, calc(var(--trazo) * .7) calc(var(--trazo) * -.7) #000c, calc(var(--trazo) * -.7) calc(var(--trazo) * -.7) #000c; }
 /* el velo del fundido de imagen a negro de la vista previa: opacidad 0 salvo al reproducir un clip con fundido; encima de los dos <video> y la foto */
 .lin-negro { position: absolute; inset: 0; z-index: 3; background: #000; opacity: 0; pointer-events: none; }
 /* «ocultar V1» (solo la vista previa): una capa con el fondo del visor, sin tocar los <video> (nada de display/visibility) */
@@ -469,6 +478,7 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .ins-fila input[type=range] { flex: 1 1 0; min-width: 2em; accent-color: var(--tinta); }
 .ins-fila button { flex: none; }
 .ins-fila:has(textarea) { align-items: flex-start; padding: 2px 0; }
+.ins-sec-cuerpo > textarea { box-sizing: border-box; background: var(--tarjeta); border: 1px solid var(--borde); border-radius: var(--radio); padding: 4px 6px; }
 .ins-comentario { flex: 1; min-width: 0; width: 100%; resize: vertical; font: inherit; color: inherit; }
 .ins-grupo { display: flex; flex-direction: column; gap: 4px; }
 .ins-botones { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -741,6 +751,8 @@ button.claude-fila:hover { background: var(--boton); }
 .exp-grupo legend { padding: 0 4px; font-size: 12px; color: var(--suave); }
 .exp-fila { display: flex; align-items: center; gap: 8px; }
 .exp-fila select { flex: 1 1 0; min-width: 0; }
+.exp-volumen { padding: 6px 10px; margin: 0 0 10px; }
+.exp-volumen .etq { flex: 0 0 auto; }
 .exp-op input { accent-color: var(--tinta); }
 .exp-op input:disabled + span { opacity: .45; }
 .exp-estimacion { margin: 4px 0 12px; font-size: 13px; color: var(--suave); }

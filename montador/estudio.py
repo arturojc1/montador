@@ -218,7 +218,7 @@ class Manejador(BaseHTTPRequestHandler):
             return "fotos", q[1]
         if len(q) == 2 and q[0] == "frases":
             return "frase", q[1]
-        if q in (["editar"], ["deshacer"], ["rehacer"], ["fotograma"], ["corregir"], ["lut"], ["lut_anadir"]):
+        if q in (["editar"], ["deshacer"], ["rehacer"], ["fotograma"], ["corregir"], ["lut"], ["lut_anadir"], ["titulo"]):
             return q[0], None
         if q == ["banco", "guardar"]:
             return "banco_guardar", None
@@ -257,7 +257,7 @@ class Manejador(BaseHTTPRequestHandler):
                 d = None
             if not isinstance(d, dict):
                 return self._error(400, "el cuerpo debe ser un objeto JSON")
-            if accion in ("editar", "deshacer", "rehacer", "banco_guardar", "fotograma", "corregir", "lut", "lut_anadir"):
+            if accion in ("editar", "deshacer", "rehacer", "banco_guardar", "fotograma", "corregir", "lut", "lut_anadir", "titulo"):
                 args = d
             elif accion in ("guardar", "vista"):
                 args = {"sid": sid, "trozos": d["trozos"]} if "trozos" in d else {"sid": sid}

@@ -367,8 +367,10 @@ function insEfectos(xs, refs) {
   return caja;
 }
 
-/** Las secciones de corrección de color y de sonido (correccion.js, que carga después). */
-function insCorrecciones(xs, refs) { return typeof corSecciones === "function" ? corSecciones(xs, refs) : []; }
+/** Las secciones de texto (textos.js) y de corrección de color y de sonido (correccion.js), que cargan después. */
+function insCorrecciones(xs, refs) {
+  return [...(typeof txtSecciones === "function" ? txtSecciones(xs, refs) : []), ...(typeof corSecciones === "function" ? corSecciones(xs, refs) : [])];
+}
 
 /** Un campo de segundos (entrada o salida): Intro aplica, Esc deshace lo tecleado. */
 function insCampoTiempo(x, lado, ref) {

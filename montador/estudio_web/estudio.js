@@ -9,7 +9,7 @@
 
 const CAMPOS = ["archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen", "comentario", "tras",
   "volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s",
-  "sonido", "nivel_db", "zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "color", "audio", "optica", "velocidad"];     // lo que guarda el autoguardado de Escenas: lo que no esté aquí se borraría
+  "sonido", "nivel_db", "zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "color", "audio", "optica", "velocidad", "titulo"];     // lo que guarda el autoguardado de Escenas: lo que no esté aquí se borraría
 const RETARDO_VISTA = 350;   // ms tras el último cambio antes de pedir /vista
 const EPS = 0.005;
 const MARGEN_2C = 0.05;      // s de holgura al dimensionar n compases (como elecciones.MARGEN_2C)
@@ -124,7 +124,7 @@ function rutaAOp(metodo, ruta, cuerpo) {
     if (post && area === "editar") return { op: "editar", args: c };
     if (post && area === "deshacer") return { op: "deshacer", args: c };
     if (post && area === "rehacer") return { op: "rehacer", args: c };
-    if (post && ["fotograma", "corregir", "lut", "lut_anadir"].includes(area)) return { op: area, args: c };
+    if (post && ["fotograma", "corregir", "lut", "lut_anadir", "titulo"].includes(area)) return { op: area, args: c };
     if (get && area === "picos") {
       const audio = new URLSearchParams(consulta).get("audio");
       return audio == null ? null : { op: "picos", args: { audio } };
@@ -2282,6 +2282,7 @@ async function cargarLinea(sid, nav) {
   lanzarLigeros();
   refrescarPila();
   if (typeof corLanzar === "function") corLanzar();
+  if (typeof txtAlCargar === "function") txtAlCargar();
   if (typeof invalidarCajon === "function") invalidarCajon();
   // sonando no se busca nada: el reloj sigue y el repintado pone lo que haya ahora bajo el cabezal (si es el mismo clip no se
   // toca ni el vídeo ni la música; si la edición lo ha movido, la música no salta y la imagen cambia sin parpadeo)
@@ -2587,6 +2588,7 @@ function pintarPista() {
       const b = bloque("tl-clip" + (ap ? " apertura" : "") + (tm.voz ? " con-voz" : ""), x.ini, x.fin,
         `${tm.archivo} · ${num(tm.entrada_s, 2)}–${num(tm.salida_s, 2)} s del clip · ${seg(x.fin - x.ini, 2)}`
         + (tm.velocidad ? ` a ${textoVelocidad(tm.velocidad)}` : "")
+        + (tm.titulo ? `\nTexto: ${tm.titulo.texto.replace(/\n/g, " · ")}` : "")
         + (ap ? "\nApertura: antes de la música, con su sonido" : "") + (tm.ancla === "final" ? "\nAncla: final" : "")
         + (tm.descripcion ? `\n${tm.descripcion}` : ""));
       tiraVideo(b, x, ancho);
@@ -2594,7 +2596,7 @@ function pintarPista() {
       if (asas) b.classList.add(asas);                           // estrecho: asas de 4 px; mínimo: sin asas (queda zona para mover)
       b.dataset.clave = x.clave;
       marcarSel(b, nums);
-      const marcas = (ap ? "♪̸ " : "") + (tm.ancla === "final" ? "⚑ " : "");
+      const marcas = (ap ? "♪̸ " : "") + (tm.ancla === "final" ? "⚑ " : "") + (tm.titulo ? "T " : "");
       etiqueta(b, marcas + (tm.velocidad ? `${textoVelocidad(tm.velocidad)} ` : "") + tm.archivo.replace(/\.[^.]+$/, ""), seg(x.fin - x.ini, 1));
       b.dataset.clave = x.clave;
       if (!ap && anchoAsa(ancho) > 0) for (const lado of ["izq", "der"]) {            // asas de recorte (cursor ↔; 10 px, 4 si es estrecho)
@@ -3228,6 +3230,7 @@ function pintarLinea() {
   if (typeof actualizarCajon === "function") actualizarCajon(x);     // cajon.js carga después
   iconoPlayLinea();
   if (typeof corAlPintar === "function") corAlPintar(x, t);         // correccion.js carga después
+  if (typeof txtAlPintar === "function") txtAlPintar(x, t);         // textos.js, también
   // en pausa, un cambio de toma pendiente (seek del entrante sin acabar) se resuelve en los fotogramas siguientes; si no,
   // el visor se quedaría con la toma anterior hasta el siguiente gesto. Acaba al resolverse o al vencer CAMBIO_MAX_MS.
   // (lo mismo con un salto que aún busca, para acabar pintando su efecto)
@@ -3291,6 +3294,7 @@ function pausarLinea() {
   $("#lin-audio").pause();
   pintarLinea();
   if (typeof corLanzar === "function") corLanzar();
+  if (typeof txtLanzar === "function") txtLanzar();
 }
 
 function pararLinea() { if (L.jugando) pausarLinea(); }
@@ -3480,12 +3484,13 @@ function contextoSeleccion() {
   const fragmentos = itemsSeleccionados().map((x, i) => {
     const base = { sid: x.seg.id, duracion_linea_s: r3(x.fin - x.ini), inicio_linea_s: r3(x.ini), fin_linea_s: r3(x.fin) };
     if (x.tipo === "foto") {
-      return { n: i + 1, ref: refDe(x), sid: base.sid, archivo: x.foto.archivo, ...base, descripcion: x.foto.descripcion || "", tipo: "foto" };
+      return { n: i + 1, ref: refDe(x), sid: base.sid, archivo: x.foto.archivo, ...base, descripcion: x.foto.descripcion || "", ...(x.foto.titulo ? { titulo: x.foto.titulo } : {}), tipo: "foto" };
     }
     const tm = x.toma;
     return { n: i + 1, ref: refDe(x), sid: base.sid, archivo: tm.archivo,
              entrada_s: tm.entrada_s, salida_s: tm.salida_s, ...(tm.velocidad ? { velocidad: tm.velocidad } : {}), ...base, voz: !!tm.voz, ancla: tm.ancla || null,
-             tras: tm.tras || null, descripcion: tm.descripcion || "", tipo: "video" };
+             tras: tm.tras || null, descripcion: tm.descripcion || "", ...(tm.titulo ? { titulo: tm.titulo } : {}),
+             ...(tm.voz_frases && tm.voz_frases.length ? { frases: tm.voz_frases.map(([, , texto, id]) => ({ id, texto })) } : {}), tipo: "video" };
   });
   const ctx = { proyecto: { titulo: st.proyecto ? st.proyecto.titulo : null }, cabezal_s: r3(tiempoLinea()),
                 deshecho: CL.deshecho, fragmentos };

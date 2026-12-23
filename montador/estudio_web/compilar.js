@@ -10,7 +10,8 @@
 const TIPOS_COMPILAR = ["previa", "final"];
 const PASOS_COMPILAR = {
   unir: "uniendo", recortar: "recortando el tramo", copia1080: "copia 1080p", previa: "previsualización 540p",
-  movil: "versión móvil", mlt: "proyecto de Shotcut", capitulos: "capítulos", miniaturas: "miniaturas",
+  movil: "versión móvil", mlt: "proyecto de Shotcut", capitulos: "capítulos", subtitulos: "subtítulos", miniaturas: "miniaturas",
+  volumen: "ajustando el volumen",
 };
 const COMP = { instalado: false, enCurso: null, paso: null, hecho: 0, carpeta: null, consultando: false, vaciando: false,
   registro: null, registroFinal: null, cola: [], reloj: null, quitando: null };
@@ -19,8 +20,8 @@ const MAX_LINEAS_REGISTRO = 500;
 /** Tramo (% de toda la tarea) de cada paso; `segmento` se reparte a partes iguales entre sus i de n. La barra no retrocede. */
 const TRAMOS_COMPILAR = {
   previa: { segmento: [0, 90], unir: [90, 100] },
-  final: { segmento: [0, 60], unir: [60, 72], recortar: [72, 78], copia1080: [78, 88], previa: [88, 93], movil: [93, 97],
-           mlt: [97, 98], capitulos: [98, 99], miniaturas: [99, 100] },
+  final: { segmento: [0, 60], unir: [60, 72], recortar: [72, 76], volumen: [76, 78], copia1080: [78, 88], previa: [88, 93], movil: [93, 97],
+           mlt: [97, 98], capitulos: [98, 99], subtitulos: [98, 99], miniaturas: [99, 100] },
 };
 
 function invocarCompilar(nombre, args) { return window.__TAURI__.core.invoke(nombre, args); }
@@ -278,7 +279,7 @@ function finCompilar(carga) {
     if (carga.tipo === "final") {
       const lista = archivosEscritos(r);
       const avisos = (r.avisos || []).map(a => `Aviso: ${a}`);
-      const detalle = [lista.length > 1 ? "Archivos escritos:" : null, ...(lista.length > 1 ? lista.map(a => "  " + nombreDe(a)) : []), ...avisos]
+      const detalle = [textoVolumenFinal(r), lista.length > 1 ? "Archivos escritos:" : null, ...(lista.length > 1 ? lista.map(a => "  " + nombreDe(a)) : []), ...avisos]
         .filter(x => x !== null).join("\n");
       mostrarFinCompilar(`Exportación lista: ${nombreDe(lista[0])}`, { carpeta: carpetaDe(lista[0]), detalle: detalle || null });
     } else mostrarFinCompilar(`Previa lista: ${nombreDe(r.salida)}`, { carpeta: carpetaDe(r.salida) });
@@ -288,6 +289,12 @@ function finCompilar(carga) {
     mostrarFinCompilar(`No se pudo compilar: ${carga.error}`,
       { error: true, detalle: carga.incompleta || null, carpeta: carpetaDeAviso(carga.incompleta) });
   }
+}
+
+/** «Volumen: −14,1 LUFS, pico −1,3 dB», o null si el resultado no lo dice. */
+function textoVolumenFinal(r) {
+  const n = x => x.toFixed(1).replace(".", ",").replace("-", "−");
+  return typeof r.lufs === "number" && typeof r.pico_db === "number" ? `Volumen: ${n(r.lufs)} LUFS, pico ${n(r.pico_db)} dB` : null;
 }
 
 /** La última línea del registro: «Terminado en 12 min 30 s · nombre», el error o «Cancelada». */
@@ -342,7 +349,7 @@ async function compilarPrevia() { await lanzarCompilar("previa"); }
 function archivosEscritos(r) {
   const rutas = (r && r.rutas) || {};
   const lista = [];
-  for (const k of ["final", "copia1080", "previa", "movil", "mlt", "capitulos"]) if (rutas[k]) lista.push(rutas[k]);
+  for (const k of ["final", "copia1080", "previa", "movil", "mlt", "capitulos", "subtitulos"]) if (rutas[k]) lista.push(rutas[k]);
   if (Array.isArray(rutas.miniaturas)) lista.push(...rutas.miniaturas);
   return lista;
 }
@@ -350,10 +357,11 @@ function archivosEscritos(r) {
 // --- el diálogo «Exportar…» -------------------------------------------------------------------------------------------
 const CLAVE_EXPORTAR = "estudio.exportar";
 /** En el orden en que el motor los hace; los marcados se envían siempre como lista explícita. */
-const EXTRAS_EXPORTAR = ["copia1080", "previa", "movil", "mlt", "capitulos", "miniaturas"];
+const EXTRAS_EXPORTAR = ["copia1080", "previa", "movil", "mlt", "capitulos", "subtitulos", "miniaturas"];
 const EXTRAS_EXPORTAR_DEFECTO = ["copia1080", "capitulos", "miniaturas"];
 /** Lo elegido en el diálogo. `segmentos` y `total` salen de la Línea; `tiempos` de /api/tiempos_render. */
-const EXP = { perfil: "4k", alcance: "todo", segmento: null, extras: new Set(EXTRAS_EXPORTAR_DEFECTO), segmentos: [], total: 0, tiempos: null, seq: 0 };
+const VOLUMENES_EXPORTAR = ["normal", "youtube", "tv"];          // como montaje.VOLUMENES
+const EXP = { perfil: "4k", volumen: "normal", alcance: "todo", segmento: null, extras: new Set(EXTRAS_EXPORTAR_DEFECTO), segmentos: [], total: 0, tiempos: null, seq: 0 };
 
 /** Perfil y extras recordados (el alcance no se recuerda); lo que falte o esté roto, los valores por defecto. */
 function recordadoExportar() {
@@ -361,11 +369,12 @@ function recordadoExportar() {
   try { g = JSON.parse(localStorage.getItem(CLAVE_EXPORTAR)); } catch (e) { /* sin guardar o roto */ }
   const vale = g && typeof g === "object";
   EXP.perfil = vale && (g.perfil === "4k" || g.perfil === "1080") ? g.perfil : "4k";
+  EXP.volumen = vale && VOLUMENES_EXPORTAR.includes(g.volumen) ? g.volumen : "normal";
   EXP.extras = new Set(vale && Array.isArray(g.extras) ? g.extras.filter(x => EXTRAS_EXPORTAR.includes(x)) : EXTRAS_EXPORTAR_DEFECTO);
 }
 
 function guardarExportar() {
-  try { localStorage.setItem(CLAVE_EXPORTAR, JSON.stringify({ perfil: EXP.perfil, extras: EXTRAS_EXPORTAR.filter(x => EXP.extras.has(x)) })); }
+  try { localStorage.setItem(CLAVE_EXPORTAR, JSON.stringify({ perfil: EXP.perfil, volumen: EXP.volumen, extras: EXTRAS_EXPORTAR.filter(x => EXP.extras.has(x)) })); }
   catch (e) { /* sin almacenamiento */ }
 }
 
@@ -407,6 +416,7 @@ function alcanceExportar() {
 function opcionesExportar() {
   const alcance = alcanceExportar(), d = disponibleExportar();
   const o = { perfil: EXP.perfil, alcance };
+  if (EXP.volumen !== "normal") o.volumen = EXP.volumen;
   if (alcance === "segmento") o.segmento = EXP.segmento;
   if (alcance === "tramo") { const m = marcasExportar(); o.desde = m.a; o.hasta = m.b; }
   o.extras = EXTRAS_EXPORTAR.filter(x => EXP.extras.has(x) && (x !== "copia1080" || d.copia1080) && (x !== "capitulos" || d.capitulos));
@@ -441,6 +451,7 @@ function pintarExportar() {
   $("#exp-segmento").disabled = alcance !== "segmento";
   $("#exp-tramo-texto").textContent = m ? `Entre las marcas (${minutosSegundos(m.a)}–${minutosSegundos(m.b)})` : "Entre las marcas (pon una entrada y una salida)";
   for (const x of EXTRAS_EXPORTAR) $("#exp-extra-" + x).checked = EXP.extras.has(x);
+  $("#exp-volumen").value = EXP.volumen;
   $("#exp-extra-copia1080").disabled = !d.copia1080;
   $("#exp-extra-capitulos").disabled = !d.capitulos;
   $("#exp-estimacion").textContent = textoEstimacion();
@@ -522,6 +533,7 @@ function instalarExportar() {
   enlazarExportar("#exp-alcance-segmento", el => { if (el.checked) EXP.alcance = "segmento"; });
   enlazarExportar("#exp-alcance-tramo", el => { if (el.checked) EXP.alcance = "tramo"; });
   enlazarExportar("#exp-segmento", el => { EXP.segmento = el.value || null; });
+  enlazarExportar("#exp-volumen", el => { EXP.volumen = el.value; });
   for (const x of EXTRAS_EXPORTAR) enlazarExportar("#exp-extra-" + x, el => { if (el.checked) EXP.extras.add(x); else EXP.extras.delete(x); });
   $("#exp-ok").addEventListener("click", confirmarExportar);
   $("#exp-cancelar").addEventListener("click", cerrarExportar);

@@ -81,7 +81,8 @@ Se piden a Claude («renderiza en 4K», «exporta solo el día 1») o desde la a
 | `--perfil 4k` o `--perfil 1080` | El alto del máster. Por defecto, 1080. |
 | `--segmento ID` | Exporta solo ese segmento. |
 | `--desde S --hasta S` | Exporta un tramo, en segundos de la Línea (el tiempo del montaje unido). Van juntas y no se combinan con `--segmento`. |
-| `--extras a,b,…` | Qué salidas se hacen además del máster. Valen `copia1080`, `capitulos`, `miniaturas`, `movil`, `previa` y `mlt`. `--extras ""` no hace ninguna. |
+| `--extras a,b,…` | Qué salidas se hacen además del máster. Valen `copia1080`, `capitulos`, `miniaturas`, `movil`, `previa`, `mlt` y `subtitulos`. `--extras ""` no hace ninguna. |
+| `--volumen normal`, `youtube` o `tv` | A qué volumen sale: como en la mezcla (lo de siempre), a −14 LUFS o a −23 LUFS. |
 | `--progreso` | Una línea JSON por evento; la usa la app. |
 
 Valores por defecto de los extras:
@@ -93,7 +94,12 @@ Salidas nuevas:
 - `<Título> vN.mp4` es siempre el máster del perfil elegido (2160p con `--perfil 4k`);
 - `<Título> vN (1080p).mp4`: copia del máster a 1080p (con el perfil 1080 se ignora);
 - `<Título> vN – capítulos.txt`: los capítulos con su tiempo;
+- `<Título> vN.srt`: los subtítulos en un fichero aparte (YouTube y muchas teles lo leen si está junto al vídeo);
 - `<Título> vN – miniatura 1.jpg` a `4.jpg`: cuatro fotogramas de 1280×720.
+
+**El volumen.** Al acabar, la app dice cómo ha quedado el sonido: el volumen medio (en LUFS, como lo miden YouTube y las televisiones) y el
+pico. YouTube baja lo que pasa de −14 LUFS y no sube lo que no llega, así que un vídeo a −16 se oye algo más flojo que los demás. En
+**Volumen** puedes pedir que se ajuste; solo se rehace el sonido, la imagen no se toca y el pico se queda por debajo de −1 dB.
 
 En una exportación parcial el nombre lleva el segmento o el tramo («<Título> vN – Día 1.mp4», «<Título> vN – tramo
 1m05-2m10.mp4»). Los capítulos solo se hacen con todo el montaje; en un parcial se ignoran y se avisa.
@@ -199,6 +205,22 @@ En **Efectos**, **Velocidad** va de 0,25× (cuatro veces más lento) a 8×. El c
 menos o más trozo de vídeo; los que llevan voz conservan la frase entera y lo que cambia es su duración. El nombre del clip lleva
 delante su velocidad («2× GX011137»). En cámara lenta, si el vídeo no tiene fotogramas de sobra, los que faltan salen de mezclar
 los vecinos. La voz cambia de ritmo, no de tono.
+
+### Texto sobre la imagen
+Elige un clip o una foto y escribe en la sección **Texto** del inspector. La primera línea va más grande que las demás. Se ve mientras
+escribes (con un instante de retraso) y se guarda al salir del cuadro o con Ctrl+Intro; si lo dejas vacío, se quita. Debajo eliges:
+
+- **Estilo**: Grande (para abrir), Cine (mayúsculas separadas), Rótulo con caja y Sencillo (del tamaño de un subtítulo);
+- **Sitio**, **Color del texto** y **Tamaño**;
+- **Aparece a los** y **Se ve**: a qué segundo del clip sale y cuánto se queda. Entra y se va con un fundido corto; en pausa se ve entero.
+
+Lo que ves en el visor es lo mismo que saldrá en el vídeo. Los clips con texto llevan una «T» delante del nombre.
+
+### Subtítulos
+La casilla **Subtítulos**, encima de la línea de tiempo, escribe sobre la imagen lo que se dice en los clips con voz, aquí y en el vídeo que
+se exporte. Salen de las frases transcritas: si alguna está mal, elige el clip y corrígela en la sección **Subtítulos** del inspector. Para
+tenerlos en un fichero aparte (se pueden encender y apagar al verlo), marca **Subtítulos en un fichero aparte (.srt)** al exportar; no
+hace falta que la casilla esté puesta.
 
 ### Afinar los cortes
 Con la herramienta **Recorte** (tecla T):

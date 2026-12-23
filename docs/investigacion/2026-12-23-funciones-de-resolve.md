@@ -67,7 +67,7 @@ Estado: ✅ ya estaba · 🟢 hecho en esta fase · 🔜 siguiente · ⏳ despu�
 | De-Hummer | Zumbido de 50 o 60 Hz | ninguno | 🟢 |
 | Compresor | «Igualar volumen» | ninguno | 🟢 |
 | De-Esser | «Suavizar eses» | ninguno | 🟢 |
-| Medidor de sonoridad del montaje | LUFS y pico al exportar | ninguno | 🔜 |
+| Medidor de sonoridad del montaje | LUFS y pico al exportar, y ajuste a −14 (YouTube) o −23 (televisión) | ninguno | 🟢 |
 | Grabar voz en off | Pide micrófono y otra pista | ninguno | ⏳ |
 | Voice Isolation, Music Remixer [Studio] | Piden un modelo de IA que habría que descargar | — | ⏳ |
 
@@ -80,7 +80,7 @@ Estado: ✅ ya estaba · 🟢 hecho en esta fase · 🔜 siguiente · ⏳ despu�
 | Roll y slip | Herramienta «Recorte»: el corte entre dos clips y el centro de un clip | ninguno | 🟢 |
 | Velocidad del clip | «Velocidad», de 0,25× a 8× (en la copia corregida) | ninguno | 🟢 |
 | Rampas de velocidad | Velocidad que cambia dentro del clip | ninguno | ⏳ |
-| Títulos | Capítulos con rótulo (rama `rotulos`) y textos sobre la imagen | ninguno | 🔜 |
+| Títulos | Textos sobre la imagen de clips y fotos, en cuatro estilos (los capítulos con rótulo, en la rama `rotulos`) | una imagen ya dibujada; solo cambia su opacidad | 🟢 |
 | Transiciones | Fundido a negro ya; encadenado, horneado en el corte | ninguno | ⏳ |
 | Imagen dentro de imagen, multicámara | Exige otra pista de vídeo | alto | ⏳ |
 
@@ -89,7 +89,7 @@ Estado: ✅ ya estaba · 🟢 hecho en esta fase · 🔜 siguiente · ⏳ despu�
 | Función de Resolve | En Montador | Coste al reproducir | Estado |
 |---|---|---|---|
 | Perfiles, cola, capítulos | — | ninguno | ✅ |
-| Subtítulos (incrustados o SRT) | Salen de la transcripción | ninguno | 🔜 |
+| Subtítulos (incrustados o SRT) | Salen de la transcripción y se corrigen en el inspector | cambia el texto al cambiar de frase | 🟢 |
 | Exportar solo el audio | — | ninguno | ⏳ |
 
 ## Fuentes
