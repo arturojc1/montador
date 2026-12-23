@@ -14,6 +14,7 @@ Diseño: docs/superpowers/specs/2026-12-21-banco-de-fluidez-design.md.
   N6  N5 con la interfaz cargada (la marca `interfaz_cargada` del segmento; la aplica la página, banco.js)
   N7  N0 con el color corregido en todos los clips (suena y se ve desde las copias corregidas)
   N8  N5 con todo corregido en todos los clips: color, viñeta, grano, sonido, estabilizar y ojo de pez
+  N9  N5 con un texto distinto en cada clip y subtítulos que cambian dos veces por clip (los pone la página, banco.js)
   F0  fotos sin efecto (como hoy)
   F1  fotos con zoom y fundidos explícitos
 
@@ -32,7 +33,7 @@ import shutil
 
 from . import catalogo, elecciones, fotos as mod_fotos, musica, proyecto
 
-NIVELES = ("N0", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "F0", "F1")
+NIVELES = ("N0", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9", "F0", "F1")
 DESCRIPCION = {
     "N0": "línea base: cortes de 3 a 6 s, sin efectos",
     "N1": "solo fundidos de imagen (0,5 s)",
@@ -43,14 +44,16 @@ DESCRIPCION = {
     "N6": "como N5 con la interfaz cargada",
     "N7": "color corregido en todos los clips",
     "N8": "como N5 con color, grano, sonido y estabilizado",
+    "N9": "como N5 con texto en todos los clips y subtítulos",
     "F0": "fotos sin efecto (como hoy)",
     "F1": "fotos con zoom y fundidos",
 }
 EFECTOS_DEL_NIVEL = {"N1": ("fundido",), "N2": ("zoom",), "N3": ("ambiente",),
                      "N4": ("fundido", "zoom", "ambiente"), "N5": ("fundido", "zoom", "ambiente"),
                      "N6": ("fundido", "zoom", "ambiente"), "N7": ("color",),
-                     "N8": ("fundido", "zoom", "ambiente", "color", "audio", "optica"), "F1": ("fundido", "zoom")}
-DENSOS = ("N5", "N6", "N8")          # los niveles de cortes de ~1 s
+                     "N8": ("fundido", "zoom", "ambiente", "color", "audio", "optica"),
+                     "N9": ("fundido", "zoom", "ambiente", "texto"), "F1": ("fundido", "zoom")}
+DENSOS = ("N5", "N6", "N8", "N9")          # los niveles de cortes de ~1 s
 PROXIES = ("normal", "240", "540")   # 540 es otro nombre de «normal» (los proxies de proxies/); 240 añade los ligeros
 DURACION_S = 60.0
 INICIO_S = 20.0                   # el tramo empieza en el compás más cercano a este instante de la canción
@@ -77,7 +80,7 @@ def efectos_disponibles():
     op = getattr(elecciones, "OPCIONALES", ())
     return {"fundido": "fundido_img_entrada_s" in op and "fundido_img_salida_s" in op,
             "zoom": "zoom" in op and "zoom_pct" in op,
-            "ambiente": "sonido" in op, "color": "color" in op, "audio": "audio" in op, "optica": "optica" in op,
+            "ambiente": "sonido" in op, "color": "color" in op, "audio": "audio" in op, "optica": "optica" in op, "texto": "titulo" in op,
             "fotos": hasattr(elecciones, "IMAGEN")}
 
 
@@ -95,6 +98,8 @@ def _campos_del_clip(efectos, i):
     if "optica" in efectos:
         c["optica"] = {"estabilizar": 40, "lente": 30}
         c["color"] = dict(c.get("color") or {}, vineta=30, grano=40)       # el grano es lo que más pesa en la copia
+    if "texto" in efectos:
+        c["titulo"] = {"texto": f"Clip número {i + 1}\nBanco de fluidez", "estilo": ("grande", "rotulo", "cine")[i % 3]}
     if "audio" in efectos:
         c["audio"] = {"graves_hz": 80, "ruido": 30, "compresor": 30}
     return c

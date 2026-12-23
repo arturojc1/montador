@@ -227,6 +227,16 @@ function bancoNiveles(par) {
   return (L.datos ? L.datos.segmentos : []).filter(s => BANCO_NIVELES.test(s.id) && (!par.solo || par.solo.includes(s.id)));
 }
 
+/** Los subtítulos de N9: dos rótulos de dos líneas por clip, distintos en cada uno (el banco no tiene voces). */
+function bancoSubtitulos(linea) {
+  const suyos = linea.items.filter(x => x.seg.id === "N9" && x.tipo === "video");
+  if (suyos.length) linea.datos.subtitulos = true;
+  suyos.forEach((x, i) => {
+    const m = (x.fin - x.ini) / 2;
+    x.toma.rotulos = [0, 1].map(k => [k * m, (k + 1) * m, `Subtítulo ${2 * i + k + 1} del banco de fluidez,\ncon sus dos líneas de texto`]);
+  });
+}
+
 function bancoVigilarFotogramas() {
   for (const v of videosLinea()) {
     if (typeof v.requestVideoFrameCallback !== "function") continue;
@@ -277,6 +287,7 @@ function bancoEfectosDe(seg) {
     zoom: tomas.filter(t => t.zoom && t.zoom !== "ninguno").length,
     fundido_img: tomas.filter(t => (t.fundido_img_entrada_s || 0) > 0 || (t.fundido_img_salida_s || 0) > 0).length,
     ambiente: tomas.filter(t => t.sonido === "ambiente").length,
+    texto: tomas.filter(t => t.titulo && typeof TXT !== "undefined" && TXT.dibujos.has(txtClave(t.titulo))).length,
     color: tomas.filter(t => t.color && t.corregido && (t.corregido.normal || t.corregido.ligera)).length,
     audio: tomas.filter(t => t.audio && t.corregido && (t.corregido.normal || t.corregido.ligera)).length,
     fotos_con_efecto: (seg.fotos || []).filter(f => f.zoom || f.fundido_img_entrada_s || f.fundido_img_salida_s).length,
@@ -386,6 +397,14 @@ async function bancoArrancar(par) {
     bancoMensaje("Banco de fluidez: preparando las correcciones…");
     corLanzar();
     await bancoEsperarHasta(() => !COR.volando && !corFaltan().length, 600000, 500);
+  }
+  if (typeof txtSiguiente === "function") {
+    bancoSubtitulos(L);
+    bancoMensaje("Banco de fluidez: dibujando los textos…");
+    txtLanzar();
+    const falta = () => L.items.some(x => { const t = txtDe(x); return t && !TXT.dibujos.has(txtClave(t)) && !TXT.fallos.has(txtClave(t)); });
+    await bancoEsperarHasta(() => !TXT.volando && !falta(), 300000, 500);
+    TXT.para = null;
   }
   BANCO.med = bancoMedidor(() => performance.now());
   BANCO.vivo = true;
