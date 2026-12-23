@@ -25,6 +25,8 @@ y, opcionales (OPCIONALES):
   zoom                 "ninguno" | "acercar" | "alejar": zoom lento de la imagen a lo largo de la toma (sin campo: ninguno)
   zoom_pct             de 2 a 20: cuánto cambia la escala entre el principio y el final de la toma (sin campo: 8)
   fundido_img_entrada_s, fundido_img_salida_s   fundido de la imagen desde y hacia negro, de 0 a 1 s (sin campo: 0)
+  color                corrección de color: {exposicion, contraste, ruedas, curva, look...} (ver color.py)
+  audio                corrección del sonido propio: {graves_hz, ruido, compresor...} (ver audio.py)
   tras                 dónde va, fuera del orden cronológico: "inicio" (abre el segmento) o {archivo, entrada_s} (justo
                        después de ese trozo elegido; se busca el del mismo archivo con la entrada más cercana). Sin él,
                        o si ese trozo ya no está elegido, va en su hora. No se aplica a los anclados.
@@ -43,6 +45,8 @@ import os
 import re
 import tempfile
 
+from . import audio as mod_audio, color as mod_color
+
 LEAD_VOZ = 0.25          # s de imagen antes de que empiece la frase en la toma de voz
 COLA_VOZ = 0.25          # s mínimos de imagen tras el final de la frase (caben la rampa del ducking y el fundido)
 MIN_FINAL = 8            # pulsos: la toma con ancla «final» dura al menos esto
@@ -50,8 +54,8 @@ TIEMPOS_COMPAS = 4       # pulsos por compás si el tramo no lo dice
 
 Trozo = dict
 CAMPOS = ("archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen")
-SONIDO = ("volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s", "sonido", "nivel_db")   # el sonido propio del clip
-IMAGEN = ("zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s")   # zoom y fundidos de la imagen
+SONIDO = ("volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s", "sonido", "nivel_db", "audio")   # el sonido propio del clip
+IMAGEN = ("zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "color")   # zoom, fundidos y color de la imagen
 EFECTOS = SONIDO + IMAGEN
 OPCIONALES = ("comentario", "tras") + EFECTOS
 SONIDOS = ("mudo", "ambiente", "voz")   # qué se oye del clip
@@ -263,10 +267,11 @@ def sonido_de(t):
 
 def efectos_de(t, voz=None):
     """Los campos de efectos de un trozo que valen para el montaje: los de `EFECTOS` que tiene, salvo `sonido` y
-    `nivel_db` si su sonido efectivo no es «ambiente» (`voz` true manda, y sin ambiente el nivel no cuenta).
+    `nivel_db` si su sonido efectivo no es «ambiente» (`voz` true manda, y sin ambiente el nivel no cuenta) y `audio` si va mudo.
     `voz`: para forzar el valor de `voz` (la apertura suena siempre entera, con su sonido)."""
-    ambiente = sonido_de(t if voz is None else dict(t, voz=voz)) == "ambiente"
-    return {k: t[k] for k in EFECTOS if k in t and (ambiente or k not in ("sonido", "nivel_db"))}
+    sonido = sonido_de(t if voz is None else dict(t, voz=voz))
+    fuera = () if sonido == "ambiente" else ("sonido", "nivel_db") if sonido == "voz" else ("sonido", "nivel_db", "audio")
+    return {k: t[k] for k in EFECTOS if k in t and k not in fuera}
 
 
 def normalizar_sonido(t):
@@ -290,7 +295,7 @@ def _imagen_invalida(t):
     for k in ("fundido_img_entrada_s", "fundido_img_salida_s"):
         if k in t and not (_num_finito(t[k]) and 0 <= t[k] <= FUNDIDO_IMG_MAX_S):
             return f"{k}: el fundido de imagen debe ser un número entre 0 y {FUNDIDO_IMG_MAX_S:g} s"
-    return None
+    return mod_color.invalido(t["color"]) if "color" in t else None
 
 
 def _sonido_invalido(t):
@@ -306,7 +311,7 @@ def _sonido_invalido(t):
     for k in ("fundido_entrada_s", "fundido_salida_s"):
         if k in t and not (_num_finito(t[k]) and 0 <= t[k] <= FUNDIDO_MAX_S):
             return f"{k}: el fundido debe ser un número entre 0 y {FUNDIDO_MAX_S:g} s"
-    return _imagen_invalida(t)
+    return (mod_audio.invalido(t["audio"]) if "audio" in t else None) or _imagen_invalida(t)
 
 
 def validar(trozos, tramo, voces=()):
@@ -474,6 +479,11 @@ def limpiar(trozos):
         for k in EFECTOS:
             if k in t:
                 x[k] = t[k]
+        for k, mod in (("color", mod_color), ("audio", mod_audio)):
+            if k in x:
+                x[k] = mod.limpio(x[k])
+                if not x[k]:
+                    del x[k]
         if t.get("tras") == "inicio":
             x["tras"] = "inicio"
         elif isinstance(t.get("tras"), dict):
@@ -549,7 +559,7 @@ def validar_fotos(datos):
     if efectos is not None:
         if not (isinstance(efectos, dict) and all(_archivo_valido(k) and isinstance(v, dict)
                                                   for k, v in efectos.items())):
-            errores.append("«efectos» debe ser {foto: {zoom, zoom_pct, fundido_img_entrada_s, fundido_img_salida_s}}")
+            errores.append("«efectos» debe ser {foto: {zoom, zoom_pct, fundido_img_entrada_s, fundido_img_salida_s, color}}")
         else:
             for k, v in efectos.items():
                 if set(v) - set(IMAGEN):
@@ -580,7 +590,9 @@ def efectos_limpios(datos):
                 continue
             if k.startswith("fundido_img") and not v[k]:
                 continue
-            x[k] = v[k]
+            x[k] = mod_color.limpio(v[k]) if k == "color" else v[k]
+            if k == "color" and not x[k]:
+                del x[k]
         if x:
             res[foto] = x
     return res
@@ -589,7 +601,7 @@ def efectos_limpios(datos):
 def guardar_fotos(d, segmento_id, datos):
     """Valida y escribe estudio/<id>.json de un segmento `fotos`: {"fotos": [...], "final", "compases_por_foto"} y,
     si hay alguna girada, "giros" ({foto: grados}; también de fotos aún no elegidas) y, si alguna tiene efectos de
-    imagen, "efectos" ({foto: {zoom, zoom_pct, fundido_img_entrada_s, fundido_img_salida_s}})."""
+    imagen, "efectos" ({foto: {zoom, zoom_pct, fundido_img_entrada_s, fundido_img_salida_s, color}})."""
     errores = validar_fotos(datos)
     if errores: raise ValueError("; ".join(errores))
     res = {"segmento": segmento_id, "fotos": list(datos["fotos"]), "final": datos.get("final"),

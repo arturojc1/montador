@@ -184,7 +184,7 @@ class TestEfectosImagen(unittest.TestCase):
             "pad=960:540:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=gbrp,loop=loop=49:size=1:start=0,"
             f"setpts=N/25/TB,perspective=x0='W*{S}':y0='H*{S}':x1='W-W*{S}':y1='H*{S}':x2='W*{S}':"
             f"y2='H-H*{S}':x3='W-W*{S}':y3='H-H*{S}':interpolation=cubic:sense=source:eval=frame,"
-            "trim=end_frame=50,setparams=range=tv,format=yuv420p[v0]")
+            "trim=end_frame=50,setparams=range=tv,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[v0]")
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -247,7 +247,7 @@ class TestEfectosImagen(unittest.TestCase):
         self.assertIn("transpose=1,scale=", cad)
         self.assertLess(cad.index("pad="), cad.index("perspective="))
         self.assertTrue(cad.endswith("trim=end_frame=50,fade=t=in:s=0:n=10,fade=t=out:s=39:n=10,"
-                                     "setparams=range=tv,format=yuv420p[v0]"), cad)
+                                     "setparams=range=tv,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[v0]"), cad)
         quieta = fotos.cadena_foto(0, 50, 960, 540, 1, efectos={"zoom": "ninguno"})
         self.assertNotIn("perspective", quieta)
         self.assertNotIn("fade", quieta)

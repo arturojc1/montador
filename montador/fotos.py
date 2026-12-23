@@ -14,7 +14,7 @@ import os
 import re
 import subprocess
 
-from . import render
+from . import color, render
 from .render import FPS
 
 ZOOM_POR_S = 0.008          # el zoom crece lo mismo por segundo en todas: 2 compases a 120 bpm ≈ ×1,03; 12 s ≈ ×1,10
@@ -99,19 +99,21 @@ def cadena_foto(i, frames, W, H, orientacion=1, ritmo=ZOOM_POR_S, giro=0, efecto
     """[i:v] (un único fotograma) -> [v{i}]: enderezada (EXIF y giro del autor), encajada en W×H sobre negro (una
     vez), repetida `frames` veces y con el zoom lento subpíxel. `setparams=range=tv`: el JPEG llega marcado como rango
     completo y el RGB saldría convertido a yuvj420p; todos los fragmentos tienen que ser iguales para unirse sin
-    recodificar.
+    recodificar. La matriz se pide (bt709, la que dice la etiqueta del vídeo): por defecto ffmpeg pasa el RGB a yuv con la de
+    bt601 y los colores salen cambiados.
 
     efectos: la foto del plan; su `zoom`, si lo tiene, sustituye al zoom lento ("ninguno": quieta), y sus fundidos
     de imagen no cambian los fotogramas."""
     efectos = efectos or {}
     zoom = render.zoom_de(efectos, frames) if efectos.get("zoom") else zoom_perspective(W, H, ritmo)
     zoom = f"{zoom}," if zoom else ""
+    etalonaje = "".join(f"{f}," for f in color.filtros_foto(efectos.get("color"), H))
     fundidos = "".join(f"{f}," for f in render.fundidos_imagen(efectos, frames))
     return (f"[{i}:v]{ROTACION.get(orientacion, '')}{GIRO.get(giro or 0, '')}"
             f"scale={W}:{H}:force_original_aspect_ratio=decrease:"
-            f"flags=lanczos,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=gbrp,"
+            f"flags=lanczos,{etalonaje}pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=gbrp,"
             f"loop=loop={frames - 1}:size=1:start=0,setpts=N/{FPS}/TB,{zoom}"
-            f"trim=end_frame={frames},{fundidos}setparams=range=tv,format=yuv420p[v{i}]")
+            f"trim=end_frame={frames},{fundidos}setparams=range=tv,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[v{i}]")
 
 
 def segmento_fotos(p, seg, eleccion, tramo, salida, alto=540, hueco_f=0):

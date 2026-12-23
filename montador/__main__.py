@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 
-from . import (banco, catalogo, edicion, elecciones, estudio, montaje, musica, propuesta, proxies, proyecto, render, rpc,
+from . import (audio, banco, catalogo, color, edicion, elecciones, estudio, montaje, musica, propuesta, proxies, proyecto, render, rpc,
                voces)
 
 
@@ -420,6 +420,58 @@ def cmd_trozo_fundido_imagen(args):
     _editar(args, lambda d: edicion.fundido_imagen(d, args.refs, entrada_s=args.entrada, salida_s=args.salida))
 
 
+def _opciones_color(q):
+    """Las opciones de `trozo color` y `foto color`."""
+    for k, (a, b) in color.RANGOS.items():
+        q.add_argument("--" + k, type=float, metavar="N", help=f"de {a:g} a {b:g} (0 lo quita)")
+    q.add_argument("--rueda", action="append", nargs=4, metavar=("CUAL", "X", "Y", "NIVEL"),
+                   help="sombras, medios o luces: el punto de la rueda (X, Y: rojo arriba, verde abajo a la izquierda, azul abajo a "
+                        "la derecha) y su nivel, de -1 a 1 (0 0 0 la quita)")
+    q.add_argument("--curva", metavar="PUNTOS", help='de 2 a 8 puntos «x,y» de 0 a 1: "0,0 0.25,0.2 0.75,0.8 1,1" (o «ninguna»)')
+    q.add_argument("--look", choices=[*color.LOOKS, "ninguno"], help="un aspecto ya hecho")
+    q.add_argument("--look-pct", type=float, metavar="N", help="su intensidad, de 0 a 100")
+    g = q.add_mutually_exclusive_group()
+    g.add_argument("--auto", action="store_true", help="balance automático: mide la imagen")
+    g.add_argument("--igualar", metavar="REF", help="acerca el color al de este otro clip o foto")
+    g.add_argument("--quitar", action="store_true", help="quita toda la corrección")
+
+
+def _args_color(args):
+    """Lo que piden las opciones de color, como argumentos de edicion.color."""
+    cambios = {k: v or None for k in color.RANGOS if (v := getattr(args, k)) is not None}
+    try:
+        if args.rueda:
+            cambios["ruedas"] = {k: [float(x) for x in v] for k, *v in args.rueda}
+        if args.curva is not None:
+            cambios["curva"] = None if args.curva.strip() == "ninguna" else [[float(x) for x in p.split(",")] for p in args.curva.split()]
+    except ValueError:
+        raise edicion.ErrorEdicion("--rueda y --curva llevan números (con punto decimal)") from None
+    if args.look is not None:
+        cambios["look"] = None if args.look == "ninguno" else args.look
+    if args.look_pct is not None:
+        cambios["look_pct"] = args.look_pct
+    r = {"cambios": cambios or None, "quitar": args.quitar, "auto": args.auto, "igualar": args.igualar}
+    if not any(r.values()):
+        raise edicion.ErrorEdicion("di qué cambiar: un control, --look, --auto, --igualar o --quitar")
+    return r
+
+
+def cmd_trozo_color(args):
+    _editar(args, lambda d: edicion.color(d, args.refs, **_args_color(args)))
+
+
+def cmd_foto_color(args):
+    sid, archivos = _fotos_de_refs(args.refs)
+    _editar(args, lambda d: edicion.foto_color(d, sid, archivos, **_args_color(args)))
+
+
+def cmd_trozo_audio(args):
+    cambios = {k: v or None for k in audio.CAMPOS if (v := getattr(args, k)) is not None}
+    if not (cambios or args.preset or args.quitar):
+        raise edicion.ErrorEdicion("di qué cambiar: un control, --preset o --quitar")
+    _editar(args, lambda d: edicion.audio(d, args.refs, cambios=cambios or None, preset=args.preset, quitar=args.quitar))
+
+
 def cmd_segmento_comprobar(args):
     r = edicion.comprobar(_dir_proyecto(args), args.sid)
     lineas = [f"{args.sid}: falta {_s(r['falta_s'])}, sobra {_s(r['sobra_s'])}"]
@@ -690,6 +742,20 @@ def construir_parser():
     q.add_argument("--entrada", type=float, metavar="S")
     q.add_argument("--salida", type=float, metavar="S")
     q.set_defaults(func=cmd_trozo_fundido_imagen)
+    q = comun(st.add_parser("color", help="corrección de color, enfoque y ruido de la imagen"))
+    q.add_argument("refs", nargs="+", metavar="REF")
+    _opciones_color(q)
+    q.set_defaults(func=cmd_trozo_color)
+    q = comun(st.add_parser("audio", help="corrección del sonido propio: ruido, ecualizador, compresor…"))
+    q.add_argument("refs", nargs="+", metavar="REF")
+    q.add_argument("--graves-hz", type=float, metavar="HZ", help="corte de graves, de 40 a 300 Hz (0 lo quita): viento, golpes")
+    q.add_argument("--zumbido", type=int, choices=audio.ZUMBIDOS, help="quita el zumbido eléctrico de 50 o 60 Hz")
+    for k, (a, b) in audio.RANGOS.items():
+        q.add_argument("--" + k.replace("_", "-"), type=float, metavar="N", help=f"de {a:g} a {b:g} (0 lo quita)")
+    g = q.add_mutually_exclusive_group()
+    g.add_argument("--preset", choices=list(audio.PRESETS), help="un ajuste ya hecho (sustituye lo que hubiera)")
+    g.add_argument("--quitar", action="store_true", help="quita toda la corrección")
+    q.set_defaults(func=cmd_trozo_audio)
 
     p = sub.add_parser("foto", help="editar las fotos de un segmento de fotos (ref <sid>/<archivo>)")
     st = p.add_subparsers(dest="accion", required=True, metavar="accion")
@@ -714,6 +780,10 @@ def construir_parser():
     q.add_argument("--entrada", type=float, metavar="S")
     q.add_argument("--salida", type=float, metavar="S")
     q.set_defaults(func=cmd_foto_fundido_imagen)
+    q = comun(st.add_parser("color", help="corrección de color de una o varias fotos del mismo segmento"))
+    q.add_argument("refs", nargs="+", metavar="REF")
+    _opciones_color(q)
+    q.set_defaults(func=cmd_foto_color)
     q = comun(st.add_parser("final", help="la foto del cierre"))
     q.add_argument("ref", metavar="REF")
     q.set_defaults(func=cmd_foto_final)

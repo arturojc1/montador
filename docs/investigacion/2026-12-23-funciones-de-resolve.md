@@ -1,0 +1,101 @@
+# Funciones de DaVinci Resolve y cómo llegan a Montador
+
+Fecha: 2026-12-23. La lista sale de las páginas oficiales de Resolve 21 (enlaces al final). Las páginas dicen **qué**
+hace cada función, no cómo de bien. Las marcadas [Studio] son de la versión de pago.
+
+## La regla que manda: reproducir no puede costar más
+
+Resolve reproduce en la GPU. Aquí la vista previa son dos `<video>` de WebKitGTK, y las medidas (`docs/informes/2026-12-22-fluidez.md`)
+dicen que durante la reproducción solo se pueden tocar `transform` y `opacity`. Se probó a corregir el color en vivo con un
+lienzo WebGL encima del vídeo: los fotogramas llegan **negros** salvo que se cambie el sumidero de vídeo de toda la app
+(`WEBKIT_GST_DISABLE_GL_SINK`), y eso pondría en riesgo lo que ya va fluido.
+
+Por eso las correcciones siguen el camino de la *Smart Cache* de Resolve:
+
+- **Reproduciendo**, un clip corregido usa una copia de su proxy con la corrección ya puesta (`.cache/corregidos/`, solo el
+  trozo que se usa). Cuesta lo mismo que un clip sin corregir. Un clip sin correcciones sigue como hasta ahora.
+- **Ajustando**, en pausa, el fotograma se corrige al momento en la página con la misma fórmula que el motor.
+- **Exportando**, el motor aplica la corrección sobre el original.
+
+## La lista
+
+Coste al reproducir: **ninguno** = va en la copia corregida o no toca el vídeo.
+Estado: ✅ ya estaba · 🟢 hecho en esta fase · 🔜 siguiente · ⏳ después · ✖ no encaja.
+
+### Color
+
+| Función de Resolve | En Montador | Coste al reproducir | Estado |
+|---|---|---|---|
+| Exposición, contraste, saturación, temperatura, tinte | Deslizadores en «Color» | ninguno | 🟢 |
+| Color Boost (sube lo poco saturado) | «Intensidad» | ninguno | 🟢 |
+| Sombras y luces | Deslizadores | ninguno | 🟢 |
+| Ruedas Lift / Gamma / Gain | Tres ruedas con su nivel | ninguno | 🟢 |
+| Curva a medida | Curva maestra con puntos | ninguno | 🟢 |
+| Balance automático | «Auto» | ninguno | 🟢 |
+| Shot Match (igualar con otra toma) | «Igualar» con el clip anterior, o con cualquiera desde la CLI | ninguno | 🟢 |
+| Galería: copiar una corrección a otros | «Copiar» y «Pegar», también a varios | ninguno | 🟢 |
+| Film Look Creator [Studio], LUT creativas | Aspectos con intensidad | ninguno | 🟢 |
+| Scopes: histograma, forma de onda, parade, vectorscopio | En pausa, sobre el fotograma que se ajusta | ninguno | 🟢 |
+| Antes / después | Botón de comparar | ninguno | 🟢 |
+| Importar LUT `.cube` | Carpeta `luts/` del proyecto | ninguno | 🔜 |
+| Curvas por canal y Hue/Sat/Lum | Más curvas en el mismo editor | ninguno | 🔜 |
+| Viñeta y grano | Dentro de los aspectos | ninguno | 🔜 |
+| Cualificadores HSL (tocar solo un color) | Se puede en la misma LUT | ninguno | ⏳ |
+| Power Windows y seguimiento | Máscaras; exige seguimiento | ninguno | ⏳ |
+| Nodos, HDR, Color Warper, ACES, RAW | Para etalonaje de cine; el material es de GoPro y móvil | — | ✖ |
+
+### Reparación de imagen
+
+| Función de Resolve | En Montador | Coste al reproducir | Estado |
+|---|---|---|---|
+| Enfoque | «Nitidez» | ninguno | 🟢 |
+| Reducción de ruido [Studio] | «Quitar ruido» (`hqdn3d`) | ninguno | 🟢 |
+| Estabilización | `vidstab`, en la copia corregida | ninguno | 🔜 |
+| Corrección de lente (ojo de pez de la GoPro) | `lenscorrection` | ninguno | 🔜 |
+| Deflicker | Para timelapses | ninguno | ⏳ |
+| Super Scale, borrar objetos, retoque de cara [Studio] | Piden modelos de IA que no están instalados | — | ✖ |
+
+### Audio
+
+| Función de Resolve | En Montador | Coste al reproducir | Estado |
+|---|---|---|---|
+| Volumen, fundidos, ducking, normalizar | — | ninguno | ✅ |
+| Ecualizador | Graves, medios y agudos | ninguno | 🟢 |
+| Corte de graves (viento, golpes) | «Cortar graves» | ninguno | 🟢 |
+| Noise Reduction | «Quitar ruido» (`afftdn`) | ninguno | 🟢 |
+| De-Hummer | Zumbido de 50 o 60 Hz | ninguno | 🟢 |
+| Compresor | «Compresor» | ninguno | 🟢 |
+| De-Esser | «Suavizar eses» | ninguno | 🟢 |
+| Medidor de sonoridad del montaje | LUFS y pico al exportar | ninguno | 🔜 |
+| Grabar voz en off | Pide micrófono y otra pista | ninguno | ⏳ |
+| Voice Isolation, Music Remixer [Studio] | Piden un modelo de IA que habría que descargar | — | ⏳ |
+
+### Edición
+
+| Función de Resolve | En Montador | Coste al reproducir | Estado |
+|---|---|---|---|
+| Insertar, sustituir, cuchilla, recortar, deshacer | — | ninguno | ✅ |
+| Dynamic Zoom | Zoom lento | ninguno | ✅ |
+| Roll y slip | Mover el corte o el contenido | ninguno | 🔜 |
+| Velocidad del clip y rampas | En la copia corregida; cambia el reparto de compases | ninguno | 🔜 |
+| Títulos | Capítulos con rótulo (rama `rotulos`) y textos sobre la imagen | ninguno | 🔜 |
+| Transiciones | Fundido a negro ya; encadenado, horneado en el corte | ninguno | ⏳ |
+| Imagen dentro de imagen, multicámara | Exige otra pista de vídeo | alto | ⏳ |
+
+### Entrega
+
+| Función de Resolve | En Montador | Coste al reproducir | Estado |
+|---|---|---|---|
+| Perfiles, cola, capítulos | — | ninguno | ✅ |
+| Subtítulos (incrustados o SRT) | Salen de la transcripción | ninguno | 🔜 |
+| Exportar solo el audio | — | ninguno | ⏳ |
+
+## Fuentes
+
+- [Color](https://www.blackmagicdesign.com/products/davinciresolve/color)
+- [Edit](https://www.blackmagicdesign.com/products/davinciresolve/edit)
+- [Cut](https://www.blackmagicdesign.com/products/davinciresolve/cut)
+- [Fairlight](https://www.blackmagicdesign.com/products/davinciresolve/fairlight)
+- [Studio](https://www.blackmagicdesign.com/products/davinciresolve/studio)
+- [Anuncio de Resolve 21](https://www.blackmagicdesign.com/media/partial/release/20260414-01)
+- La investigación anterior: `2026-12-21-herramientas-de-edicion.md`

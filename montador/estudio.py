@@ -63,9 +63,10 @@ TIPOS = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=u
          ".png": "image/png", ".ico": "image/x-icon", ".jpg": "image/jpeg", ".mp4": "video/mp4",
          ".mp3": "audio/mpeg", ".picos": "application/octet-stream", ".otf": "font/otf", ".ttf": "font/ttf", ".woff2": "font/woff2"}
 # carpeta del proyecto -> extensión que se sirve y si admite Range
-CARPETAS = {"proxies": (".mp4", True), "audio": ((".mp3", ".picos"), True), "hojas": (".jpg", False), "proxies-240": (".mp4", True)}
+CARPETAS = {"proxies": (".mp4", True), "audio": ((".mp3", ".picos"), True), "hojas": (".jpg", False), "proxies-240": (".mp4", True),
+            "corregidos": ((".mp4", ".jpg"), True)}
 # carpeta de la URL -> carpeta real, si no es la misma (los proxies ligeros viven en .cache/)
-CARPETA_REAL = {"proxies-240": os.path.join(".cache", "proxies-240")}
+CARPETA_REAL = {"proxies-240": os.path.join(".cache", "proxies-240"), "corregidos": os.path.join(".cache", "corregidos")}
 
 
 def _sin_constantes(nombre):
@@ -216,7 +217,7 @@ class Manejador(BaseHTTPRequestHandler):
             return "fotos", q[1]
         if len(q) == 2 and q[0] == "frases":
             return "frase", q[1]
-        if q in (["editar"], ["deshacer"], ["rehacer"]):
+        if q in (["editar"], ["deshacer"], ["rehacer"], ["fotograma"], ["corregir"]):
             return q[0], None
         if q == ["banco", "guardar"]:
             return "banco_guardar", None
@@ -255,7 +256,7 @@ class Manejador(BaseHTTPRequestHandler):
                 d = None
             if not isinstance(d, dict):
                 return self._error(400, "el cuerpo debe ser un objeto JSON")
-            if accion in ("editar", "deshacer", "rehacer", "banco_guardar"):
+            if accion in ("editar", "deshacer", "rehacer", "banco_guardar", "fotograma", "corregir"):
                 args = d
             elif accion in ("guardar", "vista"):
                 args = {"sid": sid, "trozos": d["trozos"]} if "trozos" in d else {"sid": sid}
