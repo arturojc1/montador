@@ -8,7 +8,7 @@ import sys
 import time
 
 from . import (audio, banco, catalogo, color, edicion, elecciones, estudio, montaje, musica, optica, propuesta, proxies, proyecto, render, rpc,
-               voces)
+               voces, titulos, velocidad)
 
 
 def cmd_nuevo(args):
@@ -221,6 +221,8 @@ def _opciones_final(args):
         malos = [e for e in extras if e not in montaje.EXTRAS]
         if malos:
             raise ValueError(f"extra no válido: {', '.join(malos)} (valen {', '.join(montaje.EXTRAS)})")
+    if args.volumen is not None and args.volumen not in montaje.VOLUMENES:
+        raise ValueError(f"volumen no válido: {args.volumen!r} (vale {', '.join(montaje.VOLUMENES)})")
     return args.perfil, alcance, extras
 
 
@@ -232,7 +234,7 @@ def cmd_final(args):
     def lanzar(progreso=None):
         perfil, alcance, extras = _opciones_final(args)
         return montaje.final(_dir_proyecto(args), confirmado=True, progreso=progreso, perfil=perfil,
-                             alcance=alcance, extras=extras)
+                             alcance=alcance, extras=extras, volumen=args.volumen)
     if args.progreso:
         return _con_progreso(args, lanzar)
     d = _dir_proyecto(args)
@@ -240,7 +242,7 @@ def cmd_final(args):
     print("Segmentos y unión; puede tardar…", flush=True)
     r = lanzar()
     _lineas_segmentos(d, r["segmentos"])
-    print(f"Versión final v{r['version']} ({_seg(r['dur_s'])}), pico real {_db(r['pico_db'])}:")
+    print(f"Versión final v{r['version']} ({_seg(r['dur_s'])}), volumen {montaje.texto_volumen(r)}:")
     for ruta in r["rutas"].values():
         for una in ruta if isinstance(ruta, list) else [ruta]:
             print(f"  {una}")
@@ -304,6 +306,8 @@ def _editar(args, funcion):
 
 
 def cmd_linea(args):
+    if args.subtitulos:
+        return _editar(args, lambda d: edicion.subtitulos(d, args.subtitulos == "on"))
     r = edicion.resumen_linea(_dir_proyecto(args))
     lineas = [f"{r['titulo']} ({_s(r['duracion_s'])})"]
     for s in r["segmentos"]:
@@ -312,7 +316,7 @@ def cmd_linea(args):
         lineas += [f"  {t['ref']}  {_s(t['salida_s'])}  ERROR: {t['error']}" if t.get("error") else f"  {t['ref']}"
                    for t in s.get("trozos", ())]
         for t in s.get("tomas", ()):
-            lineas.append(f"  {t['ref']}  {_s(t['salida_s'] - t['entrada_s'])}"
+            lineas.append(f"  {t['ref']}  {_s(velocidad.largo(t))}"
                           + ("  con voz" if t["voz"] else "") + (f"  ancla {t['ancla']}" if t.get("ancla") else ""))
         for f in s.get("fotos", ()):
             lineas.append(f"  {f['ref']}  {_s(f['dur_s'])}")
@@ -481,6 +485,39 @@ def cmd_trozo_optica(args):
     if not (cambios or args.quitar):
         raise edicion.ErrorEdicion("di qué cambiar: --estabilizar, --lente o --quitar")
     _editar(args, lambda d: edicion.optica(d, args.refs, cambios=cambios or None, quitar=args.quitar))
+
+
+def _args_titulo(args):
+    cambios = {k: v for k, v in (("texto", args.texto and args.texto.replace("\\n", "\n")), ("estilo", args.estilo), ("posicion", args.posicion),
+                                 ("tam", args.tam), ("color", args.color), ("desde_s", args.desde), ("dura_s", args.dura)) if v is not None}
+    if bool(cambios) == args.quitar:
+        raise edicion.ErrorEdicion("di qué texto poner (--texto) o qué cambiarle, o --quitar")
+    return {"cambios": cambios or None, "quitar": args.quitar}
+
+
+def _opciones_titulo(q):
+    q.add_argument("refs", nargs="+", metavar="REF")
+    q.add_argument("--texto", metavar="T", help="lo que dice; \\n separa las líneas (la primera va más grande)")
+    q.add_argument("--estilo", choices=titulos.ESTILOS)
+    q.add_argument("--posicion", choices=tuple(titulos.POSICIONES))
+    q.add_argument("--tam", type=float, metavar="PCT", help=f"tamaño, de {titulos.TAM_MIN} a {titulos.TAM_MAX} %% (100)")
+    q.add_argument("--color", metavar="#RRGGBB")
+    q.add_argument("--desde", type=float, metavar="S", help="segundos desde que empieza el clip (0)")
+    q.add_argument("--dura", type=float, metavar="S", help="segundos que se ve (sin esto, hasta el final del clip)")
+    q.add_argument("--quitar", action="store_true", help="quita el texto")
+
+
+def cmd_trozo_titulo(args):
+    _editar(args, lambda d: edicion.titulo(d, args.refs, **_args_titulo(args)))
+
+
+def cmd_foto_titulo(args):
+    sid, archivos = _fotos_de_refs(args.refs)
+    _editar(args, lambda d: edicion.foto_titulo(d, sid, archivos, **_args_titulo(args)))
+
+
+def cmd_trozo_frase(args):
+    _editar(args, lambda d: edicion.frase(d, args.id, args.texto))
 
 
 def cmd_trozo_velocidad(args):
@@ -683,6 +720,7 @@ def construir_parser():
     p.add_argument("--extras", metavar="a,b,…",
                    help="salidas además del máster: " + ", ".join(montaje.EXTRAS) +
                         " (sustituye a las de por defecto; «» = ninguna)")
+    p.add_argument("--volumen", metavar="V", help="normal (como sale de la mezcla), youtube (−14 LUFS) o tv (−23 LUFS)")
     p.add_argument("--progreso", action="store_true", help="una línea JSON por evento en stdout y, al final, el resultado")
     p.set_defaults(func=cmd_final)
 
@@ -699,6 +737,7 @@ def construir_parser():
         return q
 
     p = comun(sub.add_parser("linea", help="resumen del montaje: segmentos y tomas con su ref"))
+    p.add_argument("--subtitulos", choices=("on", "off"), help="pone o quita los subtítulos de las voces sobre la imagen, en todo el montaje")
     p.set_defaults(func=cmd_linea)
 
     p = comun(sub.add_parser("lut", help="las LUT .cube del proyecto; con ficheros, los añade"))
@@ -801,6 +840,13 @@ def construir_parser():
     q.add_argument("--lente", type=float, metavar="N", help="de 0 a 100 (0 lo quita): endereza la curvatura del gran angular")
     q.add_argument("--quitar", action="store_true", help="quita las dos cosas")
     q.set_defaults(func=cmd_trozo_optica)
+    q = comun(st.add_parser("titulo", help="un texto sobre la imagen del clip"))
+    _opciones_titulo(q)
+    q.set_defaults(func=cmd_trozo_titulo)
+    q = comun(st.add_parser("frase", help="corregir lo que se dice en una frase (lo que sale en los subtítulos)"))
+    q.add_argument("id", metavar="ID", help="el de la frase (`linea --json`, en `frases`)")
+    q.add_argument("--texto", required=True, metavar="T", help="lo que se dice («»: el de la transcripción)")
+    q.set_defaults(func=cmd_trozo_frase)
     q = comun(st.add_parser("velocidad", help="cámara rápida o lenta"))
     q.add_argument("refs", nargs="+", metavar="REF")
     q.add_argument("--a", type=float, required=True, metavar="N", help="de 0.25 a 8: 2 es el doble de rápido, 0.5 cámara lenta, 1 lo normal")
@@ -853,6 +899,9 @@ def construir_parser():
     q.add_argument("refs", nargs="+", metavar="REF")
     _opciones_color(q)
     q.set_defaults(func=cmd_foto_color)
+    q = comun(st.add_parser("titulo", help="un texto sobre la foto"))
+    _opciones_titulo(q)
+    q.set_defaults(func=cmd_foto_titulo)
     q = comun(st.add_parser("final", help="la foto del cierre"))
     q.add_argument("ref", metavar="REF")
     q.set_defaults(func=cmd_foto_final)

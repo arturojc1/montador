@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 
-from . import audio, color, elecciones, optica, velocidad
+from . import audio, color, elecciones, optica, titulos, velocidad
 
 FPS = 25
 DUCK_DB = -14.0
@@ -189,14 +189,25 @@ def duracion(ruta):
 
 
 def pico_real_db(ruta):
-    """Pico real (dBTP: ebur128 con peak=true) del audio de `ruta`."""
+    """Pico real (dBTP) del audio de `ruta`."""
+    return medir_sonido(ruta)["pico_db"]
+
+
+def medir_sonido(ruta):
+    """El volumen de `ruta` como lo miden las televisiones y YouTube (EBU R128): {lufs (el volumen medio que se percibe), lra (cuánto
+    cambia de lo flojo a lo fuerte) y pico_db (pico real, dBTP)}. Un silencio da lufs None."""
     err = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-i", ruta, "-vn", "-af", "ebur128=peak=true",
                           "-f", "null", "-"], check=True, capture_output=True, text=True).stderr
     picos = [ln.split("Peak:")[1].split("dBFS")[0] for ln in err.splitlines() if ln.strip().startswith("Peak:")]
     if not picos:
         raise RuntimeError(f"ebur128 no dio el pico de {ruta}")
     v = picos[-1].strip()
-    return float("-inf") if v in ("-inf", "") else float(v)
+
+    def ultimo(nombre, unidad):
+        xs = [ln.split(f"{nombre}:")[1].split(unidad)[0].strip() for ln in err.splitlines() if ln.strip().startswith(f"{nombre}:")]
+        x = float(xs[-1]) if xs and xs[-1] not in ("nan", "") else None
+        return x if x is not None and x > -70 else None
+    return {"lufs": ultimo("I", "LUFS"), "lra": ultimo("LRA", "LU"), "pico_db": float("-inf") if v in ("-inf", "") else float(v)}
 
 
 _SONORIDAD = {}
@@ -406,10 +417,11 @@ def fundidos_imagen(c, frames):
     return res
 
 
-def efectos_imagen(c, frames):
-    """Los filtros de imagen (zoom y fundidos) de la toma `c`, en orden; [] sin campos."""
+def efectos_imagen(c, frames, textos=None):
+    """Los filtros de imagen (zoom, textos y fundidos) de la toma `c`, en orden; [] sin campos. `textos`: el fichero donde dejar el
+    guion de su título y sus subtítulos (sin él no se dibujan). El zoom no los amplía y el fundido a negro sí los apaga."""
     z = zoom_de(c, frames)
-    return ([z] if z else []) + fundidos_imagen(c, frames)
+    return ([z] if z else []) + (titulos.filtro_toma(c, frames, FPS, textos) if textos else []) + fundidos_imagen(c, frames)
 
 
 def _cadena_video(i, w, h, frames, W, H, luz=False, realce=None, efectos=(), correccion=None, lente=(), mover=None, desde=0, ritmo=None):
@@ -617,7 +629,7 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que):
     try:
         ancho = W if w / h >= HORIZONTAL_MIN else round(H * w / h)
         cad = _cadena_video(0, w, h, frames, W, H, c.get("corregir_luz"), c.get("realce_cara"),
-                            efectos_imagen(c, frames), c.get("color"), optica.filtros_lente(o),
+                            efectos_imagen(c, frames, destino + ".ass"), c.get("color"), optica.filtros_lente(o),
                             optica.filtro_mover(o, trf, ancho, FPS) if trf else None, desde, ritmo)
         ffmpeg([*entrada,
             "-filter_complex", cad, "-map", "[v0]", "-an", "-r", str(FPS),

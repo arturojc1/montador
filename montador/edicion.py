@@ -30,7 +30,7 @@ import tempfile
 import time
 
 from . import catalogo as cat
-from . import audio as mod_audio, color as mod_color, corregidos, elecciones, optica as mod_optica, velocidad as mod_velocidad, propuesta
+from . import audio as mod_audio, color as mod_color, corregidos, elecciones, optica as mod_optica, titulos as mod_titulos, velocidad as mod_velocidad, propuesta, proyecto, voces
 from .api import Api, ErrorApi
 from .revision import con_cerrojo
 
@@ -1123,7 +1123,9 @@ def sustituir(d, ref, por_ref=None, por_archivo=None, entrada_s=None):
         return round(salida, 3)
 
     def heredado(nuevo_t):
-        """Lo del sitio: el ancla y el `tras` del viejo."""
+        """Lo del sitio: el ancla, el `tras` y el título del viejo."""
+        if viejo.get("titulo") and not nuevo_t.get("titulo"):
+            nuevo_t["titulo"] = json.loads(json.dumps(viejo["titulo"]))
         nuevo_t["ancla"] = viejo.get("ancla")
         nuevo_t.pop("tras", None)
         tr = viejo.get("tras")
@@ -1156,6 +1158,8 @@ def sustituir(d, ref, por_ref=None, por_archivo=None, entrada_s=None):
             heredado(hecho)
             cambio["ancla"] = hecho["ancla"]
             cambio["tras"] = hecho.get("tras")
+            if hecho.get("titulo") != t.get("titulo"):
+                cambio["titulo"] = hecho["titulo"]
             av.extend(avisos)
             return cambio
 
@@ -1506,6 +1510,82 @@ def foto_color(d, sid, archivos, cambios=None, quitar=False, auto=False, igualar
     return _editar_fotos(d, sid, mutar)
 
 
+def _titulo_nuevo(actual, cambios, quitar):
+    """El título que queda al poner `cambios` ({campo: valor, o None para quitarlo}) sobre `actual`; None si no queda texto."""
+    if (cambios is None) == (not quitar):
+        raise ErrorEdicion("título: da una sola cosa: cambios o quitar")
+    if quitar:
+        return None
+    if not (isinstance(cambios, dict) and cambios):
+        raise ErrorEdicion("título: los cambios deben ser un objeto {campo: valor}, no vacío")
+    t = {k: v for k, v in {**(actual or {}), **cambios}.items() if v is not None}
+    if not str(t.get("texto") or "").strip():
+        if "texto" in cambios:
+            return None
+        raise ErrorEdicion("título: falta el texto")
+    error = mod_titulos.invalido(t)
+    if error:
+        raise ErrorEdicion(error)
+    return mod_titulos.limpio(t) or None
+
+
+def titulo(d, refs, cambios=None, quitar=False):
+    """El texto sobre la imagen de uno o varios clips (ver titulos.py). `cambios`: {campo: valor, o None para quitarlo}, encima de lo
+    que tuviera cada uno (sin texto, se quita entero); `quitar`: fuera."""
+    def mutar(k, t, ctx, avisos):
+        n = _titulo_nuevo(t.get("titulo"), cambios, quitar)
+        return {"titulo": n} if n or "titulo" in t else None
+    return _editar(d, refs, mutar)
+
+
+def foto_titulo(d, sid, archivos, cambios=None, quitar=False):
+    """Como `titulo`, para una o varias fotos del segmento."""
+    def mutar(datos, idx):
+        for a in _fotos_de(d, sid, archivos, idx):
+            actual = dict(datos["efectos"].get(a) or {})
+            n = _titulo_nuevo(actual.pop("titulo", None), cambios, quitar)
+            datos["efectos"][a] = {**actual, "titulo": n} if n else actual
+    return _editar_fotos(d, sid, mutar)
+
+
+def frase(d, fid, texto):
+    """Corrige lo que se dice en una frase (lo que sale en los subtítulos). Un texto vacío vuelve al de la transcripción."""
+    if not isinstance(fid, str) or not isinstance(texto, str):
+        raise ErrorEdicion("frase: hacen falta su id y el texto")
+    api, lote = Api(d), lote_actual()
+    api.lotes = False
+    antes = next((f for f in voces.cargar_frases(d) if f.get("id") == fid), None)
+    if antes is None:
+        raise ErrorEdicion(f"no hay ninguna frase «{fid}»")
+
+    def hacer():
+        estado, r = api.guardar_frase(fid, {"texto": texto})
+        if estado != 200:
+            raise ErrorEdicion(r.get("errores") or [f"error {estado}"])
+        return r["frase"]["texto"]
+    nuevo = con_lote(d, ["frases.json"], hacer, lote=lote)
+    cambio = {"ref_antes": fid, "ref": fid, "campos": {"texto": {"antes": antes.get("texto", ""), "despues": nuevo}}}
+    return {"lote": lote, "cambios": [cambio] if nuevo != antes.get("texto", "") else [], "avisos": []}
+
+
+def subtitulos(d, on):
+    """Pone o quita los subtítulos de las voces sobre la imagen, en todo el montaje (`subtitulos` en proyecto.json)."""
+    if not isinstance(on, bool):
+        raise ErrorEdicion("subtítulos: di si se ponen o se quitan")
+    lote, antes = lote_actual(), proyecto.cargar(d).get("subtitulos") is True
+
+    def hacer():
+        p = proyecto.cargar(d)
+        p.pop("subtitulos", None)
+        if on:
+            p["subtitulos"] = True
+        proyecto.guardar(d, p)
+    if on != antes:
+        con_lote(d, ["proyecto.json"], hacer, lote=lote)
+    return {"lote": lote, "cambios": [{"ref_antes": "subtitulos", "ref": "subtitulos", "campos": {"subtitulos": {"antes": antes, "despues": on}}}]
+            if on != antes else [], "avisos": []}
+
+
 def optica(d, refs, cambios=None, quitar=False):
     """Estabilizar y enderezar el gran angular de uno o varios clips (ver optica.py). `cambios`: {campo: valor, o None para
     quitarlo}; `quitar`: todo fuera."""
@@ -1570,9 +1650,11 @@ def _efectos_visibles(x, foto=False):
             res["zoom_pct"] = x.get("zoom_pct", elecciones.ZOOM_PCT_DEFECTO)
     if x.get("sonido") == "ambiente":
         res["nivel_db"] = x.get("nivel_db", elecciones.NIVEL_DEFECTO_DB)
-    for k in ("fundido_img_entrada_s", "fundido_img_salida_s", "color", "audio", "optica", "velocidad"):
+    for k in ("fundido_img_entrada_s", "fundido_img_salida_s", "color", "audio", "optica", "velocidad", "titulo"):
         if x.get(k):
             res[k] = x[k]
+    if x.get("voz_frases"):
+        res["frases"] = [{"id": f[3], "texto": f[2]} for f in x["voz_frases"]]
     return res
 
 
@@ -1602,7 +1684,8 @@ def resumen_linea(d):
                           for f in s.get("fotos", ())]
         segmentos.append(x)
     luts = mod_color.luts(d)
-    return {"titulo": cuerpo.get("titulo", ""), "duracion_s": cuerpo.get("duracion_s"), "segmentos": segmentos, **({"luts": luts} if luts else {})}
+    return {"titulo": cuerpo.get("titulo", ""), "duracion_s": cuerpo.get("duracion_s"), "segmentos": segmentos,
+            **({"subtitulos": True} if cuerpo.get("subtitulos") else {}), **({"luts": luts} if luts else {})}
 
 
 def ver_trozos(d, refs):

@@ -14,7 +14,7 @@ import os
 import re
 import subprocess
 
-from . import color, render
+from . import color, render, titulos
 from .render import FPS
 
 ZOOM_POR_S = 0.008          # el zoom crece lo mismo por segundo en todas: 2 compases a 120 bpm ≈ ×1,03; 12 s ≈ ×1,10
@@ -95,7 +95,7 @@ def zoom_perspective(W, H, ritmo=ZOOM_POR_S, fps=FPS):
     return render.perspective_zoom(f"1+{ritmo}*in/{fps}")
 
 
-def cadena_foto(i, frames, W, H, orientacion=1, ritmo=ZOOM_POR_S, giro=0, efectos=None):
+def cadena_foto(i, frames, W, H, orientacion=1, ritmo=ZOOM_POR_S, giro=0, efectos=None, textos=()):
     """[i:v] (un único fotograma) -> [v{i}]: enderezada (EXIF y giro del autor), encajada en W×H sobre negro (una
     vez), repetida `frames` veces y con el zoom lento subpíxel. `setparams=range=tv`: el JPEG llega marcado como rango
     completo y el RGB saldría convertido a yuvj420p; todos los fragmentos tienen que ser iguales para unirse sin
@@ -103,17 +103,18 @@ def cadena_foto(i, frames, W, H, orientacion=1, ritmo=ZOOM_POR_S, giro=0, efecto
     bt601 y los colores salen cambiados.
 
     efectos: la foto del plan; su `zoom`, si lo tiene, sustituye al zoom lento ("ninguno": quieta), y sus fundidos
-    de imagen no cambian los fotogramas."""
+    de imagen no cambian los fotogramas. `textos`: el filtro de su título (titulos.filtro_toma)."""
     efectos = efectos or {}
     zoom = render.zoom_de(efectos, frames) if efectos.get("zoom") else zoom_perspective(W, H, ritmo)
     zoom = f"{zoom}," if zoom else ""
     etalonaje = "".join(f"{f}," for f in color.filtros_foto(efectos.get("color"), H))
     fundidos = "".join(f"{f}," for f in render.fundidos_imagen(efectos, frames))
+    textos = "".join(f",{x}" for x in textos)
     return (f"[{i}:v]{ROTACION.get(orientacion, '')}{GIRO.get(giro or 0, '')}"
             f"scale={W}:{H}:force_original_aspect_ratio=decrease:"
             f"flags=lanczos,{etalonaje}pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=gbrp,"
             f"loop=loop={frames - 1}:size=1:start=0,setpts=N/{FPS}/TB,{zoom}"
-            f"trim=end_frame={frames},{fundidos}setparams=range=tv,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[v{i}]")
+            f"trim=end_frame={frames}{textos},{fundidos}setparams=range=tv,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[v{i}]")
 
 
 def segmento_fotos(p, seg, eleccion, tramo, salida, alto=540, hueco_f=0):
@@ -141,7 +142,7 @@ def segmento_fotos(p, seg, eleccion, tramo, salida, alto=540, hueco_f=0):
         f = pl["fotos"][i]
         return (["-noautorotate", "-i", f["ruta"]],
                 cadena_foto(j, frames_fotos[i], W, H, orientacion_exif(f["ruta"]), giro=f.get("giro", 0),
-                            efectos=f), [])
+                            efectos=f, textos=titulos.filtro_toma(f, frames_fotos[i], FPS, os.path.join(tomas_dir, f"foto{i:03d}.ass"))), [])
     # el vídeo por tandas de pocas fotos (cada JPEG se decodifica entero: decenas a la vez agotan la memoria) y un
     # paso solo de audio con el vídeo copiado
     with render.directorio_de_trabajo(salida) as tomas_dir:

@@ -150,7 +150,7 @@ def _carpeta_salida(titulo, salida_dir):
 
 def _re_version(titulo):
     return re.compile(r"^" + re.escape(titulo) +
-                      r" v(\d+)(?: \((?:previsualización 540p|móvil|1080p)\)| – [^/]*)?\.(?:mp4|mlt|txt|jpg)$")
+                      r" v(\d+)(?: \((?:previsualización 540p|móvil|1080p)\)| – [^/]*)?\.(?:mp4|mlt|txt|srt|jpg)$")
 
 
 def siguiente_version(salida_dir, titulo):
@@ -165,7 +165,7 @@ def siguiente_version(salida_dir, titulo):
 def rutas_salida(titulo, version, salida_dir=None, sufijo="", extras=None):
     """Rutas de las salidas de la versión: <salida_dir>/<titulo>/«<titulo> vN<sufijo>…». Nunca «(anterior)».
     `salida_dir` es la carpeta de Montajes (None: carpeta_montajes()). `final` siempre está; de los `extras`
-    (copia1080, previa, movil, mlt, capitulos, miniaturas) solo los pedidos; None: previa, movil y mlt (lo de hoy).
+    (copia1080, previa, movil, mlt, capitulos, subtitulos, miniaturas) solo los pedidos; None: previa, movil y mlt (lo de hoy).
     `miniaturas` es una lista de 4 rutas."""
     base = os.path.join(_carpeta_salida(titulo, salida_dir), f"{titulo} v{int(version)}{sufijo}")
     todas = {
@@ -175,6 +175,7 @@ def rutas_salida(titulo, version, salida_dir=None, sufijo="", extras=None):
         "movil": f"{base} (móvil).mp4",
         "mlt": f"{base}.mlt",
         "capitulos": f"{base} – capítulos.txt",
+        "subtitulos": f"{base}.srt",
         "miniaturas": [f"{base} – miniatura {k}.jpg" for k in range(1, 5)],
     }
     pedidos = ("previa", "movil", "mlt") if extras is None else tuple(extras)

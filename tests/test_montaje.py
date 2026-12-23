@@ -691,7 +691,7 @@ class TestMontaje(unittest.TestCase):
             shutil.copyfile(self.r1["salida"], tmp)
             return [], 1, tmp
 
-        with mock.patch.object(render, "pico_real_db", return_value=-0.3), \
+        with mock.patch.object(render, "medir_sonido", return_value={"lufs": -16.0, "lra": 5.0, "pico_db": -0.3}), \
                 mock.patch.object(montaje, "unir", union_falsa):
             with self.assertRaisesRegex(RuntimeError, "pico real"):
                 montaje.final(self.d, confirmado=True, validar_mlt=False)
@@ -715,7 +715,7 @@ class TestMontaje(unittest.TestCase):
             return original(origen, destino, *a, **k)
 
         err = io.StringIO()
-        with mock.patch.object(render, "pico_real_db", return_value=-3.0), \
+        with mock.patch.object(render, "medir_sonido", return_value={"lufs": -16.0, "lra": 5.0, "pico_db": -3.0}), \
                 mock.patch.object(montaje, "unir", union_falsa), \
                 mock.patch.object(montaje, "recodificar", recodificar), \
                 contextlib.redirect_stderr(err):
@@ -1385,7 +1385,7 @@ class TestFinalPerfil(unittest.TestCase):
             mock.patch.object(montaje, "unir", self.unir),
             mock.patch.object(montaje, "comprobar_espacio", lambda dirs, dur, alto: self.espacio.append(
                 (list(dirs), dur, alto))),
-            mock.patch.object(render, "pico_real_db", lambda r: -3.0),
+            mock.patch.object(render, "medir_sonido", lambda r: {"lufs": -16.0, "lra": 5.0, "pico_db": -3.0}),
             mock.patch.object(montaje, "recodificar", self.recodificar),
             mock.patch.object(render, "ffmpeg", self.ffmpeg),
             mock.patch.object(mlt, "escribir", lambda d, segs, ruta: open(ruta, "w").close()),
@@ -1986,7 +1986,7 @@ class TestCliFinalOpciones(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         with open(os.path.join(self.tmp, "proyecto.json"), "w", encoding="utf-8") as f:
             f.write("{}")
-        self.resultado = {"version": 1, "dur_s": 10.0, "pico_db": -1.5, "segmentos": [], "mlt_validado": True,
+        self.resultado = {"version": 1, "dur_s": 10.0, "pico_db": -1.5, "lufs": -16.0, "lra": 5.0, "segmentos": [], "mlt_validado": True,
                           "rutas": {"final": "/x/T v1.mp4"}, "extras": [], "perfil": "1080", "alcance": "todo"}
 
     def final(self, *argv):

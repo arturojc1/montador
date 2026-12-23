@@ -27,7 +27,7 @@ import sys
 import tempfile
 import time
 
-from . import catalogo, color, elecciones, fotos, mlt, musica, proyecto, render
+from . import catalogo, color, elecciones, fotos, mlt, musica, proyecto, render, subtitulos
 from .render import FPS
 
 PICO_MAX_DB = -1.0
@@ -54,10 +54,13 @@ PERFILES = {"4k": {"alto": 2160, "techo": render.TECHO[2160]},
             "1080": {"alto": 1080, "techo": render.TECHO[1080]}}
 FADE_BORDE_S = 0.3                # fundido de sonido en los bordes de un tramo
 COLOR_BT709 = render.COLOR_BT709
-EXTRAS = ("copia1080", "capitulos", "miniaturas", "movil", "previa", "mlt")
-ORDEN_EXTRAS = ("copia1080", "previa", "movil", "mlt", "capitulos", "miniaturas")    # el orden en que se hacen
+EXTRAS = ("copia1080", "capitulos", "miniaturas", "movil", "previa", "mlt", "subtitulos")
+ORDEN_EXTRAS = ("copia1080", "previa", "movil", "mlt", "capitulos", "subtitulos", "miniaturas")    # el orden en que se hacen
 EXTRAS_HOY = ("previa", "movil", "mlt")
 EXTRAS_4K = ("copia1080", "capitulos", "miniaturas")
+# El volumen de la final (LUFS): None lo deja como sale de la mezcla. YouTube baja lo que pasa de −14 y no sube lo que no llega;
+# −23 es el de las televisiones europeas.
+VOLUMENES = {"normal": None, "youtube": -14.0, "tv": -23.0}
 MB_POR_S = {540: 2, 1080: 8, 2160: 30}      # disco estimado por segundo de vídeo y alto (con intermedias)
 
 
@@ -168,6 +171,10 @@ def preparar(d, p=None, solo=None):
             elecciones.validar_id(sid)
             if seg.get("tipo") == "clips":
                 tramo, edl = _edl_clips(d, seg, entradas)
+                if p.get("subtitulos") is True:
+                    for t in edl["tomas"]:
+                        if (subs := subtitulos.de_toma(t)):
+                            t["subtitulos"] = subs
             elif seg.get("tipo") == "fotos":
                 tramo, edl = _edl_fotos(d, seg, entradas)
             else:
@@ -211,10 +218,10 @@ def _fuentes(x):
 
 
 def _sin_comentarios(edl):
-    """El edl sin los comentarios de las tomas (no afectan al render: no deben invalidar la caché)."""
+    """El edl sin los comentarios de las tomas ni sus frases (no afectan al render: no deben invalidar la caché)."""
     e = {k: v for k, v in edl.items() if k != "avisos"}
     if isinstance(e.get("tomas"), list):
-        e["tomas"] = [{k: v for k, v in t.items() if k != "comentario"} for t in e["tomas"]]
+        e["tomas"] = [{k: v for k, v in t.items() if k not in ("comentario", "voz_frases")} for t in e["tomas"]]
     return e
 
 
@@ -926,13 +933,48 @@ def _recortar_lista(lista, off_f, dur_f):
             continue
         # la música avanza lo recortado, apertura incluida: es coherente con el .mlt completo
         t = dict(pz["tramo"], inicio_s=pz["tramo"]["inicio_s"] + (a - pz["en_f"]) / FPS)
-        res.append(dict(pz, en_f=a - off_f, frames=b - a, tramo=t))
+        res.append(dict(pz, en_f=a - off_f, frames=b - a, tramo=t, desde_f=a - pz["en_f"]))
     return res
 
 
-def _comprobar_pico(ruta, tmp):
-    render.mensaje("Midiendo el pico de sonido")
-    pico = round(render.pico_real_db(tmp), 2)
+def _coma(x):
+    return f"{x:.1f}".replace(".", ",").replace("-", "−")
+
+
+def texto_volumen(sonido):
+    """«−14,1 LUFS, pico −1,3 dB» de lo que da render.medir_sonido."""
+    if sonido["lufs"] is None:
+        return "en silencio"
+    return f"{_coma(sonido['lufs'])} LUFS, pico {_coma(sonido['pico_db'])} dB"
+
+
+def _ajustar_volumen(tmp, objetivo, sonido, dur_f, progreso):
+    """Lleva el sonido de `tmp` a `objetivo` LUFS sin tocar el vídeo, con el limitador de la mezcla para que no pase del pico."""
+    if sonido["lufs"] is None or abs(objetivo - sonido["lufs"]) < 0.3:
+        return sonido
+    g = objetivo - sonido["lufs"]
+    otro = render.temporal_junto(tmp)
+    try:
+        for _ in range(2):                  # el limitador se queda con algo de lo que se sube: la segunda vuelta lo compensa
+            render.ffmpeg(["-i", tmp, "-map", "0:v", "-map", "0:a", "-c:v", "copy", "-af",
+                           f"volume={g:.2f}dB," + render.limitador(dur_f / FPS).removesuffix("[aout]"), *render.AUDIO, "-map_metadata", "0",
+                           "-movflags", "+faststart", otro], "volumen", progreso=_avance(progreso, dur_f / FPS))
+            nuevo = render.medir_sonido(otro)
+            if nuevo["lufs"] is None or abs(objetivo - nuevo["lufs"]) < 0.5 or objetivo < sonido["lufs"]:
+                break
+            g += objetivo - nuevo["lufs"]
+        os.replace(otro, tmp)
+    finally:
+        if os.path.exists(otro):
+            os.unlink(otro)
+    return nuevo
+
+
+def _comprobar_pico(ruta, tmp, sonido=None):
+    if sonido is None:
+        render.mensaje("Midiendo el sonido")
+        sonido = render.medir_sonido(tmp)
+    pico = round(sonido["pico_db"], 2)
     if pico > PICO_MAX_DB:
         raise RuntimeError(f"pico real {pico:+.1f} dBTP en el vídeo final (máximo {PICO_MAX_DB:+.1f}): no sigo. "
                            f"Se queda en {tmp} para revisarlo (se borra en el próximo final)")
@@ -960,15 +1002,16 @@ def _un_segmento(origen, tmp, dur_f, progreso):
 
 
 def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None, perfil=None, alcance=None,
-          extras=None):
+          extras=None, volumen=None):
     """La versión final en Montajes/<título>/ («<título> vN» siguiente libre). Se niega sin `confirmado`.
     `perfil`: "1080" (None) o "4k": el alto del máster. `extras`: de EXTRAS; None = previa, móvil y .mlt (lo de
     hoy) y, con perfil "4k", copia 1080p, capítulos y miniaturas. `copia1080` se ignora con el perfil 1080.
     `alcance`: None («todo»), {"tipo": "segmento", "id"} o {"tipo": "tramo", "desde", "hasta"} (segundos de la
     Línea); ver plan_alcance. En un parcial `capitulos` se ignora (con un aviso en `avisos`). Para si el pico real del máster pasa de −1 dBTP.
-    `progreso`: callable (evento: dict) -> None (pasos «segmento», «unir», «copia1080», «previa», «movil», «mlt»,
-    «capitulos» y «miniaturas»).
-    -> {version, rutas, pico_db, dur_s, segmentos, mlt_validado (True, o None si no hay melt), perfil, extras
+    `volumen`: de VOLUMENES; None o «normal», como sale de la mezcla.
+    `progreso`: callable (evento: dict) -> None (pasos «segmento», «unir», «volumen», «copia1080», «previa», «movil», «mlt»,
+    «capitulos», «subtitulos» y «miniaturas»).
+    -> {version, rutas, pico_db, lufs, lra, dur_s, segmentos, mlt_validado (True, o None si no hay melt), perfil, extras
     y, si se pidieron, capitulos (texto) y miniaturas (rutas)}."""
     if confirmado is not True:
         raise SinConfirmar("la versión final solo se renderiza con confirmación explícita "
@@ -980,6 +1023,8 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
     nombre_perfil = perfil or "1080"
     if nombre_perfil not in PERFILES:
         raise ValueError(f"perfil no válido: {perfil!r} (vale {' o '.join(PERFILES)})")
+    if (volumen or "normal") not in VOLUMENES:
+        raise ValueError(f"volumen no válido: {volumen!r} (vale {', '.join(VOLUMENES)})")
     pidieron_capitulos = extras is not None and "capitulos" in extras
     if extras is None:
         extras = EXTRAS_4K if perfil == "4k" else EXTRAS_HOY
@@ -1053,7 +1098,15 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
         if progreso:
             progreso({"paso": "unir"})
         lista, total_f, tmp = unir(d, p_unir, segs, rutas["final"], alto, progreso, techo=techo)
-    pico = _comprobar_pico(rutas["final"], tmp)
+    render.mensaje("Midiendo el sonido")
+    sonido, objetivo = render.medir_sonido(tmp), VOLUMENES[volumen or "normal"]
+    if objetivo is not None:
+        if progreso:
+            progreso({"paso": "volumen"})
+        render.mensaje(f"Ajustando el volumen de {_coma(sonido['lufs'] or 0)} a {_coma(objetivo)} LUFS")
+        sonido = _ajustar_volumen(tmp, objetivo, sonido, total_f, progreso)
+    pico = _comprobar_pico(rutas["final"], tmp, sonido)
+    render.mensaje(f"Volumen: {texto_volumen(sonido)}")
     proyecto.mover_sin_pisar(tmp, rutas["final"])
     seg_render = time.monotonic() - t0          # solo render y unión: los extras no cuentan
     lista_unida = lista
@@ -1093,6 +1146,12 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
                     resultado["avisos"] = resultado.get("avisos", []) + list(avisos)
                     for a in avisos:
                         render.mensaje(f"Aviso: {a}")
+            elif extra == "subtitulos":
+                rotulos = subtitulos.del_montaje(lista, {x["seg"]["id"]: x["edl"] for x in xs}, FPS)
+                _escribir_atomico(rutas["subtitulos"], subtitulos.srt(rotulos))
+                if not rotulos:
+                    resultado["avisos"] = resultado.get("avisos", []) + ["no hay voces en lo exportado: el fichero de subtítulos está vacío"]
+                    render.mensaje("Aviso: " + resultado["avisos"][-1])
             elif extra == "miniaturas":
                 instantes = instantes_miniatura(lista_unida, {x["seg"]["id"]: x["edl"] for x in xs}, FPS,
                                                 ventana=plan["ventana"])
@@ -1112,6 +1171,6 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
     except OSError:
         pass                                # el tiempo es solo una estimación: no estropea una final hecha
     _terminado(t0, rutas["final"])
-    return {"version": version, "rutas": rutas, "pico_db": pico, "dur_s": round(total_s, 3),
+    return {"version": version, "rutas": rutas, "pico_db": pico, "lufs": sonido["lufs"], "lra": sonido["lra"], "dur_s": round(total_s, 3),
             "segmentos": _resumen(segs), "mlt_validado": validado, "perfil": nombre_perfil, "extras": extras,
             "alcance": plan["tipo"], **resultado}
