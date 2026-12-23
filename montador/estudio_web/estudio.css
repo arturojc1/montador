@@ -521,6 +521,7 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .tl-herramientas .grupo:first-child { padding-left: 0; }
 .tl-herramientas .grupo + .grupo { border-left: 1px solid var(--hilo-f); }
 .tl-herramientas button { min-width: 2em; }
+#tl-calidad-etq { margin-left: 8px; }
 .tl-calidad-estado { color: var(--suave); font-size: 12px; }
 .tl-calidad-estado.error { color: var(--error); }
 .tl-zoom { min-width: 5em; text-align: center; font-variant-numeric: tabular-nums; color: var(--suave); font-size: 12px; }
