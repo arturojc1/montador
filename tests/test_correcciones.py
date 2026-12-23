@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_estudio as te  # noqa: E402
-from montador import audio, corregidos, edicion, elecciones, fotos, montaje, render  # noqa: E402
+from montador import audio, corregidos, edicion, elecciones, fotos, montaje, optica, render  # noqa: E402
 from montador.api import Api  # noqa: E402
 from montador.edicion import ErrorEdicion  # noqa: E402
 
@@ -55,6 +55,9 @@ class Base(te.Base):
         s, r = self.a.llamar(op, args)
         self.assertEqual(s, estado, r)
         return r
+
+
+ROJIZA = "LUT_3D_SIZE 2\n" + "1 0.2 0\n" * 8
 
 
 class Edicion(Base):
@@ -134,7 +137,69 @@ class Edicion(Base):
         self.assertIn("audio", elecciones.efectos_de(dict(t, sonido="ambiente")))
 
 
+    def test_optica(self):
+        edicion.optica(self.d, [A, B], cambios={"estabilizar": 50, "lente": 20})
+        edicion.optica(self.d, [A], cambios={"lente": None})
+        self.assertEqual([t["optica"] for t in self.trozos()[:2]], [{"estabilizar": 50}, {"estabilizar": 50, "lente": 20}])
+        edicion.dividir(self.d, A, 14.0)
+        self.assertEqual([t["optica"] for t in self.trozos() if t["archivo"] == "A.MP4"], [{"estabilizar": 50}] * 2)
+        edicion.optica(self.d, [B], quitar=True)
+        self.assertNotIn("optica", next(t for t in self.trozos() if t["archivo"] == "B.MP4"))
+        for kw in ({}, {"cambios": {}}, {"cambios": {"estabilizar": 101}}, {"cambios": {"giro": 1}}, {"cambios": {"lente": 5}, "quitar": True}):
+            with self.assertRaises(ErrorEdicion):
+                edicion.optica(self.d, [B], **kw)
+        self.assertEqual(elecciones.efectos_de(dict(te.trozo("A.MP4", 1, 5), optica={"lente": 5})), {"optica": {"lente": 5}})
+
+    def test_lut_del_proyecto(self):
+        with self.assertRaises(ErrorEdicion):
+            edicion.color(self.d, [A], cambios={"lut": "rojiza"})
+        r = self.llamar("lut_anadir", nombre="rojiza.cube", texto=ROJIZA)
+        self.assertEqual((r, self.llamar("luts")), ({"nombre": "rojiza", "luts": ["rojiza"]}, {"luts": ["rojiza"]}))
+        self.assertEqual(len(self.llamar("lut", nombre="rojiza")["tabla"]), 33 ** 3 * 3)
+        self.llamar("lut", 404, nombre="../rojiza")
+        self.llamar("lut_anadir", 400, nombre="x.cube", texto="nada")
+        self.llamar("lut_anadir", 400, nombre="x.cube")
+        edicion.color(self.d, [A], cambios={"lut": "rojiza"})
+        self.assertEqual(edicion.resumen_linea(self.d)["luts"], ["rojiza"])
+        self.proxies()
+        r = self.llamar("corregir", archivo="A.MP4", entrada_s=1, salida_s=3, color={"lut": "rojiza"})
+        x = rgb(os.path.join(self.d, r["ruta"]))
+        self.assertGreater(x[0], 200)
+        self.assertLess(x[2], 40)
+        # otra LUT con el mismo nombre de fichero es otra copia
+        with open(os.path.join(self.d, "luts", "rojiza.cube"), "w") as f:
+            f.write(ROJIZA + "# cambiada\n")
+        self.assertNotEqual(self.llamar("corregir", archivo="A.MP4", entrada_s=1, salida_s=3, color={"lut": "rojiza"})["ruta"], r["ruta"])
+        os.unlink(os.path.join(self.d, "luts", "rojiza.cube"))
+        e = self.llamar("corregir", 422, archivo="A.MP4", entrada_s=1, salida_s=3, color={"lut": "rojiza"})
+        self.assertIn("rojiza", e["errores"][0])
+        self.assertIsInstance(self.llamar("linea")["segmentos"], list)                       # la línea se abre igual
+
+    def test_automatico_respeta_lo_que_no_es_balance(self):
+        self.proxies()
+        edicion.color(self.d, [A], cambios={"vineta": 30, "grano": 10, "look": "cine", "saturacion": -40})
+        edicion.color(self.d, [A], auto=True)
+        c = self.trozos()[0]["color"]
+        self.assertEqual((c["vineta"], c["grano"], c["look"], c.get("saturacion")), (30, 10, "cine", None))
+
+    def test_la_foto_no_lleva_grano(self):
+        te.escribir(self.fichero("fotos"), {"segmento": "fotos", "fotos": ["F1.jpg"], "final": "F1.jpg", "compases_por_foto": 2})
+        edicion.foto_color(self.d, "fotos", ["F1.jpg"], cambios={"grano": 40, "vineta": 20})
+        self.assertEqual(self.leer("estudio/fotos.json")["efectos"]["F1.jpg"], {"color": {"vineta": 20}})
+
+
 class CopiasCorregidas(Base):
+    def test_las_bandas_se_quedan_negras(self):
+        """Un vertical va con bandas en su proxy: aclarar las sombras no las vuelve grises, ni la óptica las mueve."""
+        e = dict(next(x for x in te.ENTRADAS if x["archivo"] == "A.MP4"), resolucion="1080x1920")
+        os.makedirs(os.path.join(self.d, "proxies"), exist_ok=True)
+        ff("-f", "lavfi", "-i", "testsrc2=s=242x432:r=25:d=6", "-vf", "pad=768:432:263:0:color=black", "-pix_fmt", "yuv420p", os.path.join(self.d, "proxies", "A.mp4"))
+        r = corregidos.hacer(self.d, dict(e, proxy="proxies/A.mp4", duracion_s=6), {"entrada_s": 1, "salida_s": 3, "color": {"sombras": 100, "exposicion": 1}, "optica": {"estabilizar": 40, "lente": 50}})
+        px = ff("-ss", "2", "-i", os.path.join(self.d, r["ruta"]), "-frames:v", "1", "-vf", "format=gray", "-f", "rawvideo", "-")
+        self.assertEqual(len(px), 768 * 432)
+        self.assertLess(max(px[y * 768 + x] for y in range(0, 432, 9) for x in (0, 100, 250, 520, 700)), 6)
+        self.assertGreater(max(px[200 * 768 + x] for x in range(270, 500)), 100)
+
     def test_linea_y_corregir(self):
         self.proxies()
         self.assertNotIn("corregido", self.llamar("linea")["segmentos"][0]["tomas"][0])
@@ -286,7 +351,83 @@ class Render(unittest.TestCase):
             self.assertLess(max(r, g, b) - min(r, g, b), 6)
 
 
+TEMBLOR = "crop=640:360:40+12*sin(n*1.9):30+10*cos(n*2.3)"          # una cámara que tiembla unos 10 px
+
+
+def temblor(ruta, recorte="null"):
+    """Cuánto cambia de un fotograma a otro (media de |diferencia|): con la escena quieta, solo tiembla la cámara."""
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", ruta, "-vf", f"{recorte},format=gray,scale=320:-2,tblend=all_mode=difference,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-",
+                        "-f", "null", "-"], capture_output=True, text=True)
+    v = [float(x.split("=")[1]) for x in r.stdout.splitlines() if "YAVG=" in x][5:-5]
+    return sum(v) / len(v)
+
+
+class Optica(unittest.TestCase):
+    def test_ampliar_el_movimiento_medido(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "a.trf")
+            cab = "VID.STAB 1\n#      accuracy = 15\nFrame 1 (List 0 [])\n"
+            with open(f, "w") as x:
+                x.write(cab + "Frame 2 (List 2 [(LM 0 -3 91 90 48 0.807899 5.018229),(LM 8 1 409 153 48 0.5 2.0)])\n")
+            optica.ampliar(f, 1)
+            optica.ampliar(f, 2)
+            with open(f) as x:
+                self.assertEqual(x.read(), cab + "Frame 2 (List 2 [(LM 0 -6 182 180 96 0.807899 5.018229),(LM 16 2 818 306 96 0.5 2.0)])\n")
+
+    def test_ventana(self):
+        self.assertEqual(optica.ventana(10.2, 14.1), optica.ventana(10.6, 14.6))
+        self.assertEqual(optica.ventana(0.5, 3, 3.4), (0, 3.4))
+
+    def test_estabiliza_y_la_previa_encuadra_como_el_montaje(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            orig, exp = os.path.join(d, "o.mp4"), os.path.join(d, "e.mp4")
+            ff("-f", "lavfi", "-i", "mandelbrot=s=720x420:r=1:start_scale=0.4:end_scale=0.4", "-frames:v", "1", os.path.join(d, "f.png"))
+            ff("-loop", "1", "-framerate", "25", "-i", os.path.join(d, "f.png"), "-t", "8", "-vf", TEMBLOR, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "12", "-pix_fmt", "yuv420p", orig)
+            toma = {"archivo": "o.mp4", "ruta": orig, "entrada_s": 3.3, "salida_s": 5.3, "optica": {"estabilizar": 80}}
+            render._toma_intermedia(0, dict(toma, optica={}), 50, 960, 540, 540, exp, "p")
+            antes = temblor(exp)
+            render._toma_intermedia(0, toma, 50, 960, 540, 540, exp, "p")
+            self.assertAlmostEqual(render.duracion(exp), 2.0, delta=0.01)
+            self.assertLess(temblor(exp), antes * 0.35)
+            os.makedirs(os.path.join(d, "proxies"))
+            ff("-i", orig, "-vf", "scale=768:432", "-c:v", "libx264", "-crf", "20", os.path.join(d, "proxies", "o.mp4"))
+            e = {"archivo": "o.mp4", "id": "o", "tipo": "video", "ruta": orig, "proxy": "proxies/o.mp4", "duracion_s": 8, "fps": 25, "resolucion": "640x360"}
+            r = corregidos.hacer(d, e, toma)
+            self.assertEqual([f for f in os.listdir(tempfile.gettempdir()) if f.startswith("mov_")], [])
+            cuadro = lambda f, t: ff("-ss", f"{t:.3f}", "-i", f, "-frames:v", "1", "-vf", "scale=240:135:flags=area,format=gray", "-f", "rawvideo", "-")
+            a, b = cuadro(exp, 1.0), cuadro(os.path.join(d, r["ruta"]), 3.3 - r["desde_s"] + 1.0)
+            sin = cuadro(orig, 4.3)
+            dif = lambda x, y: sum(abs(p - q) for p, q in zip(x, y)) / len(x)
+            self.assertLess(dif(a, b), dif(a, sin) * 0.6)
+
+    def test_la_lente_va_antes_de_recortar_y_sin_ella_nada_cambia(self):
+        lente = optica.filtros_lente({"lente": 50})
+        for w, h, detras in ((1440, 1080, ",crop="), (1080, 1920, ",pad=")):
+            cad = render._cadena_video(0, w, h, 50, 960, 540, lente=lente, correccion={"vineta": 20})
+            self.assertLess(cad.index("scale=960:540"), cad.index("lenscorrection"))
+            self.assertLess(cad.index("lenscorrection"), cad.index(detras))
+        cad = render._cadena_video(0, 1440, 1080, 50, 960, 540, correccion={"vineta": 20})
+        self.assertLess(cad.index(",crop="), cad.index("vignette"))                      # la viñeta es del cuadro que se ve
+
+
 class RenderDeVerdad(Base):
+    def test_previa_y_montaje_iguales_con_un_4_3(self):
+        """Gran angular, viñeta y curva por canal: el 4:3 de la GoPro sale en el montaje como se ve en la vista previa."""
+        orig = os.path.join(self.originales, "A.MP4")
+        ff("-f", "lavfi", "-i", "testsrc2=s=1280x960:r=25:d=6,gblur=sigma=6", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "12", "-pix_fmt", "yuv420p", orig)
+        ff("-i", orig, "-vf", "scale=576:432,pad=768:432:96:0", "-crf", "15", os.path.join(self.d, "proxies", "A.mp4"))
+        e = dict(next(x for x in te.ENTRADAS if x["archivo"] == "A.MP4"), resolucion="1280x960", proxy="proxies/A.mp4", duracion_s=6)
+        toma = {"archivo": "A.MP4", "ruta": orig, "entrada_s": 2.0, "salida_s": 3.0, "optica": {"lente": 100},
+                "color": {"vineta": 80, "curvas": {"azul": [[0, 0.2], [1, 0.8]]}}}
+        salida = os.path.join(self.tmp.name, "toma.mp4")
+        render._toma_intermedia(0, toma, 25, 960, 540, 540, salida, "prueba")
+        r = corregidos.hacer(self.d, e, toma)
+        cuadro = lambda f, t, vf: ff("-ss", str(t), "-i", f, "-frames:v", "1", "-vf", vf + "scale=160:90:flags=area,format=gray", "-f", "rawvideo", "-")
+        a, b = cuadro(salida, 0.4, ""), cuadro(os.path.join(self.d, r["ruta"]), 2.4 - r["desde_s"], "crop=576:324,")
+        self.assertLess(sum(abs(x - y) for x, y in zip(a, b)) / len(a), 3)
+
     def test_previa_y_exportacion_dan_el_mismo_color(self):
         self.proxies()
         orig = os.path.join(self.originales, "A.MP4")
@@ -305,6 +446,14 @@ class RenderDeVerdad(Base):
         h = montaje.huella(x(), 540)
         self.assertNotEqual(h, montaje.huella(x(color={"contraste": 5}), 540))
         self.assertNotEqual(h, montaje.huella(x(audio={"ruido": 5}), 540))
+        self.assertNotEqual(h, montaje.huella(x(optica={"lente": 5}), 540))
+        lut = os.path.join(self.tmp.name, "l.cube")
+        con = x(color={"lut": "l", "lut_ruta": lut})
+        for t in ("a", "bb"):
+            with open(lut, "w") as f:
+                f.write(t)
+            h, antes = montaje.huella(con, 540), h
+            self.assertNotEqual(h, antes)                          # cambiar el fichero de la LUT es otro montaje
 
 
 class Cli(Base):
@@ -327,7 +476,19 @@ class Cli(Base):
         tm = next(t for t in r["segmentos"][0]["tomas"] if t["ref"] == B)
         self.assertEqual((tm["audio"], tm["color"]["look"]), (audio.PRESETS["voz"]["audio"], "cine"))
         self.cli("trozo", "color", B, "--quitar")
-        for malo in (("trozo", "color", A), ("trozo", "color", A, "--contraste", "300"), ("trozo", "color", A, "--curva", "0,0"),
+        self.cli("trozo", "optica", A, B, "--estabilizar", "40", "--lente", "10")
+        self.cli("trozo", "optica", A, "--lente", "0")
+        self.assertEqual([t["optica"] for t in self.trozos()[:2]], [{"estabilizar": 40}, {"estabilizar": 40, "lente": 10}])
+        lut = os.path.join(self.tmp.name, "rojiza.cube")
+        with open(lut, "w") as f:
+            f.write(ROJIZA)
+        self.assertEqual(json.loads(self.cli("lut", lut).stdout), {"luts": ["rojiza"], "nuevas": ["rojiza"]})
+        self.assertEqual(json.loads(self.cli("lut").stdout), {"luts": ["rojiza"]})
+        self.cli("trozo", "color", B, "--lut", "rojiza", "--lut-pct", "40", "--curva-canal", "azul", "0,0.1 1,1", "--vineta", "15")
+        self.assertEqual(self.trozos()[1]["color"], {"lut": "rojiza", "lut_pct": 40, "curvas": {"azul": [[0, 0.1], [1, 1]]}, "vineta": 15})
+        self.cli("trozo", "color", B, "--lut", "ninguna", "--curva-canal", "azul", "ninguna", "--vineta", "0")
+        self.assertNotIn("color", self.trozos()[1])
+        for malo in (("trozo", "optica", A), ("trozo", "optica", A, "--lente", "200"), ("lut", self.fichero("s1")), ("trozo", "color", A, "--lut", "no"), ("trozo", "color", A), ("trozo", "color", A, "--contraste", "300"), ("trozo", "color", A, "--curva", "0,0"),
                      ("trozo", "color", A, "--rueda", "grises", "0", "0", "0"), ("trozo", "audio", B)):
             self.cli(*malo, codigo=2)
 

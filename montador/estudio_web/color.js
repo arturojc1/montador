@@ -4,8 +4,11 @@
 
 const COLOR = {
   RANGOS: { exposicion: [-2, 2], contraste: [-100, 100], luces: [-100, 100], sombras: [-100, 100], temperatura: [-100, 100],
-    tinte: [-100, 100], saturacion: [-100, 100], intensidad: [-100, 100], nitidez: [0, 100], ruido: [0, 100] },
+    tinte: [-100, 100], saturacion: [-100, 100], intensidad: [-100, 100], nitidez: [0, 100], ruido: [0, 100],
+    vineta: [0, 100], grano: [0, 100] },
   RUEDAS: ["sombras", "medios", "luces"],
+  CANALES: ["rojo", "verde", "azul"],
+  FUERA_DE_LUT: ["nitidez", "ruido", "vineta", "grano"],
   MAX_PUNTOS: 8,
   LOOK_PCT_DEFECTO: 100,
   LOOKS: {
@@ -21,6 +24,8 @@ const COLOR = {
   TAMANO_LUT: 33,
   PIVOTE: 0.435,
   LUMA: [0.2126, 0.7152, 0.0722],
+  LUTS: {},                       // nombre -> Float32Array (33³ × rgb, de 0 a 1): las del proyecto que ya se han leído
+  LENTE: [-0.30, -0.03],          // como optica.K1 y K2
 };
 
 /** Pendientes de Fritsch-Carlson: la curva pasa por los puntos sin ondular entre ellos. */
@@ -65,6 +70,8 @@ function funcionColor(c) {
   const sat = 1 + de("saturacion") / 100, viva = de("intensidad") / 100;
   const look = c.look && COLOR.LOOKS[c.look] ? funcionColor(COLOR.LOOKS[c.look].color) : null;
   const mezcla = (c.look_pct == null ? COLOR.LOOK_PCT_DEFECTO : c.look_pct) / 100;
+  const canales = COLOR.CANALES.map(n => { const q = c.curvas && c.curvas[n]; return q ? [q, pendientesCurva(q)] : null; }), [qr, qg, qb] = canales;
+  const lut = (c.lut && COLOR.LUTS[c.lut]) || null, mezclaLut = (c.lut_pct == null ? COLOR.LOOK_PCT_DEFECTO : c.lut_pct) / 100;
   const canal = (v, i) => {
     let x = v * mul[i];
     x = x * gain[i] + lift[i] * (1 - x);
@@ -79,16 +86,35 @@ function funcionColor(c) {
       r *= q; g *= q; b *= q;
     }
     if (puntos) { r = valorCurva(puntos, pend, r); g = valorCurva(puntos, pend, g); b = valorCurva(puntos, pend, b); }
+    if (qr) r = valorCurva(qr[0], qr[1], r);
+    if (qg) g = valorCurva(qg[0], qg[1], g);
+    if (qb) b = valorCurva(qb[0], qb[1], b);
     const y = LR * r + LG * g + LB * b;
     const s = viva ? sat * (1 + viva * (1 - tope(Math.max(r, g, b) - Math.min(r, g, b)))) : sat;
     r = tope(y + (r - y) * s); g = tope(y + (g - y) * s); b = tope(y + (b - y) * s);
     if (look) { const l = look(r, g, b); r += (l[0] - r) * mezcla; g += (l[1] - g) * mezcla; b += (l[2] - b) * mezcla; }
+    if (lut) { const l = enTabla(COLOR.TAMANO_LUT, lut, r, g, b); r += (l[0] - r) * mezclaLut; g += (l[1] - g) * mezclaLut; b += (l[2] - b) * mezclaLut; }
     return [r, g, b];
   };
 }
 
-/** Si la corrección cambia el color (la nitidez y el ruido no van en la tabla). */
-function tieneColor(c) { return !!c && Object.keys(c).some(k => k !== "nitidez" && k !== "ruido"); }
+/** El valor de la tabla `t` (n³ × rgb) en (r, g, b), con interpolación tetraédrica. Como color._en_tabla. */
+function enTabla(n, t, r, g, b) {
+  r *= n - 1; g *= n - 1; b *= n - 1;
+  const i = Math.min(r | 0, n - 2), j = Math.min(g | 0, n - 2), k = Math.min(b | 0, n - 2);
+  const pasos = [[r - i, 3], [g - j, 3 * n], [b - k, 3 * n * n]].sort((x, y) => y[0] - x[0]);
+  const res = [0, 0, 0];
+  let p = 3 * (i + n * (j + n * k)), antes = 1;
+  for (const [f, paso] of [...pasos, [0, 0]]) {
+    const w = antes - f;
+    for (let q = 0; q < 3; q++) res[q] += w * t[p + q];
+    antes = f; p += paso;
+  }
+  return res;
+}
+
+/** Si la corrección cambia el color (lo de FUERA_DE_LUT no va en la tabla). */
+function tieneColor(c) { return !!c && Object.keys(c).some(k => !COLOR.FUERA_DE_LUT.includes(k)); }
 
 /** La tabla 3D de la corrección (33³ × rgb, de 0 a 255): corregir un fotograma entero cuesta unos milisegundos. */
 function tablaColor(c) {
@@ -132,9 +158,55 @@ function limpiarColor(c) {
   const ruedas = {};
   for (const k of COLOR.RUEDAS) if (c.ruedas && c.ruedas[k] && c.ruedas[k].some(x => x)) ruedas[k] = c.ruedas[k];
   if (Object.keys(ruedas).length) res.ruedas = ruedas;
-  if (c.curva && !(c.curva.every(p => Math.abs(p[0] - p[1]) < 1e-9) && c.curva[0][0] === 0 && c.curva[c.curva.length - 1][0] === 1)) res.curva = c.curva;
-  if (c.look && c.look_pct !== 0) { res.look = c.look; if (c.look_pct != null && c.look_pct !== COLOR.LOOK_PCT_DEFECTO) res.look_pct = c.look_pct; }
+  const recta = p => p.every(q => Math.abs(q[0] - q[1]) < 1e-9) && p[0][0] === 0 && p[p.length - 1][0] === 1;
+  if (c.curva && !recta(c.curva)) res.curva = c.curva;
+  const curvas = {};
+  for (const k of COLOR.CANALES) if (c.curvas && c.curvas[k] && !recta(c.curvas[k])) curvas[k] = c.curvas[k];
+  if (Object.keys(curvas).length) res.curvas = curvas;
+  for (const k of ["look", "lut"]) {
+    const pct = c[k + "_pct"];
+    if (c[k] && pct !== 0) { res[k] = c[k]; if (pct != null && pct !== COLOR.LOOK_PCT_DEFECTO) res[k + "_pct"] = pct; }
+  }
   return res;
+}
+
+// --- la imagen: gran angular y viñeta ----------------------------------------------------------------------------------
+
+/** Dónde está la imagen de proporción `a` en un fotograma de w×h que la lleva entera con bandas negras: {x, y, w, h, esquina}.
+ *  `esquina`: su diagonal partida por la de lo que se ve de ella (un 4:3 se ve recortado a 16:9). Como corregidos._marco. */
+function marcoImagen(w, h, a) {
+  const todo = { x: 0, y: 0, w, h, esquina: 1 };
+  if (!a || Math.abs(a - 16 / 9) < 0.02) return todo;
+  const par = x => Math.floor(x / 2 + 0.01) * 2;          // hacia dentro: que no entre una columna de la banda
+  const r = a < w / h ? { w: par(h * a), h } : { w, h: par(w / a) };
+  r.x = Math.round((w - r.w) / 2); r.y = Math.round((h - r.h) / 2);
+  r.esquina = a < 1.2 ? 1 : Math.hypot(r.w, r.h) / Math.hypot(Math.min(r.w, r.h * 16 / 9), Math.min(r.h, r.w * 9 / 16));
+  return r;
+}
+
+/** Endereza el gran angular (`lente`, de 0 a 100) de la imagen `m` (ver marcoImagen) de los píxeles RGBA `ent`, de `ancho` por fila,
+ *  como el lenscorrection de ffmpeg. Devuelve píxeles nuevos. */
+function enderezar(ent, ancho, m, lente) {
+  const sal = new Uint8ClampedArray(ent), k1 = COLOR.LENTE[0] * lente / 100, k2 = COLOR.LENTE[1] * lente / 100;
+  const cx = m.w >> 1, cy = m.h >> 1, inv = 4 / (m.w * m.w + m.h * m.h);
+  for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) {
+    const dx = x - cx, dy = y - cy, r2 = (dx * dx + dy * dy) * inv, q = 1 + k1 * r2 + k2 * r2 * r2;
+    const sx = Math.min(cx + dx * q + 0.5, m.w - 1), sy = Math.min(cy + dy * q + 0.5, m.h - 1);      // el medio píxel lo pone ffmpeg
+    const x0 = Math.min(sx | 0, m.w - 2), y0 = Math.min(sy | 0, m.h - 2), fx = sx - x0, fy = sy - y0;
+    const o = ((y0 + m.y) * ancho + x0 + m.x) * 4, i = ((y + m.y) * ancho + x + m.x) * 4, d = ancho * 4;
+    const a = (1 - fx) * (1 - fy), b = fx * (1 - fy), c = (1 - fx) * fy, e = fx * fy;
+    for (let p = 0; p < 3; p++) sal[i + p] = a * ent[o + p] + b * ent[o + 4 + p] + c * ent[o + d + p] + e * ent[o + d + 4 + p];
+  }
+  return sal;
+}
+
+/** Oscurece los bordes de la imagen `m` en los propios píxeles `px`: la luz cae con cos⁴. Como el filtro de color.py. */
+function oscurecerBordes(px, ancho, m, pct) {
+  const ang = Math.min(0.9 * Math.sqrt(pct / 100) * m.esquina, Math.PI / 2), dmax = Math.hypot(m.w / 2, m.h / 2);
+  for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) {
+    const c = Math.cos(ang * Math.min(1, Math.hypot(x - m.w / 2, y - m.h / 2) / dmax)), f = c * c * c * c, i = ((y + m.y) * ancho + x + m.x) * 4;
+    px[i] *= f; px[i + 1] *= f; px[i + 2] *= f;
+  }
 }
 
 // --- scopes ---------------------------------------------------------------------------------------------------------

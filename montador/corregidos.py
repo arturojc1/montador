@@ -51,7 +51,8 @@ def _marco(e, W, H):
     a = w / h if w and h else W / H
     if abs(a - 16 / 9) < 0.02:
         return W, H, 1.0
-    pw, ph = (min(round(H * a / 2) * 2, W), H) if a < W / H else (W, min(round(W / a / 2) * 2, H))
+    par = lambda x: int(x / 2 + 0.01) * 2                # hacia dentro: que no entre una columna de la banda
+    pw, ph = (par(H * a), H) if a < W / H else (W, par(W / a))
     if a < render.HORIZONTAL_MIN:
         return pw, ph, 1.0
     vw, vh = min(pw, ph * 16 / 9), min(ph, pw * 9 / 16)

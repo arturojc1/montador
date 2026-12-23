@@ -1,4 +1,4 @@
-// Corrección de color y de sonido en la Línea: los paneles del inspector, el fotograma corregido al momento mientras se ajusta
+// Corrección de color, de sonido y óptica (estabilizar, gran angular) en la Línea: los paneles del inspector, el fotograma corregido al momento mientras se ajusta
 // en pausa, los scopes y la cola que prepara las copias corregidas. Va después de inspector.js; la fórmula está en color.js.
 //
 // Fluidez: reproduciendo no se calcula nada; cada clip corregido suena y se ve desde una copia ya hecha de su proxy
@@ -11,6 +11,9 @@ const COR = {
   foto: null,                                        // {id, px: ImageData} el fotograma sin corregir que se está ajustando
   pidiendo: null, espera: 0, visto: null,            // id en vuelo · temporizador · {x, t, id} lo último que se pintó en pausa
   tabla: { clave: null, t: null },
+  recta: { id: null, px: null },                     // el fotograma de `foto` con el gran angular ya enderezado
+  luts: null, pidiendoLut: new Set(),                // los nombres de las LUT del proyecto (null: sin pedir) · las que están en camino
+  canal: "todos",                                    // la curva que se está tocando: todos, rojo, verde o azul
   raf: 0, sinCorregir: false, portapapeles: null,
   ESPERA_COPIA_MS: 300, ESPERA_FOTOGRAMA_MS: 120,
 };
@@ -26,6 +29,7 @@ function corPeticion(x) {
   const p = { archivo: d.archivo, entrada_s: d.entrada_s, salida_s: d.salida_s, ligero };
   if (d.color) p.color = d.color;
   if (d.audio) p.audio = d.audio;
+  if (d.optica) p.optica = d.optica;
   return p;
 }
 
@@ -101,7 +105,8 @@ function corHaceFalta(x) {
   if (COR.sinCorregir) return true;
   if (corAlDia(x)) return false;
   const e = corDelante(x);
-  return tieneColor(insDe(x).color) || !!(e && (e.dataset.src || "").includes("corregidos/"));
+  const d = insDe(x);
+  return tieneColor(d.color) || !!(d.color && d.color.vineta) || !!(d.optica && d.optica.lente) || !!(e && (e.dataset.src || "").includes("corregidos/"));
 }
 
 function corScope() { return document.getElementById("cor-scope"); }
@@ -120,14 +125,7 @@ function corPintar() {
   if (!tapar) c.hidden = true;
   if (!tapar && !corScopeVisible()) return;
   if (!COR.foto || COR.foto.id !== v.id) { c.hidden = true; corPedirFotograma(v); return; }
-  const ent = COR.foto.px, col = insDe(v.x).color;
-  let sal = ent;
-  if (!COR.sinCorregir && tieneColor(col)) {
-    const clave = JSON.stringify(col);
-    if (COR.tabla.clave !== clave) COR.tabla = { clave, t: tablaColor(col) };
-    sal = new ImageData(ent.width, ent.height);
-    aplicarTabla(COR.tabla.t, ent.data, sal.data);
-  }
+  const ent = COR.foto.px, sal = COR.sinCorregir ? ent : corCorregido(ent, v);
   if (tapar) {
     if (c.width !== ent.width || c.height !== ent.height) { c.width = ent.width; c.height = ent.height; }
     c.getContext("2d").putImageData(sal, 0, 0);
@@ -136,6 +134,43 @@ function corPintar() {
     c.hidden = false;
   }
   if (corScopeVisible()) corPintarScope(corScope(), sal);
+}
+
+/** El fotograma `ent` con la corrección del elemento a la vista: gran angular, color y viñeta, solo donde hay imagen. */
+function corCorregido(ent, v) {
+  const d = insDe(v.x), col = d.color || {}, lente = (d.optica && d.optica.lente) || 0;
+  if (!tieneColor(col) && !lente && !col.vineta) return ent;
+  const w = ent.width, m = marcoImagen(w, ent.height, v.x.tipo === "foto" ? null : d.aspecto);
+  if (v.x.tipo === "foto") m.esquina = 1;
+  let px = ent.data;
+  if (lente) {
+    const id = `${v.id}|${lente}`;
+    if (COR.recta.id !== id) COR.recta = { id, px: enderezar(px, w, m, lente) };
+    px = COR.recta.px;
+  }
+  const sal = new ImageData(new Uint8ClampedArray(px), w, ent.height);
+  if (tieneColor(col)) {
+    if (col.lut && !COLOR.LUTS[col.lut]) corLeerLut(col.lut);
+    const clave = JSON.stringify(col) + !!(col.lut && COLOR.LUTS[col.lut]);
+    if (COR.tabla.clave !== clave) COR.tabla = { clave, t: tablaColor(col) };
+    // por filas de la imagen: las bandas negras se quedan negras
+    for (let y = m.y; y < m.y + m.h; y++) {
+      const a = (y * w + m.x) * 4, b = a + m.w * 4;
+      aplicarTabla(COR.tabla.t, px.subarray(a, b), sal.data.subarray(a, b));
+    }
+  }
+  if (col.vineta) oscurecerBordes(sal.data, w, m, col.vineta);
+  return sal;
+}
+
+/** Trae la tabla de una LUT del proyecto (una vez) y repinta. */
+async function corLeerLut(nombre) {
+  if (COR.pidiendoLut.has(nombre)) return;
+  COR.pidiendoLut.add(nombre);
+  const { status, d } = await pedirSeguro("POST", "/api/lut", { nombre });
+  if (status !== 200) { estadoLinea(errores(d, status).join(" · "), true); return; }     // sigue en `pidiendoLut`: no se repite
+  COLOR.LUTS[nombre] = Float32Array.from(d.tabla);
+  corPedirPintado();
 }
 
 /** Pide el fotograma sin corregir cuando el cabezal se queda quieto (al arrastrarlo no se pide ninguno). */
@@ -172,14 +207,14 @@ function corPixeles(uri) {
 
 // --- cambiar la corrección ---------------------------------------------------------------------------------------------
 
-/** `c` con `cambios` encima, como color.fundir (null quita el campo; en `ruedas`, rueda a rueda). */
+/** `c` con `cambios` encima, como color.fundir (null quita el campo; en `ruedas` y `curvas`, una a una). */
 function fundirColor(c, cambios) {
   const res = { ...(c || {}) };
   for (const [k, v] of Object.entries(cambios)) {
-    if (v === null) { delete res[k]; if (k === "look") delete res.look_pct; }
-    else if (k === "ruedas") {
-      res.ruedas = { ...(res.ruedas || {}) };
-      for (const [n, w] of Object.entries(v)) if (w === null) delete res.ruedas[n]; else res.ruedas[n] = w;
+    if (v === null) { delete res[k]; if (k === "look" || k === "lut") delete res[k + "_pct"]; }
+    else if (k === "ruedas" || k === "curvas") {
+      res[k] = { ...(res[k] || {}) };
+      for (const [n, w] of Object.entries(v)) if (w === null) delete res[k][n]; else res[k][n] = w;
     } else res[k] = v;
   }
   return limpiarColor(res);
@@ -197,12 +232,12 @@ function corLocal(campo, refs, cambios) {
   for (const x of L.items) {
     if (!refs.includes(refDe(x))) continue;
     const d = insDe(x);
-    antes.push([d, { color: d.color, audio: d.audio, corregido: d.corregido, corregida: d.corregida, local: d.local }]);
+    antes.push([d, { color: d.color, audio: d.audio, optica: d.optica, corregido: d.corregido, corregida: d.corregida, local: d.local }]);
     const c = fundir(d[campo], cambios);
     if (Object.keys(c).length) d[campo] = c; else delete d[campo];
     // la copia que hubiera ya no vale; la nueva se pide cuando esté guardado
     if (x.tipo === "foto") { delete d.corregida; d.local = true; }
-    else if (d.color || d.audio) d.corregido = { normal: null, ligera: null, desde_s: 0, local: true };
+    else if (d.color || d.audio || d.optica) d.corregido = { normal: null, ligera: null, desde_s: 0, local: true };
     else delete d.corregido;
   }
   if (!L.jugando) pintarLinea();
@@ -216,14 +251,14 @@ function corLocal(campo, refs, cambios) {
 function corCambiar(campo, xs, refs, cambios) {
   const f = INS.campos[campo], sigue = f && f.sucio && f.refs.join("|") === refs.join("|");
   const todo = sigue ? { ...f.valor, ...cambios } : { ...cambios };
-  if (sigue && f.valor.ruedas && cambios.ruedas) todo.ruedas = { ...f.valor.ruedas, ...cambios.ruedas };
+  for (const k of ["ruedas", "curvas"]) if (sigue && f.valor[k] && cambios[k]) todo[k] = { ...f.valor[k], ...cambios[k] };
   const restaurar = corLocal(campo, refs, cambios);
-  if (campo === "color") corVer(xs);
+  if (campo !== "audio") corVer(xs);
   insProgramar(campo, todo, refs, v => corCuerpos(campo, xs, { cambios: v }), restaurar);
 }
 
 function corCuerpos(campo, xs, resto) {
-  return campo === "audio" ? [{ accion: "audio", refs: xs.map(refDe), ...resto }]
+  return campo !== "color" ? [{ accion: campo, refs: xs.map(refDe), ...resto }]
     : insCuerpos(xs, r => ({ accion: "color", refs: r, ...resto }), (sid, archivos) => ({ accion: "foto_color", sid, archivos, ...resto }));
 }
 
@@ -247,6 +282,7 @@ const COR_AYUDAS = {
   sombras: "Aclara u oscurece solo lo oscuro", temperatura: "De más frío (azul) a más cálido (naranja)",
   tinte: "De verde a magenta", intensidad: "Satura más lo apagado que lo que ya es vivo: no quema las pieles ni los cielos",
   nitidez: "Marca los bordes. Se ve al acabar de preparar la copia", ruido: "Limpia el grano de las tomas con poca luz. Se ve al acabar de preparar la copia",
+  vineta: "Oscurece los bordes para llevar la mirada al centro", grano: "Grano de película, solo en los clips. Se ve al acabar de preparar la copia",
 };
 
 /** Un deslizador que parte de cero (doble clic: vuelve a él). */
@@ -266,7 +302,8 @@ function corRango(campo, xs, refs, clave, etiqueta, { min, max, paso, texto = te
 
 /** Las secciones que añade al inspector, para los clips y fotos elegidos. */
 function corSecciones(xs, refs) {
-  const res = [insSeccion("color", "Color", corPanelColor(xs, refs))];
+  const res = [insSeccion("color", "Color", corPanelColor(xs, refs))], clips = xs.filter(x => x.tipo !== "foto");
+  if (clips.length) res.push(insSubseccion("optica", "Estabilizar y objetivo", corPanelOptica(clips, clips.map(refDe))));
   const suenan = xs.filter(x => x.tipo !== "foto" && (x.toma.ancla === "apertura" || insSonidoDe(x) !== "mudo"));
   if (suenan.length) res.push(insSubseccion("audio", "Mejorar el sonido", corPanelSonido(suenan, refs)));
   return res;
@@ -308,22 +345,66 @@ function corPanelColor(xs, refs) {
     v => { corCambiar("color", xs, refs, { look: v === "ninguno" ? null : v }); insVolcar(); })));
   if (look && look !== "ninguno") caja.append(corRango("color", xs, refs, "look_pct", "Cantidad", { min: 0, max: 100, paso: 1, neutro: COLOR.LOOK_PCT_DEFECTO,
     texto: v => `${v} %`, hacer: v => ({ look_pct: v }) }));
+  caja.append(corFilaLut(xs, refs));
+  const lut = insComun(xs, x => (insDe(x).color || {}).lut || "");
+  if (lut) caja.append(corRango("color", xs, refs, "lut_pct", "Cantidad de LUT", { min: 0, max: 100, paso: 1, neutro: COLOR.LOOK_PCT_DEFECTO,
+    texto: v => `${v} %`, hacer: v => ({ lut_pct: v }) }));
   for (const [k, etq, paso] of COR_BASICOS) caja.append(corRango("color", xs, refs, k, etq, { min: COLOR.RANGOS[k][0], max: COLOR.RANGOS[k][1], paso, ayuda: COR_AYUDAS[k] }));
   const ruedas = ins("div", "cor-ruedas");
   for (const [k, etq] of [["sombras", "Sombras"], ["medios", "Medios"], ["luces", "Luces"]]) ruedas.append(corRueda(xs, refs, k, etq));
   caja.append(insSubseccion("color_ruedas", "Ruedas de color", ruedas), insSubseccion("color_curva", "Curva", corCurva(xs, refs)),
-    insSubseccion("color_detalle", "Nitidez y ruido", ...[["nitidez", "Nitidez"], ["ruido", "Reducir ruido"]].map(([k, etq]) =>
+    insSubseccion("color_detalle", "Detalle y película", ...[["nitidez", "Nitidez"], ["ruido", "Reducir ruido"], ["vineta", "Viñeta"],
+      ...(xs.some(x => x.tipo !== "foto") ? [["grano", "Grano"]] : [])].map(([k, etq]) =>
       corRango("color", xs, refs, k, etq, { min: 0, max: 100, paso: 1, texto: String, ayuda: COR_AYUDAS[k] }))));
   corPedirPintado();
   return caja;
 }
 
+function corPanelOptica(xs, refs) {
+  const caja = ins("div", "ins-grupo");
+  caja.append(corRango("optica", xs, refs, "estabilizar", "Estabilizar", { min: 0, max: 100, paso: 5, texto: v => v ? String(v) : "No",
+    ayuda: "Suaviza el movimiento de la cámara; a cambio recorta un poco los bordes. Se ve al acabar de preparar la copia" }),
+  corRango("optica", xs, refs, "lente", "Ojo de pez", { min: 0, max: 100, paso: 1, texto: v => v ? String(v) : "No",
+    ayuda: "Endereza las líneas curvas del gran angular de la GoPro. Recorta un poco las esquinas" }));
+  return caja;
+}
+
+/** El selector de la LUT del proyecto, con «Añadir…» para elegir un fichero .cube. */
+function corFilaLut(xs, refs) {
+  if (COR.luts === null) { COR.luts = []; corPedirLuts(); }
+  const NINGUNA = "\t", OTRA = "\n";                     // ningún nombre de LUT puede llevarlos
+  const actual = insComun(xs, x => (insDe(x).color || {}).lut || NINGUNA);
+  const nombres = [...new Set([...COR.luts, ...xs.map(x => (insDe(x).color || {}).lut).filter(Boolean)])];
+  const fichero = ins("input"); fichero.type = "file"; fichero.accept = ".cube"; fichero.hidden = true;
+  fichero.addEventListener("change", async () => {
+    const f = fichero.files && fichero.files[0];
+    if (!f) return;
+    const { status, d } = await pedirSeguro("POST", "/api/lut_anadir", { nombre: f.name, texto: await f.text() });
+    if (status !== 200) { estadoLinea(`${f.name}: ${errores(d, status).join(" · ")}`, true); return; }
+    COR.luts = d.luts;
+    corCambiar("color", xs, refs, { lut: d.nombre }); insVolcar();
+  });
+  const sel = insSelectComun([[NINGUNA, "Ninguna"], ...nombres.map(n => [n, n]), [OTRA, "Añadir un fichero…"]], actual, v => {
+    if (v === OTRA) { sel.value = actual || ""; fichero.click(); return; }
+    corCambiar("color", xs, refs, { lut: v === NINGUNA ? null : v }); insVolcar();
+  });
+  const fila = insFila("LUT", sel, fichero);
+  fila.title = "Un aspecto en un fichero .cube, como los de DaVinci Resolve. Se guarda en la carpeta luts del proyecto y va encima de todo lo demás";
+  return fila;
+}
+
+async function corPedirLuts() {
+  const { status, d } = await pedirSeguro("GET", "/api/luts");
+  if (status === 200 && d.luts && d.luts.length) { COR.luts = d.luts; pintarInspector(); }
+}
+
 /** La corrección copiada como cambios que sustituyen todo lo que hubiera. */
 function corCompleta(c) {
-  const res = { curva: null, look: null, ruedas: {} };
+  const res = { curva: null, look: null, lut: null, ruedas: {}, curvas: {} };
+  for (const k of COLOR.CANALES) res.curvas[k] = (c.curvas && c.curvas[k]) || null;
   for (const k of Object.keys(COLOR.RANGOS)) res[k] = null;
   for (const k of COLOR.RUEDAS) res.ruedas[k] = (c.ruedas && c.ruedas[k]) || null;
-  return { ...res, ...c, ruedas: res.ruedas };
+  return { ...res, ...c, ruedas: res.ruedas, curvas: res.curvas };
 }
 
 /** Con qué se puede igualar: el de antes, el de después y, si hay varios, el primero de los elegidos. */
@@ -384,7 +465,8 @@ function corSvg(tag, atrs) { const e = document.createElementNS(COR_SVG, tag); f
 /** La curva de tonos: clic en ella añade un punto, arrastrarlo lo mueve y doble clic lo quita. */
 function corCurva(xs, refs) {
   const caja = ins("div", "cor-curva"), svg = corSvg("svg", { viewBox: "-4 -4 108 108", tabindex: "0", role: "group", "aria-label": "Curva de tonos" });
-  let p = ((insDe(xs[0]).color || {}).curva || [[0, 0], [1, 1]]).map(q => [...q]);
+  const leer = () => { const c = insDe(xs[0]).color || {}; return ((COR.canal === "todos" ? c.curva : (c.curvas || {})[COR.canal]) || [[0, 0], [1, 1]]).map(q => [...q]); };
+  let p = leer();
   for (const g of [25, 50, 75]) svg.append(corSvg("path", { d: `M${g} 0V100M0 ${g}H100`, class: "cor-rejilla" }));
   svg.append(corSvg("path", { d: "M0 100L100 0", class: "cor-rejilla" }));
   const linea = corSvg("path", { class: "cor-linea" }), puntos = corSvg("g", {});
@@ -397,7 +479,11 @@ function corCurva(xs, refs) {
     puntos.textContent = "";
     p.forEach(q => puntos.append(corSvg("circle", { cx: q[0] * 100, cy: 100 - q[1] * 100, r: 3 })));
   };
-  const guardar = () => { pintar(); corCambiar("color", xs, refs, { curva: p.map(q => q.map(z => Math.round(z * 1000) / 1000)) }); };
+  const guardar = () => {
+    pintar();
+    const v = p.map(q => q.map(z => Math.round(z * 1000) / 1000));
+    corCambiar("color", xs, refs, COR.canal === "todos" ? { curva: v } : { curvas: { [COR.canal]: v } });
+  };
   const en = ev => { const r = svg.getBoundingClientRect(); return [limitar(((ev.clientX - r.left) / r.width * 108 - 4) / 100, 0, 1), limitar(1 - ((ev.clientY - r.top) / r.height * 108 - 4) / 100, 0, 1)]; };
   const cerca = q => p.findIndex(z => Math.hypot(z[0] - q[0], z[1] - q[1]) < 0.07);
   corArrastrar(svg, ev => {
@@ -421,7 +507,10 @@ function corCurva(xs, refs) {
     };
   });
   svg.addEventListener("dblclick", ev => { const i = cerca(en(ev)); if (i > 0 && i < p.length - 1) { p.splice(i, 1); guardar(); } });
-  caja.append(svg, insBoton("Curva recta", () => { p = [[0, 0], [1, 1]]; guardar(); }));
+  svg.dataset.canal = COR.canal;
+  const canal = insSelect([["todos", "Todos los colores"], ["rojo", "Rojo"], ["verde", "Verde"], ["azul", "Azul"]], COR.canal,
+    v => { COR.canal = v; svg.dataset.canal = v; p = leer(); pintar(); });
+  caja.append(insFila("Canal", canal), svg, insBoton("Curva recta", () => { p = [[0, 0], [1, 1]]; guardar(); }));
   caja.title = "Clic en la curva: punto nuevo. Doble clic en un punto: quitarlo";
   pintar();
   return caja;

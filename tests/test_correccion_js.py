@@ -39,6 +39,13 @@ const res = {};
   sel("f1#0", "d1#1"); mover("Temperatura", 12); await disparar(); res.mezcla = editar();
   sel("f1#0"); res.fotoSinSonido = secciones().map(d => d.children[0].textContent).includes("Mejorar el sonido");
 
+  // --- óptica: solo los clips, y un cambio detrás de otro van juntos ---
+  await cargar(); fetches.length = 0; timers.length = 0;
+  sel("f1#0", "d1#1"); mover("Estabilizar", 50); mover("Ojo de pez", 30);
+  res.opticaLocal = run(`[L.items[1].toma.optica, L.items[1].toma.corregido.local]`);
+  await disparar(); res.optica = editar();
+  sel("f1#0"); res.fotoSinOptica = [secciones().map(d => d.children[0].textContent).includes("Estabilizar y objetivo"), !!fila("Viñeta"), !!fila("Grano")];
+
   // --- con el ratón apretado ni guarda ni repinta ---
   await cargar(); sel("d1#0"); timers.length = 0; fetches.length = 0;
   run(`INS.pulsado = true`); mover("Contraste", 10);
@@ -104,6 +111,8 @@ CASOS = [
     [{"look": "cine", "look_pct": 40}, {"look": None}],
     [{"look": "cine", "look_pct": 40}, {"look_pct": 100}],
     [{"look": "cine"}, {"look": "noche", "look_pct": 30}],
+    [{"lut": "x", "lut_pct": 40, "curvas": {"rojo": [[0, 0.1], [1, 1]]}}, {"lut": None, "curvas": {"rojo": None, "azul": [[0, 0], [1, 0.8]]}}],
+    [{"lut": "x"}, {"lut": "y", "lut_pct": 0, "vineta": 20, "grano": 0}],
     [{"curva": [[0, 0.1], [1, 1]]}, {"curva": [[0, 0], [1, 1]]}],
     [{}, {"curva": [[0, 0], [0.4, 0.3], [1, 1]], "nitidez": 20}],
 ]
@@ -145,6 +154,12 @@ class TestCorreccion(unittest.TestCase):
         self.assertEqual(r["mezcla"], [{"accion": "color", "refs": ["d1/B.mp4@20.0"], "cambios": {"temperatura": 12}},
                                        {"accion": "foto_color", "sid": "f1", "archivos": ["a.jpg"], "cambios": {"temperatura": 12}}])
         self.assertFalse(r["fotoSinSonido"])
+
+    def test_optica(self):
+        r = self.r
+        self.assertEqual(r["opticaLocal"], [{"estabilizar": 50, "lente": 30}, True])
+        self.assertEqual(r["optica"], [{"accion": "optica", "refs": ["d1/B.mp4@20.0"], "cambios": {"estabilizar": 50, "lente": 30}}])
+        self.assertEqual(r["fotoSinOptica"], [False, True, False])
 
     def test_arrastrando_ni_guarda_ni_repinta(self):
         self.assertEqual(self.r["pulsado"], [0, 0, True])

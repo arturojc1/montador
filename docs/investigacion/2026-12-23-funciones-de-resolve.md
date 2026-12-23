@@ -37,9 +37,10 @@ Estado: ✅ ya estaba · 🟢 hecho en esta fase · 🔜 siguiente · ⏳ despu�
 | Film Look Creator [Studio], LUT creativas | Aspectos con intensidad | ninguno | 🟢 |
 | Scopes: histograma, forma de onda, parade, vectorscopio | En pausa, sobre el fotograma que se ajusta | ninguno | 🟢 |
 | Antes / después | «Sin corregir» | ninguno | 🟢 |
-| Importar LUT `.cube` | Carpeta `luts/` del proyecto | ninguno | 🔜 |
-| Curvas por canal y Hue/Sat/Lum | Más curvas en el mismo editor | ninguno | 🔜 |
-| Viñeta y grano | Dentro de los aspectos | ninguno | 🔜 |
+| Importar LUT `.cube` | «LUT», con cantidad; carpeta `luts/` del proyecto | ninguno | 🟢 |
+| Curvas por canal | Selector de canal en «Curva» | ninguno | 🟢 |
+| Curvas Hue/Sat/Lum | Se puede en la misma LUT | ninguno | ⏳ |
+| Viñeta y grano | «Detalle y película» | ninguno | 🟢 |
 | Cualificadores HSL (tocar solo un color) | Se puede en la misma LUT | ninguno | ⏳ |
 | Power Windows y seguimiento | Máscaras; exige seguimiento | ninguno | ⏳ |
 | Nodos, HDR, Color Warper, ACES, RAW | Para etalonaje de cine; el material es de GoPro y móvil | — | ✖ |
@@ -49,9 +50,9 @@ Estado: ✅ ya estaba · 🟢 hecho en esta fase · 🔜 siguiente · ⏳ despu�
 | Función de Resolve | En Montador | Coste al reproducir | Estado |
 |---|---|---|---|
 | Enfoque | «Nitidez» | ninguno | 🟢 |
-| Reducción de ruido [Studio] | «Nitidez y ruido» (`hqdn3d`) | ninguno | 🟢 |
-| Estabilización | `vidstab`, en la copia corregida | ninguno | 🔜 |
-| Corrección de lente (ojo de pez de la GoPro) | `lenscorrection` | ninguno | 🔜 |
+| Reducción de ruido [Studio] | «Reducir ruido» (`hqdn3d`) | ninguno | 🟢 |
+| Estabilización | «Estabilizar» (`vidstab`, en la copia corregida) | ninguno | 🟢 |
+| Corrección de lente (ojo de pez de la GoPro) | «Ojo de pez» (`lenscorrection`) | ninguno | 🟢 |
 | Deflicker | Para timelapses | ninguno | ⏳ |
 | Super Scale, borrar objetos, retoque de cara [Studio] | Piden modelos de IA que no están instalados | — | ✖ |
 

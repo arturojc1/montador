@@ -13,7 +13,7 @@ Diseño: docs/superpowers/specs/2026-12-21-banco-de-fluidez-design.md.
   N5  N4 con cortes densos: clips de 1 compás de 2 pulsos (~1 s, el peor caso de cruces por minuto)
   N6  N5 con la interfaz cargada (la marca `interfaz_cargada` del segmento; la aplica la página, banco.js)
   N7  N0 con el color corregido en todos los clips (suena y se ve desde las copias corregidas)
-  N8  N5 con el color y el sonido corregidos en todos los clips
+  N8  N5 con todo corregido en todos los clips: color, viñeta, grano, sonido, estabilizar y ojo de pez
   F0  fotos sin efecto (como hoy)
   F1  fotos con zoom y fundidos explícitos
 
@@ -42,14 +42,14 @@ DESCRIPCION = {
     "N5": "todos los efectos con cortes de ~1 s",
     "N6": "como N5 con la interfaz cargada",
     "N7": "color corregido en todos los clips",
-    "N8": "como N5 con el color y el sonido corregidos",
+    "N8": "como N5 con color, grano, sonido y estabilizado",
     "F0": "fotos sin efecto (como hoy)",
     "F1": "fotos con zoom y fundidos",
 }
 EFECTOS_DEL_NIVEL = {"N1": ("fundido",), "N2": ("zoom",), "N3": ("ambiente",),
                      "N4": ("fundido", "zoom", "ambiente"), "N5": ("fundido", "zoom", "ambiente"),
                      "N6": ("fundido", "zoom", "ambiente"), "N7": ("color",),
-                     "N8": ("fundido", "zoom", "ambiente", "color", "audio"), "F1": ("fundido", "zoom")}
+                     "N8": ("fundido", "zoom", "ambiente", "color", "audio", "optica"), "F1": ("fundido", "zoom")}
 DENSOS = ("N5", "N6", "N8")          # los niveles de cortes de ~1 s
 PROXIES = ("normal", "240", "540")   # 540 es otro nombre de «normal» (los proxies de proxies/); 240 añade los ligeros
 DURACION_S = 60.0
@@ -77,7 +77,7 @@ def efectos_disponibles():
     op = getattr(elecciones, "OPCIONALES", ())
     return {"fundido": "fundido_img_entrada_s" in op and "fundido_img_salida_s" in op,
             "zoom": "zoom" in op and "zoom_pct" in op,
-            "ambiente": "sonido" in op, "color": "color" in op, "audio": "audio" in op,
+            "ambiente": "sonido" in op, "color": "color" in op, "audio": "audio" in op, "optica": "optica" in op,
             "fotos": hasattr(elecciones, "IMAGEN")}
 
 
@@ -92,6 +92,9 @@ def _campos_del_clip(efectos, i):
         c["sonido"] = "ambiente"
     if "color" in efectos:
         c["color"] = COLORES[i % len(COLORES)]
+    if "optica" in efectos:
+        c["optica"] = {"estabilizar": 40, "lente": 30}
+        c["color"] = dict(c.get("color") or {}, vineta=30, grano=40)       # el grano es lo que más pesa en la copia
     if "audio" in efectos:
         c["audio"] = {"graves_hz": 80, "ruido": 30, "compresor": 30}
     return c

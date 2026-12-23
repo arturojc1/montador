@@ -177,6 +177,9 @@ class TestResumen(unittest.TestCase):
                                                     "sonido corregido: corte de graves a 90 Hz, menos ruido, agudos +1,5 dB"])
         r = resumen([accion("a", "trozo color", [cambio(self.R, self.R, color=(c, None))])])
         self.assertEqual(r["filas"][0]["cambios"], ["sin corrección de color"])
+        r = resumen([accion("a", "trozo color", [cambio(self.R, self.R, color=(None, {"lut": "Teal", "lut_pct": 40, "vineta": 30, "curvas": {"rojo": [[0, 0], [1, 0.9]]}}))]),
+                     accion("b", "trozo optica", [cambio(self.R, self.R, optica=(None, {"estabilizar": 50, "lente": 20}))])])
+        self.assertEqual(r["filas"][0]["cambios"], ["color: viñeta +30, curva del rojo, LUT «Teal» al 40 %", "estabilizado al 50 %, ojo de pez corregido al 20 %"])
 
     def test_zoom_solo_modo_o_solo_porcentaje(self):
         r = resumen([accion("a", "trozo zoom", [cambio(self.R, self.R, zoom=("acercar", "alejar"))])])

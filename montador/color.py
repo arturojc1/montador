@@ -373,7 +373,7 @@ def anadir_lut(d, nombre, texto):
     """Guarda una LUT en el proyecto, comprobada, y devuelve su nombre. Si ya hay otra distinta con ese nombre, la nueva lleva un
     número: la que esté puesta en un clip no cambia."""
     interpretar_lut(texto)
-    base = re.sub(r"[/\\\x00-\x1f]", " ", re.sub(r"\.cube$", "", nombre, flags=re.I)).strip().lstrip(".").strip()[:70].strip() or "LUT"
+    base = re.sub(r"[/\\\x00-\x1f]", " ", re.sub(r"\.cube$", "", nombre, flags=re.I)).lstrip(". ")[:70].strip() or "LUT"
     carpeta = os.path.join(d, CARPETA_LUTS)
     os.makedirs(carpeta, exist_ok=True)
     for k in range(1, 1000):

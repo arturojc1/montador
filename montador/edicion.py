@@ -1504,7 +1504,8 @@ def resumen_linea(d):
                            **_efectos_visibles(f, foto=True), "descripcion": _descripcion_corta(idx, f["archivo"])}
                           for f in s.get("fotos", ())]
         segmentos.append(x)
-    return {"titulo": cuerpo.get("titulo", ""), "duracion_s": cuerpo.get("duracion_s"), "segmentos": segmentos}
+    luts = mod_color.luts(d)
+    return {"titulo": cuerpo.get("titulo", ""), "duracion_s": cuerpo.get("duracion_s"), "segmentos": segmentos, **({"luts": luts} if luts else {})}
 
 
 def ver_trozos(d, refs):

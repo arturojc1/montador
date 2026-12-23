@@ -80,9 +80,11 @@ bin/montador foto fundido-imagen REF… [--entrada S] [--salida S]
 bin/montador trozo color REF… [--exposicion N] [--contraste N] … [--look cine] | --auto | --igualar REF2 | --quitar
 bin/montador foto color REF… (igual que trozo color)
 bin/montador trozo audio REF… [--graves-hz HZ] [--ruido N] … | --preset voz|viento|ambiente | --quitar
+bin/montador trozo optica REF… [--estabilizar N] [--lente N] | --quitar            # de 0 a 100
+bin/montador lut [FICHERO.cube…]                                      # añade LUT al proyecto; sin ficheros, las lista
 ```
 
-La corrección de color y de sonido (secciones **«Color»** y **«Mejorar el sonido»** del inspector) se reproduce desde copias ya
+La corrección de color, de sonido y óptica (secciones **«Color»**, **«Mejorar el sonido»** y **«Estabilizar y objetivo»** del inspector) se reproduce desde copias ya
 corregidas del proxy, en `.cache/corregidos/` (hasta 2 GB; se pueden borrar: se rehacen), y se exporta sobre el original. La
 lista de funciones de edición, con lo hecho y lo pendiente, está en
 [docs/investigacion/2026-12-23-funciones-de-resolve.md](docs/investigacion/2026-12-23-funciones-de-resolve.md).

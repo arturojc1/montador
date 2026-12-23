@@ -205,10 +205,21 @@ se ve como estaba y la copia se prepara al parar.
   anterior o al siguiente. **Sin corregir** enseña el original para comparar. **Copiar** y **Pegar** llevan la corrección a
   otros clips.
 - **Aspecto:** cine, cálido, frío, vivo, película, atardecer, noche o blanco y negro, con su cantidad.
+- **LUT:** un aspecto en un fichero `.cube`, como los que se usan en DaVinci Resolve. «Añadir un fichero…» lo copia a la
+  carpeta `luts` del proyecto; va encima de todo lo demás, con su cantidad.
 - **Exposición, contraste, luces, sombras, temperatura, tinte, saturación e intensidad.** Doble clic en cualquiera lo
   devuelve a cero.
 - **Ruedas de color** para sombras, medios y luces (arrastra el punto; con Mayús, más fino) con su nivel debajo; **Curva**
-  (clic añade un punto, doble clic lo quita) y **Nitidez y ruido** (se ven cuando la copia está lista).
+  (clic añade un punto, doble clic lo quita), para todos los colores o solo para el rojo, el verde o el azul.
+- **Detalle y película:** nitidez, reducir ruido, viñeta (oscurece los bordes) y grano. Menos la viñeta, se ven cuando la
+  copia está lista. El grano es solo para los clips.
+
+### Estabilizar y corregir el objetivo
+En la misma parte del inspector, solo para los clips:
+
+- **Estabilizar** suaviza el movimiento de la cámara. Recorta un poco los bordes, más cuanto más subas; entre 30 y 60 suele
+  bastar. Se ve cuando la copia está lista, y al exportar esos clips tardan bastante más, porque se leen dos veces.
+- **Ojo de pez** endereza las líneas curvas del gran angular de la GoPro y recorta las esquinas. Se ve al momento.
 
 ### Mejorar el sonido
 Un clip con voz, en ambiente o en la apertura tiene la sección **Mejorar el sonido**: tres ajustes ya hechos (*Voz clara*,
@@ -216,8 +227,8 @@ Un clip con voz, en ambiente o en la apertura tiene la sección **Mejorar el son
 agudos, suavizar las eses e igualar volumen. Se oye al reproducir, en cuanto la copia está lista. No cambia cuánto suena el
 clip en el montaje: eso sigue siendo el volumen o el nivel.
 
-El montaje aplica las dos correcciones sobre el vídeo original, no sobre la copia. Por la línea de órdenes: `trozo color`,
-`foto color` y `trozo audio`.
+El montaje aplica todas las correcciones sobre el vídeo original, no sobre la copia. Por la línea de órdenes: `trozo color`,
+`foto color`, `trozo audio`, `trozo optica` y `lut` (añade ficheros `.cube`).
 
 ### Guardar
 Todo se guarda solo: los clics, al momento; lo que escribes, 400 ms después del último cambio, y un recorte

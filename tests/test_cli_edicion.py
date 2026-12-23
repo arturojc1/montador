@@ -330,7 +330,8 @@ class TestCliEdicion(te.Base):
                       "montador foto final", "montador foto compases",
                       "montador trozo volumen", "montador trozo duck", "montador trozo fundidos",
                       "montador trozo sonido", "montador trozo zoom", "montador trozo fundido-imagen",
-                      "montador foto zoom", "montador foto fundido-imagen"):
+                      "montador foto zoom", "montador foto fundido-imagen",
+                      "montador trozo color", "montador foto color", "montador trozo audio", "montador trozo optica"):
             self.assertIn(orden, md)
 
 
