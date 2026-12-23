@@ -1,0 +1,497 @@
+// Corrección de color y de sonido en la Línea: los paneles del inspector, el fotograma corregido al momento mientras se ajusta
+// en pausa, los scopes y la cola que prepara las copias corregidas. Va después de inspector.js; la fórmula está en color.js.
+//
+// Fluidez: reproduciendo no se calcula nada; cada clip corregido suena y se ve desde una copia ya hecha de su proxy
+// (corregidos.py), que cuesta lo mismo que cualquier otro. El lienzo solo existe en pausa y las copias se piden de una en una,
+// también solo en pausa.
+"use strict";
+
+const COR = {
+  volando: false, timer: 0, fallos: new Set(),       // la cola de copias; `fallos`: las que el motor no pudo hacer (no se repiten)
+  foto: null,                                        // {id, px: ImageData} el fotograma sin corregir que se está ajustando
+  pidiendo: null, espera: 0, visto: null,            // id en vuelo · temporizador · {x, t, id} lo último que se pintó en pausa
+  tabla: { clave: null, t: null },
+  raf: 0, sinCorregir: false, portapapeles: null,
+  ESPERA_COPIA_MS: 300, ESPERA_FOTOGRAMA_MS: 120,
+};
+
+// --- la cola de copias corregidas --------------------------------------------------------------------------------------
+
+/** La petición de la copia que le falta a un elemento, o null si no le falta ninguna. */
+function corPeticion(x) {
+  const d = insDe(x);
+  if (x.tipo === "foto") return d.id && d.color && !d.corregida && !d.local ? { archivo: d.archivo, color: d.color } : null;
+  const c = d.corregido, ligero = CAL.actual === "ligera";
+  if (!c || c.local || !d.proxy || c[ligero ? "ligera" : "normal"]) return null;
+  const p = { archivo: d.archivo, entrada_s: d.entrada_s, salida_s: d.salida_s, ligero };
+  if (d.color) p.color = d.color;
+  if (d.audio) p.audio = d.audio;
+  return p;
+}
+
+/** Las que faltan, empezando por el cabezal: [{x, p, id}]. */
+function corFaltan() {
+  const t = tiempoLinea(), k = Math.max(0, L.items.findIndex(x => t < x.fin)), res = [], vistas = new Set();
+  for (const x of [...L.items.slice(k), ...L.items.slice(0, k)]) {
+    const p = corPeticion(x), id = p && JSON.stringify(p);
+    if (p && !vistas.has(id) && !COR.fallos.has(id)) { vistas.add(id); res.push({ x, p, id }); }
+  }
+  return res;
+}
+
+function corLanzar() {
+  clearTimeout(COR.timer);
+  COR.timer = setTimeout(corSiguiente, COR.ESPERA_COPIA_MS);
+}
+
+async function corSiguiente() {
+  if (COR.volando || L.jugando || APP.cerrada) return;
+  const faltan = corFaltan();
+  if (!CAL.generando) textoCalidad(faltan.length ? `Preparando las correcciones: ${faltan.length === 1 ? "queda 1" : `quedan ${faltan.length}`}` : "");
+  if (!faltan.length) return;
+  const { p, id } = faltan[0];
+  COR.volando = true;
+  let r;
+  try { r = await pedirSeguro("POST", "/api/corregir", p); } finally { COR.volando = false; }
+  if (r.status === 200) {
+    // la línea puede haberse recargado mientras tanto: se le pone a quien siga pidiendo exactamente esta copia
+    for (const x of L.items) {
+      const q = corPeticion(x);
+      if (!q || JSON.stringify(q) !== id) continue;
+      if (x.tipo === "foto") x.foto.corregida = r.d.ruta;
+      else { x.toma.corregido[p.ligero ? "ligera" : "normal"] = r.d.ruta; x.toma.corregido.desde_s = r.d.desde_s; }
+    }
+    if (!L.jugando) pintarLinea();
+  } else {
+    COR.fallos.add(id);
+    estadoLinea(`La corrección de ${p.archivo} no se puede enseñar al reproducir: ${errores(r.d, r.status).join(" · ")}`, true);
+  }
+  corSiguiente();
+}
+
+// --- el fotograma que se ajusta ----------------------------------------------------------------------------------------
+
+function corLienzo() { return $("#lin-color"); }
+
+/** Lo llama `pintarLinea` al acabar: reproduciendo solo esconde el lienzo; en pausa decide si hace falta. */
+function corAlPintar(x, t) {
+  const c = corLienzo();
+  if (!c) return;
+  if (L.jugando) { if (!c.hidden) c.hidden = true; COR.visto = null; return; }
+  const d = x && insDe(x), hay = x && (x.tipo === "foto" ? d.id : d.proxy);
+  const seg_ = hay && x.tipo !== "foto" ? Math.round((d.entrada_s + (t - x.ini)) * 1000) / 1000 : null;
+  COR.visto = hay ? { x, t: seg_, id: `${d.archivo}@${seg_}` } : null;
+  corPedirPintado();
+}
+
+/** El vídeo o la foto que está a la vista. */
+function corDelante(x) { return x.tipo === "foto" ? $("#lin-foto") : L.delante; }
+
+/** Si lo que se ve ya lleva puesta la corrección que tiene ahora el elemento. */
+function corAlDia(x) {
+  const e = corDelante(x), d = insDe(x);
+  if (!e) return false;
+  if (x.tipo === "foto") return !(d.color && !d.corregida) && e.complete !== false;
+  const m = medioDe(d);
+  return !m.falta && !L.cambio && !e.seeking && e.dataset.src === url(rutaMedio(m.ruta));
+}
+
+/** Si lo que se ve no vale y hay que taparlo con el fotograma corregido aquí. */
+function corHaceFalta(x) {
+  if (COR.sinCorregir) return true;
+  if (corAlDia(x)) return false;
+  const e = corDelante(x);
+  return tieneColor(insDe(x).color) || !!(e && (e.dataset.src || "").includes("corregidos/"));
+}
+
+function corScope() { return document.getElementById("cor-scope"); }
+function corScopeVisible() { const s = corScope(); return !!s && !s.hidden && s.offsetParent !== null; }
+
+function corPedirPintado() {
+  if (COR.raf) return;
+  COR.raf = requestAnimationFrame(() => { COR.raf = 0; corPintar(); });
+}
+
+function corPintar() {
+  const c = corLienzo(), v = COR.visto;
+  if (!c) return;
+  if (!v || L.jugando) { c.hidden = true; return; }
+  const tapar = corHaceFalta(v.x);
+  if (!tapar) c.hidden = true;
+  if (!tapar && !corScopeVisible()) return;
+  if (!COR.foto || COR.foto.id !== v.id) { c.hidden = true; corPedirFotograma(v); return; }
+  const ent = COR.foto.px, col = insDe(v.x).color;
+  let sal = ent;
+  if (!COR.sinCorregir && tieneColor(col)) {
+    const clave = JSON.stringify(col);
+    if (COR.tabla.clave !== clave) COR.tabla = { clave, t: tablaColor(col) };
+    sal = new ImageData(ent.width, ent.height);
+    aplicarTabla(COR.tabla.t, ent.data, sal.data);
+  }
+  if (tapar) {
+    if (c.width !== ent.width || c.height !== ent.height) { c.width = ent.width; c.height = ent.height; }
+    c.getContext("2d").putImageData(sal, 0, 0);
+    const e = corDelante(v.x);
+    c.style.transform = e ? e.style.transform : "";
+    c.hidden = false;
+  }
+  if (corScopeVisible()) corPintarScope(corScope(), sal);
+}
+
+/** Pide el fotograma sin corregir cuando el cabezal se queda quieto (al arrastrarlo no se pide ninguno). */
+function corPedirFotograma(v) {
+  clearTimeout(COR.espera);
+  if (COR.pidiendo === v.id) return;
+  COR.espera = setTimeout(async () => {
+    COR.pidiendo = v.id;
+    const cuerpo = { archivo: insDe(v.x).archivo };
+    if (v.t !== null) cuerpo.t_s = v.t;
+    const { status, d } = await pedirSeguro("POST", "/api/fotograma", cuerpo);
+    const px = status === 200 ? await corPixeles(d.imagen) : null;
+    if (COR.pidiendo === v.id) COR.pidiendo = null;
+    if (!px) return;
+    COR.foto = { id: v.id, px };
+    if (COR.visto && COR.visto.id === v.id) corPedirPintado();
+  }, COR.ESPERA_FOTOGRAMA_MS);
+}
+
+function corPixeles(uri) {
+  return new Promise(res => {
+    const im = new Image();
+    im.onload = () => {
+      const c = document.createElement("canvas");
+      c.width = im.naturalWidth; c.height = im.naturalHeight;
+      const g = c.getContext("2d", { willReadFrequently: true });
+      g.drawImage(im, 0, 0);
+      res(g.getImageData(0, 0, c.width, c.height));
+    };
+    im.onerror = () => res(null);
+    im.src = uri;
+  });
+}
+
+// --- cambiar la corrección ---------------------------------------------------------------------------------------------
+
+/** `c` con `cambios` encima, como color.fundir (null quita el campo; en `ruedas`, rueda a rueda). */
+function fundirColor(c, cambios) {
+  const res = { ...(c || {}) };
+  for (const [k, v] of Object.entries(cambios)) {
+    if (v === null) { delete res[k]; if (k === "look") delete res.look_pct; }
+    else if (k === "ruedas") {
+      res.ruedas = { ...(res.ruedas || {}) };
+      for (const [n, w] of Object.entries(v)) if (w === null) delete res.ruedas[n]; else res.ruedas[n] = w;
+    } else res[k] = v;
+  }
+  return limpiarColor(res);
+}
+
+function fundirSonido(a, cambios) {
+  const res = { ...(a || {}), ...cambios };
+  for (const k of Object.keys(res)) if (!res[k]) delete res[k];
+  return res;
+}
+
+/** Aplica el cambio a lo que hay en memoria (el fotograma cambia al momento) y devuelve cómo deshacerlo. */
+function corLocal(campo, refs, cambios) {
+  const fundir = campo === "color" ? fundirColor : fundirSonido, antes = [];
+  for (const x of L.items) {
+    if (!refs.includes(refDe(x))) continue;
+    const d = insDe(x);
+    antes.push([d, { color: d.color, audio: d.audio, corregido: d.corregido, corregida: d.corregida, local: d.local }]);
+    const c = fundir(d[campo], cambios);
+    if (Object.keys(c).length) d[campo] = c; else delete d[campo];
+    // la copia que hubiera ya no vale; la nueva se pide cuando esté guardado
+    if (x.tipo === "foto") { delete d.corregida; d.local = true; }
+    else if (d.color || d.audio) d.corregido = { normal: null, ligera: null, desde_s: 0, local: true };
+    else delete d.corregido;
+  }
+  if (!L.jugando) pintarLinea();
+  return () => {
+    for (const [d, a] of antes) for (const k of Object.keys(a)) if (a[k] === undefined) delete d[k]; else d[k] = a[k];
+    if (!L.jugando) pintarLinea();
+  };
+}
+
+/** Un cambio de un control: se ve ya y se guarda, junto a los demás que haya pendientes, poco después del último. */
+function corCambiar(campo, xs, refs, cambios) {
+  const f = INS.campos[campo], sigue = f && f.sucio && f.refs.join("|") === refs.join("|");
+  const todo = sigue ? { ...f.valor, ...cambios } : { ...cambios };
+  if (sigue && f.valor.ruedas && cambios.ruedas) todo.ruedas = { ...f.valor.ruedas, ...cambios.ruedas };
+  const restaurar = corLocal(campo, refs, cambios);
+  if (campo === "color") corVer(xs);
+  insProgramar(campo, todo, refs, v => corCuerpos(campo, xs, { cambios: v }), restaurar);
+}
+
+function corCuerpos(campo, xs, resto) {
+  return campo === "audio" ? [{ accion: "audio", refs: xs.map(refDe), ...resto }]
+    : insCuerpos(xs, r => ({ accion: "color", refs: r, ...resto }), (sid, archivos) => ({ accion: "foto_color", sid, archivos, ...resto }));
+}
+
+function corAplicar(campo, xs, refs, resto) { insAplicarSelect(corCuerpos(campo, xs, resto), refs); }
+
+/** Al tocar el color de un clip que no está a la vista, el cabezal va a él: se ajusta lo que se ve. */
+function corVer(xs) {
+  if (L.jugando) return;
+  const t = tiempoLinea();
+  if (!xs.some(x => t >= x.ini - 1e-3 && t < x.fin)) buscarLinea((xs[0].ini + xs[0].fin) / 2);
+}
+
+// --- los paneles ---------------------------------------------------------------------------------------------------------
+
+function textoSigno(v) { return v > 0 ? `+${String(v).replace(".", ",")}` : String(v).replace("-", "−").replace(".", ","); }
+
+const COR_BASICOS = [["exposicion", "Exposición", 0.05], ["contraste", "Contraste", 1], ["luces", "Luces", 1], ["sombras", "Sombras", 1],
+  ["temperatura", "Temperatura", 1], ["tinte", "Tinte", 1], ["saturacion", "Saturación", 1], ["intensidad", "Intensidad", 1]];
+const COR_AYUDAS = {
+  exposicion: "Aclara u oscurece toda la imagen, en pasos de diafragma", luces: "Recupera o levanta solo lo claro (cielos, nieve)",
+  sombras: "Aclara u oscurece solo lo oscuro", temperatura: "De más frío (azul) a más cálido (naranja)",
+  tinte: "De verde a magenta", intensidad: "Satura más lo apagado que lo que ya es vivo: no quema las pieles ni los cielos",
+  nitidez: "Marca los bordes. Se ve al acabar de preparar la copia", ruido: "Limpia el grano de las tomas con poca luz. Se ve al acabar de preparar la copia",
+};
+
+/** Un deslizador que parte de cero (doble clic: vuelve a él). */
+function corRango(campo, xs, refs, clave, etiqueta, { min, max, paso, texto = textoSigno, neutro = 0, ayuda, hacer }) {
+  const r = ins("input", "ins-rango"), t = ins("span", "ins-valor"), de = x => (insDe(x)[campo] || {})[clave] ?? neutro;
+  const comun = insComun(xs, de);
+  r.type = "range"; r.min = String(min); r.max = String(max); r.step = String(paso);
+  r.value = String(de(xs[0])); t.textContent = comun === undefined ? "Varios" : texto(comun);
+  r.setAttribute("aria-label", etiqueta);
+  const poner = v => { r.value = String(v); t.textContent = texto(v); corCambiar(campo, xs, refs, hacer ? hacer(v) : { [clave]: v || null }); };
+  r.addEventListener("input", () => poner(Number(r.value)));
+  const f = insFila(etiqueta, r, t);
+  f.title = (ayuda ? `${ayuda}. ` : "") + "Doble clic: valor de partida";
+  f.addEventListener("dblclick", () => poner(neutro));
+  return f;
+}
+
+/** Las secciones que añade al inspector, para los clips y fotos elegidos. */
+function corSecciones(xs, refs) {
+  const res = [insSeccion("color", "Color", corPanelColor(xs, refs))];
+  const suenan = xs.filter(x => x.tipo !== "foto" && (x.toma.ancla === "apertura" || insSonidoDe(x) !== "mudo"));
+  if (suenan.length) res.push(insSubseccion("audio", "Mejorar el sonido", corPanelSonido(suenan, refs)));
+  return res;
+}
+
+function corPanelColor(xs, refs) {
+  const caja = ins("div", "ins-grupo cor"), hayColor = xs.some(x => insDe(x).color);
+  const aplicar = resto => corAplicar("color", xs, refs, resto);
+  // scope
+  const tipo = insSelect([["ninguno", "Ninguno"], ["histograma", "Histograma"], ["onda", "Forma de onda"], ["parade", "RGB por separado"], ["vector", "Vectorscopio"]],
+    corLeerScope(), v => { try { localStorage.setItem(COR_CLAVE_SCOPE, v); } catch (e) { /* sin almacenamiento */ } lienzo.hidden = v === "ninguno"; corPedirPintado(); });
+  const lienzo = ins("canvas", "cor-scope");
+  lienzo.id = "cor-scope"; lienzo.width = 256; lienzo.height = 128; lienzo.hidden = corLeerScope() === "ninguno";
+  lienzo.setAttribute("role", "img"); lienzo.setAttribute("aria-label", "Medidor de la imagen que se ve en pausa");
+  const fs = insFila("Medidor", tipo); fs.title = "Mide el fotograma que se ve en pausa";
+  caja.append(fs, lienzo);
+  // acciones
+  const botones = ins("div", "ins-botones");
+  const comparar = insBoton("Sin corregir", () => {
+    COR.sinCorregir = !COR.sinCorregir;
+    comparar.setAttribute("aria-pressed", String(COR.sinCorregir));
+    comparar.classList.toggle("activo", COR.sinCorregir);
+    corPedirPintado();
+  }, { titulo: "Enseña el fotograma sin la corrección, para comparar. Otro clic vuelve", activo: COR.sinCorregir });
+  comparar.setAttribute("aria-pressed", String(COR.sinCorregir));
+  botones.append(
+    insBoton("Automático", () => aplicar({ auto: true }), { titulo: "Mide la imagen y ajusta la exposición, el contraste y los blancos. Conserva el aspecto y el detalle" }),
+    comparar,
+    insBoton("Copiar", () => { COR.portapapeles = JSON.parse(JSON.stringify(insDe(xs[0]).color || {})); pintarInspector(); },
+      { titulo: "Copia toda la corrección de color", desactivado: xs.length > 1 || !hayColor }),
+    insBoton("Pegar", () => aplicar({ cambios: corCompleta(COR.portapapeles) }), { titulo: "Pone la corrección copiada, en lugar de la que haya", desactivado: !COR.portapapeles }),
+    insBoton("Quitar", () => aplicar({ quitar: true }), { titulo: "Quita toda la corrección de color", desactivado: !hayColor }));
+  caja.append(botones);
+  const vecinos = corVecinos(xs);
+  if (vecinos.length) caja.append(insFila("Igualar con", insSelect([["", "Elige un clip…"], ...vecinos], "", v => { if (v) aplicar({ igualar: v }); })));
+  // aspecto
+  const look = insComun(xs, x => (insDe(x).color || {}).look || "ninguno");
+  caja.append(insFila("Aspecto", insSelectComun([["ninguno", "Ninguno"], ...Object.entries(COLOR.LOOKS).map(([k, l]) => [k, l.nombre])], look,
+    v => { corCambiar("color", xs, refs, { look: v === "ninguno" ? null : v }); insVolcar(); })));
+  if (look && look !== "ninguno") caja.append(corRango("color", xs, refs, "look_pct", "Cantidad", { min: 0, max: 100, paso: 1, neutro: COLOR.LOOK_PCT_DEFECTO,
+    texto: v => `${v} %`, hacer: v => ({ look_pct: v }) }));
+  for (const [k, etq, paso] of COR_BASICOS) caja.append(corRango("color", xs, refs, k, etq, { min: COLOR.RANGOS[k][0], max: COLOR.RANGOS[k][1], paso, ayuda: COR_AYUDAS[k] }));
+  const ruedas = ins("div", "cor-ruedas");
+  for (const [k, etq] of [["sombras", "Sombras"], ["medios", "Medios"], ["luces", "Luces"]]) ruedas.append(corRueda(xs, refs, k, etq));
+  caja.append(insSubseccion("color_ruedas", "Ruedas de color", ruedas), insSubseccion("color_curva", "Curva", corCurva(xs, refs)),
+    insSubseccion("color_detalle", "Nitidez y ruido", ...[["nitidez", "Nitidez"], ["ruido", "Reducir ruido"]].map(([k, etq]) =>
+      corRango("color", xs, refs, k, etq, { min: 0, max: 100, paso: 1, texto: String, ayuda: COR_AYUDAS[k] }))));
+  corPedirPintado();
+  return caja;
+}
+
+/** La corrección copiada como cambios que sustituyen todo lo que hubiera. */
+function corCompleta(c) {
+  const res = { curva: null, look: null, ruedas: {} };
+  for (const k of Object.keys(COLOR.RANGOS)) res[k] = null;
+  for (const k of COLOR.RUEDAS) res.ruedas[k] = (c.ruedas && c.ruedas[k]) || null;
+  return { ...res, ...c, ruedas: res.ruedas };
+}
+
+/** Con qué se puede igualar: el de antes, el de después y, si hay varios, el primero de los elegidos. */
+function corVecinos(xs) {
+  const nombre = x => nombreSinExt(insDe(x).archivo), i = L.items.indexOf(xs[0]), j = L.items.indexOf(xs[xs.length - 1]), res = [];
+  if (i > 0) res.push([refDe(L.items[i - 1]), `El anterior (${nombre(L.items[i - 1])})`]);
+  if (j >= 0 && j + 1 < L.items.length) res.push([refDe(L.items[j + 1]), `El siguiente (${nombre(L.items[j + 1])})`]);
+  return res;
+}
+
+/** Arrastra con el ratón: `mover(dx, dy, ev)` en px desde donde se apretó. */
+function corArrastrar(el, empezar) {
+  el.addEventListener("pointerdown", ev => {
+    if (ev.button) return;
+    const mover = empezar(ev);
+    if (!mover) return;
+    ev.preventDefault();
+    el.focus({ preventScroll: true });
+    el.setPointerCapture(ev.pointerId);
+    const x0 = ev.clientX, y0 = ev.clientY, m = e => mover(e.clientX - x0, e.clientY - y0, e);
+    const fin = () => { el.removeEventListener("pointermove", m); el.removeEventListener("pointerup", fin); el.removeEventListener("pointercancel", fin); };
+    el.addEventListener("pointermove", m); el.addEventListener("pointerup", fin); el.addEventListener("pointercancel", fin);
+  });
+}
+
+function corRueda(xs, refs, k, etiqueta) {
+  const caja = ins("div", "cor-rueda"), disco = ins("div", "cor-disco"), punto = ins("span", "cor-punto"), nivel = ins("input", "ins-rango");
+  let v = [...(((insDe(xs[0]).color || {}).ruedas || {})[k] || [0, 0, 0])];
+  const pintar = () => { punto.style.left = `${50 + v[0] * 46}%`; punto.style.top = `${50 - v[1] * 46}%`; nivel.value = String(v[2]); };
+  const poner = n => {
+    const r = Math.hypot(n[0], n[1]), e = r > 1 ? 1 / r : 1;
+    v = [n[0] * e, n[1] * e, limitar(n[2], -1, 1)].map(z => Math.round(z * 1000) / 1000);
+    pintar();
+    corCambiar("color", xs, refs, { ruedas: { [k]: v.some(z => z) ? v : null } });
+  };
+  disco.tabIndex = 0; disco.setAttribute("role", "group"); disco.setAttribute("aria-label", `Rueda de ${etiqueta.toLowerCase()}: flechas para mover el color`);
+  disco.title = "Arrastra para teñir (con Mayús, más fino). Doble clic: al centro";
+  corArrastrar(disco, () => { const a = v, radio = disco.clientWidth / 2 || 40; return (dx, dy, ev) => { const s = (ev.shiftKey ? 0.15 : 0.5) / radio; poner([a[0] + dx * s, a[1] - dy * s, a[2]]); }; });
+  disco.addEventListener("dblclick", () => poner([0, 0, v[2]]));
+  disco.addEventListener("keydown", ev => {
+    const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[ev.key];
+    if (!d) return;
+    ev.preventDefault(); ev.stopPropagation();
+    poner([v[0] + d[0] * 0.02, v[1] + d[1] * 0.02, v[2]]);
+  });
+  nivel.type = "range"; nivel.min = "-1"; nivel.max = "1"; nivel.step = "0.01"; nivel.title = "Más oscuro o más claro. Doble clic: a cero";
+  nivel.setAttribute("aria-label", `Nivel de ${etiqueta.toLowerCase()}`);
+  nivel.addEventListener("input", () => poner([v[0], v[1], Number(nivel.value)]));
+  nivel.addEventListener("dblclick", () => poner([v[0], v[1], 0]));
+  disco.append(punto); caja.append(disco, nivel, ins("span", "cor-rueda-etq", etiqueta));
+  pintar();
+  return caja;
+}
+
+const COR_SVG = "http://www.w3.org/2000/svg";
+function corSvg(tag, atrs) { const e = document.createElementNS(COR_SVG, tag); for (const k of Object.keys(atrs)) e.setAttribute(k, atrs[k]); return e; }
+
+/** La curva de tonos: clic en ella añade un punto, arrastrarlo lo mueve y doble clic lo quita. */
+function corCurva(xs, refs) {
+  const caja = ins("div", "cor-curva"), svg = corSvg("svg", { viewBox: "-4 -4 108 108", tabindex: "0", role: "group", "aria-label": "Curva de tonos" });
+  let p = ((insDe(xs[0]).color || {}).curva || [[0, 0], [1, 1]]).map(q => [...q]);
+  for (const g of [25, 50, 75]) svg.append(corSvg("path", { d: `M${g} 0V100M0 ${g}H100`, class: "cor-rejilla" }));
+  svg.append(corSvg("path", { d: "M0 100L100 0", class: "cor-rejilla" }));
+  const linea = corSvg("path", { class: "cor-linea" }), puntos = corSvg("g", {});
+  svg.append(linea, puntos);
+  const pintar = () => {
+    const m = pendientesCurva(p);
+    let d = "";
+    for (let i = 0; i <= 50; i++) d += `${i ? "L" : "M"}${i * 2} ${(100 - 100 * limitar(valorCurva(p, m, i / 50), 0, 1)).toFixed(2)}`;
+    linea.setAttribute("d", d);
+    puntos.textContent = "";
+    p.forEach(q => puntos.append(corSvg("circle", { cx: q[0] * 100, cy: 100 - q[1] * 100, r: 3 })));
+  };
+  const guardar = () => { pintar(); corCambiar("color", xs, refs, { curva: p.map(q => q.map(z => Math.round(z * 1000) / 1000)) }); };
+  const en = ev => { const r = svg.getBoundingClientRect(); return [limitar(((ev.clientX - r.left) / r.width * 108 - 4) / 100, 0, 1), limitar(1 - ((ev.clientY - r.top) / r.height * 108 - 4) / 100, 0, 1)]; };
+  const cerca = q => p.findIndex(z => Math.hypot(z[0] - q[0], z[1] - q[1]) < 0.07);
+  corArrastrar(svg, ev => {
+    const q = en(ev);
+    let i = cerca(q);
+    if (i < 0) {
+      if (p.length >= COLOR.MAX_PUNTOS) return null;
+      i = p.findIndex(z => z[0] > q[0]);
+      if (i < 0) i = p.length;
+      if ((i > 0 && q[0] - p[i - 1][0] < 0.02) || (i < p.length && p[i][0] - q[0] < 0.02)) return null;
+      p.splice(i, 0, q);
+      guardar();
+    }
+    const punto = p[i];
+    return (dx, dy, e) => {
+      const k = p.indexOf(punto), z = en(e);
+      if (k < 0) return;
+      punto[0] = limitar(z[0], k > 0 ? p[k - 1][0] + 0.02 : 0, k + 1 < p.length ? p[k + 1][0] - 0.02 : 1);
+      punto[1] = z[1];
+      guardar();
+    };
+  });
+  svg.addEventListener("dblclick", ev => { const i = cerca(en(ev)); if (i > 0 && i < p.length - 1) { p.splice(i, 1); guardar(); } });
+  caja.append(svg, insBoton("Curva recta", () => { p = [[0, 0], [1, 1]]; guardar(); }));
+  caja.title = "Clic en la curva: punto nuevo. Doble clic en un punto: quitarlo";
+  pintar();
+  return caja;
+}
+
+const COR_SONIDO = [["ruido", "Reducir ruido", 0, 100, 1], ["eq_graves", "Graves", -12, 12, 0.5], ["eq_medios", "Medios", -12, 12, 0.5],
+  ["eq_agudos", "Agudos", -12, 12, 0.5], ["sibilancia", "Suavizar las eses", 0, 100, 1], ["compresor", "Igualar volumen", 0, 100, 1]];
+const COR_PRESETS = [["voz", "Voz clara"], ["viento", "Quitar viento"], ["ambiente", "Ambiente limpio"]];
+
+function corPanelSonido(xs, refs) {
+  const caja = ins("div", "ins-grupo"), hay = xs.some(x => x.toma.audio), botones = ins("div", "ins-botones");
+  for (const [k, nombre] of COR_PRESETS) botones.append(insBoton(nombre, () => corAplicar("audio", xs, refs, { preset: k }), { titulo: "Un ajuste de partida: sustituye lo que haya" }));
+  botones.append(insBoton("Quitar", () => corAplicar("audio", xs, refs, { quitar: true }), { titulo: "Quita toda la corrección del sonido", desactivado: !hay }));
+  caja.append(botones);
+  // el corte es 0 (sin corte) o de 40 a 300 Hz: el primer paso del deslizador es «sin corte»
+  caja.append(corRango("audio", xs, refs, "graves_hz", "Cortar graves", { min: 30, max: 300, paso: 10, neutro: 30, texto: v => v < 40 ? "No" : `${v} Hz`,
+    ayuda: "Quita el viento, los golpes y el motor", hacer: v => ({ graves_hz: v < 40 ? null : v }) }));
+  caja.append(insFila("Zumbido eléctrico", insSelectComun([["0", "No quitar"], ["50", "50 Hz (Europa)"], ["60", "60 Hz (América)"]],
+    insComun(xs, x => String((x.toma.audio || {}).zumbido || 0)), v => { corCambiar("audio", xs, refs, { zumbido: Number(v) || null }); insVolcar(); })));
+  for (const [k, etq, min, max, paso] of COR_SONIDO) caja.append(corRango("audio", xs, refs, k, etq, { min, max, paso, texto: min < 0 ? v => `${textoSigno(v)} dB` : String }));
+  caja.append(ins("p", "ins-ayuda", "Se oye al reproducir, en cuanto acaba de prepararse."));
+  return caja;
+}
+
+// --- scopes ----------------------------------------------------------------------------------------------------------------
+
+const COR_CLAVE_SCOPE = "estudio.cor.scope";
+function corLeerScope() {
+  try { const v = localStorage.getItem(COR_CLAVE_SCOPE); return ["ninguno", "histograma", "onda", "parade", "vector"].includes(v) ? v : "histograma"; }
+  catch (e) { return "histograma"; }
+}
+
+function corPintarScope(lienzo, im) {
+  const tipo = corLeerScope(), w = lienzo.width, h = lienzo.height, g = lienzo.getContext("2d");
+  if (tipo === "ninguno") return;
+  g.globalCompositeOperation = "source-over";
+  g.fillStyle = "#0c0c0d"; g.fillRect(0, 0, w, h);
+  const s = contarScope(tipo, im.data, im.width, w, h);
+  if (tipo === "histograma") {
+    let max = 1;
+    for (let i = 1; i < w - 1; i++) max = Math.max(max, s.r[i], s.g[i], s.b[i]);     // sin los extremos: el negro de las bandas lo aplastaría
+    g.globalCompositeOperation = "lighter";
+    for (const [c, color] of [[s.r, "#b03030"], [s.g, "#2f9a3c"], [s.b, "#3a62d0"]]) {
+      g.fillStyle = color; g.beginPath(); g.moveTo(0, h);
+      // con la media de los vecinos: al aclarar quedan niveles vacíos y se vería un peine
+      const media = i => (c[Math.max(0, i - 2)] + c[Math.max(0, i - 1)] + c[i] + c[Math.min(w - 1, i + 1)] + c[Math.min(w - 1, i + 2)]) / 5;
+      for (let i = 0; i < w; i++) g.lineTo(i + 0.5, h - Math.min(1, Math.sqrt(media(i) / max)) * (h - 4));
+      g.lineTo(w, h); g.fill();
+    }
+  } else {
+    const d = g.getImageData(0, 0, w, h), total = im.data.length / 4, k = tipo === "vector" ? 0.35 : 9000 / total * (tipo === "parade" ? 1 : 1.6);
+    const luz = n => n ? 60 + 195 * (1 - Math.exp(-n * k / 12)) : 0;
+    for (let i = 0; i < w * h; i++) {
+      if (!(s.r[i] || s.g[i] || s.b[i])) continue;
+      if (tipo === "vector") {
+        const m = Math.max(s.r[i], s.g[i], s.b[i]), l = luz(m / 60) / m;
+        d.data[i * 4] = s.r[i] * l; d.data[i * 4 + 1] = s.g[i] * l; d.data[i * 4 + 2] = s.b[i] * l;
+      } else {
+        const r = luz(s.r[i]), v = luz(s.g[i]), b = luz(s.b[i]);
+        d.data[i * 4] = r + (tipo === "parade" ? b * 0.3 : 0); d.data[i * 4 + 1] = v + (tipo === "parade" ? b * 0.4 : 0); d.data[i * 4 + 2] = b;
+      }
+    }
+    g.putImageData(d, 0, 0);
+  }
+  g.globalCompositeOperation = "source-over";
+  g.fillStyle = "rgba(255,255,255,.16)";
+  if (tipo === "vector") { g.fillRect(w / 2, 0, 1, h); g.fillRect(0, h / 2, w, 1); }
+  else if (tipo === "histograma") for (const q of [0.25, 0.5, 0.75]) g.fillRect(Math.round(w * q), 0, 1, h);
+  else for (const q of [0.25, 0.5, 0.75]) g.fillRect(0, Math.round(h * q), w, 1);
+}
+
+// al plegar o desplegar la sección, el medidor se pinta si hace falta
+document.addEventListener("toggle", ev => { if (ev.target && ev.target.closest && ev.target.closest("#inspector")) corPedirPintado(); }, true);

@@ -179,7 +179,7 @@ class TestCrear(Base):
     def test_por_defecto_todos_los_niveles(self):
         self.crear()
         ids = [s["id"] for s in _leer(self.destino, "proyecto.json")["segmentos"]]
-        self.assertEqual(ids, ["N0", "N1", "N2", "N3", "N4", "N5", "N6", "F0", "F1"])
+        self.assertEqual(ids, ["N0", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "F0", "F1"])
 
     def test_niveles_en_orden_y_sin_repetir(self):
         self.crear(niveles=["F0", "N0", "N0"])

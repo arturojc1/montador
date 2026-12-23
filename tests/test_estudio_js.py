@@ -4636,6 +4636,7 @@ class El {
   append(...c) { this.children.push(...c); }
   addEventListener(t, f) { this.oy[t] = f; }
   setAttribute() {}
+  contains() { return false; }
   remove() { this.quitado = true; }
   scrollIntoView() { this.visto = true; }
 }

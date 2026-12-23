@@ -262,7 +262,7 @@ function bancoDeriva(t) {
   }
   const v = L.delante;
   if (x && x.tipo === "video" && v && L.cargado.get(v) === x.clave && !v.paused && !v.seeking && v.readyState >= 2)
-    video = (v.currentTime - (x.toma.entrada_s + (t - x.ini))) * 1000;
+    video = (tiempoVideo(v) - (x.toma.entrada_s + (t - x.ini))) * 1000;
   return [audio, video];
 }
 
@@ -277,6 +277,8 @@ function bancoEfectosDe(seg) {
     zoom: tomas.filter(t => t.zoom && t.zoom !== "ninguno").length,
     fundido_img: tomas.filter(t => (t.fundido_img_entrada_s || 0) > 0 || (t.fundido_img_salida_s || 0) > 0).length,
     ambiente: tomas.filter(t => t.sonido === "ambiente").length,
+    color: tomas.filter(t => t.color && t.corregido && (t.corregido.normal || t.corregido.ligera)).length,
+    audio: tomas.filter(t => t.audio && t.corregido && (t.corregido.normal || t.corregido.ligera)).length,
     fotos_con_efecto: (seg.fotos || []).filter(f => f.zoom || f.fundido_img_entrada_s || f.fundido_img_salida_s).length,
   };
 }
@@ -379,6 +381,12 @@ async function bancoArrancar(par) {
   if (!(await bancoEsperarHasta(() => L.total > 0 && L.datos, 30000))) { bancoMensaje("Banco: la Línea está vacía", true); return; }
   const niveles = bancoNiveles(par);
   if (!niveles.length) { bancoMensaje("Banco: el proyecto no tiene segmentos de nivel (N0…F1): ¿es un banco?", true); return; }
+  // las copias corregidas se preparan antes de medir, como cuando se deja la Línea quieta
+  if (typeof corFaltan === "function" && corFaltan().length) {
+    bancoMensaje("Banco de fluidez: preparando las correcciones…");
+    corLanzar();
+    await bancoEsperarHasta(() => !COR.volando && !corFaltan().length, 600000, 500);
+  }
   BANCO.med = bancoMedidor(() => performance.now());
   BANCO.vivo = true;
   // la ruta de la op de guardado (la app y el servidor la conocen; la tabla de rutas de estudio.js, no)

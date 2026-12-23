@@ -94,6 +94,27 @@ function nombreCorto(ref) {
   return nombre.replace(/\.[^.]+$/, "") || sinEntrada;
 }
 
+const NOMBRES_COLOR = { exposicion: "exposición", contraste: "contraste", luces: "luces", sombras: "sombras", temperatura: "temperatura",
+  tinte: "tinte", saturacion: "saturación", intensidad: "intensidad", nitidez: "nitidez", ruido: "menos ruido" };
+const NOMBRES_LOOK = { cine: "cine", calido: "cálido", frio: "frío", vivo: "vivo", pelicula: "película", atardecer: "atardecer", noche: "noche", bn: "blanco y negro" };
+const NOMBRES_SONIDO = { graves_hz: "corte de graves", zumbido: "sin zumbido", ruido: "menos ruido", eq_graves: "graves", eq_medios: "medios",
+  eq_agudos: "agudos", sibilancia: "eses más suaves", compresor: "volumen igualado" };
+function conSigno(v) { const d = Number.isInteger(v) ? 0 : Number.isInteger(v * 10) ? 1 : 2; return `${v > 0 ? "+" : ""}${numeroComa(v, d)}`; }
+
+/** Lo que lleva una corrección de color, en una línea: «aspecto cine, contraste +12, ruedas». */
+function textoColor(c) {
+  const xs = c.look ? [`aspecto ${NOMBRES_LOOK[c.look] || c.look}${c.look_pct != null ? ` al ${numeroComa(c.look_pct, 0)} %` : ""}`] : [];
+  for (const k of Object.keys(NOMBRES_COLOR)) if (c[k]) xs.push(`${NOMBRES_COLOR[k]} ${conSigno(c[k])}`);
+  if (c.ruedas) xs.push("ruedas");
+  if (c.curva) xs.push("curva");
+  return xs.join(", ");
+}
+
+function textoSonido(a) {
+  return Object.keys(NOMBRES_SONIDO).filter(k => a[k]).map(k => NOMBRES_SONIDO[k]
+    + (k === "graves_hz" ? ` a ${a[k]} Hz` : k.startsWith("eq_") ? ` ${conSigno(a[k])} dB` : "")).join(", ");
+}
+
 /** Texto de un cambio de campo (antes -> después), o null si no se cuenta. */
 function textoCambio(campo, antes, despues) {
   const dB = v => `${numeroComa(v, 0)} dB`;
@@ -114,6 +135,8 @@ function textoCambio(campo, antes, despues) {
     case "zoom_pct": return `zoom ${numeroComa(despues == null ? 8 : despues, Number.isInteger(despues == null ? 8 : despues) ? 0 : 1)} %`;
     case "fundido_img_entrada_s": return despues ? `fundido de imagen de entrada ${numeroComa(despues)} s` : "sin fundido de imagen de entrada";
     case "fundido_img_salida_s": return despues ? `fundido de imagen de salida ${numeroComa(despues)} s` : "sin fundido de imagen de salida";
+    case "color": return despues ? `color: ${textoColor(despues)}` : "sin corrección de color";
+    case "audio": return despues ? `sonido corregido: ${textoSonido(despues)}` : "sin corrección de sonido";
     case "comentario": return despues ? "comentario" : "sin comentario";
     case "giro": return `girada ${despues || 0}°`;
     case "elegida": return despues ? "puesta" : "quitada";
@@ -241,6 +264,7 @@ const VERBOS_ORDEN = {
   "trozo mover": "Moviendo", "trozo dividir": "Dividiendo", "trozo ancla": "Anclando", "trozo comentario": "Comentando",
   "trozo volumen": "Ajustando el volumen de", "trozo duck": "Ajustando la música bajo", "trozo fundidos": "Ajustando los fundidos de",
   "trozo sonido": "Ajustando el sonido de", "trozo zoom": "Ajustando el zoom de", "trozo fundido-imagen": "Ajustando los fundidos de imagen de",
+  "trozo color": "Corrigiendo el color de", "foto color": "Corrigiendo el color de", "trozo audio": "Corrigiendo el sonido de",
   "foto zoom": "Ajustando el zoom de", "foto fundido-imagen": "Ajustando los fundidos de imagen de",
   "trozo ver": "Mirando", "trozo nuevo": "Añadiendo", "trozo sustituir": "Sustituyendo", "segmento material": "Mirando el material de", "segmento comprobar": "Comprobando", "foto orden": "Ordenando las fotos de",
   "foto estado": "Cambiando la foto", "foto girar": "Girando", "foto final": "Eligiendo la foto del cierre:",

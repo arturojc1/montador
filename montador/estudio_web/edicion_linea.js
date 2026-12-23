@@ -410,6 +410,7 @@ async function aplicarEdicion(cuerpo, refsAElegir) {
       nuevas.clear(); if (nueva) nuevas.add(nueva.ref);
     }
     quitarCuchilla();
+    EDL.porElegir = nuevas.size > 0;             // el inspector espera a la selección nueva en vez de vaciarse un instante
     limpiarSeleccion();                          // las claves son posicionales: tras recargar ya no valen
     await cargarLinea(null, st.seqNav);
     elegirPorRefs(nuevas);
@@ -417,11 +418,13 @@ async function aplicarEdicion(cuerpo, refsAElegir) {
     return true;
   } finally {
     EDL.ocupado = false;
+    if (EDL.porElegir) { EDL.porElegir = false; if (typeof pintarInspector === "function") pintarInspector(); }     // la recarga falló
   }
 }
 
 /** Elige en la línea recién cargada los clips con esas refs. */
 function elegirPorRefs(refs) {
+  EDL.porElegir = false;
   L.seleccion.clear(); L.ancla = null;
   for (const x of L.items) if (refs.has(refDe(x))) { L.seleccion.add(x.clave); L.ancla = L.ancla || x.clave; }
   pintarSeleccion();

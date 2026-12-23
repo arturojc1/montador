@@ -194,6 +194,31 @@ La Línea lo enseña aproximado, reproduciendo y también en pausa (la imagen de
 en baja es la referencia. Por la línea de órdenes: `trozo sonido`, `trozo zoom`, `trozo fundido-imagen`, `foto zoom` y
 `foto fundido-imagen` (ver el README).
 
+### Corregir el color
+Elige un clip o una foto (o varios) y abre la sección **Color** del inspector. En pausa, el cambio se ve al momento en el
+visor; al soltar se guarda y Montador prepara por detrás una copia corregida de ese trozo («Preparando las correcciones»,
+unos segundos por clip) para que al reproducir vaya igual de fluido que siempre. Si das al play antes de que acabe, ese clip
+se ve como estaba y la copia se prepara al parar.
+
+- **Medidor:** histograma, forma de onda, RGB por separado o vectorscopio del fotograma que se ve en pausa.
+- **Automático** mide la imagen y ajusta exposición, contraste y blancos. **Igualar con** acerca el color al del clip
+  anterior o al siguiente. **Sin corregir** enseña el original para comparar. **Copiar** y **Pegar** llevan la corrección a
+  otros clips.
+- **Aspecto:** cine, cálido, frío, vivo, película, atardecer, noche o blanco y negro, con su cantidad.
+- **Exposición, contraste, luces, sombras, temperatura, tinte, saturación e intensidad.** Doble clic en cualquiera lo
+  devuelve a cero.
+- **Ruedas de color** para sombras, medios y luces (arrastra el punto; con Mayús, más fino) con su nivel debajo; **Curva**
+  (clic añade un punto, doble clic lo quita) y **Nitidez y ruido** (se ven cuando la copia está lista).
+
+### Mejorar el sonido
+Un clip con voz, en ambiente o en la apertura tiene la sección **Mejorar el sonido**: tres ajustes ya hechos (*Voz clara*,
+*Quitar viento*, *Ambiente limpio*) y los controles sueltos: cortar graves, zumbido eléctrico, reducir ruido, graves, medios y
+agudos, suavizar las eses e igualar volumen. Se oye al reproducir, en cuanto la copia está lista. No cambia cuánto suena el
+clip en el montaje: eso sigue siendo el volumen o el nivel.
+
+El montaje aplica las dos correcciones sobre el vídeo original, no sobre la copia. Por la línea de órdenes: `trozo color`,
+`foto color` y `trozo audio`.
+
 ### Guardar
 Todo se guarda solo: los clics, al momento; lo que escribes, 400 ms después del último cambio, y un recorte
 arrastrado, al soltarlo. Cada pestaña dice «Guardado», «Guardando…» o «No guardado: motivo». Si un guardado se

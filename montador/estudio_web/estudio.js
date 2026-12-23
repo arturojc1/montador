@@ -2273,6 +2273,7 @@ async function cargarLinea(sid, nav) {
   pintarListaSegmentos();
   lanzarLigeros();
   refrescarPila();
+  if (typeof corLanzar === "function") corLanzar();
   if (typeof invalidarCajon === "function") invalidarCajon();
   // sonando no se busca nada: el reloj sigue y el repintado pone lo que haya ahora bajo el cabezal (si es el mismo clip no se
   // toca ni el vídeo ni la música; si la edición lo ha movido, la música no salta y la imagen cambia sin parpadeo)
@@ -2861,8 +2862,28 @@ const CAL = { actual: "normal", generando: false, intentado: false, instalado: f
 /** El proxy que se reproduce de una toma: el ligero si la calidad es «ligera» y existe; si no, el normal. */
 function proxyDe(tm) { return (CAL.actual === "ligera" && tm.proxy_ligero) || tm.proxy; }
 
-/** Los ligeros viven en `.cache/proxies-240/` pero se sirven como `proxies-240/` (no se expone `.cache`). */
-function rutaMedio(ruta) { return String(ruta).replace(/^\.cache\/proxies-240\//, "proxies-240/"); }
+/** Los ligeros viven en `.cache/proxies-240/` pero se sirven como `proxies-240/`, y las copias corregidas de
+ * `.cache/corregidos/` como `corregidos/` (no se expone `.cache`). */
+function rutaMedio(ruta) { return String(ruta).replace(/^\.cache\/(proxies-240|corregidos)\//, "$1/"); }
+
+/** Lo que se reproduce de una toma: su copia con el color y el sonido corregidos si ya está hecha, o su proxy. La copia es
+ * solo un trozo del clip: empieza en su segundo `desde`. `falta`: tiene correcciones y la copia aún no está. */
+function medioDe(tm) {
+  const c = tm.corregido, r = c && (CAL.actual === "ligera" ? c.ligera || c.normal : c.normal || c.ligera);
+  return r ? { ruta: r, desde: c.desde_s, falta: false } : { ruta: proxyDe(tm), desde: 0, falta: !!c };
+}
+
+/** El segundo del clip original en el que empieza el fichero que tiene `v`, y por dónde va, en segundos del clip. */
+function desdeDe(v) { return v._desde || 0; }
+function tiempoVideo(v) { return v.currentTime + desdeDe(v); }
+
+/** Si el vídeo de delante, con el clip `tm` en el segundo `t`, debe pasar a otra copia: porque la suya no llega a `t` o porque
+ * hay una corrección distinta ya lista (`libre`: en pausa o en un salto, que no corta nada). Un cambio de calidad no cuenta. */
+function copiaVieja(v, tm, t, libre) {
+  const tiene = v.dataset.src || "", m = medioDe(tm), src = url(rutaMedio(m.ruta)), corregida = s => s.includes("corregidos/");
+  if (tiene === src || !(corregida(tiene) || corregida(src))) return false;
+  return (libre && !m.falta) || t < desdeDe(v) || t > desdeDe(v) + v.duration + 0.1;
+}
 
 function faltanLigeros() { return L.items.some(x => x.tipo === "video" && x.toma.proxy && !x.toma.proxy_ligero); }
 
@@ -2941,14 +2962,14 @@ function instalarCalidad(estado) {
 
 /** Carga en `v` el proxy de `x` en su entrada (si no lo tiene ya), o `antes` segundos antes de ella. */
 function cargarEn(v, x, antes = 0) {
-  const src = url(rutaMedio(proxyDe(x.toma)));
+  const m = medioDe(x.toma), src = url(rutaMedio(m.ruta));
   // el de delante sigue con lo que tiene aunque cambie la calidad (no se corta); un precargado se recarga si cambió
   if (L.cargado.get(v) === x.clave && (v === L.delante || v.dataset.src === src)) return;
   L.cargado.set(v, x.clave);
-  if (v.dataset.src !== src) { v.dataset.src = src; v.src = src; }
+  if (v.dataset.src !== src) { v.dataset.src = src; v._desde = m.desde; v.src = src; }
   const fijar = () => {
     if (L.cargado.get(v) !== x.clave || (L.cambio && L.cambio.v === v && L.cambio.alineado)) return;      // ya colocado en su sitio por un salto
-    v.currentTime = Math.max(0, x.toma.entrada_s - antes);
+    v.currentTime = Math.max(0, x.toma.entrada_s - antes - desdeDe(v));
   };
   if (v.readyState >= 1) fijar(); else v.addEventListener("loadedmetadata", fijar, { once: true });
 }
@@ -3051,6 +3072,9 @@ function pintarLinea() {
     // mientras el saliente sigue delante con su imagen; solo cuando el entrante ya ha presentado un fotograma pasa
     // delante, y entonces se para el saliente. Ningún <video> se mueve (seek) por deriva mientras arranca.
     let v;
+    const desde = x.toma.entrada_s + (t - x.ini);
+    // otra copia del mismo clip (con su corrección nueva) entra como un clip más: por el vídeo de detrás, sin negro
+    if (L.delante && !L.cambio && L.cargado.get(L.delante) === x.clave && copiaVieja(L.delante, x.toma, desde, !L.jugando || forzar)) L.cargado.delete(L.delante);
     if (L.delante && L.cargado.get(L.delante) === x.clave) { v = L.delante; if (L.cambio) abandonarCambio(); }
     else if (L.cambio && L.cambio.clave === x.clave) v = L.cambio.v;
     else {
@@ -3078,7 +3102,6 @@ function pintarLinea() {
       }
     }
     const cambio = L.cambio && L.cambio.v === v ? L.cambio : null;
-    const desde = x.toma.entrada_s + (t - x.ini);
     v.hidden = false;
     const ef = efectoImagen(x, t);
     prepararCapa(v, L.jugando && !!ef);
@@ -3089,15 +3112,15 @@ function pintarLinea() {
         cambio.alineado = true;
         // en pausa, el cabezal manda con precisión (no el fotograma de la entrada, que puede estar a casi 0,5 s)
         const tol = L.jugando ? DERIVA_VIDEO : 0.05;
-        if (Math.abs(v.currentTime - desde) > tol) { v.currentTime = desde; reiniciarCambio(cambio); }
+        if (Math.abs(tiempoVideo(v) - desde) > tol) { v.currentTime = desde - desdeDe(v); reiniciarCambio(cambio); }
       }
     } else if (v.readyState >= 1) {
       // deriva en mitad de la toma: no durante el arranque (su latencia no es deriva), ni si ya está buscando; un
       // salto explícito (buscarLinea / scrub) siempre busca, y en pausa se sigue al cabezal con precisión
       const arrancando = L.jugando && !forzar && ahora < L.gracia;
       const tolerancia = L.jugando && !forzar ? DERIVA_VIDEO : 0.05;
-      if (!arrancando && (forzar || !v.seeking) && Math.abs(v.currentTime - desde) > tolerancia) {
-        v.currentTime = desde; L.gracia = ahora + GRACIA_MS;
+      if (!arrancando && (forzar || !v.seeking) && Math.abs(tiempoVideo(v) - desde) > tolerancia) {
+        v.currentTime = desde - desdeDe(v); L.gracia = ahora + GRACIA_MS;
       }
     }
     // tras un salto dentro del clip que se ve, mientras busca sigue en pantalla el fotograma de antes: ni se baja el velo
@@ -3168,7 +3191,7 @@ function pintarLinea() {
         if (natural && antes.tipo === "foto") img.style.transform = transformFoto(antes, antes.fin, efectoImagen(antes, antes.fin));
       }
       L.xDelante = x;
-      const src = url(`vistas/${x.foto.id}.jpg`);
+      const src = url(x.foto.corregida ? rutaMedio(x.foto.corregida) : `vistas/${x.foto.id}.jpg`);
       if (img.dataset.src !== src) {
         img.dataset.src = src; img.src = src;
         img.onload = img.onerror = () => { if (!L.jugando) pintarLinea(); };
@@ -3187,6 +3210,7 @@ function pintarLinea() {
   moverCabezalLinea(t);
   if (typeof actualizarCajon === "function") actualizarCajon(x);     // cajon.js carga después
   iconoPlayLinea();
+  if (typeof corAlPintar === "function") corAlPintar(x, t);         // correccion.js carga después
   // en pausa, un cambio de toma pendiente (seek del entrante sin acabar) se resuelve en los fotogramas siguientes; si no,
   // el visor se quedaría con la toma anterior hasta el siguiente gesto. Acaba al resolverse o al vencer CAMBIO_MAX_MS.
   // (lo mismo con un salto que aún busca, para acabar pintando su efecto)
@@ -3249,6 +3273,7 @@ function pausarLinea() {
   if (L.cambio) reiniciarCambio(L.cambio);
   $("#lin-audio").pause();
   pintarLinea();
+  if (typeof corLanzar === "function") corLanzar();
 }
 
 function pararLinea() { if (L.jugando) pausarLinea(); }

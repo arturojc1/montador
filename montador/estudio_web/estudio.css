@@ -412,6 +412,9 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .lin-pantalla video { background: #000; z-index: 1; }   /* el negro mantiene opaco el letterbox: el de detrás no se asoma */
 .lin-pantalla video.delante { z-index: 2; }      /* el de detrás se pinta igual (opacity 0 podría no componerse en WebKitGTK) */
 .lin-pantalla img { transform-origin: center; }
+/* el fotograma corregido mientras se ajusta (solo en pausa): encima del vídeo y de la foto, debajo del velo */
+.lin-pantalla canvas.lin-color { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; z-index: 2; pointer-events: none; }
+.lin-pantalla canvas.lin-color[hidden] { display: none; }
 /* el velo del fundido de imagen a negro de la vista previa: opacidad 0 salvo al reproducir un clip con fundido; encima de los dos <video> y la foto */
 .lin-negro { position: absolute; inset: 0; z-index: 3; background: #000; opacity: 0; pointer-events: none; }
 /* «ocultar V1» (solo la vista previa): una capa con el fondo del visor, sin tocar los <video> (nada de display/visibility) */
@@ -470,6 +473,25 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .ins-grupo { display: flex; flex-direction: column; gap: 4px; }
 .ins-botones { display: flex; gap: 6px; flex-wrap: wrap; }
 .ins-cuenta { font-weight: 700; }
+.ins-sec .ins-sec { border-top: 0; padding: 0; }
+.ins-sec .ins-sec > summary { font-weight: 400; color: var(--suave); min-height: 28px; padding: 0; }
+/* corrección de color: medidor, ruedas y curva */
+.cor-scope { width: 100%; aspect-ratio: 2 / 1; border-radius: var(--radio); background: var(--video); }
+.cor-scope[hidden] { display: none; }
+.cor-ruedas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.cor-rueda { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+.cor-rueda input { width: 100%; margin: 0; accent-color: var(--tinta); }
+.cor-rueda-etq { color: var(--suave); font-size: 12px; }
+/* rojo arriba, azul abajo a la derecha y verde abajo a la izquierda: como rgbRueda (color.js) y color.py */
+.cor-disco { position: relative; width: 100%; max-width: 110px; aspect-ratio: 1; border-radius: 50%; cursor: grab; touch-action: none;
+  background: radial-gradient(circle, #6b6b6b 0 8%, rgba(107, 107, 107, 0) 72%), conic-gradient(#c33, #b3b, #44c, #2aa, #3a3, #aa2, #c33); }
+.cor-disco:active { cursor: grabbing; }
+.cor-punto { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px #000; pointer-events: none; }
+.cor-curva { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.cor-curva svg { width: 100%; max-width: 260px; aspect-ratio: 1; background: var(--video); border-radius: var(--radio); touch-action: none; cursor: crosshair; overflow: visible; }
+.cor-rejilla { fill: none; stroke: rgba(255, 255, 255, .14); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.cor-linea { fill: none; stroke: #fff; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.cor-curva circle { fill: #fff; stroke: #000; stroke-width: 1; vector-effect: non-scaling-stroke; cursor: move; }
 .lin-actual { color: var(--suave); font-family: var(--dato); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lin-pie { padding: 8px 16px; box-sizing: border-box; min-height: 0; overflow: auto;
   max-height: calc(100vh - var(--alto-cabeza, 0px) - 206px);   /* en la altura natural, deja sitio a la zona (200) y al divisor (6) */

@@ -293,7 +293,7 @@ if (prueba === "integracion") {
          delante: va, cambio: null, cargado: new Map([[va, "N0#0"]]), items: [] },
     errores: () => ["x"],
     fijarCalidad: async () => {}, irA: async () => { llamadas.push("irA"); c.st.pestana = "linea"; return true; },
-    buscarLinea: t => { llamadas.push("buscar" + t); c.L.t = t; }, videosLinea: () => [va, vb],
+    buscarLinea: t => { llamadas.push("buscar" + t); c.L.t = t; }, videosLinea: () => [va, vb], tiempoVideo: v => v.currentTime,
     reproducirLinea: () => { llamadas.push("play"); const L = c.L; L.jugando = true; L.t0 = L.t; L.reloj0 = performance.now(); va.paused = false; c.audio.paused = false; },
     pausarLinea: () => { const L = c.L; if (L.jugando) { L.t = c.tiempoLinea(); L.jugando = false; llamadas.push("pausa"); } va.paused = true; c.audio.paused = true; },
     tiempoLinea: () => (c.L.jugando ? c.L.t0 + (performance.now() - c.L.reloj0) / 1000 : c.L.t),
@@ -312,7 +312,7 @@ if (prueba === "integracion") {
     ok(d.fotogramas.n >= 15, "fotogramas " + d.fotogramas.n);
     ok(d.fotogramas.p50 >= 30 && d.fotogramas.p50 <= 60, "p50 " + d.fotogramas.p50);
     ok(d.raf.n > 20 && d.perdidos.total > 15, "raf y perdidos " + JSON.stringify([d.raf.n, d.perdidos]));
-    igual(d.segmento.efectos, { zoom: 1, fundido_img: 1, ambiente: 0, fotos_con_efecto: 0 }, "efectos del segmento");
+    igual(d.segmento.efectos, { zoom: 1, fundido_img: 1, ambiente: 0, color: 0, audio: 0, fotos_con_efecto: 0 }, "efectos del segmento");
     igual(d.interfaz, null, "N0 sin interfaz cargada");
     ok(d.deriva_video_ms.n > 10 && d.deriva_audio_ms.n > 10, "deriva medida");
     ok(!JSON.stringify(posts).includes("NaN"), "sin NaN");
