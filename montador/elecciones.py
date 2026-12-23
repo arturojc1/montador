@@ -27,6 +27,7 @@ y, opcionales (OPCIONALES):
   fundido_img_entrada_s, fundido_img_salida_s   fundido de la imagen desde y hacia negro, de 0 a 1 s (sin campo: 0)
   color                corrección de color: {exposicion, contraste, ruedas, curva, look...} (ver color.py)
   audio                corrección del sonido propio: {graves_hz, ruido, compresor...} (ver audio.py)
+  optica               estabilizar y enderezar el gran angular: {estabilizar, lente} (ver optica.py)
   tras                 dónde va, fuera del orden cronológico: "inicio" (abre el segmento) o {archivo, entrada_s} (justo
                        después de ese trozo elegido; se busca el del mismo archivo con la entrada más cercana). Sin él,
                        o si ese trozo ya no está elegido, va en su hora. No se aplica a los anclados.
@@ -45,7 +46,7 @@ import os
 import re
 import tempfile
 
-from . import audio as mod_audio, color as mod_color
+from . import audio as mod_audio, color as mod_color, optica as mod_optica
 
 LEAD_VOZ = 0.25          # s de imagen antes de que empiece la frase en la toma de voz
 COLA_VOZ = 0.25          # s mínimos de imagen tras el final de la frase (caben la rampa del ducking y el fundido)
@@ -56,7 +57,7 @@ Trozo = dict
 CAMPOS = ("archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen")
 SONIDO = ("volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s", "sonido", "nivel_db", "audio")   # el sonido propio del clip
 IMAGEN = ("zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "color")   # zoom, fundidos y color de la imagen
-EFECTOS = SONIDO + IMAGEN
+EFECTOS = SONIDO + IMAGEN + ("optica",)      # la óptica (estabilizar, gran angular) es solo de los clips
 OPCIONALES = ("comentario", "tras") + EFECTOS
 SONIDOS = ("mudo", "ambiente", "voz")   # qué se oye del clip
 NIVEL_DEFECTO_DB = -12.0   # nivel del sonido «ambiente» (respecto a la música) si el trozo no dice otro
@@ -311,7 +312,8 @@ def _sonido_invalido(t):
     for k in ("fundido_entrada_s", "fundido_salida_s"):
         if k in t and not (_num_finito(t[k]) and 0 <= t[k] <= FUNDIDO_MAX_S):
             return f"{k}: el fundido debe ser un número entre 0 y {FUNDIDO_MAX_S:g} s"
-    return (mod_audio.invalido(t["audio"]) if "audio" in t else None) or _imagen_invalida(t)
+    return ((mod_audio.invalido(t["audio"]) if "audio" in t else None) or (mod_optica.invalido(t["optica"]) if "optica" in t else None)
+            or _imagen_invalida(t))
 
 
 def validar(trozos, tramo, voces=()):
@@ -479,7 +481,7 @@ def limpiar(trozos):
         for k in EFECTOS:
             if k in t:
                 x[k] = t[k]
-        for k, mod in (("color", mod_color), ("audio", mod_audio)):
+        for k, mod in (("color", mod_color), ("audio", mod_audio), ("optica", mod_optica)):
             if k in x:
                 x[k] = mod.limpio(x[k])
                 if not x[k]:

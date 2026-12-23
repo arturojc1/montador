@@ -1,4 +1,4 @@
-"""Copias corregidas para la vista previa: el trozo del proxy que usa una toma, con su corrección de color y de sonido ya
+"""Copias corregidas para la vista previa: el trozo del proxy que usa una toma, con su corrección de color, de sonido y óptica ya
 puesta, en .cache/corregidos/. Reproducirlas cuesta lo mismo que un proxy, así que corregir no quita fluidez.
 
 Cada copia cubre el rango de la toma con un margen y se nombra con la huella de todo lo que la define: si algo cambia es
@@ -13,27 +13,30 @@ import tempfile
 import threading
 import time
 
-from . import audio, color, elecciones, proxies
+from . import audio, color, elecciones, optica, proxies, render
 
-VERSION = 1
+VERSION = 2
 CARPETA = os.path.join(".cache", "corregidos")
-MARGEN_S = 1.0            # la página arranca cada clip un poco antes de su entrada
-PASO_S = 2                # el rango se redondea a segundos pares: recortar un poco no obliga a rehacer la copia
 TOPE_BYTES = 2 * 1024 ** 3
 FOTOGRAMA_LADO = 768
+PROXY_W, PROXY_H = 768, 432
 _CERROJO = threading.Lock()
 
 
 def _correccion(t):
-    """{color, audio} de la toma o foto que cambian algo, o {}."""
-    res = {}
-    c = color.limpio(t["color"]) if t.get("color") else {}
-    a = audio.limpio(t["audio"]) if t.get("audio") else {}
-    if c:
-        res["color"] = c
-    if a:
-        res["audio"] = a
-    return res
+    """{color, audio, optica} de la toma o foto que cambian algo, o {}."""
+    return {k: c for k, mod in (("color", color), ("audio", audio), ("optica", optica)) if t.get(k) and (c := mod.limpio(t[k]))}
+
+
+def _huella_lut(d, c):
+    """Lo que distingue a la LUT de la corrección `c` (None sin ella): si el fichero cambia, es otra copia."""
+    if not (c or {}).get("lut"):
+        return None
+    try:
+        st = os.stat(color.ruta_lut(d, c["lut"]))
+        return [st.st_size, st.st_mtime_ns]
+    except (ValueError, OSError):
+        return "falta"
 
 
 def _huella(d, rel, resto):
@@ -41,10 +44,18 @@ def _huella(d, rel, resto):
     return hashlib.sha256(json.dumps([VERSION, rel, st.st_size, st.st_mtime_ns, resto], sort_keys=True).encode()).hexdigest()[:20]
 
 
-def _rango(toma, dur):
-    a = max(math.floor((toma["entrada_s"] - MARGEN_S) / PASO_S) * PASO_S, 0)
-    b = math.ceil((toma["salida_s"] + MARGEN_S) / PASO_S) * PASO_S
-    return a, min(b, dur) if dur else b
+def _marco(e, W, H):
+    """Dónde está la imagen del clip dentro de su proxy de W×H, que la lleva entera con bandas negras: (ancho, alto, esquina).
+    Las correcciones son de la imagen, no de las bandas. `esquina`: ver color.filtros (un 4:3 se ve recortado a 16:9)."""
+    w, h = proxies.dimensiones(e)
+    a = w / h if w and h else W / H
+    if abs(a - 16 / 9) < 0.02:
+        return W, H, 1.0
+    pw, ph = (min(round(H * a / 2) * 2, W), H) if a < W / H else (W, min(round(W / a / 2) * 2, H))
+    if a < render.HORIZONTAL_MIN:
+        return pw, ph, 1.0
+    vw, vh = min(pw, ph * 16 / 9), min(ph, pw * 9 / 16)
+    return pw, ph, math.hypot(pw, ph) / math.hypot(vw, vh)
 
 
 def _origen(d, e, ligero):
@@ -58,8 +69,9 @@ def plan(d, e, toma, ligero=False):
     origen = _origen(d, e, ligero) if cor and e else None
     if not origen:
         return None
-    a, b = _rango(toma, e.get("duracion_s"))
-    h = _huella(d, origen, [a, b, cor])
+    a, b = optica.ventana(toma["entrada_s"], toma["salida_s"], e.get("duracion_s"))
+    lut = _huella_lut(d, cor.get("color"))
+    h = _huella(d, origen, [a, b, cor, *([lut] if lut else [])])
     return {"rel": os.path.join(CARPETA, h + ".mp4"), "desde_s": a, "hasta_s": b, "origen": origen, "correccion": cor}
 
 
@@ -126,18 +138,38 @@ def hacer(d, e, toma, ligero=False):
     destino = os.path.join(d, p["rel"])
     with _CERROJO:                         # de una en una: la edición no compite con ella
         if not _usar(destino):
-            alto = proxies.LIGERO_H if ligero else 432
             cor = p["correccion"]
-            vf, af = color.filtros(cor.get("color"), alto), audio.filtros(cor.get("audio"))
-            _ffmpeg(destino, ["-threads", "2", "-ss", f"{p['desde_s']:g}", "-i", os.path.join(d, p["origen"]),
-                              "-t", f"{p['hasta_s'] - p['desde_s']:.3f}", "-map", "0:v:0", "-map", "0:a:0?",
+            entrada = ["-ss", f"{p['desde_s']:g}", "-t", f"{p['hasta_s'] - p['desde_s']:.3f}", "-i", os.path.join(d, p["origen"])]
+            trf = []
+            try:
+                vf, af = _filtros_video(d, e, cor, entrada, ligero, trf), audio.filtros(cor.get("audio"))
+                _ffmpeg(destino, ["-threads", "2", *entrada, "-map", "0:v:0", "-map", "0:a:0?",
                               *(["-vf", ",".join(vf)] if vf else []), *(["-af", ",".join(af)] if af else []),
                               "-c:v", "libx264", "-preset", "superfast", "-crf", "21", "-bf", "0", "-g", "12",
                               "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
                               "-color_range", "tv", "-threads", "3", "-c:a", "aac", "-b:a", "128k", "-ac", "2",
                               "-movflags", "+faststart", "-map_metadata", "-1"])
+            finally:
+                for f in trf:
+                    os.unlink(f)
             _podar(os.path.dirname(destino), destino)
     return {"ruta": p["rel"], "desde_s": p["desde_s"]}
+
+
+def _filtros_video(d, e, cor, entrada, ligero, borrar):
+    """Los filtros de imagen de la copia: óptica y color sobre la imagen sin sus bandas, que se vuelven a poner al final. El
+    fichero con el movimiento medido se apunta en `borrar`."""
+    W, H = (proxies.LIGERO_W, proxies.LIGERO_H) if ligero else (PROXY_W, PROXY_H)
+    pw, ph, esquina = _marco(e, W, H)
+    recorte = [f"crop={pw}:{ph}"] if (pw, ph) != (W, H) else []
+    o = cor.get("optica") or {}
+    antes = recorte + optica.filtros_lente(o)
+    vf = list(antes)
+    if o.get("estabilizar"):
+        borrar.append(optica.medir(entrada, antes, tempfile.gettempdir(), ("-threads", "2")))
+        vf.append(optica.filtro_mover(o, borrar[-1], pw, e.get("fps") or 25))
+    vf += color.filtros(color.con_lut(d, cor.get("color")), ph, esquina)
+    return (vf + [f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black"] if recorte else vf) if vf else []
 
 
 # --- fotos ----------------------------------------------------------------------------------------------------------------
@@ -148,7 +180,8 @@ def plan_foto(d, fid, c):
     vista = os.path.join("vistas", fid + ".jpg")
     if not c or not os.path.isfile(os.path.join(d, vista)):
         return None
-    return os.path.join(CARPETA, _huella(d, vista, [c]) + ".jpg")
+    lut = _huella_lut(d, c)
+    return os.path.join(CARPETA, _huella(d, vista, [c, *([lut] if lut else [])]) + ".jpg")
 
 
 def estado_foto(d, fid, c):
@@ -165,7 +198,7 @@ def hacer_foto(d, fid, c):
     with _CERROJO:
         if not _usar(destino):
             _ffmpeg(destino, ["-i", os.path.join(d, "vistas", fid + ".jpg"), "-frames:v", "1", "-vf",
-                              ",".join(color.filtros_foto(color.limpio(c), 900) + ["format=yuvj420p"]), "-q:v", "3", "-update", "1"])
+                              ",".join(color.filtros_foto(color.con_lut(d, color.limpio(c)), 900) + ["format=yuvj420p"]), "-q:v", "3", "-update", "1"])
             _podar(os.path.dirname(destino), destino)
     return {"ruta": rel}
 

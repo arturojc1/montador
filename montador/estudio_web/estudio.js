@@ -9,7 +9,7 @@
 
 const CAMPOS = ["archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen", "comentario", "tras",
   "volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s",
-  "sonido", "nivel_db", "zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "color", "audio"];     // lo que guarda el autoguardado de Escenas: lo que no esté aquí se borraría
+  "sonido", "nivel_db", "zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "color", "audio", "optica"];     // lo que guarda el autoguardado de Escenas: lo que no esté aquí se borraría
 const RETARDO_VISTA = 350;   // ms tras el último cambio antes de pedir /vista
 const EPS = 0.005;
 const MARGEN_2C = 0.05;      // s de holgura al dimensionar n compases (como elecciones.MARGEN_2C)
@@ -120,10 +120,11 @@ function rutaAOp(metodo, ruta, cuerpo) {
     if (get && area === "previa") return { op: "previa_al_dia", args: {} };
     if (get && area === "tiempos_render") return { op: "tiempos_render", args: {} };
     if (get && area === "estado") return { op: "estado", args: {} };
+    if (get && area === "luts") return { op: "luts", args: {} };
     if (post && area === "editar") return { op: "editar", args: c };
     if (post && area === "deshacer") return { op: "deshacer", args: c };
     if (post && area === "rehacer") return { op: "rehacer", args: c };
-    if (post && (area === "fotograma" || area === "corregir")) return { op: area, args: c };
+    if (post && ["fotograma", "corregir", "lut", "lut_anadir"].includes(area)) return { op: area, args: c };
     if (get && area === "picos") {
       const audio = new URLSearchParams(consulta).get("audio");
       return audio == null ? null : { op: "picos", args: { audio } };

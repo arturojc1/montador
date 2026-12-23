@@ -1,10 +1,20 @@
 """Proxies ligeros (426×240) para previsualizar en equipos lentos: .cache/proxies-240/<mismo nombre que el normal>.mp4."""
 import os
+import re
 
 from . import catalogo, elecciones
 
 LIGERO_W, LIGERO_H = 426, 240
 CARPETA = os.path.join(".cache", "proxies-240")
+
+
+def dimensiones(e):
+    """(ancho, alto) de la entrada del catálogo según su `resolucion` («5120x3840») y su rotación, o (None, None)."""
+    m = re.fullmatch(r"(\d+)x(\d+)", str(e.get("resolucion") or ""))
+    if not m:
+        return None, None
+    w, h = int(m.group(1)), int(m.group(2))
+    return (h, w) if abs(int(e.get("rotacion") or 0)) % 180 == 90 else (w, h)
 
 
 def _destino_rel(proxy_rel):

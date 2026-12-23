@@ -27,7 +27,7 @@ import sys
 import tempfile
 import time
 
-from . import catalogo, elecciones, fotos, mlt, musica, proyecto, render
+from . import catalogo, color, elecciones, fotos, mlt, musica, proyecto, render
 from .render import FPS
 
 PICO_MAX_DB = -1.0
@@ -174,6 +174,9 @@ def preparar(d, p=None, solo=None):
                 raise ValueError(f"tipo de segmento desconocido: {seg.get('tipo')!r}")
             if not tramo.get("ruta") or not os.path.isfile(tramo["ruta"]):
                 raise ValueError(f"no encuentro la canción «{tramo.get('cancion')}» ({tramo.get('ruta')})")
+            for t in (*edl.get("tomas", ()), *edl.get("fotos", ())):
+                if t.get("color"):
+                    t["color"] = color.con_lut(d, t["color"])
         except ValueError as e:
             msg = str(e)
             pref = f"segmento «{sid}»: "
@@ -199,6 +202,7 @@ def _fuentes(x):
     rutas = [x["tramo"]["ruta"]]
     rutas += [c["ruta"] for c in x["edl"].get("tomas", [])]
     rutas += [f["ruta"] for f in x["edl"].get("fotos", []) if x["edl"]["tipo"] == "fotos"]
+    rutas += sorted({t["color"]["lut_ruta"] for k in ("tomas", "fotos") for t in x["edl"].get(k, []) if (t.get("color") or {}).get("lut_ruta")})
     res = {}
     for r in rutas:
         st = os.stat(r)

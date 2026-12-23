@@ -9,7 +9,8 @@ Operaciones (op: args):
   linea: {}                    vista_foto: {fid} -> {"ruta": "vistas/<fid>.jpg"} (relativa al proyecto)
   picos: {audio: "audio/<f>.mp3"} -> {"picos": "audio/<f>.picos"} (los genera si faltan; ver picos.py)
   fotograma: {archivo, t_s?} -> {imagen: "data:image/jpeg;base64,…"}   (sin corregir; de un vídeo, en t_s del clip)
-  corregir: {archivo, entrada_s, salida_s, color?, audio?, ligero?} -> {ruta, desde_s}   (la copia corregida; ver corregidos.py)
+  corregir: {archivo, entrada_s, salida_s, color?, audio?, optica?, ligero?} -> {ruta, desde_s}   (la copia corregida; ver corregidos.py)
+  luts: {} -> {luts: [nombre]}; lut: {nombre} -> {nombre, tabla}; lut_anadir: {nombre, texto} -> {nombre, luts}   (LUT .cube del proyecto)
             {archivo, color} -> {ruta}   (de una foto)
   banco_guardar: {corrida, nivel, datos} -> {ruta}   (el modo banco de la página; solo en un proyecto `banco: true`)
   estado: {} -> {ficheros: {rel: rev}, conjuntos: {musica, proyecto}}   (el sondeo del estudio web; no escribe)
@@ -30,15 +31,6 @@ import threading
 from . import catalogo, corregidos, elecciones, fotos as mod_fotos, musica, picos as mod_picos, propuesta, proxies, proyecto, revision, voces
 
 MAX_PUNTOS_ENERGIA = 400
-
-
-def _dimensiones_catalogo(e):
-    """(ancho, alto) de la entrada según su `resolucion` («5120x3840») y su rotación, o (None, None)."""
-    m = re.fullmatch(r"(\d+)x(\d+)", str(e.get("resolucion") or ""))
-    if not m:
-        return None, None
-    w, h = int(m.group(1)), int(m.group(2))
-    return (h, w) if abs(int(e.get("rotacion") or 0)) % 180 == 90 else (w, h)
 
 
 CAMBIADO_FUERA = "ha cambiado fuera del estudio"
@@ -588,12 +580,12 @@ class Api:
                     x["apertura_s"] = r.get("apertura_s", 0.0)
                     for tm in r["tomas"]:
                         c = idx.get(tm["archivo"]) or {}
-                        w, h = _dimensiones_catalogo(c)
+                        w, h = proxies.dimensiones(c)
                         x["tomas"].append({**SONIDO_POR_DEFECTO, **EFECTOS_POR_DEFECTO, **tm,
                                            "sonido": elecciones.sonido_de(tm), "proxy": elecciones._proxy(self.d, c),
                                            "proxy_ligero": proxies.ruta_ligero(self.d, c) if c else None,
                                            **({"corregido": corregidos.estado(self.d, c, tm)}
-                                              if c and (tm.get("color") or tm.get("audio")) else {}),
+                                              if c and (tm.get("color") or tm.get("audio") or tm.get("optica")) else {}),
                                            "aspecto": (w / h if w and h else None), "hoja": self._hoja(c),
                                            "duracion_clip_s": c.get("duracion_s"),
                                            "descripcion": c.get("descripcion", "")})
@@ -648,10 +640,11 @@ class Api:
 
     def corregir(self, a):
         """Op `corregir`: hace (si falta) la copia corregida de una toma o de una foto y dice cuál es."""
-        from . import audio as mod_audio, color as mod_color
+        from . import audio as mod_audio, color as mod_color, optica as mod_optica
         e = self._del_catalogo(a.get("archivo"))
-        t = {k: a[k] for k in ("color", "audio") if a.get(k)}
-        malo = (mod_color.invalido(t["color"]) if "color" in t else None) or (mod_audio.invalido(t["audio"]) if "audio" in t else None)
+        mods = {"color": mod_color, "audio": mod_audio, "optica": mod_optica}
+        t = {k: a[k] for k in mods if a.get(k)}
+        malo = next((m for k in t if (m := mods[k].invalido(t[k]))), None)
         if malo:
             raise ErrorApi(malo)
         try:
@@ -662,11 +655,31 @@ class Api:
                 if not (_num(a.get("entrada_s")) and _num(a.get("salida_s")) and 0 <= a["entrada_s"] < a["salida_s"]):
                     raise ErrorApi("entrada_s y salida_s deben ser el rango de la toma")
                 r = corregidos.hacer(self.d, e, dict(t, entrada_s=a["entrada_s"], salida_s=a["salida_s"]), ligero=bool(a.get("ligero")))
-        except (RuntimeError, OSError) as x:
+        except (RuntimeError, OSError, ValueError) as x:
             raise ErrorApi(f"no se pudo preparar la copia corregida: {x}", 422) from None
         if r is None:
             raise ErrorApi("no hay nada que corregir")
         return r
+
+    def lut(self, a):
+        """Op `lut`: la tabla de una LUT del proyecto, para enseñar el ajuste en la página."""
+        from . import color as mod_color
+        try:
+            t = mod_color.leer_lut(mod_color.ruta_lut(self.d, a.get("nombre")))
+        except (ValueError, OSError) as x:
+            raise NoEncontrado(str(x)) from None
+        return {"nombre": a["nombre"], "tabla": [round(x, 4) for x in t]}
+
+    def lut_anadir(self, a):
+        """Op `lut_anadir`: guarda en el proyecto una LUT elegida en la página."""
+        from . import color as mod_color
+        if not (isinstance(a.get("nombre"), str) and isinstance(a.get("texto"), str)):
+            raise ErrorApi("faltan «nombre» y «texto»")
+        try:
+            n = mod_color.anadir_lut(self.d, a["nombre"], a["texto"])
+        except (ValueError, OSError) as x:
+            raise ErrorApi(str(x)) from None
+        return {"nombre": n, "luts": mod_color.luts(self.d)}
 
     VISTA_LADO = 1600
 
@@ -935,6 +948,8 @@ class Api:
             r = edicion.fundido_imagen(self.d, refs, entrada_s=a.get("entrada_s"), salida_s=a.get("salida_s"))
         elif accion == "color":
             r = edicion.color(self.d, refs, **self._args_color(a))
+        elif accion == "optica":
+            r = edicion.optica(self.d, refs, cambios=a.get("cambios"), quitar=bool(a.get("quitar")))
         elif accion == "audio":
             r = edicion.audio(self.d, refs, cambios=a.get("cambios"), quitar=bool(a.get("quitar")), preset=a.get("preset"))
         elif accion in ("ancla", "comentario"):
@@ -1154,6 +1169,13 @@ class Api:
             return 200, self.fotograma(a)
         if op == "corregir":
             return 200, self.corregir(a)
+        if op == "luts":
+            from . import color as mod_color
+            return 200, {"luts": mod_color.luts(self.d)}
+        if op == "lut":
+            return 200, self.lut(a)
+        if op == "lut_anadir":
+            return 200, self.lut_anadir(a)
         if op == "picos":
             return 200, self.picos((a or {}).get("audio"))
         if op == "vista":

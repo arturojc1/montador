@@ -57,6 +57,7 @@ from .api import Api, ErrorApi, MAX_PUNTOS_ENERGIA, NoEncontrado, reducir_energi
 PUERTO = 8766
 PAGINA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "estudio_web")
 MAX_BODY = 4 * 1024 * 1024
+MAX_BODY_LUT = 16 * 1024 * 1024          # una LUT .cube de 65 de lado ocupa unos 8 MB
 TROZO_FICHERO = 65536
 TIPOS = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
          ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml",
@@ -183,7 +184,7 @@ class Manejador(BaseHTTPRequestHandler):
 
     def _api_get(self, p):
         llamar = self.server.api.llamar
-        if p in (["proyecto"], ["musica"], ["linea"], ["estado"]):
+        if p in (["proyecto"], ["musica"], ["linea"], ["estado"], ["luts"]):
             return self._json(*llamar(p[0], {}))
         if p == ["tiempos_render"]:
             return self._json(*llamar("tiempos_render", {}))
@@ -217,7 +218,7 @@ class Manejador(BaseHTTPRequestHandler):
             return "fotos", q[1]
         if len(q) == 2 and q[0] == "frases":
             return "frase", q[1]
-        if q in (["editar"], ["deshacer"], ["rehacer"], ["fotograma"], ["corregir"]):
+        if q in (["editar"], ["deshacer"], ["rehacer"], ["fotograma"], ["corregir"], ["lut"], ["lut_anadir"]):
             return q[0], None
         if q == ["banco", "guardar"]:
             return "banco_guardar", None
@@ -247,7 +248,7 @@ class Manejador(BaseHTTPRequestHandler):
                 n = int(self.headers.get("Content-Length", ""))
             except ValueError:
                 return self._rechazar(411, "falta Content-Length")
-            if n < 0 or n > MAX_BODY:
+            if n < 0 or n > (MAX_BODY_LUT if accion == "lut_anadir" else MAX_BODY):
                 return self._rechazar(413, "cuerpo demasiado grande")
             crudo = self.rfile.read(n)
             try:
@@ -256,7 +257,7 @@ class Manejador(BaseHTTPRequestHandler):
                 d = None
             if not isinstance(d, dict):
                 return self._error(400, "el cuerpo debe ser un objeto JSON")
-            if accion in ("editar", "deshacer", "rehacer", "banco_guardar", "fotograma", "corregir"):
+            if accion in ("editar", "deshacer", "rehacer", "banco_guardar", "fotograma", "corregir", "lut", "lut_anadir"):
                 args = d
             elif accion in ("guardar", "vista"):
                 args = {"sid": sid, "trozos": d["trozos"]} if "trozos" in d else {"sid": sid}

@@ -30,7 +30,7 @@ import tempfile
 import time
 
 from . import catalogo as cat
-from . import audio as mod_audio, color as mod_color, corregidos, elecciones, propuesta
+from . import audio as mod_audio, color as mod_color, corregidos, elecciones, optica as mod_optica, propuesta
 from .api import Api, ErrorApi
 from .revision import con_cerrojo
 
@@ -850,7 +850,7 @@ def dividir(d, ref, en_s):
         if not original.get("ancla"):      # un trozo con ancla no entra en el orden por `tras`
             nuevo["tras"] = {"archivo": primera["archivo"], "entrada_s": primera["entrada_s"]}
         for c in ("origen", "volumen_db", "duck_db", "fundido_salida_s", "sonido", "nivel_db", "zoom", "zoom_pct",
-                  "fundido_img_salida_s", "color", "audio"):
+                  "fundido_img_salida_s", "color", "audio", "optica"):
             if c in original:
                 nuevo[c] = original[c]
         return nuevo
@@ -1333,10 +1333,16 @@ def _medida_de(d, idx, ref):
         except ErrorApi as x:
             raise ErrorEdicion(str(x)) from None
         px = _pixeles_de(d, idx, archivo)
-    m = mod_color.medir(px, c)
+    try:
+        m = mod_color.medir(px, mod_color.con_lut(d, c))
+    except (ValueError, OSError) as x:
+        raise ErrorEdicion(str(x)) from None
     if m is None:
         raise ErrorEdicion(f"{ref}: es casi todo negro y no se puede medir su color")
     return m
+
+
+SIN_BALANCE = ("look", "look_pct", "lut", "lut_pct") + mod_color.FUERA_DE_LUT
 
 
 def _color_nuevo(d, cambios, quitar, auto, igualar):
@@ -1348,6 +1354,11 @@ def _color_nuevo(d, cambios, quitar, auto, igualar):
     if cambios is not None:
         if not isinstance(cambios, dict) or not cambios:
             raise ErrorEdicion("color: los cambios deben ser un objeto {campo: valor}, no vacío")
+        if cambios.get("lut") is not None:
+            try:
+                mod_color.leer_lut(mod_color.ruta_lut(d, cambios["lut"]))
+            except (ValueError, OSError) as x:
+                raise ErrorEdicion(str(x)) from None
 
         def fundir(actual, pixeles):
             try:
@@ -1367,8 +1378,8 @@ def _color_nuevo(d, cambios, quitar, auto, igualar):
             if m is None:
                 raise ErrorEdicion("es casi todo negro: no hay nada que ajustar")
             c = mod_color.auto(m)
-        # lo que no es balance (aspecto, nitidez, ruido) lo eligió Arturo: se queda
-        return mod_color.limpio({**{k: v for k, v in (actual or {}).items() if k in ("look", "look_pct", "nitidez", "ruido")}, **c})
+        # lo que no es balance (aspecto, LUT, viñeta, nitidez…) lo eligió Arturo: se queda
+        return mod_color.limpio({**{k: v for k, v in (actual or {}).items() if k in SIN_BALANCE}, **c})
     return medido
 
 
@@ -1392,9 +1403,27 @@ def foto_color(d, sid, archivos, cambios=None, quitar=False, auto=False, igualar
         for a in _fotos_de(d, sid, archivos, idx):
             actual = dict(datos["efectos"].get(a) or {})
             c = nuevo(actual.get("color"), lambda i, a=a: _pixeles_de(d, i, a))
+            c.pop("grano", None)                   # solo de los clips (ver color.filtros_foto)
             actual.pop("color", None)
             datos["efectos"][a] = {**actual, "color": c} if c else actual
     return _editar_fotos(d, sid, mutar)
+
+
+def optica(d, refs, cambios=None, quitar=False):
+    """Estabilizar y enderezar el gran angular de uno o varios clips (ver optica.py). `cambios`: {campo: valor, o None para
+    quitarlo}; `quitar`: todo fuera."""
+    if (cambios is None) == (not quitar):
+        raise ErrorEdicion("optica: da una sola cosa: cambios o quitar")
+    if cambios is not None and not (isinstance(cambios, dict) and cambios):
+        raise ErrorEdicion("optica: los cambios deben ser un objeto {campo: valor}, no vacío")
+
+    def mutar(k, t, ctx, avisos):
+        try:
+            o = {} if quitar else mod_optica.fundir(t.get("optica"), cambios)
+        except ValueError as x:
+            raise ErrorEdicion(str(x)) from None
+        return {"optica": o or None} if o or "optica" in t else None
+    return _editar(d, refs, mutar)
 
 
 def audio(d, refs, cambios=None, quitar=False, preset=None):
@@ -1444,7 +1473,7 @@ def _efectos_visibles(x, foto=False):
             res["zoom_pct"] = x.get("zoom_pct", elecciones.ZOOM_PCT_DEFECTO)
     if x.get("sonido") == "ambiente":
         res["nivel_db"] = x.get("nivel_db", elecciones.NIVEL_DEFECTO_DB)
-    for k in ("fundido_img_entrada_s", "fundido_img_salida_s", "color", "audio"):
+    for k in ("fundido_img_entrada_s", "fundido_img_salida_s", "color", "audio", "optica"):
         if x.get(k):
             res[k] = x[k]
     return res

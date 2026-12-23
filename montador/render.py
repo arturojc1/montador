@@ -10,12 +10,13 @@ no necesitan escapado; lo que sí va en un filtro (drawtext) pasa por `escapar_f
 """
 import contextlib
 import json
+import math
 import os
 import subprocess
 import sys
 import tempfile
 
-from . import audio, color, elecciones
+from . import audio, color, elecciones, optica
 
 FPS = 25
 DUCK_DB = -14.0
@@ -400,25 +401,31 @@ def efectos_imagen(c, frames):
     return ([z] if z else []) + fundidos_imagen(c, frames)
 
 
-def _cadena_video(i, w, h, frames, W, H, luz=False, realce=None, efectos=(), correccion=None):
-    """[i:v] -> [v{i}]: la toma encajada en W×H a 25 fps, con su luz, su corrección de color, su realce y sus efectos."""
+def _cadena_video(i, w, h, frames, W, H, luz=False, realce=None, efectos=(), correccion=None, lente=(), mover=None, desde=0):
+    """[i:v] -> [v{i}]: la toma encajada en W×H a 25 fps, con su óptica, su luz, su corrección de color, su realce y sus efectos.
+    `lente`: los filtros que la enderezan; `mover`: el que la estabiliza, con `desde` fotogramas de más por delante (los que
+    necesita para suavizar), que se quitan."""
     etalonaje = "".join("," + x for x in color.filtros(correccion, H))
-    f = f"tpad=stop_mode=clone:stop_duration=2,fps={FPS},trim=end_frame={frames},setpts=PTS-STARTPTS"
+    corte = f"tpad=stop_mode=clone:stop_duration=2,fps={FPS},trim=end_frame={frames},setpts=PTS-STARTPTS"
+    f = f"fps={FPS}" if mover else corte
+    # la óptica es de la imagen entera: después de darle tamaño y antes de recortarla o ponerle bandas
+    op = "".join("," + x for x in [*lente, *([mover, "tpad=stop_mode=clone:stop_duration=2", f"trim=start_frame={desde}:end_frame={desde + frames}",
+                                              "setpts=PTS-STARTPTS"] if mover else [])])
     fin = f"r{i}" if realce else f"v{i}"
     if abs(w / h - 16 / 9) < 0.02:
-        f += f",scale={W}:{H}:flags=lanczos:out_range=tv,setsar=1"
+        f += f",scale={W}:{H}:flags=lanczos:out_range=tv{op},setsar=1"
         if luz:
             f += "," + LUZ
         cad = f"[{i}:v]{f}{etalonaje},format=yuv420p[{fin}]"
     elif w / h >= HORIZONTAL_MIN:
         # horizontal en otra proporción (4:3 de la GoPro, 3:2): llena el cuadro recortando arriba y abajo
-        f += f",scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos:out_range=tv,crop={W}:{H},setsar=1"
+        f += f",scale={W}:{H}:force_original_aspect_ratio=increase:flags=lanczos:out_range=tv{op},crop={W}:{H},setsar=1"
         if luz:
             f += "," + LUZ
         cad = f"[{i}:v]{f}{etalonaje},format=yuv420p[{fin}]"
     else:
         # vertical o casi cuadrado: entero, con bandas negras a los lados (sin fondo difuminado)
-        f += f",scale={W}:{H}:force_original_aspect_ratio=decrease:flags=lanczos:out_range=tv"
+        f += f",scale={W}:{H}:force_original_aspect_ratio=decrease:flags=lanczos:out_range=tv{op}"
         if etalonaje:           # antes de las bandas: aclarar las sombras no las vuelve grises
             f += ("," + LUZ if luz else "") + etalonaje
         f += f",pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
@@ -581,15 +588,40 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que):
     originales grandes (5K HEVC de GoPro) decenas de decodificadores simultáneos agotan la memoria."""
     ruta = c["ruta"]
     w, h = dimensiones(ruta)
-    cad = _cadena_video(0, w, h, frames, W, H, c.get("corregir_luz"), c.get("realce_cara"),
-                        efectos_imagen(c, frames), c.get("color"))
     hilos = HILOS_TOMA.get(alto, {})
-    ffmpeg([*(["-threads", str(hilos["entrada"])] if hilos else []),
-            "-ss", f"{c['entrada_s']:.3f}", "-t", f"{frames / FPS + 0.5:.3f}", "-i", ruta,
+    entrada = [*(["-threads", str(hilos["entrada"])] if hilos else []),
+               "-ss", f"{c['entrada_s']:.3f}", "-t", f"{frames / FPS + 0.5:.3f}", "-i", ruta]
+    o = optica.limpio(c.get("optica") or {})
+    trf, desde = None, 0
+    if o.get("estabilizar"):
+        # el mismo rango que mira la copia de la vista previa (optica.ventana), empezando a un número entero de fotogramas
+        a, b = optica.ventana(c["entrada_s"], c["entrada_s"] + frames / FPS)
+        desde = math.floor((c["entrada_s"] - a) * FPS + 1e-6)
+        a = c["entrada_s"] - desde / FPS
+        entrada = [*entrada[:-6], "-ss", f"{a:.3f}", "-t", f"{b - a + 0.5:.3f}", "-i", ruta]
+        trf = _medir_movimiento(entrada, o, w, h, W, H, alto)
+    try:
+        ancho = W if w / h >= HORIZONTAL_MIN else round(H * w / h)
+        cad = _cadena_video(0, w, h, frames, W, H, c.get("corregir_luz"), c.get("realce_cara"),
+                            efectos_imagen(c, frames), c.get("color"), optica.filtros_lente(o),
+                            optica.filtro_mover(o, trf, ancho, FPS) if trf else None, desde)
+        ffmpeg([*entrada,
             "-filter_complex", cad, "-map", "[v0]", "-an", "-r", str(FPS),
             "-c:v", "libx264", "-preset", "veryfast", "-crf", INTERMEDIA_CRF[alto], "-pix_fmt", "yuv420p",
             *(["-threads", str(hilos["salida"])] if hilos else []),
             "-frames:v", str(frames), destino], f"{que}, toma {i + 1} ({c.get('archivo')})")
+    finally:
+        if trf:
+            os.unlink(trf)
+
+
+def _medir_movimiento(entrada, o, w, h, W, H, alto):
+    """El movimiento de la toma, medido con el mismo encaje y la misma óptica con que se va a mover, a ALTO_MEDIDA como mucho."""
+    k = max(alto / optica.ALTO_MEDIDA, 1)
+    lado = "increase" if w / h >= HORIZONTAL_MIN else "decrease"
+    escala = f"scale={round(W / k)}:{round(H / k)}:force_original_aspect_ratio={lado}:flags=bicubic:out_range=tv"
+    trf = optica.medir(entrada, [f"fps={FPS}", escala, *optica.filtros_lente(o)], tempfile.gettempdir())
+    return optica.ampliar(trf, k)
 
 
 def tandas(frames_tomas, hueco_f=0, maximo=None):
