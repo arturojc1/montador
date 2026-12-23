@@ -31,12 +31,12 @@ Estado: ✅ ya estaba · 🟢 hecho en esta fase · 🔜 siguiente · ⏳ despu�
 | Sombras y luces | Deslizadores | ninguno | 🟢 |
 | Ruedas Lift / Gamma / Gain | Tres ruedas con su nivel | ninguno | 🟢 |
 | Curva a medida | Curva maestra con puntos | ninguno | 🟢 |
-| Balance automático | «Auto» | ninguno | 🟢 |
-| Shot Match (igualar con otra toma) | «Igualar» con el clip anterior, o con cualquiera desde la CLI | ninguno | 🟢 |
+| Balance automático | «Automático» | ninguno | 🟢 |
+| Shot Match (igualar con otra toma) | «Igualar con» el clip anterior o el siguiente, o con cualquiera desde la CLI | ninguno | 🟢 |
 | Galería: copiar una corrección a otros | «Copiar» y «Pegar», también a varios | ninguno | 🟢 |
 | Film Look Creator [Studio], LUT creativas | Aspectos con intensidad | ninguno | 🟢 |
 | Scopes: histograma, forma de onda, parade, vectorscopio | En pausa, sobre el fotograma que se ajusta | ninguno | 🟢 |
-| Antes / después | Botón de comparar | ninguno | 🟢 |
+| Antes / después | «Sin corregir» | ninguno | 🟢 |
 | Importar LUT `.cube` | Carpeta `luts/` del proyecto | ninguno | 🔜 |
 | Curvas por canal y Hue/Sat/Lum | Más curvas en el mismo editor | ninguno | 🔜 |
 | Viñeta y grano | Dentro de los aspectos | ninguno | 🔜 |
@@ -49,7 +49,7 @@ Estado: ✅ ya estaba · 🟢 hecho en esta fase · 🔜 siguiente · ⏳ despu�
 | Función de Resolve | En Montador | Coste al reproducir | Estado |
 |---|---|---|---|
 | Enfoque | «Nitidez» | ninguno | 🟢 |
-| Reducción de ruido [Studio] | «Quitar ruido» (`hqdn3d`) | ninguno | 🟢 |
+| Reducción de ruido [Studio] | «Nitidez y ruido» (`hqdn3d`) | ninguno | 🟢 |
 | Estabilización | `vidstab`, en la copia corregida | ninguno | 🔜 |
 | Corrección de lente (ojo de pez de la GoPro) | `lenscorrection` | ninguno | 🔜 |
 | Deflicker | Para timelapses | ninguno | ⏳ |
@@ -62,9 +62,9 @@ Estado: ✅ ya estaba · 🟢 hecho en esta fase · 🔜 siguiente · ⏳ despu�
 | Volumen, fundidos, ducking, normalizar | — | ninguno | ✅ |
 | Ecualizador | Graves, medios y agudos | ninguno | 🟢 |
 | Corte de graves (viento, golpes) | «Cortar graves» | ninguno | 🟢 |
-| Noise Reduction | «Quitar ruido» (`afftdn`) | ninguno | 🟢 |
+| Noise Reduction | «Reducir ruido» (`afftdn`) | ninguno | 🟢 |
 | De-Hummer | Zumbido de 50 o 60 Hz | ninguno | 🟢 |
-| Compresor | «Compresor» | ninguno | 🟢 |
+| Compresor | «Igualar volumen» | ninguno | 🟢 |
 | De-Esser | «Suavizar eses» | ninguno | 🟢 |
 | Medidor de sonoridad del montaje | LUFS y pico al exportar | ninguno | 🔜 |
 | Grabar voz en off | Pide micrófono y otra pista | ninguno | ⏳ |

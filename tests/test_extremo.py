@@ -4,7 +4,7 @@ nuevo → catalogar --sin-voces → descripciones a mano → musica analizar →
 montar --baja. Se comprueba que las previas existen y duran lo que deben, que los originales no cambian (listado,
 mtime y tamaño) y que `final` sin --confirmado se niega sin escribir nada.
 
-Necesita el Python del venv de Suiza (con numpy, para `musica analizar`); si no está, se salta. Montajes apunta a un
+Usa MONTADOR_PYTHON o, si no está, el Python que lanza los tests; sin numpy (para `musica analizar`), se salta. Montajes apunta a un
 temporal con MONTADOR_MONTAJES: nunca se escribe en el Montajes real.
 """
 import json
@@ -21,7 +21,7 @@ import fixtures  # noqa: E402
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LANZADOR = os.path.join(RAIZ, "bin", "montador")
-PY_VENV = "/home/arturojc/Vídeos/Suiza '26/Montaje/.venv/bin/python"
+PY_VENV = os.environ.get("MONTADOR_PYTHON") or sys.executable
 MONTAJES_REAL = "/home/arturojc/Vídeos/Montajes"
 TITULO = "Viaje 'Día 1'"
 CANCION = "Canción de prueba"
@@ -58,7 +58,7 @@ def duracion(ruta):
     return int(json.loads(r.stdout)["streams"][0]["nb_read_frames"]) / FPS
 
 
-@unittest.skipUnless(_venv_con_numpy(), "falta el venv de Suiza con numpy")
+@unittest.skipUnless(_venv_con_numpy(), "el Python de los tests no tiene numpy")
 class TestExtremo(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -162,12 +162,12 @@ class TestExtremo(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(previas, f"{sid}.jpg")))
             t = tramos[sid]["tramo"]
             durs[sid] = duracion(seg)
-            self.assertAlmostEqual(durs[sid], t["fin_s"] - t["inicio_s"], delta=1.5 / FPS, msg=sid)
+            # todos menos el último llevan dentro la transición al siguiente (fundido y negro, 0,5 s)
+            self.assertAlmostEqual(durs[sid], t["fin_s"] - t["inicio_s"] + (0.5 if sid == "dia1" else 0), delta=1.5 / FPS, msg=sid)
         baja = os.path.join(previas, f"{TITULO} v1 (baja).mp4")
         self.assertTrue(os.path.exists(baja), os.listdir(previas))
         self.assertIn(baja, self.salidas["montar"].stdout)
-        # suma de segmentos + el negro de la transición (fundido de 0,5 s)
-        self.assertAlmostEqual(duracion(baja), durs["dia1"] + durs["fotos"] + 0.5, delta=2.5 / FPS)
+        self.assertAlmostEqual(duracion(baja), durs["dia1"] + durs["fotos"], delta=1.5 / FPS)
 
     def test_originales_sin_cambios(self):
         self.assertEqual(instantanea(self.fx["material"], salvo=("montaje",)), self.material_antes)
