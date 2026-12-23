@@ -58,10 +58,11 @@ def fundir(actual, cambios):
     return limpio(res)
 
 
-def ventana(entrada_s, salida_s, dur=None):
+def ventana(entrada_s, salida_s, dur=None, v=1):
     """(desde, hasta) en s: el rango del clip que cubre la copia corregida de una toma y en el que se mide su movimiento."""
-    a = max(math.floor((entrada_s - MARGEN_S) / PASO_S) * PASO_S, 0)
-    b = math.ceil((salida_s + MARGEN_S) / PASO_S) * PASO_S
+    margen = MARGEN_S * max(v, 1)          # a cámara rápida (velocidad `v`), el mismo rato son más segundos de vídeo
+    a = max(math.floor((entrada_s - margen) / PASO_S) * PASO_S, 0)
+    b = math.ceil((salida_s + margen) / PASO_S) * PASO_S
     return a, min(b, dur) if dur else b
 
 

@@ -262,7 +262,7 @@ function bancoDeriva(t) {
   }
   const v = L.delante;
   if (x && x.tipo === "video" && v && L.cargado.get(v) === x.clave && !v.paused && !v.seeking && v.readyState >= 2)
-    video = (tiempoVideo(v) - (x.toma.entrada_s + (t - x.ini))) * 1000;
+    video = (tiempoVideo(v) - segundoDe(x, t)) / velDe(x.toma) * 1000;
   return [audio, video];
 }
 

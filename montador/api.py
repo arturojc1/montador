@@ -9,7 +9,7 @@ Operaciones (op: args):
   linea: {}                    vista_foto: {fid} -> {"ruta": "vistas/<fid>.jpg"} (relativa al proyecto)
   picos: {audio: "audio/<f>.mp3"} -> {"picos": "audio/<f>.picos"} (los genera si faltan; ver picos.py)
   fotograma: {archivo, t_s?} -> {imagen: "data:image/jpeg;base64,…"}   (sin corregir; de un vídeo, en t_s del clip)
-  corregir: {archivo, entrada_s, salida_s, color?, audio?, optica?, ligero?} -> {ruta, desde_s}   (la copia corregida; ver corregidos.py)
+  corregir: {archivo, entrada_s, salida_s, color?, audio?, optica?, velocidad?, ligero?} -> {ruta, desde_s}   (la copia corregida; ver corregidos.py)
   luts: {} -> {luts: [nombre]}; lut: {nombre} -> {nombre, tabla}; lut_anadir: {nombre, texto} -> {nombre, luts}   (LUT .cube del proyecto)
             {archivo, color} -> {ruta}   (de una foto)
   banco_guardar: {corrida, nivel, datos} -> {ruta}   (el modo banco de la página; solo en un proyecto `banco: true`)
@@ -585,7 +585,7 @@ class Api:
                                            "sonido": elecciones.sonido_de(tm), "proxy": elecciones._proxy(self.d, c),
                                            "proxy_ligero": proxies.ruta_ligero(self.d, c) if c else None,
                                            **({"corregido": corregidos.estado(self.d, c, tm)}
-                                              if c and (tm.get("color") or tm.get("audio") or tm.get("optica")) else {}),
+                                              if c and (tm.get("color") or tm.get("audio") or tm.get("optica") or tm.get("velocidad")) else {}),
                                            "aspecto": (w / h if w and h else None), "hoja": self._hoja(c),
                                            "duracion_clip_s": c.get("duracion_s"),
                                            "descripcion": c.get("descripcion", "")})
@@ -640,11 +640,14 @@ class Api:
 
     def corregir(self, a):
         """Op `corregir`: hace (si falta) la copia corregida de una toma o de una foto y dice cuál es."""
-        from . import audio as mod_audio, color as mod_color, optica as mod_optica
+        from . import audio as mod_audio, color as mod_color, optica as mod_optica, velocidad as mod_velocidad
         e = self._del_catalogo(a.get("archivo"))
         mods = {"color": mod_color, "audio": mod_audio, "optica": mod_optica}
         t = {k: a[k] for k in mods if a.get(k)}
         malo = next((m for k in t if (m := mods[k].invalido(t[k]))), None)
+        if not malo and a.get("velocidad") is not None:
+            malo = mod_velocidad.invalida(a["velocidad"])
+            t["velocidad"] = a["velocidad"]
         if malo:
             raise ErrorApi(malo)
         try:
@@ -950,6 +953,14 @@ class Api:
             r = edicion.color(self.d, refs, **self._args_color(a))
         elif accion == "optica":
             r = edicion.optica(self.d, refs, cambios=a.get("cambios"), quitar=bool(a.get("quitar")))
+        elif accion == "velocidad":
+            r = edicion.velocidad(self.d, refs, a.get("v"), rango=bool(a.get("rango")))
+        elif accion == "deslizar":
+            r = edicion.deslizar(self.d, refs, a.get("delta_s"))
+        elif accion == "rodar":
+            if len(refs) != 2:
+                return 400, {"errores": ["rodar: da las refs de los dos clips del corte"]}
+            r = edicion.rodar(self.d, refs[0], refs[1], a.get("compases"))
         elif accion == "audio":
             r = edicion.audio(self.d, refs, cambios=a.get("cambios"), quitar=bool(a.get("quitar")), preset=a.get("preset"))
         elif accion in ("ancla", "comentario"):

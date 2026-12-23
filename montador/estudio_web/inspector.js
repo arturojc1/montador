@@ -262,6 +262,7 @@ function insSonido(xs, refs, unico) {
 
 // --- Efectos: sonido, zoom y fundidos de imagen ------------------------------------------------------------------------
 
+const INS_VELOCIDADES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8];
 const INS_ZOOMS = [["ninguno", "Ninguno"], ["acercar", "Acercar"], ["alejar", "Alejar"]];
 const INS_SONIDOS = [["mudo", "Mudo"], ["ambiente", "Ambiente"], ["voz", "Voz"]];
 
@@ -324,6 +325,13 @@ function insEfectos(xs, refs) {
       rn.title = "Cuánto suena el clip respecto a la música";
       caja.append(insFila("Nivel del ambiente", rn, tn));
     }
+  }
+  if (clips.length) {
+    const vel = insComun(clips, x => String(velDe(x.toma))), extra = clips.map(x => velDe(x.toma)).filter(v => !INS_VELOCIDADES.includes(v));
+    const sv = insSelectComun([...new Set([...INS_VELOCIDADES, ...extra])].sort((a, b) => a - b).map(v => [v, v === 1 ? "Normal" : textoVelocidad(v)]), vel,
+      v => insAplicarSelect([{ accion: "velocidad", refs: clips.map(refDe), v: Number(v) }], refs));
+    sv.title = "Cámara rápida o lenta. El clip sigue durando lo mismo y enseña más o menos trozo de vídeo; los que llevan voz conservan la frase entera y cambia lo que duran";
+    caja.append(insFila("Velocidad", sv));
   }
   // zoom: «Predeterminado» (el lento de siempre) solo existe en las fotos
   const soloFotos = !clips.length;
@@ -404,7 +412,7 @@ function insPanelClip(x) {
   caja.append(insSeccion("clip", "Clip", cab,
     insFila("Entrada", insCampoTiempo(x, "entrada", ref), ins("span", "ins-unidad", "s")),
     insFila("Salida", insCampoTiempo(x, "salida", ref), ins("span", "ins-unidad", "s")),
-    insFila("Duración", ins("span", "ins-valor", seg(sal - ent))),
+    insFila("Duración", ins("span", "ins-valor", seg((sal - ent) / velDe(tm)))),
     insFila("En el montaje", ins("span", "ins-valor", seg(x.fin - x.ini)))));
   const voz = ins("input"); voz.type = "checkbox"; voz.checked = !!tm.voz;
   voz.addEventListener("change", () => insEditar({ accion: "voz", refs, on: voz.checked }, refs));

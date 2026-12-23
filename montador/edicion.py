@@ -30,7 +30,7 @@ import tempfile
 import time
 
 from . import catalogo as cat
-from . import audio as mod_audio, color as mod_color, corregidos, elecciones, optica as mod_optica, propuesta
+from . import audio as mod_audio, color as mod_color, corregidos, elecciones, optica as mod_optica, velocidad as mod_velocidad, propuesta
 from .api import Api, ErrorApi
 from .revision import con_cerrojo
 
@@ -785,13 +785,14 @@ def ajustar(d, refs, entrada=None, salida=None, duracion=None, anclar="inicio"):
         e = float(entrada) if entrada is not None else t["entrada_s"]
         s = float(salida) if salida is not None else t["salida_s"]
         if duracion is not None:
+            largo = duracion * mod_velocidad.de(t)          # la duración es la del montaje
             if anclar == "inicio":
-                s = e + duracion
+                s = e + largo
             elif anclar == "fin":
-                e = s - duracion
+                e = s - largo
             else:
                 m = (e + s) / 2
-                e, s = m - duracion / 2, m + duracion / 2
+                e, s = m - largo / 2, m + largo / 2
         nombre = ref_de(ctx[k][0], antes_t)
         total = (idx.get(t["archivo"]) or {}).get("duracion_s")
         antes = (e, s)
@@ -805,6 +806,90 @@ def ajustar(d, refs, entrada=None, salida=None, duracion=None, anclar="inicio"):
             raise ErrorEdicion(f"{nombre}: la salida ({s:g}) debe ser mayor que la entrada ({e:g})")
         return {"entrada_s": round(e, 3), "salida_s": round(s, 3)}
 
+    return _editar(d, refs, mutar)
+
+
+def deslizar(d, refs, delta_s):
+    """Cambia qué parte del vídeo se ve sin tocar cuánto dura ni dónde va: el rango entero se corre `delta_s` s por el original
+    (hasta donde dé)."""
+    delta = _num(delta_s, "delta_s")
+    idx = elecciones.indice(cat.cargar(d))
+
+    def mutar(k, t, ctx, avisos):
+        largo = t["salida_s"] - t["entrada_s"]
+        total = (idx.get(t["archivo"]) or {}).get("duracion_s")
+        e = max(t["entrada_s"] + delta, 0.0)
+        if total:
+            e = max(min(e, float(total) - largo), 0.0)
+        if abs(e - t["entrada_s"] - delta) > elecciones.EPS:
+            avisos.append(f"{ref_de(ctx[k][0], t)}: el vídeo no da para más ({'empieza' if delta < 0 else 'acaba'} ahí)")
+        if abs(e - t["entrada_s"]) < elecciones.EPS:
+            return None
+        return {"entrada_s": round(e, 3), "salida_s": round(e + largo, 3)}
+    return _editar(d, refs, mutar)
+
+
+def rodar(d, ref_a, ref_b, compases):
+    """Mueve el corte entre dos clips seguidos `compases` compases (negativo: hacia atrás): lo que gana uno lo pierde el otro, y lo
+    demás no se mueve. El principio del primero y el final del segundo se quedan como están."""
+    if isinstance(compases, bool) or not isinstance(compases, int) or not compases:
+        raise ErrorEdicion("rodar: compases debe ser un número entero distinto de 0")
+    sid = _partir(ref_a)[0]
+    if _partir(ref_b)[0] != sid:
+        raise ErrorEdicion("rodar: los dos clips deben ser del mismo segmento")
+    trozos, api = _trozos(d, sid), Api(d)
+    tomas, tramo = _vista_sin_lanzar(api, sid, trozos).get("tomas", ()), api._tramo(sid)[0]
+
+    def sitio(ref):
+        t = trozos[_buscar(trozos, ref, *_partir(ref))]
+        k = next((k for k, tm in enumerate(tomas) if tm["archivo"] == t["archivo"]
+                  and abs(tm.get("trozo_entrada_s", tm["entrada_s"]) - t["entrada_s"]) <= EXACTA_S), None)
+        if k is None:
+            raise ErrorEdicion(f"{ref}: no está en el montaje")
+        if tomas[k].get("ancla") == "apertura":
+            raise ErrorEdicion(f"{ref}: la apertura va antes de la música; recórtala por su borde")
+        return k
+    a, b = sitio(ref_a), sitio(ref_b)
+    if b != a + 1:
+        raise ErrorEdicion("rodar: el segundo clip debe ir justo detrás del primero")
+    n = (tomas[a]["compases"] + compases, tomas[b]["compases"] - compases)
+    if min(n) < 1:
+        raise ErrorEdicion("rodar: cada clip debe quedarse con un compás al menos")
+    idx = elecciones.indice(cat.cargar(d))
+
+    def mutar(k, t, ctx, avisos):
+        tm, v = tomas[(a, b)[k]], mod_velocidad.de(t)
+        largo, minimo = _largo_compases(tramo, n[k])[0] * v, elecciones._max_tramo(tramo, n[k]) * v
+        total = float((idx.get(t["archivo"]) or {}).get("duracion_s") or float("inf"))
+        e, s = (tm["entrada_s"], min(tm["entrada_s"] + largo, total)) if k == 0 else (max(tm["salida_s"] - largo, 0.0), tm["salida_s"])
+        if s - e < minimo - elecciones.EPS:
+            raise ErrorEdicion(f"{ref_de(sid, t)}: al vídeo no le queda material para tanto")
+        return {"entrada_s": round(e, 3), "salida_s": round(s, 3)}
+    return _editar(d, [ref_a, ref_b], mutar)
+
+
+def velocidad(d, refs, v, rango=False):
+    """La velocidad de uno o varios clips (1 la normal, 2 el doble, 0.5 cámara lenta). El clip sigue durando lo mismo en el montaje y
+    enseña más o menos trozo de vídeo desde su entrada; los de voz y la apertura, y todos con `rango`, conservan su trozo de vídeo
+    y son ellos los que se acortan o se alargan."""
+    v = round(_num(v, "velocidad"), 3)
+    error = mod_velocidad.invalida(v)
+    if error:
+        raise ErrorEdicion(error)
+    idx = elecciones.indice(cat.cargar(d))
+
+    def mutar(k, t, ctx, avisos):
+        if abs(v - mod_velocidad.de(t)) < 1e-6:
+            return None
+        cambio = {"velocidad": v if v != 1 else None}
+        if rango or t.get("voz") or t.get("ancla") == "apertura":
+            return cambio
+        s, total = t["entrada_s"] + mod_velocidad.largo(t) * v, (idx.get(t["archivo"]) or {}).get("duracion_s")
+        if total and s > float(total) + elecciones.EPS:
+            s = float(total)
+            avisos.append(f"{ref_de(ctx[k][0], t)}: a esa velocidad el vídeo se acaba antes; el clip queda más corto")
+        cambio["salida_s"] = round(s, 3)
+        return cambio
     return _editar(d, refs, mutar)
 
 
@@ -829,7 +914,7 @@ def dividir(d, ref, en_s):
         if not t["entrada_s"] < en_s < t["salida_s"]:
             raise ErrorEdicion(f"{nombre}: el corte ({en_s:g}) debe estar dentro del trozo "
                                f"({t['entrada_s']:g}–{t['salida_s']:g})")
-        if minimo is not None and min(en_s - t["entrada_s"], t["salida_s"] - en_s) < minimo - elecciones.EPS:
+        if minimo is not None and min(en_s - t["entrada_s"], t["salida_s"] - en_s) / mod_velocidad.de(t) < minimo - elecciones.EPS:
             raise ErrorEdicion(f"{nombre}: cada mitad necesita al menos {_arriba(minimo)}")
         cambio = {"salida_s": en_s}
         for c in ("fundido_salida_s", "fundido_img_salida_s"):
@@ -850,7 +935,7 @@ def dividir(d, ref, en_s):
         if not original.get("ancla"):      # un trozo con ancla no entra en el orden por `tras`
             nuevo["tras"] = {"archivo": primera["archivo"], "entrada_s": primera["entrada_s"]}
         for c in ("origen", "volumen_db", "duck_db", "fundido_salida_s", "sonido", "nivel_db", "zoom", "zoom_pct",
-                  "fundido_img_salida_s", "color", "audio", "optica"):
+                  "fundido_img_salida_s", "color", "audio", "optica", "velocidad"):
             if c in original:
                 nuevo[c] = original[c]
         return nuevo
@@ -1010,12 +1095,12 @@ def sustituir(d, ref, por_ref=None, por_archivo=None, entrada_s=None):
     trozos = _trozos(d, sid)
     k = _buscar(trozos, ref, sid, archivo, entrada)
     viejo = trozos[k]
-    largo = viejo["salida_s"] - viejo["entrada_s"]
+    largo = mod_velocidad.largo(viejo)          # lo que ocupa en el montaje
     deps = _dependientes(trozos, k)
     idx_cat = elecciones.indice(cat.cargar(d))
     avisos = []
 
-    def tope(clave, entrada_n):
+    def tope(clave, entrada_n, largo=largo):
         """Salida de lo nuevo: entrada + largo, sin pasar del final del vídeo (con aviso si recorta)."""
         total = (idx_cat.get(clave) or {}).get("duracion_s")
         salida = entrada_n + largo
@@ -1046,7 +1131,7 @@ def sustituir(d, ref, por_ref=None, por_archivo=None, entrada_s=None):
         otro = trozos[k2]
         if otro.get("estado") == "elegido":
             raise ErrorEdicion(f"{por_ref}: ya está elegido; para cambiarlo de sitio usa mover")
-        salida = tope(otro["archivo"], otro["entrada_s"])
+        salida = tope(otro["archivo"], otro["entrada_s"], largo * mod_velocidad.de(otro))
         _solapa(sid, trozos, otro["archivo"], otro["entrada_s"], salida, ignorar=(k, k2))
         nueva_clave = {"archivo": otro["archivo"], "entrada_s": otro["entrada_s"]}
         refs = [ref, por_ref]
@@ -1473,7 +1558,7 @@ def _efectos_visibles(x, foto=False):
             res["zoom_pct"] = x.get("zoom_pct", elecciones.ZOOM_PCT_DEFECTO)
     if x.get("sonido") == "ambiente":
         res["nivel_db"] = x.get("nivel_db", elecciones.NIVEL_DEFECTO_DB)
-    for k in ("fundido_img_entrada_s", "fundido_img_salida_s", "color", "audio", "optica"):
+    for k in ("fundido_img_entrada_s", "fundido_img_salida_s", "color", "audio", "optica", "velocidad"):
         if x.get(k):
             res[k] = x[k]
     return res

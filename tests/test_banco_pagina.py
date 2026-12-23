@@ -294,6 +294,7 @@ if (prueba === "integracion") {
     errores: () => ["x"],
     fijarCalidad: async () => {}, irA: async () => { llamadas.push("irA"); c.st.pestana = "linea"; return true; },
     buscarLinea: t => { llamadas.push("buscar" + t); c.L.t = t; }, videosLinea: () => [va, vb], tiempoVideo: v => v.currentTime,
+    velDe: o => o.velocidad || 1, segundoDe: (x, t) => x.toma.entrada_s + (t - x.ini) * (x.toma.velocidad || 1),
     reproducirLinea: () => { llamadas.push("play"); const L = c.L; L.jugando = true; L.t0 = L.t; L.reloj0 = performance.now(); va.paused = false; c.audio.paused = false; },
     pausarLinea: () => { const L = c.L; if (L.jugando) { L.t = c.tiempoLinea(); L.jugando = false; llamadas.push("pausa"); } va.paused = true; c.audio.paused = true; },
     tiempoLinea: () => (c.L.jugando ? c.L.t0 + (performance.now() - c.L.reloj0) / 1000 : c.L.t),

@@ -30,6 +30,7 @@ function corPeticion(x) {
   if (d.color) p.color = d.color;
   if (d.audio) p.audio = d.audio;
   if (d.optica) p.optica = d.optica;
+  if (d.velocidad) p.velocidad = d.velocidad;
   return p;
 }
 
@@ -63,7 +64,7 @@ async function corSiguiente() {
       const q = corPeticion(x);
       if (!q || JSON.stringify(q) !== id) continue;
       if (x.tipo === "foto") x.foto.corregida = r.d.ruta;
-      else { x.toma.corregido[p.ligero ? "ligera" : "normal"] = r.d.ruta; x.toma.corregido.desde_s = r.d.desde_s; }
+      else { x.toma.corregido[p.ligero ? "ligera" : "normal"] = r.d.ruta; x.toma.corregido.desde_s = r.d.desde_s; x.toma.corregido.velocidad = r.d.velocidad; }
     }
     if (!L.jugando) pintarLinea();
   } else {
@@ -83,7 +84,7 @@ function corAlPintar(x, t) {
   if (!c) return;
   if (L.jugando) { if (!c.hidden) c.hidden = true; COR.visto = null; return; }
   const d = x && insDe(x), hay = x && (x.tipo === "foto" ? d.id : d.proxy);
-  const seg_ = hay && x.tipo !== "foto" ? Math.round((d.entrada_s + (t - x.ini)) * 1000) / 1000 : null;
+  const seg_ = hay && x.tipo !== "foto" ? Math.round(segundoDe(x, t) * 1000) / 1000 : null;
   COR.visto = hay ? { x, t: seg_, id: `${d.archivo}@${seg_}` } : null;
   corPedirPintado();
 }
@@ -237,7 +238,7 @@ function corLocal(campo, refs, cambios) {
     if (Object.keys(c).length) d[campo] = c; else delete d[campo];
     // la copia que hubiera ya no vale; la nueva se pide cuando esté guardado
     if (x.tipo === "foto") { delete d.corregida; d.local = true; }
-    else if (d.color || d.audio || d.optica) d.corregido = { normal: null, ligera: null, desde_s: 0, local: true };
+    else if (d.color || d.audio || d.optica || d.velocidad) d.corregido = { normal: null, ligera: null, desde_s: 0, local: true };
     else delete d.corregido;
   }
   if (!L.jugando) pintarLinea();

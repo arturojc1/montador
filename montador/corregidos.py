@@ -13,7 +13,7 @@ import tempfile
 import threading
 import time
 
-from . import audio, color, elecciones, optica, proxies, render
+from . import audio, color, elecciones, optica, proxies, render, velocidad
 
 VERSION = 3
 MAX_CAUDAL = "4M"         # tope de las copias: el grano no se comprime, y sin tope cuesta el quíntuple de reproducir
@@ -25,8 +25,9 @@ _CERROJO = threading.Lock()
 
 
 def _correccion(t):
-    """{color, audio, optica} de la toma o foto que cambian algo, o {}."""
-    return {k: c for k, mod in (("color", color), ("audio", audio), ("optica", optica)) if t.get(k) and (c := mod.limpio(t[k]))}
+    """{color, audio, optica, velocidad} de la toma o foto que cambian algo, o {}."""
+    res = {k: c for k, mod in (("color", color), ("audio", audio), ("optica", optica)) if t.get(k) and (c := mod.limpio(t[k]))}
+    return {**res, **({"velocidad": v} if (v := velocidad.de(t)) != 1 else {})}
 
 
 def _huella_lut(d, c):
@@ -71,7 +72,7 @@ def plan(d, e, toma, ligero=False):
     origen = _origen(d, e, ligero) if cor and e else None
     if not origen:
         return None
-    a, b = optica.ventana(toma["entrada_s"], toma["salida_s"], e.get("duracion_s"))
+    a, b = optica.ventana(toma["entrada_s"], toma["salida_s"], e.get("duracion_s"), velocidad.de(toma))
     lut = _huella_lut(d, cor.get("color"))
     h = _huella(d, origen, [a, b, cor, *([lut] if lut else [])])
     return {"rel": os.path.join(CARPETA, h + ".mp4"), "desde_s": a, "hasta_s": b, "origen": origen, "correccion": cor}
@@ -95,7 +96,8 @@ def estado(d, e, toma):
         return None
     q = plan(d, e, toma, ligero=True)
     return {"normal": p["rel"] if _usar(os.path.join(d, p["rel"])) else None,
-            "ligera": q["rel"] if _usar(os.path.join(d, q["rel"])) else None, "desde_s": p["desde_s"]}
+            "ligera": q["rel"] if _usar(os.path.join(d, q["rel"])) else None, "desde_s": p["desde_s"],
+            **({"velocidad": v} if (v := velocidad.de(toma)) != 1 else {})}
 
 
 def _ffmpeg(destino, args):
@@ -144,7 +146,7 @@ def hacer(d, e, toma, ligero=False):
             entrada = ["-ss", f"{p['desde_s']:g}", "-t", f"{p['hasta_s'] - p['desde_s']:.3f}", "-i", os.path.join(d, p["origen"])]
             trf = []
             try:
-                vf, af = _filtros_video(d, e, cor, entrada, ligero, trf), audio.filtros(cor.get("audio"))
+                vf, af = _filtros_video(d, e, cor, entrada, ligero, trf), velocidad.filtros_audio(cor.get("velocidad", 1)) + audio.filtros(cor.get("audio"))
                 _ffmpeg(destino, ["-threads", "2", *entrada, "-map", "0:v:0", "-map", "0:a:0?",
                               *(["-vf", ",".join(vf)] if vf else []), *(["-af", ",".join(af)] if af else []),
                               "-c:v", "libx264", "-preset", "superfast", "-crf", "21", "-maxrate", MAX_CAUDAL, "-bufsize", MAX_CAUDAL, "-bf", "0", "-g", "12",
@@ -155,7 +157,7 @@ def hacer(d, e, toma, ligero=False):
                 for f in trf:
                     os.unlink(f)
             _podar(os.path.dirname(destino), destino)
-    return {"ruta": p["rel"], "desde_s": p["desde_s"]}
+    return {"ruta": p["rel"], "desde_s": p["desde_s"], **({"velocidad": v} if (v := velocidad.de(toma)) != 1 else {})}
 
 
 def _filtros_video(d, e, cor, entrada, ligero, borrar):
@@ -165,11 +167,13 @@ def _filtros_video(d, e, cor, entrada, ligero, borrar):
     pw, ph, esquina = _marco(e, W, H)
     recorte = [f"crop={pw}:{ph}"] if (pw, ph) != (W, H) else []
     o = cor.get("optica") or {}
-    antes = recorte + optica.filtros_lente(o)
+    v = cor.get("velocidad", 1)
+    ritmo = [x for y in velocidad.filtros_video(v, render.FPS, render.FPS) for x in y] if v != 1 else []
+    antes = recorte + ritmo + optica.filtros_lente(o)
     vf = list(antes)
     if o.get("estabilizar"):
         borrar.append(optica.medir(entrada, antes, tempfile.gettempdir(), ("-threads", "2")))
-        vf.append(optica.filtro_mover(o, borrar[-1], pw, e.get("fps") or 25))
+        vf.append(optica.filtro_mover(o, borrar[-1], pw, render.FPS))
     vf += color.filtros(color.con_lut(d, cor.get("color")), ph, esquina)
     return (vf + [f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black"] if recorte else vf) if vf else []
 

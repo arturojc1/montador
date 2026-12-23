@@ -381,7 +381,8 @@ class Optica(unittest.TestCase):
 
     def test_estabiliza_y_la_previa_encuadra_como_el_montaje(self):
         import tempfile
-        with tempfile.TemporaryDirectory() as d:
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(tempfile, "tempdir", d):
             orig, exp = os.path.join(d, "o.mp4"), os.path.join(d, "e.mp4")
             ff("-f", "lavfi", "-i", "mandelbrot=s=720x420:r=1:start_scale=0.4:end_scale=0.4", "-frames:v", "1", os.path.join(d, "f.png"))
             ff("-loop", "1", "-framerate", "25", "-i", os.path.join(d, "f.png"), "-t", "8", "-vf", TEMBLOR, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "12", "-pix_fmt", "yuv420p", orig)
@@ -395,7 +396,7 @@ class Optica(unittest.TestCase):
             ff("-i", orig, "-vf", "scale=768:432", "-c:v", "libx264", "-crf", "20", os.path.join(d, "proxies", "o.mp4"))
             e = {"archivo": "o.mp4", "id": "o", "tipo": "video", "ruta": orig, "proxy": "proxies/o.mp4", "duracion_s": 8, "fps": 25, "resolucion": "640x360"}
             r = corregidos.hacer(d, e, toma)
-            self.assertEqual([f for f in os.listdir(tempfile.gettempdir()) if f.startswith("mov_")], [])
+            self.assertEqual([f for f in os.listdir(d) if f.startswith("mov_")], [])
             cuadro = lambda f, t: ff("-ss", f"{t:.3f}", "-i", f, "-frames:v", "1", "-vf", "scale=240:135:flags=area,format=gray", "-f", "rawvideo", "-")
             a, b = cuadro(exp, 1.0), cuadro(os.path.join(d, r["ruta"]), 3.3 - r["desde_s"] + 1.0)
             sin = cuadro(orig, 4.3)

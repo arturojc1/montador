@@ -46,7 +46,7 @@ import os
 import re
 import tempfile
 
-from . import audio as mod_audio, color as mod_color, optica as mod_optica
+from . import audio as mod_audio, color as mod_color, optica as mod_optica, velocidad as mod_velocidad
 
 LEAD_VOZ = 0.25          # s de imagen antes de que empiece la frase en la toma de voz
 COLA_VOZ = 0.25          # s mínimos de imagen tras el final de la frase (caben la rampa del ducking y el fundido)
@@ -57,7 +57,7 @@ Trozo = dict
 CAMPOS = ("archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen")
 SONIDO = ("volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s", "sonido", "nivel_db", "audio")   # el sonido propio del clip
 IMAGEN = ("zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "color")   # zoom, fundidos y color de la imagen
-EFECTOS = SONIDO + IMAGEN + ("optica",)      # la óptica (estabilizar, gran angular) es solo de los clips
+EFECTOS = SONIDO + IMAGEN + ("optica", "velocidad")      # la óptica (estabilizar, gran angular) y la velocidad son solo de los clips
 OPCIONALES = ("comentario", "tras") + EFECTOS
 SONIDOS = ("mudo", "ambiente", "voz")   # qué se oye del clip
 NIVEL_DEFECTO_DB = -12.0   # nivel del sonido «ambiente» (respecto a la música) si el trozo no dice otro
@@ -211,7 +211,7 @@ def cuadrar(trozo, tramo):
     algún punto de la rejilla) y `entrada_c`/`salida_c`: esos compases, a su duración media en el tramo y sin pasar
     del rango, centrados en él. La duración exacta depende de dónde caiga la toma: componer la mide allí y, si no
     cabe, le quita un compás. ValueError si no cabe un compás, o si es el `final` y no llega a MIN_FINAL pulsos."""
-    largo = trozo["salida_s"] - trozo["entrada_s"]
+    largo = mod_velocidad.largo(trozo)
     n = _n_compases(largo, tramo)
     if n == 0:
         falta = _min_tramo(tramo, 1) - largo
@@ -226,7 +226,9 @@ def cuadrar(trozo, tramo):
 
 
 def _centrar(c, dur, frase=None):
-    """entrada_c/salida_c: `dur` s centrados en el rango; con `frase` (a, b), desplazados lo justo para contenerla."""
+    """entrada_c/salida_c: lo que se ve en `dur` s de montaje, centrado en el rango; con `frase` (a, b), desplazado lo justo para
+    contenerla."""
+    dur = dur * mod_velocidad.de(c)
     a0, b0 = c["entrada_s"], c["salida_s"]
     ent = (a0 + b0) / 2 - dur / 2
     if frase:
@@ -312,7 +314,7 @@ def _sonido_invalido(t):
     for k in ("fundido_entrada_s", "fundido_salida_s"):
         if k in t and not (_num_finito(t[k]) and 0 <= t[k] <= FUNDIDO_MAX_S):
             return f"{k}: el fundido debe ser un número entre 0 y {FUNDIDO_MAX_S:g} s"
-    return ((mod_audio.invalido(t["audio"]) if "audio" in t else None) or (mod_optica.invalido(t["optica"]) if "optica" in t else None)
+    return ((mod_velocidad.invalida(t["velocidad"]) if "velocidad" in t else None) or (mod_audio.invalido(t["audio"]) if "audio" in t else None) or (mod_optica.invalido(t["optica"]) if "optica" in t else None)
             or _imagen_invalida(t))
 
 
@@ -363,7 +365,7 @@ def validar(trozos, tramo, voces=()):
                 errores.append(f"{n}: ancla «estribillo» en un tramo sin estribillo (estribillo_s es null)")
         if t["estado"] != "elegido": continue
         if t["ancla"] == "apertura":                   # no va a compás: dura lo que dure su rango
-            if s - e < 1.0: errores.append(f"{n}: la apertura debe durar al menos 1 s")
+            if mod_velocidad.largo(t) < 1.0: errores.append(f"{n}: la apertura debe durar al menos 1 s")
             continue
         try: cuadrar(t, tramo)
         except ValueError as x: errores.append(f"{n}: {x}")
@@ -710,7 +712,7 @@ def componer(trozos, tramo, catalogo, voces):
         colocados, falta, sobra = _colocar(cs, tramo)
         # la rejilla no es regular: si en su sitio los compases no caben en el rango, el trozo pierde uno
         largos = [c for c, k, m in colocados
-                  if _t(tramo, k + m) - _t(tramo, k) > c["salida_s"] - c["entrada_s"] + EPS]
+                  if _t(tramo, k + m) - _t(tramo, k) > mod_velocidad.largo(c) + EPS]
         if not largos: break
         for c in largos:
             c["compases"] -= 1
@@ -723,7 +725,7 @@ def componer(trozos, tramo, catalogo, voces):
         dur = _t(tramo, k + m) - _t(tramo, k)
         f = _frase(c, voces, tramo.get("segmento")) if c["voz"] else None
         q = _centrar(dict(c), dur, f[0] if f else None)
-        toma = {"archivo": c["archivo"], "entrada_s": q["entrada_c"], "salida_s": round(q["entrada_c"] + dur, 3),
+        toma = {"archivo": c["archivo"], "entrada_s": q["entrada_c"], "salida_s": round(q["entrada_c"] + dur * mod_velocidad.de(c), 3),
                 "t_segmento_s": round(_t(tramo, k), 3), "voz": bool(c["voz"]), "ancla": c.get("ancla"),
                 "compases": m, "trozo_entrada_s": round(c["entrada_s"], 3),
                 "trozo_salida_s": round(c["salida_s"], 3)}
@@ -757,11 +759,11 @@ def componer(trozos, tramo, catalogo, voces):
         if t["salida_s"] > (c.get("duracion_s") or 0) + 0.05:
             raise ValueError(f"{_nombre(i, t)}: acaba después del final del clip ({c.get('duracion_s')} s)")
         # fotogramas enteros, sin pasar del rango que marcó el autor
-        apertura_s = round(math.floor((t["salida_s"] - t["entrada_s"]) * FPS_APERTURA + 1e-6) / FPS_APERTURA, 3)
+        apertura_s = round(math.floor(mod_velocidad.largo(t) * FPS_APERTURA + 1e-6) / FPS_APERTURA, 3)
         for x in tomas:
             x["t_segmento_s"] = round(x["t_segmento_s"] + apertura_s, 3)
         tomas.insert(0, {"archivo": t["archivo"], "entrada_s": round(t["entrada_s"], 3),
-                         "salida_s": round(t["entrada_s"] + apertura_s, 3), "t_segmento_s": 0.0, "voz": True,
+                         "salida_s": round(t["entrada_s"] + apertura_s * mod_velocidad.de(t), 3), "t_segmento_s": 0.0, "voz": True,
                          "ancla": "apertura", "compases": 0,
                          "trozo_entrada_s": round(t["entrada_s"], 3),
                          "trozo_salida_s": round(t["salida_s"], 3),

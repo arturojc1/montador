@@ -139,6 +139,7 @@ function textoCambio(campo, antes, despues) {
     case "fundido_img_salida_s": return despues ? `fundido de imagen de salida ${numeroComa(despues)} s` : "sin fundido de imagen de salida";
     case "color": return despues ? `color: ${textoColor(despues)}` : "sin corrección de color";
     case "audio": return despues ? `sonido corregido: ${textoSonido(despues)}` : "sin corrección de sonido";
+    case "velocidad": return despues ? `a velocidad ${textoVelocidad(despues)}` : "a velocidad normal";
     case "optica": return despues ? [despues.estabilizar && `estabilizado al ${numeroComa(despues.estabilizar, 0)} %`,
       despues.lente && `ojo de pez corregido al ${numeroComa(despues.lente, 0)} %`].filter(Boolean).join(", ") : "sin estabilizar ni corregir el objetivo";
     case "comentario": return despues ? "comentario" : "sin comentario";
@@ -268,7 +269,8 @@ const VERBOS_ORDEN = {
   "trozo mover": "Moviendo", "trozo dividir": "Dividiendo", "trozo ancla": "Anclando", "trozo comentario": "Comentando",
   "trozo volumen": "Ajustando el volumen de", "trozo duck": "Ajustando la música bajo", "trozo fundidos": "Ajustando los fundidos de",
   "trozo sonido": "Ajustando el sonido de", "trozo zoom": "Ajustando el zoom de", "trozo fundido-imagen": "Ajustando los fundidos de imagen de",
-  "trozo color": "Corrigiendo el color de", "foto color": "Corrigiendo el color de", "trozo audio": "Corrigiendo el sonido de", "trozo optica": "Estabilizando",
+  "trozo color": "Corrigiendo el color de", "foto color": "Corrigiendo el color de", "trozo audio": "Corrigiendo el sonido de", "trozo optica": "Estabilizando", "trozo velocidad": "Cambiando la velocidad de",
+  "trozo deslizar": "Buscando otro momento de", "trozo rodar": "Moviendo el corte de",
   "foto zoom": "Ajustando el zoom de", "foto fundido-imagen": "Ajustando los fundidos de imagen de",
   "trozo ver": "Mirando", "trozo nuevo": "Añadiendo", "trozo sustituir": "Sustituyendo", "segmento material": "Mirando el material de", "segmento comprobar": "Comprobando", "foto orden": "Ordenando las fotos de",
   "foto estado": "Cambiando la foto", "foto girar": "Girando", "foto final": "Eligiendo la foto del cierre:",

@@ -483,6 +483,18 @@ def cmd_trozo_optica(args):
     _editar(args, lambda d: edicion.optica(d, args.refs, cambios=cambios or None, quitar=args.quitar))
 
 
+def cmd_trozo_velocidad(args):
+    _editar(args, lambda d: edicion.velocidad(d, args.refs, args.a, rango=args.rango))
+
+
+def cmd_trozo_deslizar(args):
+    _editar(args, lambda d: edicion.deslizar(d, args.refs, args.s))
+
+
+def cmd_trozo_rodar(args):
+    _editar(args, lambda d: edicion.rodar(d, args.ref_a, args.ref_b, args.compases))
+
+
 def cmd_lut(args):
     d = _dir_proyecto(args)
     if args.ficheros and os.environ.get("MONTADOR_PROYECTO_FIJO"):
@@ -789,6 +801,20 @@ def construir_parser():
     q.add_argument("--lente", type=float, metavar="N", help="de 0 a 100 (0 lo quita): endereza la curvatura del gran angular")
     q.add_argument("--quitar", action="store_true", help="quita las dos cosas")
     q.set_defaults(func=cmd_trozo_optica)
+    q = comun(st.add_parser("velocidad", help="cámara rápida o lenta"))
+    q.add_argument("refs", nargs="+", metavar="REF")
+    q.add_argument("--a", type=float, required=True, metavar="N", help="de 0.25 a 8: 2 es el doble de rápido, 0.5 cámara lenta, 1 lo normal")
+    q.add_argument("--rango", action="store_true", help="conserva el trozo de vídeo y cambia lo que dura el clip (sin esto, dura lo mismo)")
+    q.set_defaults(func=cmd_trozo_velocidad)
+    q = comun(st.add_parser("deslizar", help="enseñar otra parte del vídeo sin cambiar la duración ni el sitio del clip"))
+    q.add_argument("refs", nargs="+", metavar="REF")
+    q.add_argument("--s", type=float, required=True, metavar="S", help="segundos del original: positivo, más adelante")
+    q.set_defaults(func=cmd_trozo_deslizar)
+    q = comun(st.add_parser("rodar", help="mover el corte entre dos clips seguidos sin mover lo demás"))
+    q.add_argument("ref_a", metavar="REF_A")
+    q.add_argument("ref_b", metavar="REF_B")
+    q.add_argument("--compases", type=int, required=True, metavar="N", help="positivo, el corte va más tarde; negativo, antes")
+    q.set_defaults(func=cmd_trozo_rodar)
     q = comun(st.add_parser("audio", help="corrección del sonido propio: ruido, ecualizador, compresor…"))
     q.add_argument("refs", nargs="+", metavar="REF")
     q.add_argument("--graves-hz", type=float, metavar="HZ", help="corte de graves, de 40 a 300 Hz (0 lo quita): viento, golpes")

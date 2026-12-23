@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 
-from . import audio, color, elecciones, optica
+from . import audio, color, elecciones, optica, velocidad
 
 FPS = 25
 DUCK_DB = -14.0
@@ -254,6 +254,17 @@ def tiene_audio(ruta):
     return bool(out.strip())
 
 
+def _fps(ruta):
+    """Los fotogramas por segundo del vídeo, o None."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=avg_frame_rate", "-of",
+                          "csv=p=0", ruta], capture_output=True, text=True).stdout.strip().strip(",")
+    n, _, m = out.partition("/")
+    try:
+        return float(n) / float(m or 1)
+    except (ValueError, ZeroDivisionError):
+        return None
+
+
 def dimensiones(ruta):
     """(ancho, alto) tal como se verá tras aplicar la rotación de los metadatos."""
     out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_streams", "-of", "json", ruta],
@@ -401,15 +412,16 @@ def efectos_imagen(c, frames):
     return ([z] if z else []) + fundidos_imagen(c, frames)
 
 
-def _cadena_video(i, w, h, frames, W, H, luz=False, realce=None, efectos=(), correccion=None, lente=(), mover=None, desde=0):
+def _cadena_video(i, w, h, frames, W, H, luz=False, realce=None, efectos=(), correccion=None, lente=(), mover=None, desde=0, ritmo=None):
     """[i:v] -> [v{i}]: la toma encajada en W×H a 25 fps, con su óptica, su luz, su corrección de color, su realce y sus efectos.
     `lente`: los filtros que la enderezan; `mover`: el que la estabiliza, con `desde` fotogramas de más por delante (los que
-    necesita para suavizar), que se quitan."""
+    necesita para suavizar), que se quitan. `ritmo`: los filtros de su velocidad, (antes, después) de darle tamaño."""
     etalonaje = "".join("," + x for x in color.filtros(correccion, H))
-    corte = f"tpad=stop_mode=clone:stop_duration=2,fps={FPS},trim=end_frame={frames},setpts=PTS-STARTPTS"
-    f = f"fps={FPS}" if mover else corte
+    antes, mezcla = ritmo or ([f"fps={FPS}"], [])
+    corte = ["tpad=stop_mode=clone:stop_duration=2", f"trim=end_frame={frames}", "setpts=PTS-STARTPTS"]
+    f = ",".join(antes if mover or mezcla else ["tpad=stop_mode=clone:stop_duration=2", *antes, *corte[1:]])
     # la óptica es de la imagen entera: después de darle tamaño y antes de recortarla o ponerle bandas
-    op = "".join("," + x for x in [*lente, *([mover, "tpad=stop_mode=clone:stop_duration=2", f"trim=start_frame={desde}:end_frame={desde + frames}",
+    op = "".join("," + x for x in [*mezcla, *(corte if mezcla and not mover else ()), *lente, *([mover, "tpad=stop_mode=clone:stop_duration=2", f"trim=start_frame={desde}:end_frame={desde + frames}",
                                               "setpts=PTS-STARTPTS"] if mover else [])])
     fin = f"r{i}" if realce else f"v{i}"
     if abs(w / h - 16 / 9) < 0.02:
@@ -455,8 +467,8 @@ def _ganancia_duck(rangos):
 
 
 def correccion_audio(c):
-    """Los filtros de la corrección de sonido de la toma `c`, para poner al principio de su cadena («» sin corrección)."""
-    return "".join(x + "," for x in audio.filtros(c.get("audio")))
+    """Los filtros de la velocidad y de la corrección de sonido de la toma `c`, para poner al principio de su cadena («» sin corrección)."""
+    return "".join(x + "," for x in velocidad.filtros_audio(velocidad.de(c)) + audio.filtros(c.get("audio")))
 
 
 def _sonido_toma(c, dur, entrada_def, salida_def):
@@ -548,8 +560,8 @@ def rangos_voz(edl):
     res = []
     for c in edl:
         if c.get("voz") and "voz_inicio_s" in c:
-            a = c["t_segmento_s"] + (c["voz_inicio_s"] - c["entrada_s"])
-            b = c["t_segmento_s"] + (c["voz_fin_s"] - c["entrada_s"])
+            a = c["t_segmento_s"] + (c["voz_inicio_s"] - c["entrada_s"]) / velocidad.de(c)
+            b = c["t_segmento_s"] + (c["voz_fin_s"] - c["entrada_s"]) / velocidad.de(c)
             res.append((a, b, c))
     return res
 
@@ -566,7 +578,7 @@ def segmento_clips(p, seg, edl, tramo, salida, alto=540, hueco_f=0):
     W, H = tamano(alto)
     # con apertura (la primera toma, antes de la música) el segmento dura apertura + tramo y la canción entra detrás
     ap = edl[0] if edl[0].get("ancla") == "apertura" else None
-    ap_f = round((ap["salida_s"] - ap["entrada_s"]) * FPS) if ap else 0
+    ap_f = round(velocidad.largo(ap) * FPS) if ap else 0
     ap_s = ap_f / FPS
     total_mus = tramo["fin_s"] - tramo["inicio_s"]
     n_total = frames_total(tramo) + ap_f
@@ -589,22 +601,24 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que):
     ruta = c["ruta"]
     w, h = dimensiones(ruta)
     hilos = HILOS_TOMA.get(alto, {})
+    v = velocidad.de(c)
+    ritmo = velocidad.filtros_video(v, _fps(ruta) if v < 1 else None, FPS)
     entrada = [*(["-threads", str(hilos["entrada"])] if hilos else []),
-               "-ss", f"{c['entrada_s']:.3f}", "-t", f"{frames / FPS + 0.5:.3f}", "-i", ruta]
+               "-ss", f"{c['entrada_s']:.3f}", "-t", f"{(frames / FPS + 0.5) * v:.3f}", "-i", ruta]
     o = optica.limpio(c.get("optica") or {})
     trf, desde = None, 0
     if o.get("estabilizar"):
         # el mismo rango que mira la copia de la vista previa (optica.ventana), empezando a un número entero de fotogramas
-        a, b = optica.ventana(c["entrada_s"], c["entrada_s"] + frames / FPS)
-        desde = math.floor((c["entrada_s"] - a) * FPS + 1e-6)
-        a = c["entrada_s"] - desde / FPS
-        entrada = [*entrada[:-6], "-ss", f"{a:.3f}", "-t", f"{b - a + 0.5:.3f}", "-i", ruta]
-        trf = _medir_movimiento(entrada, o, w, h, W, H, alto)
+        a, b = optica.ventana(c["entrada_s"], c["entrada_s"] + frames / FPS * v, v=v)
+        desde = math.floor((c["entrada_s"] - a) / v * FPS + 1e-6)
+        a = c["entrada_s"] - desde / FPS * v
+        entrada = [*entrada[:-6], "-ss", f"{a:.3f}", "-t", f"{b - a + 0.5 * v:.3f}", "-i", ruta]
+        trf = _medir_movimiento(entrada, o, w, h, W, H, alto, ritmo)
     try:
         ancho = W if w / h >= HORIZONTAL_MIN else round(H * w / h)
         cad = _cadena_video(0, w, h, frames, W, H, c.get("corregir_luz"), c.get("realce_cara"),
                             efectos_imagen(c, frames), c.get("color"), optica.filtros_lente(o),
-                            optica.filtro_mover(o, trf, ancho, FPS) if trf else None, desde)
+                            optica.filtro_mover(o, trf, ancho, FPS) if trf else None, desde, ritmo)
         ffmpeg([*entrada,
             "-filter_complex", cad, "-map", "[v0]", "-an", "-r", str(FPS),
             "-c:v", "libx264", "-preset", "veryfast", "-crf", INTERMEDIA_CRF[alto], "-pix_fmt", "yuv420p",
@@ -615,12 +629,12 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que):
             os.unlink(trf)
 
 
-def _medir_movimiento(entrada, o, w, h, W, H, alto):
+def _medir_movimiento(entrada, o, w, h, W, H, alto, ritmo):
     """El movimiento de la toma, medido con el mismo encaje y la misma óptica con que se va a mover, a ALTO_MEDIDA como mucho."""
     k = max(alto / optica.ALTO_MEDIDA, 1)
     lado = "increase" if w / h >= HORIZONTAL_MIN else "decrease"
     escala = f"scale={round(W / k)}:{round(H / k)}:force_original_aspect_ratio={lado}:flags=bicubic:out_range=tv"
-    trf = optica.medir(entrada, [f"fps={FPS}", escala, *optica.filtros_lente(o)], tempfile.gettempdir())
+    trf = optica.medir(entrada, [*ritmo[0], escala, *ritmo[1], *optica.filtros_lente(o)], tempfile.gettempdir())
     return optica.ampliar(trf, k)
 
 
@@ -754,7 +768,7 @@ def _cadena_ambiente(idx, c, inicio_s, dur, etiqueta, origen_s=0.0):
     fundidos propios de la toma son del sonido «voz»: aquí no cuentan."""
     nivel = c.get("nivel_db")
     nivel = elecciones.NIVEL_DEFECTO_DB if nivel is None else nivel
-    lufs = _sonoridad_ambiente(c["ruta"], c["entrada_s"], dur, audio.filtros(c.get("audio")))
+    lufs = _sonoridad_ambiente(c["ruta"], c["entrada_s"], dur * velocidad.de(c), audio.filtros(c.get("audio")))
     # sin medida (silencio o fichero cortísimo), `nivel_db` como ganancia: nunca suena a su nivel original
     g = nivel if lufs is None else ganancia_db(lufs, OBJETIVO_MUSICA_LUFS + nivel, GANANCIA_AMBIENTE_DB)
     f = min(FUNDIDO_AMBIENTE_S, dur / 2)
@@ -764,7 +778,7 @@ def _cadena_ambiente(idx, c, inicio_s, dur, etiqueta, origen_s=0.0):
 
 
 def _entrada_ambiente(c, dur):
-    return ["-ss", f"{c['entrada_s']:.3f}", "-t", f"{dur:.3f}", "-i", c["ruta"]]
+    return ["-ss", f"{c['entrada_s']:.3f}", "-t", f"{dur * velocidad.de(c):.3f}", "-i", c["ruta"]]
 
 
 def _mezcla_ambiente(grupo, k, tomas_dir, que):
@@ -837,17 +851,17 @@ def _segmento_clips(seg, edl, tramo, salida, alto, que, W, H, total, n_total, in
         if tiene_audio(ap["ruta"]):
             # el sonido de la apertura, entero y a la sonoridad de las voces, con fundidos cortos
             extra = 1
-            cmd += ["-ss", f"{ap['entrada_s']:.3f}", "-t", f"{ap_s:.3f}", "-i", ap["ruta"]]
-            g = ganancia_db(sonoridad_lufs(ap["ruta"], ap["entrada_s"], ap_s, audio.filtros(ap.get("audio"))), OBJETIVO_VOZ_LUFS, GANANCIA_VOZ_DB)
+            cmd += ["-ss", f"{ap['entrada_s']:.3f}", "-t", f"{ap_s * velocidad.de(ap):.3f}", "-i", ap["ruta"]]
+            g = ganancia_db(sonoridad_lufs(ap["ruta"], ap["entrada_s"], ap_s * velocidad.de(ap), audio.filtros(ap.get("audio"))), OBJETIVO_VOZ_LUFS, GANANCIA_VOZ_DB)
             partes.append(f"[2:a]{correccion_audio(ap)}aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f}dB,"
                           f"{_sonido_toma(ap, ap_s, 0.1, (0.4, 0.4))}"
                           f"apad,atrim=duration={total:.3f}[apert]")
             mezcla.append("[apert]")
     for k, (a, b, c) in enumerate(rangos):
         idx = 2 + extra + k
-        cmd += ["-ss", f"{c['voz_inicio_s']:.3f}", "-t", f"{b - a:.3f}", "-i", c["ruta"]]
+        cmd += ["-ss", f"{c['voz_inicio_s']:.3f}", "-t", f"{(b - a) * velocidad.de(c):.3f}", "-i", c["ruta"]]
         ms = int(round(a * 1000))
-        g = ganancia_db(sonoridad_lufs(c["ruta"], c["voz_inicio_s"], b - a, audio.filtros(c.get("audio"))), OBJETIVO_VOZ_LUFS, GANANCIA_VOZ_DB)
+        g = ganancia_db(sonoridad_lufs(c["ruta"], c["voz_inicio_s"], (b - a) * velocidad.de(c), audio.filtros(c.get("audio"))), OBJETIVO_VOZ_LUFS, GANANCIA_VOZ_DB)
         partes.append(f"[{idx}:a]{correccion_audio(c)}aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f}dB,"
                       f"{_sonido_toma(c, b - a, 0.05, (0.05, 0.05))}"
                       f"adelay={ms}|{ms}[voz{k}]")
