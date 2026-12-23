@@ -77,8 +77,9 @@ Estado: ✅ ya estaba · 🟢 hecho en esta fase · 🔜 siguiente · ⏳ despu�
 |---|---|---|---|
 | Insertar, sustituir, cuchilla, recortar, deshacer | — | ninguno | ✅ |
 | Dynamic Zoom | Zoom lento | ninguno | ✅ |
-| Roll y slip | Mover el corte o el contenido | ninguno | 🔜 |
-| Velocidad del clip y rampas | En la copia corregida; cambia el reparto de compases | ninguno | 🔜 |
+| Roll y slip | Herramienta «Recorte»: el corte entre dos clips y el centro de un clip | ninguno | 🟢 |
+| Velocidad del clip | «Velocidad», de 0,25× a 8× (en la copia corregida) | ninguno | 🟢 |
+| Rampas de velocidad | Velocidad que cambia dentro del clip | ninguno | ⏳ |
 | Títulos | Capítulos con rótulo (rama `rotulos`) y textos sobre la imagen | ninguno | 🔜 |
 | Transiciones | Fundido a negro ya; encadenado, horneado en el corte | ninguno | ⏳ |
 | Imagen dentro de imagen, multicámara | Exige otra pista de vídeo | alto | ⏳ |

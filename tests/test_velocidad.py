@@ -117,6 +117,23 @@ class Edicion(tc.Base):
         self.assertAlmostEqual(b[2], ty - 2.0, places=3)                                # el corte, un compás antes
         self.assertAlmostEqual(b[2] + 2.0 * b[1], fin, places=3)                        # y lo de detrás, en su sitio
 
+    def test_rodar_con_mas_video_del_que_cabe(self):
+        """El montaje recorta clips para que quepan en la canción: al mover un corte, ese recorte no puede cambiar de sitio."""
+        tc.te.escribir(self.fichero("s1"), {"segmento": "s1", "trozos": [tc.te.trozo("A.MP4", 1.0 + 9.0 * k, 9.5 + 9.0 * k) for k in range(5)]})
+        antes = edicion.comprobar(self.d, "s1")["tomas"]
+        self.assertLess(sum(t["compases"] for t in antes), 5 * 4)                      # caben menos de los 4 compases de cada uno
+        for i in range(len(antes) - 1):
+            for n in (-1, 1):
+                if min(antes[i]["compases"] + n, antes[i + 1]["compases"] - n) < 1:
+                    continue
+                edicion.rodar(self.d, antes[i]["ref"], antes[i + 1]["ref"], n)
+                ahora = edicion.comprobar(self.d, "s1")["tomas"]
+                esperado = [t["compases"] + (n if k == i else -n if k == i + 1 else 0) for k, t in enumerate(antes)]
+                self.assertEqual([t["compases"] for t in ahora], esperado, (i, n))
+                self.assertEqual([t["t_segmento_s"] for k, t in enumerate(ahora) if k != i + 1],
+                                 [t["t_segmento_s"] for k, t in enumerate(antes) if k != i + 1], (i, n))
+                edicion.deshacer(self.d)
+
     def test_rodar_lo_que_no_se_puede(self):
         a, b = [t["ref"] for t in edicion.comprobar(self.d, "s1")["tomas"]][:2]
         for args in ((a, b, 0), (a, b, 1.5), (a, b, True), (b, a, 1), (a, b, 50), (a, b, -50), (a, "s2/x@1.0", 1), (a, a, 1)):

@@ -856,16 +856,28 @@ def rodar(d, ref_a, ref_b, compases):
     if min(n) < 1:
         raise ErrorEdicion("rodar: cada clip debe quedarse con un compás al menos")
     idx = elecciones.indice(cat.cargar(d))
+    # los que el montaje ya recortaba para que cupiera todo se quedan con lo que enseñan: si no, al cambiar los rangos el recorte
+    # podría caer en otros clips y se moverían cortes que nadie ha tocado
+    puestos, refs = [a, b], [ref_a, ref_b]
+    for k, tm in enumerate(tomas):
+        if k in (a, b) or tm.get("ancla") == "apertura":
+            continue
+        t = next((t for t in trozos if t["archivo"] == tm["archivo"] and t.get("estado") == "elegido"
+                  and abs(tm["trozo_entrada_s"] - t["entrada_s"]) <= EXACTA_S and abs(tm["trozo_salida_s"] - t["salida_s"]) <= EXACTA_S), None)
+        if t is not None and elecciones.cuadrar(t, tramo)["compases"] > tm["compases"]:
+            puestos.append(k)
+            refs.append(ref_de(sid, t))
+    n += tuple(tomas[k]["compases"] for k in puestos[2:])
 
     def mutar(k, t, ctx, avisos):
-        tm, v = tomas[(a, b)[k]], mod_velocidad.de(t)
+        tm, v = tomas[puestos[k]], mod_velocidad.de(t)
         largo, minimo = _largo_compases(tramo, n[k])[0] * v, elecciones._max_tramo(tramo, n[k]) * v
         total = float((idx.get(t["archivo"]) or {}).get("duracion_s") or float("inf"))
-        e, s = (tm["entrada_s"], min(tm["entrada_s"] + largo, total)) if k == 0 else (max(tm["salida_s"] - largo, 0.0), tm["salida_s"])
+        e, s = (tm["entrada_s"], min(tm["entrada_s"] + largo, total)) if k != 1 else (max(tm["salida_s"] - largo, 0.0), tm["salida_s"])
         if s - e < minimo - elecciones.EPS:
             raise ErrorEdicion(f"{ref_de(sid, t)}: al vídeo no le queda material para tanto")
         return {"entrada_s": round(e, 3), "salida_s": round(s, 3)}
-    return _editar(d, [ref_a, ref_b], mutar)
+    return _editar(d, refs, mutar)
 
 
 def velocidad(d, refs, v, rango=False):

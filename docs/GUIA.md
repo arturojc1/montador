@@ -194,6 +194,20 @@ La Línea lo enseña aproximado, reproduciendo y también en pausa (la imagen de
 en baja es la referencia. Por la línea de órdenes: `trozo sonido`, `trozo zoom`, `trozo fundido-imagen`, `foto zoom` y
 `foto fundido-imagen` (ver el README).
 
+### Velocidad: cámara rápida y lenta
+En **Efectos**, **Velocidad** va de 0,25× (cuatro veces más lento) a 8×. El clip sigue durando lo mismo en el montaje y enseña
+menos o más trozo de vídeo; los que llevan voz conservan la frase entera y lo que cambia es su duración. El nombre del clip lleva
+delante su velocidad («2× GX011137»). En cámara lenta, si el vídeo no tiene fotogramas de sobra, los que faltan salen de mezclar
+los vecinos. La voz cambia de ritmo, no de tono.
+
+### Afinar los cortes
+Con la herramienta **Recorte** (tecla T):
+
+- **El centro de un clip** desliza su contenido: el clip se queda donde está y con lo que dura, y enseña otra parte del vídeo.
+  Mientras arrastras, el visor enseña el fotograma con el que empezaría (sin las correcciones de color, que vuelven al soltar).
+- **El corte entre dos clips** se mueve de compás en compás: lo que gana uno lo pierde el otro y el resto no se mueve.
+- **Los lados de un clip** lo recortan o lo alargan, como con la herramienta Selección, y lo de detrás se corre.
+
 ### Corregir el color
 Elige un clip o una foto (o varios) y abre la sección **Color** del inspector. En pausa, el cambio se ve al momento en el
 visor; al soltar se guarda y Montador prepara por detrás una copia corregida de ese trozo («Preparando las correcciones»,

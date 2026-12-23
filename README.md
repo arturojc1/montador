@@ -81,6 +81,9 @@ bin/montador trozo color REF… [--exposicion N] [--contraste N] … [--look cin
 bin/montador foto color REF… (igual que trozo color)
 bin/montador trozo audio REF… [--graves-hz HZ] [--ruido N] … | --preset voz|viento|ambiente | --quitar
 bin/montador trozo optica REF… [--estabilizar N] [--lente N] | --quitar            # de 0 a 100
+bin/montador trozo velocidad REF… --a N [--rango]                     # de 0.25 a 8; con --rango cambia la duración
+bin/montador trozo deslizar REF… --s S                                # otra parte del vídeo, sin cambiar duración ni sitio
+bin/montador trozo rodar REF_A REF_B --compases N                     # mueve el corte entre dos clips seguidos
 bin/montador lut [FICHERO.cube…]                                      # añade LUT al proyecto; sin ficheros, las lista
 ```
 

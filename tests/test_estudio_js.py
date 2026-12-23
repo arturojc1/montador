@@ -6463,7 +6463,7 @@ const tecla = k => { let pv = false; for (const f of teclas) f({ key: k, ctrlKey
   mover(X(3) + 25); fotograma(); await soltar(X(3) + 25);
   res.rec_der = editar();
   // Recorte: el tercio del centro desliza el contenido (tirar a la derecha enseña lo de antes) y el corte entre dos clips se mueve
-  await cargar(["A", "B", "C"], { duracion_clip_s: 30, velocidad: 2 }); fetches.length = 0;
+  await cargar(["A", "B", "C"], { duracion_clip_s: 36, velocidad: 2 }); fetches.length = 0;
   respEditar = { status: 200, d: { lote: "L4", cambios: [{ ref_antes: A, ref: "d1/A.mp4@18.0" }] } };
   const va = els["#lin-va"], vb = els["#lin-vb"];
   abajo("d1#0", X(2)); res.des_gesto = run(`EDL.gesto.tipo`);
