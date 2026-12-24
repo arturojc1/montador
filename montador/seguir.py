@@ -1,4 +1,4 @@
-"""Seguimiento de una zona de color: por dónde va lo que hay dentro de ella a lo largo del clip.
+"""Seguimiento de una zona de color (y del encuadre: ver `camara`): por dónde va lo que hay dentro de ella a lo largo del clip.
 
 Se busca, fotograma a fotograma y en los dos sentidos desde el instante en que se colocó, el trozo de imagen que más se parece al de la
 zona (correlación normalizada, sobre fotogramas pequeños en gris). La imagen es la misma que lleva la copia corregida: enderezada y
@@ -9,7 +9,7 @@ import math
 import os
 import subprocess
 
-from . import color, corregidos, optica, velocidad
+from . import color, corregidos, encuadre, optica, velocidad
 
 FPS = 12.5                    # con la mitad de los fotogramas basta: entre dos no da tiempo a irse lejos
 LADO = 36                     # px del lado mayor del trozo que se busca: la imagen se prepara a la escala que lo deja así
@@ -19,10 +19,36 @@ PERDIDO = 0.5                 # por debajo de este parecido ya no es lo mismo: s
 CAIDA = 0.25                  # y también si baja tanto de golpe respecto a como iba: algo lo ha tapado
 APRENDE = 0.12                # cuánto se pone al día el trozo con cada fotograma: gira y cambia de luz poco a poco
 TOLERANCIA = 0.12             # % de la imagen que se perdona al quitar puntos del recorrido
+CAMARA = 0.6                  # segundos (del montaje) que promedia el encuadre que sigue a algo: va como una cámara al hombro de alguien tranquilo
 
 
 def ruta(d, e, toma, z, t_s, traza=None):
     """{sigue: [[s, x, y], …], perdido: [desde_s o None, hasta_s o None]} de la zona `z`, colocada en el segundo `t_s` del original."""
+    xs, _, perdido = _recorrido(d, e, toma, z, t_s, traza)
+    lim = lambda v: round(float(min(max(v, -140), 140)), 2)
+    return {"sigue": _pocos(xs, TOLERANCIA, color.MAX_SIGUE, lim), "perdido": perdido}
+
+
+def camara(d, e, toma, z, t_s):
+    """Como `ruta`, para el encuadre (ver encuadre.py): dónde está lo que hay en la zona `z`, en % de la imagen que se ve, con un movimiento suave.
+    Donde se pierde, se queda quieta."""
+    xs, tiempos, perdido = _recorrido(d, e, toma, z, t_s)
+    x0, y0 = (z.get(k, color.ZONA_CAMPOS[k][2]) for k in ("x", "y"))
+    puntos, n = [color.movida(xs, s) for s in tiempos], math.ceil(CAMARA * FPS * 2.5)
+    pesos = [math.exp(-0.5 * (i / (CAMARA * FPS)) ** 2) for i in range(-n, n + 1)]
+    suave = lambda i, j: sum(p * puntos[min(max(i + q, 0), len(puntos) - 1)][j] for q, p in zip(range(-n, n + 1), pesos)) / sum(pesos)
+    lim = lambda v: round(float(min(max(v, encuadre.SIGUE[0]), encuadre.SIGUE[1])), 2)
+    return {"sigue": _pocos([(s, x0 + suave(i, 0), y0 + suave(i, 1)) for i, s in enumerate(tiempos)], 0.05, encuadre.MAX_SIGUE, lim), "perdido": perdido}
+
+
+def _pocos(xs, tol, tope, lim):
+    while len(q := color.simplificar(xs, tol)) > tope:
+        tol *= 1.5
+    return [[round(s, 3), lim(x), lim(y)] for s, x, y in q]
+
+
+def _recorrido(d, e, toma, z, t_s, traza=None):
+    """([(segundo, x, y)] de lo que se ha movido la zona, los segundos de todos los fotogramas, dónde se pierde)."""
     import numpy as np
     frames, tiempos, W, H = _fotogramas(d, e, toma, z)
     if len(frames) < 2:
@@ -64,12 +90,7 @@ def ruta(d, e, toma, z, t_s, traza=None):
     suave = lambda n, j: sum(puntos[orden[min(max(n + q, 0), len(orden) - 1)]][j] * p for q, p in ((-1, 0.25), (0, 0.5), (1, 0.25)))
     xs = [(tiempos[i], (suave(n, 0) - cx) / W * 100, (suave(n, 1) - cy) / H * 100) for n, i in enumerate(orden)]
     dx0, dy0 = color.movida(xs, t_s)
-    xs = [(s, dx - dx0, dy - dy0) for s, dx, dy in xs]            # en el instante de partida, donde se puso
-    tol = TOLERANCIA
-    while len(q := color.simplificar(xs, tol)) > color.MAX_SIGUE:
-        tol *= 1.5
-    lim = lambda v: round(float(min(max(v, -140), 140)), 2)
-    return {"sigue": [[round(s, 3), lim(dx), lim(dy)] for s, dx, dy in q], "perdido": perdido}
+    return [(s, dx - dx0, dy - dy0) for s, dx, dy in xs], tiempos, perdido            # en el instante de partida, donde se puso
 
 
 def _trozo(im, x, y, w, h):

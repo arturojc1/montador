@@ -10,7 +10,7 @@ Operaciones (op: args):
   picos: {audio: "audio/<f>.mp3"} -> {"picos": "audio/<f>.picos"} (los genera si faltan; ver picos.py)
   fotograma_guardar: {t_s} -> {ruta}   (la imagen del montaje en ese segundo de la Línea, en 4K, en Montajes/<título>/Fotogramas)
   fotograma: {archivo, t_s?} -> {imagen: "data:image/jpeg;base64,…"}   (sin corregir; de un vídeo, en t_s del clip)
-  seguir: {archivo, entrada_s, salida_s, t_s, zona, optica?, velocidad?} -> {sigue: [[s, x, y]…], perdido}   (el recorrido de una zona de color; ver seguir.py)
+  seguir: {archivo, entrada_s, salida_s, t_s, zona, optica?, velocidad?, camara?} -> {sigue: [[s, x, y]…], perdido}   (el recorrido de una zona de color o, con `camara`, el de un encuadre; ver seguir.py)
   corregir: {archivo, entrada_s, salida_s, color?, audio?, optica?, velocidad?, rampa?, recuadro?, encuadre?, ligero?} -> {ruta, desde_s}   (la copia corregida; ver corregidos.py)
   titulo: {titulo} -> {imagen: "data:image/png;base64,…"}   (el texto sobre la imagen, transparente; ver titulos.py)
   luts: {} -> {luts: [nombre]}; lut: {nombre} -> {nombre, tabla}; lut_anadir: {nombre, texto} -> {nombre, luts}   (LUT .cube; ver biblioteca.py)
@@ -751,7 +751,7 @@ class Api:
         if malo:
             raise ErrorApi(malo)
         try:
-            return mod_seguir.ruta(self.d, e, {k: a[k] for k in ("entrada_s", "salida_s", "optica", "velocidad") if a.get(k) is not None}, z, a["t_s"])
+            return (mod_seguir.camara if a.get("camara") else mod_seguir.ruta)(self.d, e, {k: a[k] for k in ("entrada_s", "salida_s", "optica", "velocidad") if a.get(k) is not None}, z, a["t_s"])
         except (RuntimeError, OSError, ValueError) as x:
             raise ErrorApi(f"no se pudo seguir: {x}", 422) from None
 

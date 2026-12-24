@@ -588,6 +588,12 @@ def _opciones_encuadre(q):
 
 
 def cmd_trozo_encuadre(args):
+    if args.seguir:
+        if len(args.refs) != 1 or args.quitar or args.quieto or any(getattr(args, k) is not None for k in ("x", "y", "giro", "fondo", "vertical", "hasta_escala", "hasta_x", "hasta_y")):
+            raise edicion.ErrorEdicion("--seguir va con un solo clip y, si acaso, --escala, --tam y --desde")
+        return _editar(args, lambda d: edicion.seguir_encuadre(d, args.refs[0], *args.seguir, tam=args.tam, desde_s=args.desde, escala=args.escala))
+    if args.sin_seguir:
+        return _editar(args, lambda d: edicion.encuadre(d, args.refs, cambios={"sigue": None}))
     _editar(args, lambda d: edicion.encuadre(d, args.refs, **_args_encuadre(args)))
 
 
@@ -1118,6 +1124,10 @@ def construir_parser():
     q.set_defaults(func=cmd_trozo_optica)
     q = comun(st.add_parser("encuadre", help="ampliar, mover y girar la imagen, y pasar despacio de un encuadre a otro"))
     _opciones_encuadre(q)
+    q.add_argument("--seguir", nargs=2, type=float, metavar=("X", "Y"), help="que el encuadre vaya detrás de lo que hay en ese punto (en %% de lo que se ve, desde arriba a la izquierda)")
+    q.add_argument("--tam", type=float, default=20, metavar="PCT", help="con --seguir, lo que ocupa eso, en %% del alto (20)")
+    q.add_argument("--desde", type=float, metavar="S", help="con --seguir, el segundo del original en que está en ese punto (por defecto, la mitad del clip)")
+    q.add_argument("--sin-seguir", action="store_true", help="que deje de seguirlo")
     q.set_defaults(func=cmd_trozo_encuadre)
     q = comun(st.add_parser("titulo", help="un texto sobre la imagen del clip"))
     _opciones_titulo(q)

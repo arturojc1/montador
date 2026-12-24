@@ -9,12 +9,13 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_estudio_js as tj  # noqa: E402
 
-from montador import encuadre  # noqa: E402
+from montador import color, encuadre  # noqa: E402
 
 WEB = os.path.join(tj.RAIZ, "montador", "estudio_web")
 CASOS = [({}, 16 / 9, False), ({"giro": 7, "escala": 130, "x": 40, "y": -90}, 16 / 9, False), ({"y": 60, "hasta": {"escala": 250, "x": -100}}, 4 / 3, False),
          ({"fondo": "llenar", "giro": -12}, 9 / 16, False), ({"fondo": "difuminado", "escala": 160, "x": 50}, 9 / 16, False), ({"escala": 180, "x": 80, "y": 20}, 4 / 3, True),
          ({"escala": 200, "x": 30}, 21 / 9, False), ({"fondo": "llenar", "hasta": {"escala": 150}}, 3 / 4, True)]
+SIGUE = {"escala": 130, "sigue": [[10, 20, 30], [11.5, 45, 60], [14, 95, 70]], "hasta": {"escala": 170}}
 ARNES = tj.ARNES_INSPECTOR[:tj.ARNES_INSPECTOR.index("const tituloSec")] + r"""
 const sel = (...claves) => run(`L.seleccion = new Set(${JSON.stringify(claves)}); pintarSeleccion()`);
 const seccion = t => secciones().find(d => d.children[0].textContent === t);
@@ -30,6 +31,9 @@ const res = {};
     return [0, 0.3, 1].map(u => { const p = encPartes(foto ? { tipo: "foto", foto: { id: "zz", encuadre: e, aspecto: a } } : { tipo: "video", toma: { encuadre: e, aspecto: a } }, u); return [p.s, p.cx, p.cy, p.e]; }); })()`));
   res.cortes = CASOS.filter(c => !c[0].giro).map(([e, a, foto]) => run(`(() => { const [e, a, foto] = ${JSON.stringify([e, a, foto])};
     return [-100, 0, 70].map(v => { const d = { encuadre: { ...e, vertical: v }, aspecto: a, id: "zz" }, q = encCorte(foto ? { tipo: "foto", foto: d } : { tipo: "video", toma: d }, 0); return q && [q.izq, q.ancho]; }); })()`));
+  res.sigue = [16 / 9, 4 / 3, 9 / 16].map(a => run(`(() => { const a = ${a}, e = __SIGUE__, x = { tipo: "video", ini: 3, fin: 7, toma: { encuadre: e, aspecto: a, entrada_s: 10, salida_s: 14 } };
+    return [0, 0.3, 1].map(u => { const p = encPartes(x, u), q = encCorte(x, u); return [p.s, p.cx, p.cy, q.izq, q.ancho]; }); })()`));
+  res.sigueLimpio = run(`[encLimpio(__SIGUE__), encFundir(__SIGUE__, { x: 10 }), encFundir({ escala: 150, x: 5, hasta: { escala: 150, x: 9 } }, { sigue: [[1, 2, 3]] }), encFundir(__SIGUE__, { sigue: null })]`);
   await pausa(); await cargar();
   sel("d1#0"); fetches.length = 0; timers.length = 0;
   res.de_partida = [!!zona(), !!fila_("Fondo"), !!boton("Quitar el encuadre"), run(`transformVideo(L.items[0], null)`)];
@@ -56,7 +60,7 @@ const res = {};
   res.limpio = run(`[encLimpio({ escala: 100, x: 0, fondo: "negro" }), encLimpio({ escala: 150, hasta: { escala: 150 } }), encFundir({ escala: 150, x: 20 }, { hasta: { x: -20 } }), encFundir({ escala: 150, hasta: { escala: 200 } }, { hasta: { escala: null } })]`);
   console.log(JSON.stringify(res)); process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });
-""".replace("__CASOS__", json.dumps(CASOS))
+""".replace("__CASOS__", json.dumps(CASOS)).replace("__SIGUE__", json.dumps(SIGUE))
 
 
 @unittest.skipUnless(tj.NODE, "sin node")
@@ -77,6 +81,25 @@ class Encuadre(unittest.TestCase):
                 for x, y in zip(encuadre.vista(e, *encuadre.imagen_tras_fondo(e, an, al), u), (s, cx, cy)):
                     self.assertAlmostEqual(x, y, places=9, msg=(e, a, foto, u))
                 self.assertAlmostEqual(amplia, 1 if foto else max(an, al), places=9)
+
+    def test_lo_que_sigue_a_algo(self):
+        """En el mismo sitio que al exportar, en horizontal y en la guía del corte vertical."""
+        v = 9 / 16
+        for a, vistas in zip((16 / 9, 4 / 3, 9 / 16), self.r["sigue"]):
+            an, al = encuadre.imagen(a)
+            for u, (s, cx, cy, izq, ancho) in zip((0, 0.3, 1), vistas):
+                p = color.movida(SIGUE["sigue"], 10 + 4 * u)
+                r = encuadre.vista(SIGUE, an, al, u, centro=encuadre.centro_de(a, *p))
+                for x, y in zip(r, (s, cx, cy)):
+                    self.assertAlmostEqual(x, y, places=9, msg=(a, u))
+                if a < 1.2:
+                    continue
+                n, (jn, jl) = encuadre.en_formato(SIGUE, a, v), encuadre.imagen(a, False, v)
+                s2, cx2, _ = encuadre.vista(n, jn, jl, u, v, encuadre.centro_de(a, *p, v))
+                self.assertAlmostEqual(izq, ((cx2 - 0.5 / s2) / jn * an - cx) * s + 0.5, delta=0.004, msg=(a, u))
+                self.assertAlmostEqual(ancho, 1 / s2 / jn * an * s, delta=0.004, msg=(a, u))
+        self.assertEqual(self.r["sigueLimpio"], [encuadre.limpio(SIGUE), encuadre.fundir(SIGUE, {"x": 10}),
+                                                 encuadre.fundir({"escala": 150, "x": 5, "hasta": {"escala": 150, "x": 9}}, {"sigue": [[1, 2, 3]]}), encuadre.fundir(SIGUE, {"sigue": None})])
 
     def test_se_ve_al_momento_y_se_guarda(self):
         self.assertEqual(self.r["de_partida"], [True, False, False, "scale(1)"])

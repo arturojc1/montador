@@ -1881,14 +1881,48 @@ def _encuadre_nuevo(actual, cambios, quitar):
 def encuadre(d, refs, cambios=None, quitar=False):
     """Ampliar, mover y girar la imagen de uno o varios clips, su fondo y el movimiento de un encuadre a otro (ver encuadre.py).
     `cambios`: {campo: valor, o None para quitarlo}; `hasta` admite solo lo que cambia del encuadre final."""
+    if (cambios or {}).get("sigue") and len(refs) != 1:
+        raise ErrorEdicion("encuadre: lo que se sigue es de un solo clip")
+
     def mutar(k, t, ctx, avisos):
         e = _encuadre_nuevo(t.get("encuadre"), cambios, quitar)
         return {"encuadre": e or None} if e or "encuadre" in t else None
     return _editar(d, refs, mutar)
 
 
+def seguir_encuadre(d, ref, x, y, tam=20, desde_s=None, escala=None):
+    """Hace que el encuadre del clip vaya detrás de lo que hay en (x, y), en % de lo que se ve desde arriba a la izquierda, en el segundo `desde_s`
+    del original (None: la mitad del clip). `tam`: lo que ocupa, en % del alto. Si no estaba ampliado, se amplía a `escala` (o ESCALA_SEGUIR):
+    sin que sobre imagen no hay por dónde moverse."""
+    from . import seguir
+    if not (0 <= x <= 100 and 0 <= y <= 100 and 2 <= tam <= 100):
+        raise ErrorEdicion("seguir: x e y van de 0 a 100, y el tamaño, de 2 a 100")
+
+    def mutar(k, t, ctx, avisos):
+        r = ref_de(ctx[k][0], t)
+        s = (t["entrada_s"] + t["salida_s"]) / 2 if desde_s is None else desde_s
+        if not t["entrada_s"] <= s <= t["salida_s"]:
+            raise ErrorEdicion(f"{r}: --desde tiene que caer dentro del clip ({t['entrada_s']:g}–{t['salida_s']:g})")
+        try:
+            q = seguir.camara(d, elecciones.indice(cat.cargar(d))[t["archivo"]], t, {"forma": "circulo", "x": x, "y": y, "ancho": tam * 9 / 16, "alto": tam}, s)
+        except (RuntimeError, OSError, ValueError) as error:
+            raise ErrorEdicion(f"{r}: no se pudo seguir: {error}") from None
+        a, b = q["perdido"]
+        if a is not None or b is not None:
+            avisos.append(f"{r}: se pierde de vista " + " y ".join(p for p in (f"antes de {a:g} s" if a is not None else "", f"después de {b:g} s" if b is not None else "") if p) + ": ahí el encuadre se queda quieto")
+        actual = t.get("encuadre") or {}
+        amplia = escala or max(actual.get("escala", 100), ESCALA_SEGUIR)
+        return {"encuadre": _encuadre_nuevo(actual, {"sigue": q["sigue"], "escala": amplia}, False)}
+    return _editar(d, [ref], mutar)
+
+
+ESCALA_SEGUIR = 140
+
+
 def foto_encuadre(d, sid, archivos, cambios=None, quitar=False):
     """Como `encuadre`, para una o varias fotos del segmento."""
+    if (cambios or {}).get("sigue"):
+        raise ErrorEdicion("en una foto no hay nada que seguir")
     def mutar(datos, idx):
         for a in _fotos_de(d, sid, archivos, idx):
             actual = dict(datos["efectos"].get(a) or {})

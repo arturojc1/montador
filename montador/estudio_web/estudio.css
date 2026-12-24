@@ -510,6 +510,9 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
     linear-gradient(transparent calc(100% / 3 - 1px), var(--sombra) 0 calc(100% / 3), var(--hilo) 0 calc(100% / 3 + 1px), transparent 0 calc(200% / 3 - 1px), var(--sombra) 0 calc(200% / 3), var(--hilo) 0 calc(200% / 3 + 1px), transparent 0); }
 .lin-encuadre[hidden] { display: none; }
 .lin-encuadre:active { cursor: grabbing; }
+.lin-encuadre.marcando { cursor: crosshair; background: none; }
+.lin-marca { position: absolute; box-shadow: 0 0 0 1.5px #fff, 0 0 0 3px rgba(0, 0, 0, .55); pointer-events: none; }
+.lin-marca[hidden] { display: none; }
 .lin-pantalla { container-type: size; }
 /* la parte que queda al exportar en vertical: lo de fuera, oscuro */
 .lin-corte { --alto: min(100cqh, 56.25cqw); position: absolute; left: 50%; top: 50%; width: calc(var(--alto) * 16 / 9); height: var(--alto); transform: translate(-50%, -50%); z-index: 3; overflow: hidden; pointer-events: none; }

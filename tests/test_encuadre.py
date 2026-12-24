@@ -240,6 +240,13 @@ class PreviaYMontaje(tc.Base):
         self.comparar({"encadenado_s": 0.4}, {"encuadre": {"escala": 250, "x": 100}}, tam=(640, 480))
         self.comparar({"encadenado_s": 0.4, "encuadre": {"giro": -8}, "velocidad": 2, "salida_s": 14}, {})
 
+    def test_sigue_a_algo(self):
+        """Con lo que hace falta que vaya dentro de la copia, y saliendo de otro que también sigue."""
+        q = [[4, 20, 30], [6, 60, 50], [10, 30, 40], [12, 75, 70], [14, 40, 60]]
+        ruta, m, _ = self.comparar({"encadenado_s": 0.4, "encuadre": {"escala": 180, "sigue": q}}, {"encuadre": {"escala": 150, "sigue": q}})
+        self.assertIn(corregidos.ENCUADRADA + ".mp4", ruta)
+        self.assertGreater(np.abs(m[12] - m[49]).mean(), 4)
+
     def test_recuadro(self):
         ruta, m, _ = self.comparar({"encuadre": {"escala": 130, "hasta": {"escala": 230, "x": 100, "y": 100}}, "recuadro": {"archivo": "B.MP4", "tam": 40}})
         self.assertIn(corregidos.ENCUADRADA, ruta)

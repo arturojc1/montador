@@ -2034,7 +2034,7 @@ function efectoImagen(x, t) {
   const modo = o.zoom || null;
   const conZoom = modo === "acercar" || modo === "alejar" || (modo === "ninguno" && x.tipo === "foto");
   const fe = o.fundido_img_entrada_s > 0 ? o.fundido_img_entrada_s : 0, fs = o.fundido_img_salida_s > 0 ? o.fundido_img_salida_s : 0;
-  const mueve = !!(o.encuadre && o.encuadre.hasta);
+  const mueve = !!(o.encuadre && (o.encuadre.hasta || o.encuadre.sigue));
   if (!conZoom && !fe && !fs && !mueve) return null;
   const d = x.fin - x.ini, tt = limitar(t - x.ini, 0, d);
   return { z: conZoom ? factorZoom(modo, o.zoom_pct, tt, d) : null, op: opacidadFundido(tt, d, fe, fs), ...(mueve ? { u: d > 0 ? tt / d : 0 } : {}) };

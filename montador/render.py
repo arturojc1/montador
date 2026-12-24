@@ -771,7 +771,8 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
     hilos = HILOS_TOMA.get(alto, {})
     v, rampa = velocidad.de(c), c.get("rampa")
     a0, corre = c["entrada_s"], rampa                  # el segundo del original que se ve en cada fotograma, para las zonas que siguen a algo
-    etalonaje = color.con_recorrido(c.get("color"), lambda n: a0 + velocidad.recorrido(corre, n / frames) * frames / FPS * v, leidos)
+    segundo = lambda n: a0 + velocidad.recorrido(corre, n / frames) * frames / FPS * v
+    etalonaje = color.con_recorrido(c.get("color"), segundo, leidos)
     orden = None
     if rampa and rampa["forma"] in velocidad.ORDENES:           # del revés: se prepara el trozo ya en ese orden y se sigue con él
         orden, antes = destino + ".orden.mp4", min(c["entrada_s"], optica.MARGEN_S * max(v, 1) + optica.PASO_S) if (c.get("optica") or {}).get("estabilizar") else 0
@@ -790,7 +791,7 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
     o = optica.limpio(c.get("optica") or {})
     trf, desde, borrar = None, 0, []
     revela = revelado.filtros(ruta, c.get("revelado"), "tv")
-    enc, encuadra, (mw, mh, ma) = encuadre.limpio(c.get("encuadre")), None, (W, H, alto)
+    enc, encuadra, (mw, mh, ma) = encuadre.con_recorrido(encuadre.limpio(c.get("encuadre")), lambda n: segundo(min(n, frames)), leidos), None, (W, H, alto)
     if encuadre.otro_formato(W / H):
         enc = encuadre.en_formato(enc, w / h, W / H)
     else:

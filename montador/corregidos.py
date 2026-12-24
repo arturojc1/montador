@@ -106,7 +106,7 @@ def _encadenado(d, e, toma, previo, ligero):
         z = encadenado.escala(p, toma)
         return {"encuadre": _encuadre(toma, en), "encadenado": {
             "s": s, **_transicion(toma), "entrada_s": toma["entrada_s"], "salida_s": p["salida_s"], "negro": bool(p.get("fundido_img_salida_s")), "escala": round(z, 4),
-            "encuadre": None if copia and copia["correccion"].get("encuadre") else encuadre.final(sale), "cola": copia["rel"] if copia else _huella(d, origen, None)}}
+            "encuadre": None if copia and copia["correccion"].get("encuadre") else encuadre.final(sale, p["salida_s"], _aspecto(ep)), "cola": copia["rel"] if copia else _huella(d, origen, None)}}
     return {"encadenado": {"s": s, **_transicion(toma, _llena(e)), "entrada_s": toma["entrada_s"], "salida_s": p["salida_s"], "negro": bool(p.get("fundido_img_salida_s")),
                            "escala": round(encadenado.escala(p, toma, _llena(ep), _llena(e)), 4),
                            "cola": copia["rel"] if copia else _huella(d, origen, None)}}
@@ -346,7 +346,8 @@ def _filtros_video(d, e, cor, desde_s, entrada, ligero, borrar, hasta_s=None):
     rampa = ({k: r[k] for k in ("forma", "cantidad", "en") if k in r}, r["entrada_s"] - desde_s, (r["salida_s"] - r["entrada_s"]) / v) if r else None
     ritmo = [x for y in velocidad.filtros_video(v, render.FPS, render.FPS, rampa) for x in y] if v != 1 or r else []
     en = cor.get("encuadre")
-    c = color.con_recorrido(cor.get("color"), lambda n: _segundo(r, desde_s + n / render.FPS * v), round(((hasta_s or desde_s) - desde_s) / v * render.FPS))
+    segundo, frames = lambda n: _segundo(r, desde_s + n / render.FPS * v), round(((hasta_s or desde_s) - desde_s) / v * render.FPS)
+    c = color.con_recorrido(cor.get("color"), segundo, frames)
     if (color.mira_delante(c) or en or any("mueve" in z for z in (c or {}).get("zonas") or ())) and not ritmo:
         ritmo = [f"fps={render.FPS}"]
     antes = recorte + ritmo + optica.filtros_lente(o)
@@ -361,7 +362,7 @@ def _filtros_video(d, e, cor, desde_s, entrada, ligero, borrar, hasta_s=None):
     if en:
         dura = (en["salida_s"] - en["entrada_s"]) / v
         avance = f"((in-1)/{render.FPS}-{(en['entrada_s'] - desde_s) / v:.4f})/{dura:.4f}"
-        return vf + encuadre.filtros(en["e"], _aspecto(e), pw, ph, W, H, avance)
+        return vf + encuadre.filtros(encuadre.con_recorrido(en["e"], segundo, frames), _aspecto(e), pw, ph, W, H, avance)
     if cor.get("fondo") and recorte:
         return vf + [encuadre.difuminado(pw, ph, W, H)]
     return (vf + [f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black"] if recorte else vf) if vf else []

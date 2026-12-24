@@ -143,7 +143,7 @@ function textoCambio(campo, antes, despues) {
     case "transicion": return `transición: ${TRANSICIONES[despues || "disolver"][0].toLowerCase()}`;
     case "color": return despues ? `color: ${textoColor(despues)}` : "sin corrección de color";
     case "encuadre": return despues ? `encuadre: ${[despues.escala && `ampliado al ${numeroComa(despues.escala, 0)} %`, (despues.x || despues.y) && "movido", despues.giro && `girado ${numeroComa(despues.giro, 1)}°`,
-      despues.fondo && { difuminado: "fondo borroso", llenar: "sin huecos" }[despues.fondo], despues.hasta && "va a otro encuadre", despues.vertical && "corte vertical movido"].filter(Boolean).join(", ")}` : "sin encuadre";
+      despues.fondo && { difuminado: "fondo borroso", llenar: "sin huecos" }[despues.fondo], despues.hasta && "va a otro encuadre", despues.sigue && "sigue a algo", despues.vertical && "corte vertical movido"].filter(Boolean).join(", ")}` : "sin encuadre";
     case "audio": return despues ? `sonido corregido: ${textoSonido(despues)}` : "sin corrección de sonido";
     case "velocidad": return despues ? `a velocidad ${textoVelocidad(despues)}` : "a velocidad normal";
     case "recuadro": return despues ? `${nombreSinExt(despues.archivo)} en un recuadro` : "sin recuadro";
