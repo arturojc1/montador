@@ -3583,7 +3583,7 @@ function fichasSeleccion() {
   return contextoSeleccion().fragmentos.map((f, i) => {
     const nombre = f.archivo.split("/").pop().replace(/\.[^.]+$/, "");
     const tramo = f.tipo === "foto" ? "" : ` ${mss(f.entrada_s)}–${mss(f.salida_s)}`;
-    return { n: f.n, clave: xs[i].clave, ref: f.ref, texto: `${f.n} · ${xs[i].seg.titulo || f.sid} · ${nombre}${tramo}` };
+    return { n: f.n, clave: xs[i].clave, ref: f.ref, texto: `${f.n} · ${nombre}${tramo}`, titulo: xs[i].seg.titulo || f.sid };
   });
 }
 
@@ -3615,7 +3615,7 @@ function pintarFichas() {
   for (const f of fs) {
     const el = document.createElement("span"), txt = document.createElement("span"), x = document.createElement("button");
     el.className = "ficha"; el.dataset.clave = f.clave;
-    txt.textContent = f.texto;
+    txt.textContent = f.texto; txt.title = f.titulo;
     x.className = "ficha-x"; x.type = "button"; x.textContent = "×"; x.title = "Quitar de la selección";
     x.addEventListener("click", () => quitarFicha(f.clave));
     el.addEventListener("mouseenter", () => resaltar(f.clave));

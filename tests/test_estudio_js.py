@@ -1338,19 +1338,19 @@ class TestContextoVisible(unittest.TestCase):
     def test_fichas_numeradas_en_orden(self):
         r = self.r
         # elegidas al revés (foto y luego el primer clip), salen en el orden de la línea
-        self.assertEqual(r["fichas"], ["1 · Día 1 · GX011193 0:12–0:15", "2 · Día 1 · F"])
+        self.assertEqual(r["fichas"], ["1 · GX011193 0:12–0:15", "2 · F"])
         self.assertIs(r["fichas_vacio_oculto"], True)
         self.assertIs(r["quitar_visible"], False)
         # la línea numera con el mismo orden
         self.assertEqual(r["numeros_linea"], [1, None, 2])
-        self.assertEqual(r["fichas3"], ["1 · Día 1 · GX011193 0:12–0:15", "2 · Día 1 · B 0:03–0:06", "3 · Día 1 · F"])
+        self.assertEqual(r["fichas3"], ["1 · GX011193 0:12–0:15", "2 · B 0:03–0:06", "3 · F"])
         self.assertEqual(r["numeros_linea3"], [1, 2, 3])
         self.assertEqual(r["sel_clase"], [True, True, True])
 
     def test_quitar_ficha_quita_de_la_seleccion(self):
         r = self.r
         self.assertEqual(r["tras_quitar"], ["d1#0", "d1#2"])
-        self.assertEqual(r["fichas_tras_quitar"], ["1 · Día 1 · GX011193 0:12–0:15", "2 · Día 1 · F"])
+        self.assertEqual(r["fichas_tras_quitar"], ["1 · GX011193 0:12–0:15", "2 · F"])
         self.assertEqual(r["numeros_tras_quitar"], [1, None, 2])
 
     def test_quitar_todos(self):
@@ -1367,13 +1367,13 @@ class TestContextoVisible(unittest.TestCase):
 
     def test_mensaje_enviado_muestra_sus_fichas(self):
         r = self.r
-        esperadas = [{"n": 1, "ref": "d1/GX011193.MP4@10.0", "texto": "1 · Día 1 · GX011193 0:12–0:15"},
-                     {"n": 2, "ref": "d1/fotos/F.jpg", "texto": "2 · Día 1 · F"}]
+        esperadas = [{"n": 1, "ref": "d1/GX011193.MP4@10.0", "texto": "1 · GX011193 0:12–0:15"},
+                     {"n": 2, "ref": "d1/fotos/F.jpg", "texto": "2 · F"}]
         self.assertEqual(r["enviar_fichas"], esperadas)
         self.assertEqual(r["msg_usuario"], [["claude-texto", "acorta"],
-                                            ["claude-fichas", "con 2 fragmentos: 1 · Día 1 · GX011193 0:12–0:15; 2 · Día 1 · F"]])
+                                            ["claude-fichas", "con 2 fragmentos: 1 · GX011193 0:12–0:15; 2 · F"]])
         self.assertEqual(r["enviar_sin"], [[], 1])
-        self.assertEqual(r["historial"], [["hola", "con 2 fragmentos: 1 · Día 1 · A 0:12–0:15; 2 · Día 1 · F"], ["viejo"]])
+        self.assertEqual(r["historial"], [["hola", "con 2 fragmentos: 1 · A 0:12–0:15; 2 · F"], ["viejo"]])
 
     def test_sin_cabecera_y_menu_mas(self):
         import re
