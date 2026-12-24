@@ -98,6 +98,7 @@ class Render(unittest.TestCase):
 
     def esperado(self, video, e, u, x, y, aspecto, W=960, H=540):
         """Dónde cae en el cuadro el punto (x, y) de la imagen, según `vista`."""
+        e = encuadre.en_formato(e, aspecto, W / H)
         an, al = encuadre.imagen(aspecto, cuadro=W / H)
         s, cx, cy = encuadre.vista(e, *encuadre.imagen_tras_fondo(e, an, al), u, W / H)
         g, dx, dy = math.radians(e.get("giro", 0)), ((x - 0.5) * an - cx) * s * W / H, ((y - 0.5) * al - cy) * s
@@ -146,7 +147,8 @@ class Render(unittest.TestCase):
         self.comprueba("vertical", {"fondo": "difuminado", "escala": 140, "x": 30}, 0.5, 0.5, 608 / 1080)
 
     def test_en_un_cuadro_vertical(self):
-        self.comprueba("ancho", {"x": 40, "y": 30}, 0.75, 0.25, 16 / 9, 540, 960)
+        self.comprueba("ancho", {"vertical": 90}, 0.75, 0.25, 16 / 9, 540, 960)
+        self.comprueba("ancho", {"escala": 200, "x": 90, "y": -90, "giro": 5, "hasta": {"escala": 230, "x": 80, "y": -70}}, 0.75, 0.25, 16 / 9, 540, 960)
         im = self.toma("ancho", None, 540, 960)
         self.assertGreater(im[0].min(), 100)
 
