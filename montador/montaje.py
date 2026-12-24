@@ -27,7 +27,7 @@ import sys
 import tempfile
 import time
 
-from . import catalogo, color, elecciones, encuadre, fotos, mlt, musica, narracion, proyecto, render, revelado, subtitulos
+from . import catalogo, color, elecciones, encuadre, fotos, mezcla, mlt, musica, narracion, proyecto, render, revelado, subtitulos
 from .render import FPS
 
 PICO_MAX_DB = -1.0
@@ -186,6 +186,7 @@ def preparar(d, p=None, solo=None):
     p = proyecto.cargar(d) if p is None else p
     entradas = catalogo.cargar(d)
     res, errores = [], []
+    niveles, bandas = mezcla.limpia(p.get("mezcla")), p.get("bandas") if mezcla.banda_valida(p.get("bandas")) else None
     segmentos = p.get("segmentos") or []
     if not segmentos:
         raise ValueError("proyecto.json no tiene segmentos")
@@ -211,13 +212,17 @@ def preparar(d, p=None, solo=None):
             for t in (*edl.get("tomas", ()), *edl.get("fotos", ())):
                 if t.get("color"):
                     t["color"] = color.con_lut(d, t["color"])
+                if bandas:
+                    t["bandas"] = bandas
+            if niveles:
+                tramo = {**tramo, "mezcla": niveles}
         except ValueError as e:
             msg = str(e)
             pref = f"segmento «{sid}»: "
             errores.append(f"segmento {nombre}: {msg[len(pref):] if msg.startswith(pref) else msg}")
             continue
         datos = {"segmento": sid, "tipo": seg["tipo"], "titulo": seg.get("titulo", ""),
-                 "tramo": _resumen_tramo(tramo),
+                 "tramo": _resumen_tramo(tramo), **({"mezcla": niveles} if niveles else {}),
                  "frames": render.frames_total(tramo) + round((edl.get("apertura_s") or 0) * FPS), **edl}
         res.append({"seg": seg, "tramo": tramo, "edl": datos})
     if errores and solo is not None:

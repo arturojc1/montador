@@ -592,7 +592,7 @@ function pintarInspector() {
   const xs = itemsSeleccionados(), dejar = insSitio(cont);
   if (!xs.length && EDL.porElegir) return;        // recargando tras una edición: enseguida se vuelve a elegir lo mismo
   cont.textContent = "";
-  if (!xs.length) cont.append(insAyuda());
+  if (!xs.length) cont.append(insAyuda(), ...(typeof mezPanel === "function" && L.datos ? [mezPanel()] : []));
   else if (xs.length > 1) cont.append(insPanelVarios(xs));
   else cont.append(xs[0].tipo === "foto" ? insPanelFoto(xs) : insPanelClip(xs[0]));
   dejar();

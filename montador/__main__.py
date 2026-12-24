@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 
-from . import (audio, banco, biblioteca, catalogo, color, edicion, elecciones, encadenado, encuadre, estudio, marcadores, montaje, musica, narracion, optica, propuesta, proxies, proyecto, recuadro, render, revelado, rpc,
+from . import (audio, banco, biblioteca, catalogo, color, edicion, elecciones, encadenado, encuadre, estudio, marcadores, mezcla, montaje, musica, narracion, optica, propuesta, proxies, proyecto, recuadro, render, revelado, rpc,
                voces, titulos, velocidad)
 
 
@@ -314,6 +314,10 @@ def _editar(args, funcion):
 def cmd_linea(args):
     if args.subtitulos:
         return _editar(args, lambda d: edicion.subtitulos(d, args.subtitulos == "on"))
+    if niveles := {k: v for k in mezcla.PISTAS if (v := getattr(args, k)) is not None}:
+        return _editar(args, lambda d: edicion.mezcla(d, niveles))
+    if args.bandas:
+        return _editar(args, lambda d: edicion.bandas(d, None if args.bandas == "ninguna" else float(args.bandas)))
     r = edicion.resumen_linea(_dir_proyecto(args))
     lineas = [f"{r['titulo']} ({_s(r['duracion_s'])})"]
     for s in r["segmentos"]:
@@ -990,6 +994,9 @@ def construir_parser():
 
     p = comun(sub.add_parser("linea", help="resumen del montaje: segmentos y tomas con su ref"))
     p.add_argument("--subtitulos", choices=("on", "off"), help="pone o quita los subtítulos de las voces sobre la imagen, en todo el montaje")
+    for k, que in (("musica", "la música"), ("voz", "las voces"), ("ambiente", "el sonido ambiente")):
+        p.add_argument("--" + k, type=float, metavar="DB", help=f"sube o baja {que} en todo el montaje, de {mezcla.MIN_DB:g} (silencio) a {mezcla.MAX_DB:g} dB (0, como sale)")
+    p.add_argument("--bandas", choices=[f"{b:g}" for b in mezcla.BANDAS] + ["ninguna"], help="bandas negras de cine, en todo el montaje")
     p.set_defaults(func=cmd_linea)
 
     p = comun(sub.add_parser("lut", help="las LUT .cube que se pueden usar; con ficheros, los añade al proyecto y a los demás"))

@@ -141,6 +141,7 @@ function txtSubtitular(x, t) {
 /** Al cargar la Línea: la casilla como está guardada y los dibujos que falten. */
 function txtAlCargar() {
   $("#tl-subtitulos").checked = !!(L.datos && L.datos.subtitulos);
+  if (typeof mezAlCargar === "function") mezAlCargar();
   TXT.para = null;
   txtLanzar();
 }

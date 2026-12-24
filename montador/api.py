@@ -35,7 +35,7 @@ import re
 import subprocess
 import threading
 
-from . import catalogo, corregidos, elecciones, encadenado, encuadre, subtitulos, titulos, fotos as mod_fotos, musica, picos as mod_picos, propuesta, proxies, proyecto, revision, voces
+from . import catalogo, corregidos, elecciones, encadenado, encuadre, subtitulos, titulos, fotos as mod_fotos, mezcla, musica, picos as mod_picos, propuesta, proxies, proyecto, revision, voces
 
 MAX_PUNTOS_ENERGIA = 400
 _REVELANDO = threading.Lock()
@@ -649,6 +649,7 @@ class Api:
             t_f += fr or 0
             res.append(x)
         return {"titulo": p.get("titulo", ""), "duracion_s": round(t_f / render.FPS, 3), "subtitulos": p.get("subtitulos") is True,
+                "mezcla": mezcla.limpia(p.get("mezcla")), "bandas": p.get("bandas") if mezcla.banda_valida(p.get("bandas")) else None,
                 "segmentos": res}
 
     # --- corrección de color y sonido ---
@@ -1149,6 +1150,10 @@ class Api:
             r = edicion.frase(self.d, a.get("id"), a.get("texto"))
         elif accion == "subtitulos":
             r = edicion.subtitulos(self.d, a.get("on"))
+        elif accion == "mezcla":
+            r = edicion.mezcla(self.d, a.get("cambios"))
+        elif accion == "bandas":
+            r = edicion.bandas(self.d, a.get("valor"))
         elif accion == "optica":
             r = edicion.optica(self.d, refs, cambios=a.get("cambios"), quitar=bool(a.get("quitar")))
         elif accion == "encuadre":

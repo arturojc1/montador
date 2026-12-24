@@ -526,6 +526,11 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
   text-shadow: var(--trazo) 0 #000c, calc(-1 * var(--trazo)) 0 #000c, 0 var(--trazo) #000c, 0 calc(-1 * var(--trazo)) #000c,
     calc(var(--trazo) * .7) calc(var(--trazo) * .7) #000c, calc(var(--trazo) * -.7) calc(var(--trazo) * .7) #000c, calc(var(--trazo) * .7) calc(var(--trazo) * -.7) #000c, calc(var(--trazo) * -.7) calc(var(--trazo) * -.7) #000c; }
 /* el velo del fundido de imagen a negro de la vista previa: opacidad 0 salvo al reproducir un clip con fundido; encima de los dos <video> y la foto */
+/* las bandas de cine: dos tiras quietas encima de la imagen y debajo de los textos */
+.lin-bandas { --alto: min(100cqh, 56.25cqw); position: absolute; left: 50%; top: 50%; width: calc(var(--alto) * 16 / 9); height: var(--alto); transform: translate(-50%, -50%); z-index: 2; pointer-events: none; }
+.lin-bandas[hidden] { display: none; }
+.lin-bandas i { position: absolute; left: -1px; right: -1px; top: 0; height: var(--franja); background: #000; }
+.lin-bandas i + i { top: auto; bottom: 0; }
 .lin-negro { position: absolute; inset: 0; z-index: 3; background: #000; opacity: 0; pointer-events: none; }
 /* «ocultar V1» (solo la vista previa): una capa con el fondo del visor, sin tocar los <video> (nada de display/visibility) */
 .lin-pantalla.v1-oculta::after { content: ""; position: absolute; inset: 0; z-index: 3; background: var(--video); pointer-events: none; }

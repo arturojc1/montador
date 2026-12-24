@@ -15,7 +15,7 @@ import os
 import re
 import subprocess
 
-from . import color, encadenado, encuadre, narracion, render, titulos
+from . import color, encadenado, encuadre, mezcla, narracion, render, titulos
 from .render import FPS
 
 ZOOM_POR_S = 0.008          # el zoom crece lo mismo por segundo en todas: 2 compases a 120 bpm ≈ ×1,03; 12 s ≈ ×1,10
@@ -195,7 +195,7 @@ def segmento_fotos(p, seg, eleccion, tramo, salida, alto=540, hueco_f=0, ventana
             entrada, cad = _foto_encadenada(f, pl["fotos"][i - 1], frames_fotos[i], frames_fotos[i - 1], W, H, textos)
         else:
             entrada, cad = ["-noautorotate", "-i", f["ruta"]], cadena_foto(0, frames_fotos[i], W, H, orientacion_exif(f["ruta"]), giro=f.get("giro", 0), efectos=f,
-                                                                           textos=titulos.filtro_toma(f, frames_fotos[i], FPS, textos), medidas=medidas(f, W, H))
+                                                                           textos=render.bandas(f) + titulos.filtro_toma(f, frames_fotos[i], FPS, textos), medidas=medidas(f, W, H))
         pieza.escribir(entrada, cad, frames_fotos[i], 0, alto, destino, f"{que}, foto {f['archivo']}")
     # el vídeo, foto a foto (cada JPEG se decodifica entero: decenas a la vez agotan la memoria), y un paso solo de audio con el vídeo copiado
     with render.directorio_de_trabajo(salida) as tomas_dir:
@@ -205,9 +205,9 @@ def segmento_fotos(p, seg, eleccion, tramo, salida, alto=540, hueco_f=0, ventana
         lista = os.path.join(tomas_dir, "piezas.txt")
         render.lista_concat(fragmentos, lista)
         cmd = ["-f", "concat", "-safe", "0", "-i", lista, *render.entrada_musica(tramo, total, que)]
-        off, mezcla = narracion.tramos(pl["fotos"], total), ["[mus]"]
-        partes = [render.cadena_musica(1, total, narracion.unir(map(narracion.rango_duck, off)), render.ganancia_musica(tramo, total))]
-        narracion.poner(cmd, partes, mezcla, off, 2)
-        partes.append(("".join(mezcla) + f"amix=inputs={len(mezcla)}:normalize=0:duration=first," if off else "[mus]") + render.limitador(total))
+        off, suena = narracion.tramos(pl["fotos"], total), ["[mus]"]
+        partes = [render.cadena_musica(1, total, narracion.unir(map(narracion.rango_duck, off)), render.ganancia_musica(tramo, total), mezcla.filtro(tramo.get("mezcla"), "musica"))]
+        narracion.poner(cmd, partes, suena, off, 2, mezcla.filtro(tramo.get("mezcla"), "voz"))
+        partes.append(("".join(suena) + f"amix=inputs={len(suena)}:normalize=0:duration=first," if off else "[mus]") + render.limitador(total))
         render.audio_sobre_video(cmd, partes, salida, n_total, que, hueco_f)
     return aprovechadas

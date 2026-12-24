@@ -95,7 +95,8 @@ function nombreCorto(ref) {
 }
 
 const NOMBRES_COLOR = { exposicion: "exposición", contraste: "contraste", luces: "luces", sombras: "sombras", temperatura: "temperatura",
-  tinte: "tinte", saturacion: "saturación", intensidad: "intensidad", nitidez: "nitidez", ruido: "menos ruido", vineta: "viñeta", grano: "grano", parpadeo: "sin parpadeo" };
+  tinte: "tinte", saturacion: "saturación", intensidad: "intensidad", nitidez: "nitidez", ruido: "menos ruido", vineta: "viñeta", grano: "grano", parpadeo: "sin parpadeo",
+  neblina: "menos neblina", claridad: "claridad", resplandor: "resplandor" };
 const NOMBRES_LOOK = { cine: "cine", calido: "cálido", frio: "frío", vivo: "vivo", pelicula: "película", atardecer: "atardecer", noche: "noche", bn: "blanco y negro" };
 const NOMBRES_SONIDO = { graves_hz: "corte de graves", zumbido: "sin zumbido", ruido: "menos ruido", eq_graves: "graves", eq_medios: "medios",
   eq_agudos: "agudos", sibilancia: "eses más suaves", compresor: "volumen igualado" };
@@ -146,6 +147,9 @@ function textoCambio(campo, antes, despues) {
       despues.fondo && { difuminado: "fondo borroso", llenar: "sin huecos" }[despues.fondo], despues.hasta && "va a otro encuadre", despues.sigue && "sigue a algo", despues.vertical && "corte vertical movido"].filter(Boolean).join(", ")}` : "sin encuadre";
     case "audio": return despues ? `sonido corregido: ${textoSonido(despues)}` : "sin corrección de sonido";
     case "velocidad": return despues ? `a velocidad ${textoVelocidad(despues)}` : "a velocidad normal";
+    case "mezcla": return Object.entries(despues || {}).map(([k, v]) => `${{ musica: "música", voz: "voces", ambiente: "ambiente" }[k]} a ${dB(v)}`).join(", ") || "niveles como salen";
+    case "subtitulos": return despues ? "con subtítulos" : "sin subtítulos";
+    case "bandas": return despues ? `bandas de cine de ${numeroComa(despues)}:1` : "sin bandas de cine";
     case "recuadro": return despues ? `${nombreSinExt(despues.archivo)} en un recuadro` : "sin recuadro";
     case "narracion": return despues ? `voz en off: ${nombreSinExt(despues.archivo)}` : "sin voz en off";
     case "rampa": return despues ? `ritmo: ${RAMPAS[despues.forma][2].toLowerCase()}` + (["atras", "vaiven"].includes(despues.forma) ? "" : ` al ${numeroComa(despues.cantidad == null ? CANTIDAD_RAMPA : despues.cantidad, 0)} %`) : "a ritmo constante";

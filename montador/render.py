@@ -21,7 +21,7 @@ import subprocess
 import sys
 import tempfile
 
-from . import audio, color, elecciones, encadenado, encuadre, narracion, optica, recuadro, revelado, titulos, velocidad
+from . import audio, color, elecciones, encadenado, encuadre, mezcla as mod_mezcla, narracion, optica, recuadro, revelado, titulos, velocidad
 
 FPS = 25
 DUCK_DB = -14.0
@@ -538,8 +538,13 @@ def fundidos_imagen(c, frames):
 
 def sobre_imagen(c, frames, textos=None):
     """Los filtros que van sobre la imagen ya colocada de la toma `c`: sus textos y sus fundidos. `textos`: el fichero donde dejar el
-    guion de su título y sus subtítulos (sin él no se dibujan). El zoom no los amplía y el fundido a negro sí los apaga."""
-    return (titulos.filtro_toma(c, frames, FPS, textos) if textos else []) + fundidos_imagen(c, frames)
+    guion de su título y sus subtítulos (sin él no se dibujan). El zoom no los amplía y el fundido a negro sí los apaga. Las bandas de cine, debajo de ellos."""
+    return bandas(c) + (titulos.filtro_toma(c, frames, FPS, textos) if textos else []) + fundidos_imagen(c, frames)
+
+
+def bandas(c):
+    """Las bandas de cine, que solo hay en horizontal: en vertical taparían casi todo."""
+    return mod_mezcla.bandas(c.get("bandas")) if formato() == "horizontal" else []
 
 
 def efectos_imagen(c, frames, textos=None):
@@ -661,10 +666,10 @@ def _sonido_toma(c, dur, entrada_def, salida_def):
     return f
 
 
-def cadena_musica(idx, total, rangos_voz=(), ganancia=0.0):
+def cadena_musica(idx, total, rangos_voz=(), ganancia=0.0, nivel=""):
     """[idx:a] -> [mus]: la canción del tramo a su sonoridad (`ganancia` dB), con sus fundidos (y el ducking de las
-    voces)."""
-    mus = (f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,volume={ganancia:.2f}dB,apad,"
+    voces). `nivel`: el de su pista (mezcla.filtro)."""
+    mus = (f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,volume={ganancia:.2f}dB,{nivel}apad,"
            f"atrim=duration={total:.3f},"
            f"afade=t=in:st=0:d={FUNDIDO_ENTRADA_S},"
            f"afade=t=out:st={max(total - FUNDIDO_SALIDA_S, 0):.3f}:d={min(FUNDIDO_SALIDA_S, total):.3f}")
@@ -1052,7 +1057,7 @@ def _sonoridad_ambiente(ruta, inicio_s, dur, filtros=()):
     return sonoridad_lufs(ruta, inicio_s, dur, filtros)
 
 
-def _cadena_ambiente(idx, c, inicio_s, dur, etiqueta, origen_s=0.0):
+def _cadena_ambiente(idx, c, inicio_s, dur, etiqueta, origen_s=0.0, nivel_pista=""):
     """[idx:a] -> [etiqueta]: el clip entero (`dur` s desde su entrada) a `nivel_db` bajo la música, con fundidos de
     0,2 s, colocado en `inicio_s` - `origen_s` del audio resultante. Sin ducking de la música. `volumen_db` y los
     fundidos propios de la toma son del sonido «voz»: aquí no cuentan."""
@@ -1064,21 +1069,21 @@ def _cadena_ambiente(idx, c, inicio_s, dur, etiqueta, origen_s=0.0):
     f = min(FUNDIDO_AMBIENTE_S, dur / 2)
     ms = int(round((inicio_s - origen_s) * 1000))
     return (f"[{idx}:a]{correccion_audio(c, c['entrada_s'])}aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f}dB,"
-            f"afade=t=in:st=0:d={f:g},afade=t=out:st={dur - f:.3f}:d={f:g},adelay={ms}|{ms}[{etiqueta}]")
+            f"{nivel_pista}afade=t=in:st=0:d={f:g},afade=t=out:st={dur - f:.3f}:d={f:g},adelay={ms}|{ms}[{etiqueta}]")
 
 
 def _entrada_ambiente(c, dur):
     return ["-ss", f"{c['entrada_s']:.3f}", "-t", f"{dur * velocidad.de(c):.3f}", "-i", c["ruta"]]
 
 
-def _mezcla_ambiente(grupo, k, tomas_dir, que):
+def _mezcla_ambiente(grupo, k, tomas_dir, que, nivel=""):
     """Mezcla en un WAV (solo audio, float) las tomas ambiente de `grupo` y devuelve (ruta, inicio_s del WAV en el
     segmento): el paso final abre ese fichero en vez de una entrada por toma."""
     origen = grupo[0][2]
     cmd, partes, etiquetas = [], [], []
     for j, (i, c, inicio, dur) in enumerate(grupo):
         cmd += _entrada_ambiente(c, dur)
-        partes.append(_cadena_ambiente(j, c, inicio, dur, f"a{j}", origen))
+        partes.append(_cadena_ambiente(j, c, inicio, dur, f"a{j}", origen, nivel))
         etiquetas.append(f"[a{j}]")
     partes.append("".join(etiquetas) + f"amix=inputs={len(grupo)}:normalize=0:duration=longest[aamb]")
     ruta = os.path.join(tomas_dir, f"ambiente{k:03d}.wav")
@@ -1091,19 +1096,19 @@ def _mezcla_ambiente(grupo, k, tomas_dir, que):
     return ruta, origen
 
 
-def _audio_ambiente(ambientes, primera, cmd, partes, mezcla, tomas_dir, que):
+def _audio_ambiente(ambientes, primera, cmd, partes, mezcla, tomas_dir, que, nivel=""):
     """Añade el sonido ambiente de las tomas a la orden de audio del segmento (`cmd`, `partes`, `mezcla`, que se
     modifican); `primera` es el índice de la próxima entrada. Hasta TANDA_AMBIENTE tomas se abren directamente; con
     más, por grupos (ver _mezcla_ambiente)."""
     if len(ambientes) <= TANDA_AMBIENTE:
         for k, (i, c, inicio, dur) in enumerate(ambientes):
             cmd += _entrada_ambiente(c, dur)
-            partes.append(_cadena_ambiente(primera + k, c, inicio, dur, f"amb{k}"))
+            partes.append(_cadena_ambiente(primera + k, c, inicio, dur, f"amb{k}", nivel_pista=nivel))
             mezcla.append(f"[amb{k}]")
         return
     for k in range(0, len(ambientes), TANDA_AMBIENTE):
         grupo = ambientes[k:k + TANDA_AMBIENTE]
-        ruta, origen = _mezcla_ambiente(grupo, k // TANDA_AMBIENTE, tomas_dir, que)
+        ruta, origen = _mezcla_ambiente(grupo, k // TANDA_AMBIENTE, tomas_dir, que, nivel)
         n = k // TANDA_AMBIENTE
         cmd += ["-i", ruta]
         ms = int(round(origen * 1000))
@@ -1128,12 +1133,13 @@ def _segmento_clips(p, seg, edl, tramo, salida, alto, que, W, H, total, n_total,
     cmd += entrada_musica(tramo, total_mus, que)
     rangos = rangos_voz(edl)
     off = narracion.tramos(edl, total)
+    n_musica, n_voz, n_ambiente = (mod_mezcla.filtro(tramo.get("mezcla"), k) for k in mod_mezcla.PISTAS)
     # el ducking va en tiempo de la canción (que empieza tras la apertura, si la hay)
     bajadas = [(a, b, c.get("duck_db", DUCK_DB)) for a, b, c in rangos]
     if off:
         bajadas = narracion.unir(bajadas + [narracion.rango_duck(x) for x in off])
     partes.append(cadena_musica(1, total_mus, [(a - ap_s, b - ap_s, db) for a, b, db in bajadas],
-                                ganancia_musica(tramo, total_mus)))
+                                ganancia_musica(tramo, total_mus), n_musica))
     mezcla = ["[mus]"]
     extra = 0
     if ap_s:
@@ -1147,7 +1153,7 @@ def _segmento_clips(p, seg, edl, tramo, salida, alto, que, W, H, total, n_total,
             cmd += ["-ss", f"{ap['entrada_s']:.3f}", "-t", f"{ap_s * velocidad.de(ap):.3f}", "-i", ap["ruta"]]
             g = ganancia_db(sonoridad_lufs(ap["ruta"], ap["entrada_s"], ap_s * velocidad.de(ap), audio.filtros(ap.get("audio"))), OBJETIVO_VOZ_LUFS, GANANCIA_VOZ_DB)
             partes.append(f"[2:a]{correccion_audio(ap, ap['entrada_s'])}aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f}dB,"
-                          f"{_sonido_toma(ap, ap_s, 0.1, (0.4, 0.4))}"
+                          f"{n_voz}{_sonido_toma(ap, ap_s, 0.1, (0.4, 0.4))}"
                           f"apad,atrim=duration={total:.3f}[apert]")
             mezcla.append("[apert]")
     for k, (a, b, c) in enumerate(rangos):
@@ -1156,13 +1162,13 @@ def _segmento_clips(p, seg, edl, tramo, salida, alto, que, W, H, total, n_total,
         ms = int(round(a * 1000))
         g = ganancia_db(sonoridad_lufs(c["ruta"], c["voz_inicio_s"], (b - a) * velocidad.de(c), audio.filtros(c.get("audio"))), OBJETIVO_VOZ_LUFS, GANANCIA_VOZ_DB)
         partes.append(f"[{idx}:a]{correccion_audio(c, c['voz_inicio_s'])}aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f}dB,"
-                      f"{_sonido_toma(c, b - a, 0.05, (0.05, 0.05))}"
+                      f"{n_voz}{_sonido_toma(c, b - a, 0.05, (0.05, 0.05))}"
                       f"adelay={ms}|{ms}[voz{k}]")
         mezcla.append(f"[voz{k}]")
     # el sonido ambiente de las tomas que lo piden (todo su rango, sin tocar la música)
-    narracion.poner(cmd, partes, mezcla, off, 2 + extra + len(rangos))
+    narracion.poner(cmd, partes, mezcla, off, 2 + extra + len(rangos), n_voz)
     _audio_ambiente(_tomas_ambiente(edl, inicios, 1 if ap_s else 0), 2 + extra + len(rangos) + len(off), cmd, partes, mezcla,
-                    tomas_dir, que)
+                    tomas_dir, que, n_ambiente)
     partes.append("".join(mezcla) + f"amix=inputs={len(mezcla)}:normalize=0:duration=first," + limitador(total))
     audio_sobre_video(cmd, partes, salida, n_total, que, hueco_f)
     return aprovechadas

@@ -67,7 +67,7 @@ function narAlPintar(t) {
   if (!acabado && a.readyState >= 1 && !a.seeking && Math.abs(a.currentTime - desde) > (L.jugando ? NAR.DERIVA : 0.05)) a.currentTime = desde;
   const sil = L.pistas.a1.silencio;
   if (a.muted !== sil) a.muted = sil;
-  const f = Math.min(1, (t - v.a) / NAR.FUNDIDO_S, (v.b - t) / NAR.FUNDIDO_S), vol = limitar(gananciaDb(v.n.volumen_db || 0) * Math.max(f, 0), 0, 1);
+  const f = Math.min(1, (t - v.a) / NAR.FUNDIDO_S, (v.b - t) / NAR.FUNDIDO_S), vol = limitar(gananciaDb(v.n.volumen_db || 0) * mezGanancia("voz") * Math.max(f, 0), 0, 1);
   if (Math.abs(a.volume - vol) > 0.004) a.volume = vol;
   if (L.jugando && a.paused && !acabado && !L.arranque) a.play().catch(() => {});
   if (!L.jugando && !a.paused) a.pause();

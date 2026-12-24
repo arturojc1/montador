@@ -200,14 +200,15 @@ def rango_duck(t):
     return a, b, n.get("duck_db", -14)
 
 
-def poner(cmd, partes, mezcla, voces, primera):
-    """Añade las voces en off `voces` (ver tramos) a la orden de audio del segmento; `primera`: el índice de la próxima entrada."""
+def poner(cmd, partes, mezcla, voces, primera, nivel=""):
+    """Añade las voces en off `voces` (ver tramos) a la orden de audio del segmento; `primera`: el índice de la próxima entrada; `nivel`: el de
+    las voces en todo el montaje (mezcla.filtro)."""
     from . import render
     for k, (a, b, n) in enumerate(voces):
         cmd += ["-ss", f"{n.get('entrada_s', 0):.3f}", "-t", f"{b - a:.3f}", "-i", n["ruta"]]
         ms = int(round(a * 1000))
         partes.append(f"[{primera + k}:a]{','.join(filtros(n['ruta'], n.get('limpiar')))},"
-                      f"{render._sonido_toma(n, b - a, FUNDIDO_S, (FUNDIDO_S, FUNDIDO_S))}adelay={ms}|{ms}[off{k}]")
+                      f"{nivel}{render._sonido_toma(n, b - a, FUNDIDO_S, (FUNDIDO_S, FUNDIDO_S))}adelay={ms}|{ms}[off{k}]")
         mezcla.append(f"[off{k}]")
 
 

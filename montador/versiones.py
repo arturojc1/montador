@@ -16,7 +16,7 @@ from . import edicion, elecciones, proyecto
 from .revision import con_cerrojo
 
 DIR = "versiones"
-DEL_PROYECTO = ("segmentos", "transicion", "titulo_inicial", "rotulo_final", "subtitulos")     # lo de proyecto.json que es del montaje
+DEL_PROYECTO = ("segmentos", "transicion", "titulo_inicial", "rotulo_final", "subtitulos", "mezcla", "bandas")     # lo de proyecto.json que es del montaje
 MAX_NOMBRE = 80
 SOLA = "Antes de volver a «{}»"
 

@@ -1957,6 +1957,16 @@ const AJUSTE_RELOJ = 0.05, MUESTRAS_MUSICA = 15;     // el reloj se acerca a la 
 /** Ganancia lineal de un clip con el sonido en `db` (de −30 a 0; −30 es «Silencio»). */
 function gananciaDb(db) { return db <= -30 ? 0 : Math.pow(10, db / 20); }
 
+/** Lo que sube o baja la pista `k` (musica, voz, ambiente) en todo el montaje, como mezcla.py. Un <audio> no pasa de su volumen: si alguna sube, aquí
+ * bajan las demás, que es lo mismo pero más flojo. */
+function mezGanancia(k) {
+  const m = L.datos && L.datos.mezcla;
+  if (!m) return 1;
+  const c = mezGanancia.de === m ? mezGanancia.g : (mezGanancia.de = m, mezGanancia.g = { sube: Math.max(0, m.musica || 0, m.voz || 0, m.ambiente || 0) });
+  if (c[k] == null) c[k] = (m[k] || 0) <= -30 ? 0 : Math.pow(10, ((m[k] || 0) - c.sube) / 20);
+  return c[k];
+}
+
 /** El volumen del sonido propio de una toma en el instante `desde` (s del clip original): su volumen_db con los
  * fundidos como rampas lineales, sobre lo que suena de verdad en el render: el rango de la voz (`voz_inicio_s`–
  * `voz_fin_s`) o, en la apertura (o sin rango de voz), toda la toma. Con el fundido en 0 («Automático») valen los de
@@ -3309,8 +3319,8 @@ function pintarLinea() {
     const ambiente = !vozActiva && !x.toma.voz && x.toma.sonido === "ambiente";
     v.muted = !(vozActiva || ambiente) || silenciada;
     if (vozActiva || ambiente) {
-      const vol = vozActiva ? volumenToma(x.toma, desde)
-        : gananciaAmbiente(x.toma, t - x.ini, x.fin - x.ini, nivelMusicaRef(x.seg));
+      const vol = vozActiva ? volumenToma(x.toma, desde) * mezGanancia("voz")
+        : gananciaAmbiente(x.toma, t - x.ini, x.fin - x.ini, nivelMusicaRef(x.seg)) * mezGanancia("ambiente");
       if (Math.abs(v.volume - vol) > 0.004) v.volume = vol;
       nivelVoz = silenciada ? 0 : vol;
     }
@@ -3408,7 +3418,7 @@ function pintarMusicaLinea(t, x, voz) {
     if (colocar) L.arranque.colocada = true;
   }
   const fundido = Math.min(1, tm / FUNDIDO_ENTRADA, (m.duracion_s - tm) / FUNDIDO_SALIDA);
-  const nivel = limitar(Math.min(1, Math.pow(10, (m.ganancia_db || 0) / 20)) * Math.max(fundido, 0) * Math.min(voz && x && x.toma ? duckToma(x.toma) : voz ? DUCK : 1, typeof narBajada === "function" ? narBajada(t) : 1), 0, 1);
+  const nivel = limitar(Math.min(1, Math.pow(10, (m.ganancia_db || 0) / 20) * mezGanancia("musica")) * Math.max(fundido, 0) * Math.min(voz && x && x.toma ? duckToma(x.toma) : voz ? DUCK : 1, typeof narBajada === "function" ? narBajada(t) : 1), 0, 1);
   a.volume = nivel;
   if (L.jugando && a.paused) a.play().catch(() => {});
   if (!L.jugando && !a.paused) a.pause();

@@ -973,6 +973,43 @@ class TestMontaje(unittest.TestCase):
         # sin medida, el nivel pedido como ganancia
         self.assertIn("volume=-30.00dB", self.orden(t, lufs=None)[1][2])
 
+    def con_proyecto(self, **campos):
+        ruta = os.path.join(self.d, "proyecto.json")
+        with open(ruta, encoding="utf-8") as f:
+            antes = f.read()
+        self.addCleanup(lambda: open(ruta, "w", encoding="utf-8").write(antes))
+        with open(ruta, "w", encoding="utf-8") as f:
+            json.dump(dict(json.loads(antes), **campos), f)
+
+    def test_mezcla_del_montaje(self):
+        """Cada pista a su nivel, sin tocar las demás; y el resto de la orden, igual."""
+        t = self.tomas_base()
+        t[1]["sonido"] = "ambiente"
+        antes = self.orden(t)[1]
+        sin = montaje.huella(self.preparado("dia1"), 540)
+        self.con_proyecto(mezcla={"musica": -6, "voz": 3, "ambiente": -30})
+        self.assertNotEqual(montaje.huella(self.preparado("dia1"), 540), sin)
+        partes = self.orden(t)[1]
+        self.assertEqual(partes[0], antes[0].replace("volume=4.00dB,", "volume=4.00dB,volume=-6dB,"))
+        self.assertEqual(partes[1], antes[1].replace("volume=4.00dB,", "volume=4.00dB,volume=3dB,"))
+        self.assertEqual(partes[2], antes[2].replace("volume=-8.00dB,", "volume=-8.00dB,volume=0,"))
+        self.assertEqual(partes[3:], antes[3:])
+
+    def test_mezcla_y_bandas_en_las_fotos(self):
+        import numpy as np
+        antes = render.medir_sonido(self.r1["segmentos"]["fotos"]["ruta"])["lufs"]
+        self.con_proyecto(mezcla={"musica": -10}, bandas=2.39)
+        x, salida = self.preparado("fotos"), os.path.join(self.tmp, "bandas", "fotos.mp4")
+        fotos.segmento_fotos(self.d, x["seg"], x["edl"], x["tramo"], salida, 540)
+        self.assertAlmostEqual(render.medir_sonido(salida)["lufs"], antes - 10, delta=0.6)
+        def cuadro(ruta):
+            r = subprocess.run(["ffmpeg", "-v", "error", "-ss", "1", "-i", ruta, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True, check=True).stdout
+            return np.frombuffer(r, np.uint8).reshape(540, 960).astype(int)
+        con, sin = cuadro(salida), cuadro(self.r1["segmentos"]["fotos"]["ruta"])
+        alto = round((540 - 960 / 2.39) / 2)
+        self.assertLess(max(con[:alto - 2].max(), con[-alto + 2:].max()), 22)
+        self.assertLess(abs(con[alto + 4:-alto - 4] - sin[alto + 4:-alto - 4]).mean(), 1.5)
+
     def tono(self, nombre, hz, dur=3.0):
         ruta = os.path.join(self.tmp, nombre)
         render.ffmpeg(["-f", "lavfi", "-i", f"sine=frequency={hz}:sample_rate=48000:duration={dur}", ruta])

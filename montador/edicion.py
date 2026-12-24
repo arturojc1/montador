@@ -30,7 +30,7 @@ import tempfile
 import time
 
 from . import catalogo as cat
-from . import audio as mod_audio, color as mod_color, corregidos, elecciones, encadenado as mod_encadenado, encuadre as mod_encuadre, marcadores as mod_marcadores, narracion as mod_narracion, optica as mod_optica, recuadro as mod_recuadro, titulos as mod_titulos, velocidad as mod_velocidad, propuesta, proyecto, voces
+from . import audio as mod_audio, color as mod_color, corregidos, elecciones, encadenado as mod_encadenado, encuadre as mod_encuadre, marcadores as mod_marcadores, mezcla as mod_mezcla, narracion as mod_narracion, optica as mod_optica, recuadro as mod_recuadro, titulos as mod_titulos, velocidad as mod_velocidad, propuesta, proyecto, voces
 from .api import Api, ErrorApi
 from .revision import con_cerrojo
 
@@ -1836,18 +1836,45 @@ def subtitulos(d, on):
     """Pone o quita los subtítulos de las voces sobre la imagen, en todo el montaje (`subtitulos` en proyecto.json)."""
     if not isinstance(on, bool):
         raise ErrorEdicion("subtítulos: di si se ponen o se quitan")
-    lote, antes = lote_actual(), proyecto.cargar(d).get("subtitulos") is True
+    return _del_montaje(d, "subtitulos", lambda antes: on or None, lambda v: v is True)
+
+
+def _del_montaje(d, campo, nuevo, ensena=lambda v: v):
+    """Cambia un campo de proyecto.json que es del montaje entero: `nuevo`(lo que hay) da su valor, o None para quitarlo. `ensena`: cómo sale en los cambios."""
+    lote, p = lote_actual(), proyecto.cargar(d)
+    antes = p.get(campo)
+    despues = nuevo(antes)
 
     def hacer():
         p = proyecto.cargar(d)
-        p.pop("subtitulos", None)
-        if on:
-            p["subtitulos"] = True
+        p.pop(campo, None)
+        if despues is not None:
+            p[campo] = despues
         proyecto.guardar(d, p)
-    if on != antes:
-        con_lote(d, ["proyecto.json"], hacer, lote=lote)
-    return {"lote": lote, "cambios": [{"ref_antes": "subtitulos", "ref": "subtitulos", "campos": {"subtitulos": {"antes": antes, "despues": on}}}]
-            if on != antes else [], "avisos": []}
+    if despues == antes:
+        return {"lote": lote, "cambios": [], "avisos": []}
+    con_lote(d, ["proyecto.json"], hacer, lote=lote)
+    return {"lote": lote, "cambios": [{"ref_antes": campo, "ref": campo, "campos": {campo: {"antes": ensena(antes), "despues": ensena(despues)}}}], "avisos": []}
+
+
+def mezcla(d, cambios):
+    """El nivel de la música, las voces y el ambiente en todo el montaje (ver mezcla.py). `cambios`: {pista: dB, o None para dejarla como sale}."""
+    if not (isinstance(cambios, dict) and cambios):
+        raise ErrorEdicion("mezcla: di qué pista cambiar")
+
+    def nuevo(antes):
+        try:
+            return mod_mezcla.fundir(mod_mezcla.limpia(antes), cambios) or None
+        except ValueError as x:
+            raise ErrorEdicion(str(x)) from None
+    return _del_montaje(d, "mezcla", nuevo)
+
+
+def bandas(d, valor):
+    """Las bandas de cine de todo el montaje: `valor` es la proporción de lo que se ve (una de mezcla.BANDAS), o None para quitarlas."""
+    if valor is not None and not mod_mezcla.banda_valida(valor):
+        raise ErrorEdicion(f"bandas: vale {', '.join(f'{b:g}' for b in mod_mezcla.BANDAS)}, o nada para quitarlas")
+    return _del_montaje(d, "bandas", lambda antes: valor)
 
 
 def optica(d, refs, cambios=None, quitar=False):
@@ -2016,7 +2043,7 @@ def resumen_linea(d):
         segmentos.append(x)
     luts = mod_color.luts(d)
     return {"titulo": cuerpo.get("titulo", ""), "duracion_s": cuerpo.get("duracion_s"), "segmentos": segmentos,
-            **({"subtitulos": True} if cuerpo.get("subtitulos") else {}), **({"luts": luts} if luts else {})}
+            **({"subtitulos": True} if cuerpo.get("subtitulos") else {}), **{k: cuerpo[k] for k in ("mezcla", "bandas") if cuerpo.get(k)}, **({"luts": luts} if luts else {})}
 
 
 def ver_trozos(d, refs):
