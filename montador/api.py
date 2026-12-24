@@ -13,6 +13,8 @@ Operaciones (op: args):
   titulo: {titulo} -> {imagen: "data:image/png;base64,…"}   (el texto sobre la imagen, transparente; ver titulos.py)
   luts: {} -> {luts: [nombre]}; lut: {nombre} -> {nombre, tabla}; lut_anadir: {nombre, texto} -> {nombre, luts}   (LUT .cube del proyecto)
             {archivo, color} -> {ruta}   (de una foto)
+  revelado: {archivo, t_s?, revelado?} -> {perfiles: [[clave, nombre]], luts, revelado, misma_camara, imagen?}   (cómo quedaría; ver revelado.py)
+  revelar: {archivo, revelado} -> {archivo, revelado, proxy}   (rehace la copia de la vista previa: tarda lo que un proxy)
   banco_guardar: {corrida, nivel, datos} -> {ruta}   (el modo banco de la página; solo en un proyecto `banco: true`)
   estado: {} -> {ficheros: {rel: rev}, conjuntos: {musica, proyecto}}   (el sondeo del estudio web; no escribe)
 
@@ -32,6 +34,7 @@ import threading
 from . import catalogo, corregidos, elecciones, encadenado, subtitulos, titulos, fotos as mod_fotos, musica, picos as mod_picos, propuesta, proxies, proyecto, revision, voces
 
 MAX_PUNTOS_ENERGIA = 400
+_REVELANDO = threading.Lock()
 
 
 CAMBIADO_FUERA = "ha cambiado fuera del estudio"
@@ -602,6 +605,7 @@ class Api:
                                            **({"previo": antes} if antes else {}),
                                            **({"corregido": corregidos.estado(self.d, c, tm, antes and (idx.get(antes["archivo"]), antes))}
                                               if c and (antes or tm.get("color") or tm.get("audio") or tm.get("optica") or tm.get("velocidad") or tm.get("rampa") or tm.get("recuadro")) else {}),
+                                           **({"revelado": c["revelado"]} if c.get("revelado") else {}),
                                            "aspecto": proxies.aspecto(c), "hoja": self._hoja(c),
                                            "duracion_clip_s": c.get("duracion_s"),
                                            **({"rotulos": subs} if (subs := subtitulos.de_toma(tm)) else {}),
@@ -713,6 +717,38 @@ class Api:
         if malo := elecciones._sonido_invalido(p):
             raise ErrorApi(f"previo: {malo}")
         return self._del_catalogo(p.get("archivo")), p
+
+    def revelado(self, a):
+        """Op `revelado`: qué revelados hay, cuál lleva el vídeo y, con `t_s`, cómo se ve ese instante con `revelado` (o con el suyo)."""
+        from . import color as mod_color, revelado as mod_revelado
+        e = self._del_catalogo(a.get("archivo"))
+        rev = a["revelado"] if a.get("revelado") is not None else e.get("revelado") or {"perfil": mod_revelado.NINGUNO}
+        if error := mod_revelado.invalido(rev):
+            raise ErrorApi(error)
+        r = {"perfiles": [[k, v[0]] for k, v in mod_revelado.PERFILES.items()], "luts": mod_color.luts(self.d),
+             "revelado": e.get("revelado") or {"perfil": mod_revelado.NINGUNO},
+             "misma_camara": [x["archivo"] for x in catalogo.cargar(self.d) if x.get("tipo") == "video" and not x.get("ausente")
+                              and (x.get("camara"), x.get("grupo")) == (e.get("camara"), e.get("grupo"))]}
+        if a.get("t_s") is not None:
+            if not _num(a["t_s"]) or a["t_s"] < 0:
+                raise ErrorApi("«t_s» debe ser el instante del clip")
+            try:
+                r["imagen"] = mod_revelado.fotograma(e.get("ruta") or "", a["t_s"], mod_revelado.con_lut(self.d, rev))
+            except (RuntimeError, OSError, ValueError) as x:
+                raise ErrorApi(str(x), 422) from None
+        return r
+
+    def revelar(self, a):
+        """Op `revelar`: cambia el revelado de un vídeo y rehace su copia, de uno en uno."""
+        self._del_catalogo(a.get("archivo"))
+        try:
+            with _REVELANDO:
+                e = catalogo.revelar(self.d, a["archivo"], a.get("revelado"))
+        except ValueError as x:
+            raise ErrorApi(str(x)) from None
+        except (RuntimeError, OSError) as x:
+            raise ErrorApi(f"no se pudo revelar: {x}", 422) from None
+        return {"archivo": e["archivo"], "revelado": e["revelado"], "proxy": e["proxy"]}
 
     def lut(self, a):
         """Op `lut`: la tabla de una LUT del proyecto, para enseñar el ajuste en la página."""
@@ -1295,6 +1331,10 @@ class Api:
             return 200, self.lut(a)
         if op == "lut_anadir":
             return 200, self.lut_anadir(a)
+        if op == "revelado":
+            return 200, self.revelado(a)
+        if op == "revelar":
+            return 200, self.revelar(a)
         if op == "grabar":
             return 200, self.grabar(a)
         if op == "narracion_anadir":

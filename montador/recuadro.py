@@ -115,12 +115,12 @@ def _pam(img):
     return ruta
 
 
-def poner(base, salida, k, r, ruta, aspecto, marco, tramo, borrar, fps=25, zoom=1.0, foto=None, recorte=""):
+def poner(base, salida, k, r, ruta, aspecto, marco, tramo, borrar, fps=25, zoom=1.0, foto=None, recorte="", revela=()):
     """(argumentos de entrada, grafo) que ponen el recuadro `r` sobre [base] (a `fps`) y dejan el resultado en [salida], sin más filtros
     detrás. Usa las entradas de `k` a `k + 2`.
 
     ruta, aspecto: lo que se enseña y su ancho/alto; foto: None si es un vídeo, o los filtros que la enderezan («» si ya lo está);
-    recorte: el que le quita las bandas a un proxy. marco: (x, y, ancho, alto) en px del cuadro que se verá dentro de [base].
+    recorte: el que le quita las bandas a un proxy; revela: los filtros que lo pasan a color normal. marco: (x, y, ancho, alto) en px del cuadro que se verá dentro de [base].
     tramo: (cuándo empieza la toma en [base], lo que dura, lo que da el vídeo). borrar: donde se apunta el fichero temporal del borde."""
     ini, largo, queda = tramo
     a, b = ventana(r, largo, queda)
@@ -146,7 +146,7 @@ def poner(base, salida, k, r, ruta, aspecto, marco, tramo, borrar, fps=25, zoom=
     if foto is not None:
         imagen = f"{foto}{encaje},format=gbrp,loop=loop=-1:size=1:start=0,setpts=N/{fps}/TB,setparams=range=tv,scale=out_color_matrix=bt709:out_range=tv"
     else:
-        imagen = f"{recorte}setpts=PTS-STARTPTS,fps={fps},{encaje}"
+        imagen = f"{recorte}setpts=PTS-STARTPTS,fps={fps},{encaje}{''.join(',' + x for x in revela)}"
     n = max(1, round(dura * fps))
     final = [f"fade=t=in:st=0:d={FUNDIDO_S}:alpha=1"] if not antes else []
     if not detras:

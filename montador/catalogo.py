@@ -10,13 +10,17 @@ import os
 import re
 import subprocess
 import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
+
+from . import revelado
 
 EXT_VIDEO = {".mp4", ".mov", ".m4v", ".mkv", ".avi", ".mts", ".m2ts", ".3gp", ".webm", ".mpg", ".mpeg"}
 EXT_FOTO = {".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp", ".tif", ".tiff"}
 EXT_AUDIO = {".mp3", ".m4a", ".wav", ".flac", ".ogg", ".opus", ".aac", ".wma", ".aiff", ".aif"}
 
 PROXY_W, PROXY_H = 768, 432
+_CERROJO = threading.Lock()          # el catálogo se relee y se escribe de una vez
 HOJA_COLS, HOJA_FILAS = 4, 3
 HOJA_W, HOJA_H = 320, 180
 # Todas las celdas en el mismo formato: si cambia a mitad de la secuencia (las JPEG de Fujifilm son 4:2:2 y las del
@@ -183,7 +187,7 @@ def _sondear(ruta, tipo):
         else:
             info = _ffprobe(ruta, "-show_entries",
                             "format=duration:format_tags:stream=codec_type,width,height,"
-                            "avg_frame_rate,r_frame_rate:stream_tags:stream_side_data=rotation")
+                            "avg_frame_rate,r_frame_rate,pix_fmt,color_transfer:stream_tags:stream_side_data=rotation")
     except RuntimeError as e:
         return dict(datos, tipo=tipo), [f"no se puede leer: {e}"]
     streams = info.get("streams", [])
@@ -216,6 +220,9 @@ def _sondear(ruta, tipo):
         problemas.append("sin duración legible")
     if tipo == "video" and v is not None:
         datos["fps"] = _fps(v)
+        datos["_perfil"] = revelado.detectar(v.get("color_transfer"), ruta)
+        if not datos["_perfil"] and re.search(r"1[02][lb]e$", str(v.get("pix_fmt"))):
+            datos["_diez_bits"] = True
     ftags = {k.lower(): val for k, val in fmt.get("tags", {}).items()}
     datos["_creation"] = _de_metadatos(ftags.get("creation_time"))
     # iPhone: fecha local con zona («2026-11-06T20:27:52+0100»): es hora local de verdad.
@@ -313,6 +320,10 @@ def escanear(p):
         h = _desfase(p.get("desfases"), e) if fuente in ("exif", "metadatos") else 0
         e["desfase_h"] = h
         e["fecha"] = _iso(f + dt.timedelta(hours=h))
+        if datos.get("_perfil"):                # lo elegido a mano manda (fusionar conserva el de antes)
+            e["revelado"] = {"perfil": datos["_perfil"]}
+        if datos.get("_diez_bits"):
+            problemas = problemas + [DIEZ_BITS]
         e["problemas_auto"] = problemas + avisos
         entradas.append(e)
     _asignar_dias(entradas, p.get("corte_dia", "06:00"))
@@ -326,6 +337,7 @@ def escanear(p):
     return entradas
 
 
+DIEZ_BITS = "vídeo de 10 bits sin curva declarada: si está grabado en logarítmico, elige su curva en «Revelado»"
 SIN_DIA_ILEGIBLE = "fichero ilegible: sin día"
 SIN_DIA_MTIME = "fecha de modificación fuera de los días del viaje: sin día"
 SIN_DIA_RANGO = "fecha fuera del rango del resto del material: sin día"
@@ -527,27 +539,48 @@ def _legible(e):
         and os.path.exists(e["ruta"])
 
 
-def _escala(w, h):
-    return (f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
+def _escala(w, h, tras=()):
+    """Encajar en w×h con bandas; `tras`: los filtros que van sobre la imagen, antes de las bandas."""
+    return (f"scale={w}:{h}:force_original_aspect_ratio=decrease," + "".join(x + "," for x in tras) +
             f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1")
 
 
+def _rel_proxy(d, e):
+    """La ruta relativa del proxy de la entrada. Revelado de otra manera es otro fichero: quien lo tenga abierto o en caché no los confunde."""
+    h = revelado.huella(d, e.get("revelado"))
+    return os.path.join("proxies", e["id"] + (f".{h}" if h else "") + ".mp4")
+
+
+def _quitar_otros(destino, ident):
+    """Borra los proxies de esa entrada con otro revelado."""
+    carpeta = os.path.dirname(destino)
+    for f in os.listdir(carpeta):
+        if f != os.path.basename(destino) and re.fullmatch(re.escape(ident) + r"(\.[0-9a-f]{8})?\.mp4", f):
+            os.unlink(os.path.join(carpeta, f))
+
+
 def proxies(d, entradas):
-    """proxies/<id>.mp4 (768×432, h264 + AAC, faststart) de cada vídeo legible. No rehace los que ya
+    """proxies/<id>.mp4 (768×432, h264 + AAC, faststart) de cada vídeo legible, ya revelado si lo pide su `revelado`. No rehace los que ya
     son más recientes que su original. Rellena e["proxy"] (ruta relativa a `d`). Los fallos van a
     e["problemas"] y no paran el resto."""
     carpeta = os.path.join(d, "proxies")
     os.makedirs(carpeta, exist_ok=True)
 
     def uno(e):
-        rel = os.path.join("proxies", e["id"] + ".mp4")
+        try:
+            rel = _rel_proxy(d, e)
+        except ValueError as err:                 # falta su LUT de cámara
+            _anotar(e, f"no se pudo revelar: {err}")
+            e["proxy"] = None
+            return
         destino = os.path.join(d, rel)
         if not _al_dia(destino, [e["ruta"]]):
             args = ["-i", e["ruta"]]
             if not e.get("audio"):
                 args += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]
             args += ["-map", "0:v:0", "-map", "0:a:0" if e.get("audio") else "1:a:0", "-shortest",
-                     "-vf", _escala(PROXY_W, PROXY_H), "-c:v", "libx264", "-preset", "veryfast",
+                     "-vf", _escala(PROXY_W, PROXY_H, revelado.filtros(e["ruta"], revelado.con_lut(d, e.get("revelado")))),
+                     "-c:v", "libx264", "-preset", "veryfast",
                      "-crf", "28", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-ac", "2",
                      "-movflags", "+faststart", "-map_metadata", "-1"]
             try:
@@ -556,6 +589,7 @@ def proxies(d, entradas):
                 _anotar(e, f"no se pudo hacer el proxy: {err}")
                 e["proxy"] = None
                 return
+            _quitar_otros(destino, e["id"])
         e["proxy"] = rel
 
     for e in entradas:
@@ -721,8 +755,49 @@ def rellenar_generados(d, entradas):
     for e in entradas:
         if e.get("tipo") != "video":
             continue
-        rel = os.path.join("proxies", e["id"] + ".mp4")
+        try:
+            rel = _rel_proxy(d, e)
+        except ValueError:
+            rel = os.path.join("proxies", e["id"] + ".mp4")
         e["proxy"] = rel if os.path.exists(os.path.join(d, rel)) else None
+
+
+def revelar(d, archivo, rev):
+    """Cambia el revelado (ver revelado.py) del vídeo `archivo` («archivo» o «id» del catálogo): hace su proxy y su hoja y lo apunta en el
+    catálogo. -> la entrada. ValueError si no vale; RuntimeError si no se pudo hacer (y entonces todo queda como estaba)."""
+    if error := revelado.invalido(rev):
+        raise ValueError(error)
+    e = next((e for e in cargar(d) if archivo in (e.get("archivo"), e.get("id"))), None)
+    if e is None:
+        raise ValueError(f"«{archivo}» no está en el catálogo")
+    if not _legible(e):
+        raise ValueError(f"«{archivo}» no es un vídeo que se pueda leer")
+    e = dict(e, revelado=revelado.limpio(rev) or {"perfil": revelado.NINGUNO}, problemas=[])
+    viejo = e.get("proxy")
+    revelado.con_lut(d, e["revelado"])                       # ValueError si falta su LUT
+    proxies(d, [e])
+    if not e["proxy"]:
+        raise RuntimeError("; ".join(e["problemas"]) or "no se pudo hacer la copia")
+    nuevo = {k: e[k] for k in ("revelado", "proxy")}
+    try:
+        nuevo["hoja"] = _hoja_video(d, e)
+    except (RuntimeError, OSError):
+        pass                                                 # la de antes sigue valiendo para reconocerlo
+    with _CERROJO:
+        with open(os.path.join(d, "catalogo.json"), encoding="utf-8") as f:
+            datos = json.load(f)
+        datos = datos if isinstance(datos, dict) else {"entradas": datos}
+        for x in datos["entradas"]:
+            if x["ruta"] == e["ruta"]:
+                x.update(nuevo)
+                x["problemas"] = [p for p in x.get("problemas", []) if p != DIEZ_BITS]
+                e = x
+        guardar(d, datos["entradas"], datos.get("ignorados", ()), datos.get("desajustes", ()))
+    if viejo and viejo != e["proxy"]:
+        ligero = os.path.join(d, ".cache", "proxies-240", os.path.basename(viejo))
+        if os.path.exists(ligero):
+            os.unlink(ligero)
+    return e
 
 
 # ---------------------------------------------------------------- comando

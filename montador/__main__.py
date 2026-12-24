@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 
-from . import (audio, banco, catalogo, color, edicion, elecciones, estudio, montaje, musica, narracion, optica, propuesta, proxies, proyecto, recuadro, render, rpc,
+from . import (audio, banco, catalogo, color, edicion, elecciones, estudio, montaje, musica, narracion, optica, propuesta, proxies, proyecto, recuadro, render, revelado, rpc,
                voces, titulos, velocidad)
 
 
@@ -644,6 +644,30 @@ def cmd_lut(args):
     _salida(args, r, "\n".join([f"Añadida: {n}" for n in nuevas] or r["luts"] or ["El proyecto no tiene ninguna LUT."]))
 
 
+def cmd_revelar(args):
+    d = _dir_proyecto(args)
+    idx = elecciones.indice(catalogo.cargar(d))
+    if not args.archivos:
+        con = [(e["archivo"], e["revelado"]) for e in catalogo.cargar(d) if revelado.limpio(e.get("revelado"))]
+        r = {"perfiles": {k: v[0] for k, v in revelado.PERFILES.items()}, "luts": color.luts(d), "revelados": dict(con)}
+        _salida(args, r, "\n".join([*(f"{a}: {revelado.nombre(x['perfil'])}" + (f", {x['ev']:+g}" if x.get("ev") else "") for a, x in con),
+                                    "Perfiles:", *(f"  {k:10} {v[0]}" for k, v in revelado.PERFILES.items())]))
+        return
+    if not args.perfil and args.ev is None:
+        raise edicion.ErrorEdicion("di qué cambiar: --perfil o --ev")
+    hechos = []
+    for a in args.archivos:
+        antes = (idx.get(a) or {}).get("revelado") or {"perfil": revelado.NINGUNO}
+        perfil = args.perfil or antes["perfil"]
+        ev = args.ev if args.ev is not None else antes.get("ev", 0) if perfil == antes["perfil"] else 0
+        try:
+            e = catalogo.revelar(d, a, {"perfil": perfil, **({"ev": ev} if ev else {})})
+        except (ValueError, RuntimeError, OSError) as err:
+            raise edicion.ErrorEdicion(f"{a}: {err}") from None
+        hechos.append({"archivo": e["archivo"], "revelado": e["revelado"]})
+    _salida(args, {"hechos": hechos}, "\n".join(f"{h['archivo']}: {revelado.nombre(h['revelado']['perfil'])}" for h in hechos))
+
+
 def cmd_trozo_audio(args):
     cambios = {k: v or None for k in audio.CAMPOS if (v := getattr(args, k)) is not None}
     if not (cambios or args.preset or args.quitar):
@@ -840,6 +864,12 @@ def construir_parser():
     p = comun(sub.add_parser("lut", help="las LUT .cube del proyecto; con ficheros, los añade"))
     p.add_argument("ficheros", nargs="*", metavar="FICHERO.cube")
     p.set_defaults(func=cmd_lut)
+
+    p = comun(sub.add_parser("revelar", help="pasar a color normal los vídeos logarítmicos o HDR; sin archivos, dice cuáles lo llevan y qué perfiles hay"))
+    p.add_argument("archivos", nargs="*", metavar="ARCHIVO")
+    p.add_argument("--perfil", help="la curva de la cámara (slog3, gplog2, hlg…), «lut:NOMBRE» para una LUT de cámara del proyecto, o «ninguno»")
+    p.add_argument("--ev", type=float, help="exposición, de -4 a 4 pasos, antes de comprimir las altas luces")
+    p.set_defaults(func=cmd_revelar)
 
     p = sub.add_parser("trozo", help="ver y editar trozos por ref (<sid>/<archivo>@<entrada>)")
     st = p.add_subparsers(dest="accion", required=True, metavar="accion")

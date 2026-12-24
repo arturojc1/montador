@@ -372,7 +372,19 @@ input.corto { width: 4.5em; }
 #p-linea > .lin-d1 { grid-row: 2; }
 #p-linea > #div-linea { grid-row: 3; }
 #p-linea > .lin-pie { grid-row: 4; }
-.lin-d1 { display: grid; grid-template-columns: var(--p-izq, 340px) 6px minmax(320px, 1fr); grid-template-rows: minmax(0, 1fr); min-height: 0; }
+.lin-d1 { position: relative; display: grid; grid-template-columns: var(--p-izq, 340px) 6px minmax(320px, 1fr); grid-template-rows: minmax(0, 1fr); min-height: 0; }
+.lin-d1 > .lin-lateral { grid-column: 1; }
+.lin-d1 > #div-izq { grid-column: 2; }
+.lin-d1 > .lin-visor { grid-column: 3; }
+.lin-d1 > #div-claude { grid-column: 4; }
+.lin-d1 > .claude-panel { grid-column: 5; }
+.lin-d1 > * { grid-row: 1; }
+/* zonas plegadas: dejan su sitio al visor pero conservan su tamaño sin verse, así que nada de dentro se vuelve a medir */
+#p-linea.sin-izq .lin-lateral, #p-linea.sin-claude .claude-panel { position: absolute; top: 0; bottom: 0; visibility: hidden; }
+#p-linea.sin-izq .lin-lateral { left: 0; width: var(--p-izq-plegada, 340px); }
+#p-linea.sin-claude .claude-panel { right: 0; width: var(--p-claude-plegada, 360px); }
+#p-linea.sin-linea:not([hidden]) { grid-template-rows: auto minmax(200px, 1fr) 6px 0; }
+#p-linea.sin-linea .lin-pie { height: 0; padding-block: 0; overflow: hidden; visibility: hidden; }
 #p-linea.con-claude .lin-d1 { grid-template-columns: var(--p-izq, 340px) 6px minmax(320px, 1fr) 6px var(--p-claude, 360px); }
 /* divisores: 6 px de agarre con una línea fina neutra que se marca al pasar el ratón */
 .divisor { position: relative; flex: none; touch-action: none; outline: none; }
@@ -383,6 +395,20 @@ input.corto { width: 4.5em; }
 .divisor.v::after { left: 2px; width: 1px; top: 0; bottom: 0; }
 .divisor.h::after { top: 2px; height: 1px; left: 0; right: 0; }
 .divisor:hover::after, .divisor:focus-visible::after, .divisor.arrastrando::after { background: var(--hilo-f); }
+/* el botón que pliega la zona de al lado: en mitad del divisor, por el lado del visor */
+.plegador { position: absolute; z-index: 6; display: flex; align-items: center; justify-content: center; min-width: 0; min-height: 0; padding: 0;
+  border: 0; border-radius: var(--radio); background: var(--boton); color: var(--suave); cursor: pointer; }
+.plegador:hover, .plegador:focus-visible { background: var(--hilo-f); color: var(--texto); }
+.divisor.v .plegador { width: 12px; height: 44px; top: calc(50% - 22px); }
+#div-izq .plegador { left: 0; }
+#div-claude .plegador { right: 0; }
+.divisor.h .plegador { width: 44px; height: 12px; left: calc(50% - 22px); bottom: 0; }
+.plegador svg { display: block; transform: rotate(var(--giro, 0deg)); }
+#plegar-claude { --giro: 180deg; }
+#plegar-linea { --giro: -90deg; }
+.sin-izq #plegar-izq { --giro: 180deg; }
+.sin-claude #plegar-claude { --giro: 0deg; }
+.sin-linea #plegar-linea { --giro: 90deg; }
 body.arrastrando-panel { user-select: none; }
 body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: none; }
 .lin-lateral { padding: 14px 16px; min-width: 0; overflow-x: hidden; overflow-y: auto; }
@@ -493,6 +519,8 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .ins-comentario { flex: 1; min-width: 0; width: 100%; resize: vertical; font: inherit; color: inherit; }
 .ins-grupo { display: flex; flex-direction: column; gap: 4px; }
 .ins-botones { display: flex; gap: 6px; flex-wrap: wrap; }
+.rev-prueba { display: block; width: 100%; min-height: 60px; border-radius: var(--radio); background: var(--video); }
+.rev-prueba[hidden] { display: none; }
 /* elegir lo que va en el recuadro */
 .rec-buscador { display: flex; flex-direction: column; gap: 6px; }
 .rec-buscador input { font: inherit; color: inherit; background: var(--tarjeta); border: 1px solid var(--borde); border-radius: var(--radio); padding: 4px 6px; min-width: 0; }

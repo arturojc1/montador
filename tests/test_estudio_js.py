@@ -614,7 +614,7 @@ const localStorage = { getItem: k => (k in almacen ? almacen[k] : null), setItem
 const propiedades = {};
 els["#p-linea"] = U(); els["#p-linea"].style = { setProperty: (k, v) => { propiedades[k] = v; }, removeProperty: k => { delete propiedades[k]; } };
 const oyentesEl = {};
-for (const id of ["#div-izq", "#div-claude", "#div-linea"]) {
+for (const id of ["#div-izq", "#div-claude", "#div-linea", "#plegar-izq"]) {
   els[id] = U(); els[id].addEventListener = (tipo, f) => { oyentesEl[id + " " + tipo] = f; };
 }
 const window = U();
@@ -699,6 +699,25 @@ const sel = () => run(`[...L.seleccion].sort()`);
   oyentesEl["#div-claude pointerup"]();
   res.pan_arrastre_guardado = JSON.parse(almacen["estudio.paneles"]).claude;
   res.pan_pintadas = run(`globalThis.__pintadas`) > 5;
+  // plegar: la zona deja su sitio (0 px) pero recuerda su tamaño; al desplegar vuelve el elegido
+  const guardadas = () => JSON.parse(almacen["estudio.paneles"]).plegadas || [];
+  const ancho = () => [propiedades["--p-izq"], propiedades["--p-claude"], run(`PAN.izq`), run(`PAN.claude`)];
+  oyentesEl["#plegar-izq click"]();
+  res.pl_izq = [guardadas(), ancho(), els["#plegar-izq"].title];
+  run(`PLEGADO.izq = false; cargarPaneles()`);
+  res.pl_recordado = run(`PLEGADO.izq`);
+  oyentesEl["#plegar-izq click"]();
+  res.pl_vuelve = [guardadas(), ancho()];
+  run(`ejecutar("solo_visor")`); res.pl_solo = guardadas();
+  run(`ejecutar("solo_visor")`); res.pl_todas = guardadas();
+  // arrastrar el divisor casi hasta el borde la pliega; tirar de él la abre
+  oyentesEl["#div-izq pointerdown"]({ button: 0, clientX: 300, preventDefault() {}, pointerId: 1 });
+  oyentesEl["#div-izq pointermove"]({ clientX: 20 }); oyentesEl["#div-izq pointerup"]();
+  res.pl_arrastre = [guardadas(), run(`PAN.izq`) >= 260];
+  oyentesEl["#div-izq pointerdown"]({ button: 0, clientX: 0, preventDefault() {}, pointerId: 1 });
+  oyentesEl["#div-izq pointermove"]({ clientX: 310 }); oyentesEl["#div-izq pointerup"]();
+  res.pl_abre = [guardadas(), run(`PAN.izq`)];
+  run(`aplicarPaneles({ izq: 300, claude: 450 })`);
 
   // selección
   run(`seleccionar("d1#0")`); res.sel_clic = sel();
@@ -960,6 +979,16 @@ class TestSeleccionYPanelClaude(unittest.TestCase):
         self.assertEqual(a["pan_arrastre"], 450)
         self.assertEqual(a["pan_arrastre_guardado"], 450)
         self.assertIs(a["pan_pintadas"], True)    # cada cambio repinta la línea
+
+    def test_plegar_zonas(self):
+        a = self.app
+        self.assertEqual(a["pl_izq"], [["izq"], ["0px", "450px", 300, 450], "Desplegar el inspector (Ctrl+Alt+I)"])
+        self.assertIs(a["pl_recordado"], True)
+        self.assertEqual(a["pl_vuelve"], [[], ["300px", "450px", 300, 450]])
+        self.assertEqual(a["pl_solo"], ["izq", "claude", "linea"])
+        self.assertEqual(a["pl_todas"], [])
+        self.assertEqual(a["pl_arrastre"], [["izq"], True])
+        self.assertEqual(a["pl_abre"], [[], 310])
 
     def test_ventana_estrecha_no_pisa_lo_elegido(self):
         a = self.app
@@ -6338,8 +6367,10 @@ class TestOrdenes(unittest.TestCase):
         r = self.r
         self.assertEqual([o[0] for o in r["ordenes"]], ["reproducir", "atras5", "adelante5", "corte_anterior", "corte_siguiente",
                                                          "inicio_segmento", "fin_segmento", "deshacer", "rehacer", "herramienta_seleccion", "herramienta_recorte",
-                                                         "herramienta_cuchilla", "marcar_entrada", "marcar_salida", "quitar_marcas", "alternar_bucle"])
-        self.assertEqual([o[2][0] for o in r["ordenes"] if o[2]], ["Espacio", "←", "→", "↑", "↓", "Inicio", "Fin", "Ctrl+Z", "Ctrl+Mayús+Z", "V", "T", "C", "I", "O", "Alt+X"])
+                                                         "herramienta_cuchilla", "marcar_entrada", "marcar_salida", "quitar_marcas", "alternar_bucle",
+                                                         "plegar_izq", "plegar_linea", "plegar_claude", "solo_visor"])
+        self.assertEqual([o[2][0] for o in r["ordenes"] if o[2]], ["Espacio", "←", "→", "↑", "↓", "Inicio", "Fin", "Ctrl+Z", "Ctrl+Mayús+Z", "V", "T", "C", "I", "O", "Alt+X",
+                                                                      "Ctrl+Alt+I", "Ctrl+Alt+L", "Ctrl+Alt+C", "Ctrl+Alt+V"])
         self.assertIn("ya es de reproducir", r["dup_tecla"])
         self.assertIn("repetida", r["dup_id"])
         self.assertIsNone(r["otra_zona"])                              # misma tecla en otra zona sí se admite
@@ -6368,7 +6399,7 @@ class TestOrdenes(unittest.TestCase):
 
     def test_ayuda_listada_desde_el_registro(self):
         ayuda = self.r["ayuda"]
-        self.assertEqual(len(ayuda), 17)                               # 15 órdenes con tecla + los dos gestos con el ratón
+        self.assertEqual(len(ayuda), 21)                               # 19 órdenes con tecla + los dos gestos con el ratón
         for fila in ("Espacio Reproducir o parar", "← 5 s atrás", "→ 5 s adelante", "↑ Corte anterior", "↓ Corte siguiente",
                      "Inicio Inicio del segmento", "Fin Fin del segmento", "Ctrl+Z Deshacer el último cambio", "V Herramienta Selección", "T Herramienta Recorte",
                      "C Herramienta Cuchilla"):

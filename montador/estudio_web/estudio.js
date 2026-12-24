@@ -125,7 +125,7 @@ function rutaAOp(metodo, ruta, cuerpo) {
     if (post && area === "editar") return { op: "editar", args: c };
     if (post && area === "deshacer") return { op: "deshacer", args: c };
     if (post && area === "rehacer") return { op: "rehacer", args: c };
-    if (post && ["fotograma", "corregir", "lut", "lut_anadir", "titulo", "grabar", "narracion_anadir"].includes(area)) return { op: area, args: c };
+    if (post && ["fotograma", "corregir", "lut", "lut_anadir", "revelado", "revelar", "titulo", "grabar", "narracion_anadir"].includes(area)) return { op: area, args: c };
     if (get && area === "picos") {
       const audio = new URLSearchParams(consulta).get("audio");
       return audio == null ? null : { op: "picos", args: { audio } };
@@ -4510,6 +4510,8 @@ const PAN_MIN = { izq: 260, visor: 320, claude: 260, linea: 140 };
 const PAN_AGARRE = 6;
 const PAN = { izq: PAN_DEF.izq, claude: PAN_DEF.claude, linea: PAN_DEF.linea };   // lo elegido
 const PAN_APL = { izq: PAN_DEF.izq, claude: PAN_DEF.claude };                      // lo que cabe ahora en la ventana
+const PLEGADO = { izq: false, claude: false, linea: false };                       // las zonas plegadas, que dejan su sitio al visor
+const PLEGADO_NOMBRE = { izq: "el inspector", claude: "el chat de Claude", linea: "la línea de tiempo" };
 
 /** Aplica los tamaños (px) respetando los mínimos, los guarda y repinta la línea. PAN guarda lo que eligió quien usa la
  *  app (solo con mínimos); al CSS va ese valor acortado a la ventana actual (PAN_APL), así que al ensanchar vuelve el elegido. */
@@ -4525,19 +4527,21 @@ function aplicarPaneles(t, guardar = true) {
   const ancho = Number($(".lin-d1").clientWidth) || 0;         // sin medida (página oculta), solo valen los mínimos
   if (ancho > 0) {
     const resto = ancho - PAN_AGARRE - PAN_MIN.visor - (EN_APP ? PAN_AGARRE : 0);
-    aIzq = Math.max(PAN_MIN.izq, Math.min(izq, resto - (EN_APP ? PAN_MIN.claude : 0)));
-    aClaude = Math.max(PAN_MIN.claude, Math.min(claude, resto - aIzq));
+    aIzq = Math.max(PAN_MIN.izq, Math.min(izq, resto - (EN_APP && !PLEGADO.claude ? PAN_MIN.claude : 0)));
+    aClaude = Math.max(PAN_MIN.claude, Math.min(claude, resto - (PLEGADO.izq ? 0 : aIzq)));
   }
   PAN_APL.izq = aIzq; PAN_APL.claude = aClaude;
   const raiz = $("#p-linea").style;
-  raiz.setProperty("--p-izq", aIzq + "px");
-  raiz.setProperty("--p-claude", aClaude + "px");
+  raiz.setProperty("--p-izq", (PLEGADO.izq ? 0 : aIzq) + "px");
+  raiz.setProperty("--p-claude", (PLEGADO.claude ? 0 : aClaude) + "px");
+  if (PLEGADO.izq) raiz.setProperty("--p-izq-plegada", aIzq + "px");
+  if (PLEGADO.claude) raiz.setProperty("--p-claude-plegada", aClaude + "px");
   // la línea nunca pasa de lo que deja la ventana a la zona de trabajo (200 px) y al divisor (6 px); PAN conserva lo elegido
   const alto = Number(window.innerHeight) || 0;
   const tope = alto > 0 ? Math.max(PAN_MIN.linea, alto - (Number($(".cabeza").offsetHeight) || 0) - 206) : Infinity;
   if (linea === null) raiz.removeProperty("--p-linea"); else raiz.setProperty("--p-linea", Math.min(linea, tope) + "px");
   if (guardar) {
-    try { localStorage.setItem("estudio.paneles", JSON.stringify({ izq, claude, linea })); } catch (e) { /* sin almacenamiento */ }
+    try { localStorage.setItem("estudio.paneles", JSON.stringify({ izq, claude, linea, ...(plegadas().length ? { plegadas: plegadas() } : {}) })); } catch (e) { /* sin almacenamiento */ }
   }
   if (st.pestana === "linea" && L.total) pintarPista();
   return { izq, claude, linea };
@@ -4547,11 +4551,46 @@ function aplicarPaneles(t, guardar = true) {
 function cargarPaneles() {
   let t = null;
   try { t = JSON.parse(localStorage.getItem("estudio.paneles")); } catch (e) { /* sin guardar o roto */ }
+  const p = t && Array.isArray(t.plegadas) ? t.plegadas : [];
+  for (const z of Object.keys(PLEGADO)) PLEGADO[z] = p.includes(z);
+  pintarPlegadas();
   return aplicarPaneles(t && typeof t === "object" ? t : {}, false);
 }
 
+/** Las zonas plegadas. La del chat no cuenta fuera de la app, donde no existe. */
+function plegadas() { return Object.keys(PLEGADO).filter(z => PLEGADO[z]); }
+const zonasPlegables = () => Object.keys(PLEGADO).filter(z => z !== "claude" || EN_APP);
+
+function pintarPlegadas() {
+  for (const z of Object.keys(PLEGADO)) {
+    $("#p-linea").classList.toggle("sin-" + z, PLEGADO[z]);
+    const b = $("#plegar-" + z), tecla = atajoDe("plegar_" + z);
+    b.setAttribute("aria-expanded", PLEGADO[z] ? "false" : "true");
+    b.title = `${PLEGADO[z] ? "Desplegar" : "Plegar"} ${PLEGADO_NOMBRE[z]} (${tecla})`;
+    b.setAttribute("aria-label", b.title);
+  }
+}
+
+/** Pliega o despliega zonas: {zona: true | false}. */
+function plegar(cambios) {
+  Object.assign(PLEGADO, cambios);
+  pintarPlegadas();
+  aplicarPaneles({});
+}
+
+/** Deja solo el visor y, si ya estaba solo, devuelve todas las zonas. */
+function soloVisor() {
+  const zs = zonasPlegables(), solo = zs.every(z => PLEGADO[z]);
+  plegar(Object.fromEntries(zs.map(z => [z, !solo])));
+}
+registrar({ id: "plegar_izq", zona: "linea", texto: "Plegar o desplegar el inspector", teclas: ["Ctrl+Alt+I"], hacer: () => plegar({ izq: !PLEGADO.izq }) });
+registrar({ id: "plegar_linea", zona: "linea", texto: "Plegar o desplegar la línea de tiempo", teclas: ["Ctrl+Alt+L"], hacer: () => plegar({ linea: !PLEGADO.linea }) });
+registrar({ id: "plegar_claude", zona: "linea", texto: "Plegar o desplegar el chat de Claude", teclas: ["Ctrl+Alt+C"], disponible: () => EN_APP, hacer: () => plegar({ claude: !PLEGADO.claude }) });
+registrar({ id: "solo_visor", zona: "linea", texto: "Dejar solo el visor, o devolver todas las zonas", teclas: ["Ctrl+Alt+V"], hacer: soloVisor });
+
 /** Doble clic en un divisor: esa zona vuelve a su tamaño por defecto. */
 function restablecerPanel(cual) {
+  if (PLEGADO[cual]) { PLEGADO[cual] = false; pintarPlegadas(); }
   aplicarPaneles({ [cual]: PAN_DEF[cual] });
 }
 
@@ -4560,7 +4599,9 @@ function instalarDivisores() {
   // cual: la zona que se redimensiona; signo: hacia dónde crece al mover el puntero
   const defs = [["#div-izq", "izq", "x", 1], ["#div-claude", "claude", "x", -1], ["#div-linea", "linea", "y", -1]];
   for (const [sel, cual, eje, signo] of defs) {
-    const d = $(sel);
+    const d = $(sel), b = $("#plegar-" + cual);
+    b.addEventListener("click", () => plegar({ [cual]: !PLEGADO[cual] }));
+    for (const t of ["pointerdown", "dblclick", "keydown"]) b.addEventListener(t, ev => ev.stopPropagation());     // es un botón, no el agarre
     const actual = () => {
       if (cual in PAN_APL) return PAN_APL[cual];
       if (PAN[cual] !== null) return PAN[cual];
@@ -4571,14 +4612,17 @@ function instalarDivisores() {
     d.addEventListener("pointerdown", ev => {
       if (ev.button !== 0) return;
       ev.preventDefault();
-      ini = { p: eje === "x" ? ev.clientX : ev.clientY, v: actual() };
+      ini = { p: eje === "x" ? ev.clientX : ev.clientY, v: PLEGADO[cual] ? 0 : actual() };
       try { d.setPointerCapture(ev.pointerId); } catch (e) { /* nada */ }
       d.classList.add("arrastrando"); document.body.classList.add("arrastrando-panel");
     });
     d.addEventListener("pointermove", ev => {
       if (!ini) return;
       const p = eje === "x" ? ev.clientX : ev.clientY;
-      aplicarPaneles({ [cual]: ini.v + signo * (p - ini.p) }, false);
+      const v = ini.v + signo * (p - ini.p), cierra = v < PAN_MIN[cual] / 2;
+      if (cierra !== PLEGADO[cual]) { PLEGADO[cual] = cierra; pintarPlegadas(); }      // llevarlo casi al borde la pliega; tirar de él, la abre
+      if (cierra) { aplicarPaneles({}, false); return; }
+      aplicarPaneles({ [cual]: v }, false);
       if (cual in PAN_APL) PAN[cual] = PAN_APL[cual];          // arrastrar más allá de lo que cabe no se acumula
     });
     const soltar = () => {
@@ -4594,6 +4638,7 @@ function instalarDivisores() {
       const k = eje === "x" ? { ArrowLeft: -1, ArrowRight: 1 } : { ArrowUp: -1, ArrowDown: 1 };
       if (!(ev.key in k)) return;
       ev.preventDefault();
+      if (PLEGADO[cual]) return;
       aplicarPaneles({ [cual]: actual() + signo * k[ev.key] * (ev.shiftKey ? 80 : 20) });
     });
   }

@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_estudio as te  # noqa: E402
-from montador import audio, corregidos, edicion, elecciones, fotos, montaje, optica, render  # noqa: E402
+from montador import catalogo, audio, corregidos, edicion, elecciones, fotos, montaje, optica, render  # noqa: E402
 from montador.api import Api  # noqa: E402
 from montador.edicion import ErrorEdicion  # noqa: E402
 
@@ -149,6 +149,29 @@ class Edicion(Base):
             with self.assertRaises(ErrorEdicion):
                 edicion.optica(self.d, [B], **kw)
         self.assertEqual(elecciones.efectos_de(dict(te.trozo("A.MP4", 1, 5), optica={"lente": 5})), {"optica": {"lente": 5}})
+
+    def test_revelar_un_video_desde_la_pagina(self):
+        self.proxies()
+        ruta = os.path.join(self.d, "A de verdad.mp4")
+        video(ruta, "686868", dur=2)
+        c = self.leer("catalogo.json")
+        for e in c["entradas"] if isinstance(c, dict) else c:
+            if e["archivo"] == "A.MP4":
+                e.update(ruta=ruta, duracion_s=2)
+        te.escribir(os.path.join(self.d, "catalogo.json"), c)
+        r = self.llamar("revelado", archivo="A.MP4", t_s=0.5, revelado={"perfil": "gplog2"})
+        self.assertEqual(r["revelado"], {"perfil": "ninguno"})
+        self.assertIn("A.MP4", r["misma_camara"])
+        self.assertTrue(r["imagen"].startswith("data:image/jpeg"))
+        r = self.llamar("revelar", archivo="A.MP4", revelado={"perfil": "gplog2", "ev": 1})
+        self.assertRegex(r["proxy"], r"^proxies/A\.[0-9a-f]{8}\.mp4$")
+        self.assertTrue(os.path.isfile(os.path.join(self.d, r["proxy"])))
+        e = next(e for e in catalogo.cargar(self.d) if e["archivo"] == "A.MP4")
+        self.assertEqual((e["proxy"], e["revelado"]), (r["proxy"], {"perfil": "gplog2", "ev": 1}))
+        for malo in ({"perfil": "x"}, {}, None, {"perfil": "gplog2", "ev": 9}, {"perfil": "lut:no está"}):
+            self.llamar("revelar", 400, archivo="A.MP4", revelado=malo)
+        self.llamar("revelar", 404, archivo="no.mp4", revelado={"perfil": "hlg"})
+        self.assertEqual(self.llamar("revelado", archivo="A.MP4")["revelado"], {"perfil": "gplog2", "ev": 1})       # lo que falla no cambia nada
 
     def test_lut_del_proyecto(self):
         with self.assertRaises(ErrorEdicion):
