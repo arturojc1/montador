@@ -88,20 +88,17 @@ function recImagen(uri) {
 
 // --- el inspector ------------------------------------------------------------------------------------------------------
 
-/** Trae la lista de vídeos y fotos del proyecto, una vez. */
-function recTraerArchivos() {
-  if (REC.archivos) return Promise.resolve();
+/** Trae la lista de vídeos y fotos del proyecto; `otra_vez`: aunque ya esté (puede haber material nuevo). */
+function recTraerArchivos(otra_vez = false) {
+  if (REC.archivos && !otra_vez) return Promise.resolve();
   if (!REC.trayendo) {
     REC.trayendo = pedirSeguro("GET", "/api/archivos").then(({ status, d }) => {
       REC.trayendo = null;
-      if (status === 200) REC.archivos = d.archivos; else estadoLinea(errores(d, status).join(" · "), true);
+      if (status === 200) REC.archivos = d.archivos || REC.archivos; else estadoLinea(errores(d, status).join(" · "), true);
     });
   }
   return REC.trayendo;
 }
-
-/** Al recargar la Línea: el proyecto puede ser otro. */
-function recOlvidar() { REC.archivos = null; REC.foto = null; }
 
 function recCuerpos(xs, cambios) { return [{ accion: "recuadro", refs: xs.map(refDe), cambios }]; }
 
@@ -172,7 +169,7 @@ function recBuscador(x) {
   q.addEventListener("input", pintar);
   caja.append(q, lista);
   pintar();
-  if (!REC.archivos) recTraerArchivos().then(pintar);
+  recTraerArchivos(true).then(pintar);
   return caja;
 }
 

@@ -2679,6 +2679,7 @@ function pintarPista() {
       pVid.append(b);
     }
   }
+  if (typeof narPista === "function") narPista(pVoz);                      // narracion.js carga después
   const activo = document.createElement("div"); activo.id = "tl-activo"; activo.className = "tl-activo";
   lienzo.append(activo);
   L.clipActivo = undefined;                          // lámina nueva (y quizá otro zoom): se vuelve a colocar
@@ -2851,8 +2852,9 @@ function dibujarOndaLinea(cv, s) {
     const a = x.ini - s.inicio_s - s.apertura_s + (x.toma.voz_inicio_s - x.toma.entrada_s) / velDe(x.toma);
     voces.push([a, a + (x.toma.voz_fin_s - x.toma.voz_inicio_s) / velDe(x.toma), Math.min(1, duckToma(x.toma) * 2.2)]);
   }
+  if (typeof narOndas === "function") voces.push(...narOndas(s));
   const env = t => Math.max(0, Math.min(1, t / FUNDIDO_ENTRADA, (m.duracion_s - t) / FUNDIDO_SALIDA))
-    * (voces.find(([a, b]) => t >= a && t <= b) || [0, 0, 1])[2];
+    * voces.reduce((k, [a, b, g]) => t >= a && t <= b ? Math.min(k, g) : k, 1);
   const mid = h / 2, alto = h / 2 - 3, pk = m.audio ? PICOS.get(m.audio) : null;
   g.fillStyle = colorVar("--onda-tramo");
   g.globalAlpha = 0.75;
@@ -3285,7 +3287,8 @@ function pintarLinea() {
   }
   pintarEncadenado(x, t);
   const nivelMusica = pintarMusicaLinea(t, x, vozActiva);
-  pintarMedidorLinea(nivelMusica, nivelVoz);
+  const nivelOff = typeof narAlPintar === "function" ? narAlPintar(t) : 0;         // narracion.js carga después
+  pintarMedidorLinea(nivelMusica, Math.max(nivelVoz, nivelOff));
   pintarMarcoLinea(t, x);
   pintarActualLinea(x);
   moverCabezalLinea(t);
@@ -3316,7 +3319,7 @@ function pintarMusicaLinea(t, x, voz) {
     if (colocar) L.arranque.colocada = true;
   }
   const fundido = Math.min(1, tm / FUNDIDO_ENTRADA, (m.duracion_s - tm) / FUNDIDO_SALIDA);
-  const nivel = limitar(Math.min(1, Math.pow(10, (m.ganancia_db || 0) / 20)) * Math.max(fundido, 0) * (voz && x && x.toma ? duckToma(x.toma) : voz ? DUCK : 1), 0, 1);
+  const nivel = limitar(Math.min(1, Math.pow(10, (m.ganancia_db || 0) / 20)) * Math.max(fundido, 0) * Math.min(voz && x && x.toma ? duckToma(x.toma) : voz ? DUCK : 1, typeof narBajada === "function" ? narBajada(t) : 1), 0, 1);
   a.volume = nivel;
   if (L.jugando && a.paused) a.play().catch(() => {});
   if (!L.jugando && !a.paused) a.pause();
@@ -3354,6 +3357,7 @@ function pausarLinea() {
   quitarCapas();
   if (L.cambio) reiniciarCambio(L.cambio);
   $("#lin-audio").pause();
+  if ($("#lin-narracion")) $("#lin-narracion").pause();
   pintarLinea();
   if (typeof corLanzar === "function") corLanzar();
   if (typeof txtLanzar === "function") txtLanzar();

@@ -735,12 +735,14 @@ class Api:
         return {"nombre": n, "luts": mod_color.luts(self.d)}
 
     def _voz_en_off(self, x):
-        """La copia que suena en la vista previa de la voz en off de una toma o una foto: {narracion_audio}, None si no se puede."""
+        """La copia que suena en la vista previa de la voz en off de una toma o una foto, y lo que dura la grabación entera:
+        {narracion_audio, narracion_largo_s}; None si no se puede."""
         if not x.get("narracion"):
             return {}
         from . import narracion
         try:
-            return {"narracion_audio": narracion.copia(self.d, x["narracion"])}
+            return {"narracion_audio": narracion.copia(self.d, x["narracion"]),
+                    "narracion_largo_s": round(narracion.duracion(narracion.ruta(self.d, x["narracion"]["archivo"])), 3)}
         except (ValueError, OSError):
             return {"narracion_audio": None}
 

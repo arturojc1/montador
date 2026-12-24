@@ -165,6 +165,15 @@ class Grabar(tc.Base):
         self.llamar("grabar", accion="cancelar")
         self.assertEqual(self.carpeta(), [])
 
+    def test_si_el_motor_se_cierra_de_golpe_suelta_el_microfono(self):
+        guion = ("import os,sys,time\nfrom montador import narracion\nnarracion.empezar(sys.argv[1])\n"
+                 "print(narracion._GRABANDO[0].p.pid, flush=True)\nos.kill(os.getpid(), 9)")
+        pid = int(subprocess.run([sys.executable, "-c", guion, self.d], capture_output=True, text=True).stdout)
+        fin = time.monotonic() + 3
+        while os.path.exists(f"/proc/{pid}") and time.monotonic() < fin:
+            time.sleep(0.05)
+        self.assertFalse(os.path.exists(f"/proc/{pid}"))
+
     def test_sin_microfono(self):
         with mock.patch.dict(os.environ, {"MONTADOR_MICRO": "-f lavfi -i nada"}):
             self.assertIn("micrófono", self.llamar("grabar", 400, accion="empezar")["errores"][0])

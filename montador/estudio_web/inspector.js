@@ -399,7 +399,7 @@ function insEfectos(xs, refs) {
 
 /** Las secciones de texto (textos.js), de corrección de color y de sonido (correccion.js) y de imagen dentro de imagen (recuadro.js), que cargan después. */
 function insCorrecciones(xs, refs) {
-  return [...(typeof txtSecciones === "function" ? txtSecciones(xs, refs) : []), ...(typeof corSecciones === "function" ? corSecciones(xs, refs) : []),
+  return [...(typeof txtSecciones === "function" ? txtSecciones(xs, refs) : []), ...(typeof narSecciones === "function" ? narSecciones(xs, refs) : []), ...(typeof corSecciones === "function" ? corSecciones(xs, refs) : []),
     ...(typeof recSecciones === "function" ? recSecciones(xs, refs) : [])];
 }
 

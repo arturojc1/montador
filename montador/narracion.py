@@ -23,6 +23,7 @@ import struct
 import subprocess
 import threading
 import time
+import wave
 
 CARPETA = "narraciones"
 DURA_MIN = 0.3
@@ -210,8 +211,8 @@ def poner(cmd, partes, mezcla, voces, primera):
 
 MAX_GRABACION_S = 900
 MUESTRAS = 48000
-CABECERA = 44                 # bytes de la cabecera del WAV que escribe ffmpeg con +bitexact
-_GRABANDO = {}                # la grabación en marcha del proceso: {d, tmp, p}
+TROZO = 2 * MUESTRAS // 20         # bytes de una lectura: 50 ms
+_GRABANDO = []                     # la grabación en marcha del proceso, si la hay
 _CERROJO_GRABAR = threading.Lock()
 
 
@@ -219,74 +220,76 @@ def _micro():
     """Los argumentos de ffmpeg que abren el micrófono: el que tenga elegido el sistema. MONTADOR_MICRO pone otros (para las pruebas)."""
     if os.environ.get("MONTADOR_MICRO"):
         return shlex.split(os.environ["MONTADOR_MICRO"])
-    return ["-f", "pulse", "-fragment_size", "4800", "-i", "default"]
+    return ["-f", "pulse", "-fragment_size", str(TROZO), "-i", "default"]
 
 
-def _grabado_s(tmp):
-    try:
-        return max(os.path.getsize(tmp) - CABECERA, 0) / (2 * MUESTRAS)
-    except OSError:
-        return 0.0
+class _Grabacion:
+    """El micrófono, abierto con ffmpeg, que se va guardando en un WAV. Pasa por aquí (y no directo al fichero) para que, si el motor se
+    cierra de golpe, ffmpeg se quede sin salida y suelte el micrófono en el acto."""
 
+    def __init__(self, d):
+        self.d, self.n, self.pico = d, 0, 0.0
+        os.makedirs(os.path.join(d, CARPETA), exist_ok=True)
+        self.tmp = os.path.join(d, CARPETA, f".grabando-{os.getpid()}.wav")
+        self.p = subprocess.Popen(["ffmpeg", "-v", "error", "-nostdin", *_micro(), "-t", str(MAX_GRABACION_S), "-ac", "1", "-ar", str(MUESTRAS),
+                                   "-f", "s16le", "-flush_packets", "1", "-"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.hilo = threading.Thread(target=self._leer, daemon=True)
+        self.hilo.start()
 
-def _parar_proceso(g):
-    p = g["p"]
-    if p.poll() is None:
-        try:
-            p.stdin.write(b"q")
-            p.stdin.close()
-        except OSError:
-            pass
-        try:
-            p.wait(5)
-        except subprocess.TimeoutExpired:
-            p.kill()
-            p.wait()
+    def _leer(self):
+        with wave.open(self.tmp, "wb") as w:
+            w.setparams((1, 2, MUESTRAS, 0, "NONE", ""))
+            while x := self.p.stdout.read(TROZO):
+                x = x[:len(x) // 2 * 2]
+                w.writeframes(x)
+                self.pico = max(map(abs, struct.unpack(f"<{len(x) // 2}h", x)), default=0) / 32768
+                self.n += len(x) // 2
+
+    @property
+    def segundos(self):
+        return self.n / MUESTRAS
+
+    @property
+    def viva(self):
+        return self.p.poll() is None
+
+    def parar(self):
+        if self.viva:
+            self.p.terminate()
+            try:
+                self.p.wait(5)
+            except subprocess.TimeoutExpired:
+                self.p.kill()
+                self.p.wait()
+        self.hilo.join(5)
+
+    def tirar(self):
+        self.parar()
+        if os.path.exists(self.tmp):
+            os.unlink(self.tmp)
 
 
 def empezar(d, espera_s=5.0):
     """Empieza a grabar el micrófono. Vuelve cuando ya está entrando sonido, con lo grabado hasta ese momento: {grabado_s}."""
     with _CERROJO_GRABAR:
-        if _GRABANDO:
-            _parar_proceso(_GRABANDO)                     # una que se quedó a medias (la página se recargó)
-            _borrar(_GRABANDO["tmp"])
-            _GRABANDO.clear()
-        os.makedirs(os.path.join(d, CARPETA), exist_ok=True)
-        tmp = os.path.join(d, CARPETA, f".grabando-{os.getpid()}.wav")
-        _borrar(tmp)
-        p = subprocess.Popen(["ffmpeg", "-v", "error", "-y", *_micro(), "-t", str(MAX_GRABACION_S), "-ac", "1", "-ar", str(MUESTRAS), "-c:a", "pcm_s16le",
-                              "-flush_packets", "1", "-fflags", "+bitexact", "-flags:a", "+bitexact", tmp],
-                             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        g = {"d": d, "tmp": tmp, "p": p}
+        while _GRABANDO:                                  # una que se quedó a medias (la página se recargó)
+            _GRABANDO.pop().tirar()
+        g = _Grabacion(d)
         fin = time.monotonic() + espera_s
-        while time.monotonic() < fin and p.poll() is None and not _grabado_s(tmp):
+        while time.monotonic() < fin and g.viva and not g.n:
             time.sleep(0.01)
-        if p.poll() is not None or not _grabado_s(tmp):
-            _parar_proceso(g)
-            _borrar(tmp)
-            detalle = (p.stderr.read() or b"").decode("utf-8", "replace").strip().splitlines()[-1:]
+        if not g.n:
+            g.tirar()
+            detalle = g.p.stderr.read().decode("utf-8", "replace").strip().splitlines()[-1:]
             raise ValueError("no se puede grabar: no llega sonido del micrófono" + (f" ({detalle[0][:160]})" if detalle else ""))
-        _GRABANDO.update(g)
-        return {"grabado_s": round(_grabado_s(tmp), 3)}
-
-
-def _borrar(r):
-    if os.path.exists(r):
-        os.unlink(r)
+        _GRABANDO.append(g)
+        return {"grabado_s": round(g.segundos, 3)}
 
 
 def nivel():
-    """Cómo va la grabación: {grabado_s, pico}, con el pico (0 a 1) de la última décima de segundo; None si no se está grabando."""
-    if not _GRABANDO or _GRABANDO["p"].poll() is not None:
-        return None
-    tmp = _GRABANDO["tmp"]
-    s = _grabado_s(tmp)
-    with open(tmp, "rb") as f:
-        n = min(int(s * MUESTRAS), MUESTRAS // 10)
-        f.seek(CABECERA + (int(s * MUESTRAS) - n) * 2)
-        x = f.read(n * 2)
-    m = struct.unpack(f"<{len(x) // 2}h", x[:len(x) // 2 * 2])
-    return {"grabado_s": round(s, 3), "pico": round(max(map(abs, m), default=0) / 32768, 4)}
+    """Cómo va la grabación: {grabado_s, pico}, con el pico (0 a 1) de lo último que ha entrado; None si no se está grabando."""
+    g = _GRABANDO[-1] if _GRABANDO else None
+    return {"grabado_s": round(g.segundos, 3), "pico": round(g.pico, 4)} if g and g.viva else None
 
 
 def parar(d, guardar=True):
@@ -295,27 +298,24 @@ def parar(d, guardar=True):
     with _CERROJO_GRABAR:
         if not _GRABANDO:
             raise ValueError("no se está grabando nada")
-        g = dict(_GRABANDO)
-        _GRABANDO.clear()
-        _parar_proceso(g)
+        g = _GRABANDO.pop()
         try:
+            g.parar()
             if not guardar:
                 return {}
-            if g["d"] != d:
+            if g.d != d:
                 raise ValueError("esa grabación era de otro proyecto")
-            dura = _grabado_s(g["tmp"])
-            if dura < DURA_MIN:
+            if g.segundos < DURA_MIN:
                 raise ValueError("la grabación es demasiado corta")
-            lufs = render.sonoridad_lufs(g["tmp"], 0, dura)
+            lufs = render.sonoridad_lufs(g.tmp, 0, g.segundos)
             nombre = nombre_libre(d, "Voz en off", ".wav")
-            os.replace(g["tmp"], os.path.join(d, CARPETA, nombre))
-            return {"archivo": nombre, "dura_s": round(dura, 3), "floja": lufs is None or lufs < -55}
+            os.replace(g.tmp, os.path.join(d, CARPETA, nombre))
+            return {"archivo": nombre, "dura_s": round(g.segundos, 3), "floja": lufs is None or lufs < -55}
         finally:
-            _borrar(g["tmp"])
+            g.tirar()
 
 
 @atexit.register
 def _al_salir():
-    if _GRABANDO:
-        _parar_proceso(_GRABANDO)
-        _borrar(_GRABANDO["tmp"])
+    while _GRABANDO:
+        _GRABANDO.pop().tirar()
