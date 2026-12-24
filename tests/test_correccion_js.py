@@ -39,6 +39,13 @@ const res = {};
   sel("f1#0", "d1#1"); mover("Temperatura", 12); await disparar(); res.mezcla = editar();
   sel("f1#0"); res.fotoSinSonido = secciones().map(d => d.children[0].textContent).includes("Mejorar el sonido");
 
+  // --- bajar un trozo: el que hay entre las marcas, en segundos del vídeo; su nivel se cambia y se quita en su fila ---
+  await cargar(); sel("d1#0"); timers.length = 0; fetches.length = 0;
+  const boton = t => hallar(insp(), e => e.tag === "button" && e.textContent === t)[0];
+  run(`L.marcas = { a: null, b: null }`); boton("Bajar entre marcas").oy.click(); res.sinMarcas = [els["#lin-estado"].textContent, editar().length];
+  run(`L.marcas = { a: L.items[0].ini + 0.5, b: L.items[0].ini + 1.5 }`); boton("Bajar entre marcas").oy.click(); await disparar();
+  res.bajado = [editar().map(e => e.cambios), run(`[L.items[0].toma.entrada_s, L.items[0].toma.audio]`)];
+
   // --- óptica: solo los clips, y un cambio detrás de otro van juntos ---
   await cargar(); fetches.length = 0; timers.length = 0;
   sel("f1#0", "d1#1"); mover("Estabilizar", 50); mover("Ojo de pez", 30);
@@ -124,7 +131,7 @@ class TestCorreccion(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        ficheros = "|".join([os.path.join(WEB, "color.js"), tj.JS, tj.JS_EDICION, tj.JS_INSPECTOR, os.path.join(WEB, "correccion.js")])
+        ficheros = "|".join([os.path.join(WEB, "color.js"), tj.JS, tj.JS_EDICION, tj.JS_INSPECTOR, os.path.join(WEB, "correccion.js"), os.path.join(WEB, "marcadores.js")])
         r = subprocess.run([tj.NODE, "-e", ARNES, "--", json.dumps(CASOS), ficheros], capture_output=True, text=True, timeout=60,
                            stdin=subprocess.DEVNULL)
         if r.returncode != 0:
@@ -154,6 +161,11 @@ class TestCorreccion(unittest.TestCase):
         self.assertEqual(r["mezcla"], [{"accion": "color", "refs": ["d1/B.mp4@20.0"], "cambios": {"temperatura": 12}},
                                        {"accion": "foto_color", "sid": "f1", "archivos": ["a.jpg"], "cambios": {"temperatura": 12}}])
         self.assertFalse(r["fotoSinSonido"])
+
+    def test_bajar_un_trozo(self):
+        self.assertEqual(self.r["sinMarcas"], ["Marca antes ese trozo del clip (I y O)", 0])
+        cambios, (entrada, audio) = self.r["bajado"]
+        self.assertEqual(cambios, [{"bajadas": [[entrada + 0.5, entrada + 1.499, -60]]}])
 
     def test_optica(self):
         r = self.r

@@ -176,6 +176,23 @@ def carta(ruta, w, h, desfase=0.0, dur=20, banda=None):
           f"format=yuv420p,geq={lum}{pad},loop=loop=-1:size=1,setpts=N/25/TB,fps=25,trim=duration={dur}", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "4", "-colorspace", "bt709", "-c:a", "aac", ruta)
 
 
+class Profundidad(unittest.TestCase):
+    """Un original de 10 bits (o lo que da la gráfica, nv12) se encuadra igual que uno de 8: `crop` se equivoca en las posiciones impares."""
+
+    def test_el_color_no_cambia_con_el_formato(self):
+        for e in ({"escala": 170, "x": 13, "y": -7}, {"escala": 131, "giro": 4}, {"escala": 170, "giro": 4, "hasta": {"escala": 198, "x": 32, "y": -10}}):
+            e = encuadre.limpio(e)
+            pw, ph, _ = (*encuadre.tamano(e, 4 / 3, 640, 360, 640)[0], None)
+            cadena = ",".join(encuadre.filtros(e, 4 / 3, pw, ph, 640, 360, "(in-1)/5"))
+            colores = []
+            for formato in ("yuv420p", "nv12", "yuv420p10le"):
+                r = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=0x2060ff:s={pw}x{ph}:r=25:d=0.2", "-vf",
+                                    f"format={formato},{cadena},scale=1:1:flags=area", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout
+                colores.append(np.frombuffer(r, np.uint8).astype(int))
+            for c in colores[1:]:
+                self.assertLess(abs(c - colores[0]).max(), 4, (e, colores))
+
+
 class PreviaYMontaje(tc.Base):
     """Lo que ya va encuadrado dentro de la copia de la vista previa es lo mismo que sale al exportar."""
 

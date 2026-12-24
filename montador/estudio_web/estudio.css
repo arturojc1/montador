@@ -1017,6 +1017,9 @@ input[type=text] { padding-block: calc(3px + .145em) calc(3px - .145em); }
 .cajon-cab { flex: none; height: 34px; display: flex; gap: 12px; align-items: center; padding: 0 8px; }
 .cajon-cab .rotulo { font-weight: 700; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cajon-cab .segmentado { flex: none; }
+.cajon-busca { flex: 0 1 180px; min-width: 90px; position: relative; display: flex; align-items: center; }
+.cajon-busca .ico { position: absolute; left: 7px; color: var(--suave); pointer-events: none; }
+.cajon-busca input { width: 100%; min-width: 0; padding-left: 26px; font-size: 12px; }
 .cajon-estado { color: var(--suave); flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cajon-leyenda { flex: none; display: flex; align-items: center; gap: 5px; color: var(--suave); font-size: 11px; }
 .cajon-leyenda i { width: 8px; height: 8px; border-radius: 50%; margin-left: 8px; }

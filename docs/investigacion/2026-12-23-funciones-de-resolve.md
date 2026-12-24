@@ -70,6 +70,7 @@ Estado: ✅ ya estaba · 🟢 hecho en esta fase · 🔜 siguiente · ⏳ despu�
 | Compresor | «Igualar volumen» | ninguno | 🟢 |
 | De-Esser | «Suavizar eses» | ninguno | 🟢 |
 | Medidor de sonoridad del montaje | LUFS y pico al exportar, y ajuste a −14 (YouTube) o −23 (televisión) | ninguno | 🟢 |
+| Bajar el volumen de un trozo (automatización) | «Bajar entre marcas» (en la copia corregida) | ninguno | 🟢 |
 | Grabar voz en off | «Voz en off»: el micrófono o un audio, y la música baja debajo | un audio más | 🟢 |
 | Voice Isolation, Music Remixer [Studio] | Piden un modelo de IA que habría que descargar | — | ⏳ |
 
@@ -86,6 +87,8 @@ Estado: ✅ ya estaba · 🟢 hecho en esta fase · 🔜 siguiente · ⏳ despu�
 | Títulos | Textos sobre la imagen de clips y fotos, en cuatro estilos (los capítulos con rótulo, en la rama `rotulos`) | una imagen ya dibujada; solo cambia su opacidad | 🟢 |
 | Transiciones | Fundido a negro y encadenado, entre clips (en la copia) y entre fotos | ninguno | 🟢 |
 | Imagen dentro de imagen | Un vídeo o una foto en pequeño sobre el clip (en la copia corregida) | ninguno | 🟢 |
+| Buscar en el material, también en lo que se dice (IntelliSearch [Studio]) | La lupa de Material, sobre la descripción del catálogo y la transcripción | ninguno | 🟢 |
+| Corrección de grupo | Ctrl+A elige el segmento y el inspector los cambia todos | ninguno | 🟢 |
 | Multicámara | Exige otra pista de vídeo | alto | ⏳ |
 
 ### Entrega
@@ -96,6 +99,9 @@ Estado: ✅ ya estaba · 🟢 hecho en esta fase · 🔜 siguiente · ⏳ despu�
 | Subtítulos (incrustados o SRT) | Salen de la transcripción y se corrigen en el inspector | cambia el texto al cambiar de frase | 🟢 |
 | Exportar en 10 bits | HEVC de 10 bits | ninguno | 🟢 |
 | Vertical y cuadrado (Smart Reframe [Studio] lo hace solo) | «Formato» al exportar; el corte se elige en cada clip | ninguno | 🟢 |
+| Smart Render: reutilizar lo ya renderizado | Se exporta por piezas, una por clip: solo se rehace lo que cambia, y un tramo solo renderiza lo suyo | ninguno | 🟢 |
+| Descodificar con la gráfica [Studio en Linux] | Los originales, si da exactamente la misma imagen | ninguno | 🟢 |
+| Grab Still, exportar un fotograma | La cámara del visor, en 4K | ninguno | 🟢 |
 | Exportar solo el audio | «Solo el sonido (.m4a)» en Exportar | ninguno | 🟢 |
 
 ## Fuentes

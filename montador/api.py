@@ -8,6 +8,7 @@ Operaciones (op: args):
   guardar_fotos: {sid, cuerpo} musica: {}                    ajustar: {cuerpo}          tramo: {sid, cuerpo}
   linea: {}                    vista_foto: {fid} -> {"ruta": "vistas/<fid>.jpg"} (relativa al proyecto)
   picos: {audio: "audio/<f>.mp3"} -> {"picos": "audio/<f>.picos"} (los genera si faltan; ver picos.py)
+  fotograma_guardar: {t_s} -> {ruta}   (la imagen del montaje en ese segundo de la Línea, en 4K, en Montajes/<título>/Fotogramas)
   fotograma: {archivo, t_s?} -> {imagen: "data:image/jpeg;base64,…"}   (sin corregir; de un vídeo, en t_s del clip)
   seguir: {archivo, entrada_s, salida_s, t_s, zona, optica?, velocidad?} -> {sigue: [[s, x, y]…], perdido}   (el recorrido de una zona de color; ver seguir.py)
   corregir: {archivo, entrada_s, salida_s, color?, audio?, optica?, velocidad?, rampa?, recuadro?, encuadre?, ligero?} -> {ruta, desde_s}   (la copia corregida; ver corregidos.py)
@@ -111,6 +112,7 @@ class Api:
         self.lotes = True                    # cada guardado deja un lote de deshacer (edicion.py lo quita: lleva el suyo)
         self.cerrojo = threading.Lock()      # las escrituras (leer, cambiar y guardar) van de una en una
         self.picos_fallidos = {}                  # (audio, mtime del mp3) -> mensaje: no se reintenta hasta que cambie
+        self._fotograma = threading.Lock()       # un fotograma a la vez: cada uno es una pieza en 4K
         self.cerrojo_vistas = threading.Lock()   # las copias grandes de las fotos, de una en una
 
     @contextlib.contextmanager
@@ -429,7 +431,8 @@ class Api:
     def api_material(self, sid):
         """El cajón de material: los vídeos del segmento por orden de grabación, cada uno con sus trozos del estudio
         como `rangos` [{ref, entrada_s, salida_s, estado, voz, tras (None, "inicio" o {archivo, entrada_s}), comentario}] (vacío si no tiene ninguno). Barato: no compone nada.
-        {sid, material: [{archivo, id, proxy, hoja, duracion_s, fecha, hora, dia, descripcion, rangos}]}."""
+        {sid, material: [{archivo, id, proxy, hoja, duracion_s, fecha, hora, dia, descripcion, etiquetas, hitos, rangos}]}. `hitos`: lo que
+        pasa y lo que se dice en el vídeo, [{s (None si no se sabe), texto}], para buscar en él."""
         from .edicion import ref_de
         seg = self._segmento(sid, "clips")
         entradas = catalogo.cargar(self.d)
@@ -441,13 +444,17 @@ class Api:
                 {"ref": ref_de(sid, t), "entrada_s": t["entrada_s"], "salida_s": t["salida_s"],
                  "estado": t.get("estado"), "voz": bool(t.get("voz")), "tras": t.get("tras"),
                  "comentario": t.get("comentario") or ""})
+        dicho = {}
+        for x in voces.cargar_frases(self.d):
+            dicho.setdefault(x.get("entrada"), []).append({"s": x.get("inicio_s"), "texto": x.get("texto") or ""})
         res = []
         for e in propuesta.material(seg, entradas, "video"):
             f = self._ficha(e, idx, {})
+            pasa = [{"s": elecciones.segundos(m), "texto": m} for m in f["momentos"] if isinstance(m, str)]
             fecha = f["fecha"] or ""
             res.append({"archivo": f["archivo"], "id": f["id"], "proxy": f["proxy"], "hoja": f["hoja"],
                         "duracion_s": f["duracion_s"], "fecha": fecha, "hora": fecha[11:16], "dia": f["dia"],
-                        "descripcion": f["descripcion"],
+                        "descripcion": f["descripcion"], "etiquetas": list(e.get("etiquetas") or ()), "hitos": pasa + dicho.get(e.get("id"), []),
                         "rangos": sorted(por_archivo.get(f["archivo"], ()), key=lambda r: r["entrada_s"])})
         return {"sid": sid, "material": res}
 
@@ -661,6 +668,20 @@ class Api:
             return {"imagen": titulos.png_datos(t)}
         except (RuntimeError, OSError) as x:
             raise ErrorApi(str(x), 422) from None
+
+    def fotograma_guardar(self, a):
+        """Op `fotograma_guardar`: la imagen del montaje en el segundo `t_s` de la Línea, en 4K, en Montajes/<título>/Fotogramas."""
+        if not _num(a.get("t_s")) or a["t_s"] < 0:
+            raise ErrorApi("falta «t_s», el instante de la línea de tiempo")
+        from . import montaje
+        if not self._fotograma.acquire(blocking=False):
+            raise ErrorApi("ya se está guardando un fotograma", 409)
+        try:
+            return {"ruta": montaje.fotograma(self.d, a["t_s"])}
+        except (RuntimeError, OSError, ValueError) as x:
+            raise ErrorApi(str(x), 422) from None
+        finally:
+            self._fotograma.release()
 
     def fotograma(self, a):
         """Op `fotograma`: la imagen que se está ajustando, sin corregir."""
@@ -1143,7 +1164,7 @@ class Api:
                 return 400, {"errores": ["rodar: da las refs de los dos clips del corte"]}
             r = edicion.rodar(self.d, refs[0], refs[1], a.get("compases"))
         elif accion == "audio":
-            r = edicion.audio(self.d, refs, cambios=a.get("cambios"), quitar=bool(a.get("quitar")), preset=a.get("preset"))
+            r = edicion.audio(self.d, refs, cambios=a.get("cambios"), quitar=bool(a.get("quitar")), preset=a.get("preset"), bajar=a.get("bajar"))
         elif accion == "marcador":
             if ref is None:
                 return 400, {"errores": ["marcador: da una sola ref"]}
@@ -1393,6 +1414,8 @@ class Api:
             return 200, {"ruta": "vistas/" + self.vista_foto(a.get("fid"))}
         if op == "vista_mini":
             return 200, {"ruta": "vistas/" + self.vista_mini(a.get("fid"))}
+        if op == "fotograma_guardar":
+            return 200, self.fotograma_guardar(a)
         if op == "fotograma":
             return 200, self.fotograma(a)
         if op == "corregir":

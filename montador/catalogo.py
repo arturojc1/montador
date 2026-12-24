@@ -567,6 +567,7 @@ def proxies(d, entradas):
     """proxies/<id>.mp4 (768×432, h264 + AAC, faststart) de cada vídeo legible, ya revelado si lo pide su `revelado`. No rehace los que ya
     son más recientes que su original. Rellena e["proxy"] (ruta relativa a `d`). Los fallos van a
     e["problemas"] y no paran el resto."""
+    from . import render
     carpeta = os.path.join(d, "proxies")
     os.makedirs(carpeta, exist_ok=True)
 
@@ -579,7 +580,7 @@ def proxies(d, entradas):
             return
         destino = os.path.join(d, rel)
         if not _al_dia(destino, [e["ruta"]]):
-            args = ["-i", e["ruta"]]
+            args = [*render.en_grafica(e["ruta"]), "-i", e["ruta"]]
             if not e.get("audio"):
                 args += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]
             args += ["-map", "0:v:0", "-map", "0:a:0" if e.get("audio") else "1:a:0", "-shortest",

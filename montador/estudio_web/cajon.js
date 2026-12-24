@@ -12,6 +12,7 @@ const CJ = {
   els: new Map(),            // índice de ficha -> su elemento (solo las del tramo visible)
   previa: null,              // el archivo (clave de la ficha) que se previsualiza en el monitor, o null
   filtro: "todos",           // qué vídeos se enseñan: todos, libres (nada en el montaje) o montaje
+  busca: [],                 // las palabras que se buscan, sin acentos (vacío: no se busca)
   resaltadas: new Set(),     // archivos resaltados como alternativas
   peticiones: 0,
   finArrastre: -1e9,         // cuándo acabó el último arrastre de una ficha (para que su clic no previsualice)
@@ -107,9 +108,39 @@ function fichasActuales() {
   return c && c.estado !== "error" ? c.fichas : [];
 }
 
-/** Las fichas que pasan el filtro. La que se está viendo no desaparece aunque deje de pasarlo. */
+function sinAcentos(t) { return String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
+
+/** ¿Está cada palabra buscada en algún sitio del vídeo (nombre, descripción, etiquetas, lo que pasa o lo que se dice)? */
+function fichaCasa(v) {
+  const todo = sinAcentos([v.archivo, v.descripcion, ...(v.etiquetas || []), ...(v.hitos || []).map(h => h.texto)].join(" "));
+  return CJ.busca.every(p => todo.includes(p));
+}
+
+/** El primer momento o frase del vídeo con todo lo buscado, o null: ahí empieza a verse. */
+function hitoBuscado(v) {
+  if (!CJ.busca.length) return null;
+  return (v.hitos || []).filter(h => typeof h.s === "number" && h.s < (v.duracion_s || 0))
+    .map(h => ({ ...h, s: Math.max(0, Math.min(h.s, (v.duracion_s || 0) - 4)) }))        // que quede vídeo para un par de compases
+    .find(h => { const t = sinAcentos(h.texto); return CJ.busca.every(p => t.includes(p)); }) || null;
+}
+
+/** ¿Se busca un momento de este vídeo que no está en ninguno de sus trozos? */
+function hitoLibre(v) {
+  const h = hitoBuscado(v);
+  return !!h && !(v.rangos || []).some(r => r.entrada_s <= h.s && h.s < r.salida_s);
+}
+
+function buscarEnCajon(texto) {
+  CJ.busca = sinAcentos(texto).split(/\s+/).filter(Boolean);
+  $("#cajon-lista").scrollLeft = 0;
+  CJ.pintadoDe = null;                 // las miniaturas y los globos dependen de lo buscado
+  pintarCajon();
+}
+
+/** Las fichas que pasan el filtro y la búsqueda. La que se está viendo no desaparece aunque deje de pasarlos. */
 function fichasVistas() {
-  const pasa = CJ.filtro === "libres" ? v => !enMontaje(v) : CJ.filtro === "montaje" ? enMontaje : null;
+  const filtro = CJ.filtro === "libres" ? v => !enMontaje(v) : CJ.filtro === "montaje" ? enMontaje : null;
+  const pasa = CJ.busca.length ? v => (!filtro || filtro(v)) && fichaCasa(v) : filtro;
   return pasa ? fichasActuales().filter(v => pasa(v) || v.archivo === CJ.previa) : fichasActuales();
 }
 
@@ -138,7 +169,7 @@ function pintarCajon() {
   if (!c.fichas.length) return vaciarCajon("Este segmento no tiene vídeos.");
   const vistas = fichasVistas(), firma = vistas.map(v => v.archivo).join("|");
   if (CJ.pintadoDe !== c.fichas || CJ.firma !== firma) { for (const e of CJ.els.values()) e.remove(); CJ.els.clear(); CJ.pintadoDe = c.fichas; CJ.firma = firma; }   // otra lista (otro segmento o recién llegada): fichas nuevas
-  if (c.estado === "listo") $("#cajon-estado").textContent = vistas.length === c.fichas.length ? `${vistas.length} vídeo${vistas.length === 1 ? "" : "s"}` : `${vistas.length} de ${c.fichas.length} vídeos`;
+  if (c.estado === "listo") $("#cajon-estado").textContent = vistas.length === c.fichas.length ? `${vistas.length} vídeo${vistas.length === 1 ? "" : "s"}` : `${vistas.length} de ${c.fichas.length}`;
   $("#cajon-lienzo").style.width = `${vistas.length * FICHA_PASO}px`;
   pintarFichasVisibles();
   alternativasCajon();
@@ -177,7 +208,8 @@ function crearFicha(v, i) {
   b.dataset.i = String(i);
   b.style.left = `${i * FICHA_PASO}px`;
   b.style.width = `${FICHA_ANCHO}px`;
-  b.title = [v.archivo, v.descripcion].filter(Boolean).join(" · ");
+  const hito = hitoBuscado(v);
+  b.title = [v.archivo, hito ? hito.texto : v.descripcion].filter(Boolean).join(" · ");
   b.classList.toggle("en-montaje", enMontaje(v));
   b.classList.toggle("alternativa", CJ.resaltadas.has(v.archivo));
   b.classList.toggle("activa", CJ.previa === v.archivo);
@@ -235,8 +267,11 @@ function barraDeRangos(v) {
   return barra;
 }
 
-/** Desde dónde se previsualiza una ficha: su trozo propuesto; si no, el primer hueco libre del vídeo; si no hay, el principio. */
-function inicioDePrevia(v) {
+/** Desde dónde se previsualiza una ficha: el momento que se busca o, si no, lo primero que ofrece. */
+function inicioDePrevia(v) { const h = hitoBuscado(v); return h ? h.s : primeroLibre(v); }
+
+/** Lo primero que ofrece un vídeo: su trozo propuesto; si no, el primer hueco libre del vídeo; si no hay, el principio. */
+function primeroLibre(v) {
   const rs = (v.rangos || []).slice().sort((a, b) => a.entrada_s - b.entrada_s);
   const prop = rs.find(r => r.estado === "propuesto");
   if (prop) return prop.entrada_s;
@@ -254,7 +289,7 @@ function inicioDePrevia(v) {
 function videoPrevia() { return $("#lin-vm"); }
 
 function previsualizarFicha(v, desde = null, prueba = null) {
-  if (desde == null) desde = prueba ? inicioDePrevia(v) : desdeDeFicha(v);
+  if (desde == null) desde = prueba || hitoBuscado(v) ? inicioDePrevia(v) : desdeDeFicha(v);
   if (!v.proxy) { const a = $("#lin-aviso"); if (a) { a.textContent = `${v.archivo}: sin proxy`; a.hidden = false; } return; }
   pausarLinea();
   const vm = videoPrevia(), src = url(v.proxy);
@@ -368,10 +403,11 @@ function alternativasCajon() {
 }
 
 // --- el rango que se usa de una ficha ---------------------------------------------------------------------------------------
-/** De dónde sale lo que se mete en el montaje: su trozo propuesto (ref); si no, el primer hueco libre del vídeo (entrada). */
+/** De dónde sale lo que se mete en el montaje: el momento que se busca, si ningún trozo lo tiene ya; si no, su trozo propuesto (ref); si no, el primer hueco libre del vídeo (entrada). */
 function rangoDeFicha(v) {
+  if (hitoLibre(v)) return { ref: null, entrada_s: hitoBuscado(v).s };
   const prop = (v.rangos || []).filter(r => r.estado === "propuesto").sort((a, b) => a.entrada_s - b.entrada_s)[0];
-  return prop ? { ref: prop.ref, entrada_s: prop.entrada_s } : { ref: null, entrada_s: inicioDePrevia(v) };
+  return prop ? { ref: prop.ref, entrada_s: prop.entrada_s } : { ref: null, entrada_s: primeroLibre(v) };
 }
 
 /** Inserta la ficha tras el clip `trasRef` (null: al principio del segmento). Con trozo propuesto: se elige y se mueve ahí
@@ -640,8 +676,8 @@ function huecoLibre(v, min) {
 function borradorInicial(v) {
   const dur = v.duracion_s || 0, t = tramoDeCompases(CJ.segmento);
   const m = t ? maxCompasesDe(t, 2) : 0, largo = m > 0 ? m + MARGEN_2C : 4, min = minimoFragmento(dur);
-  const libre = trozosDe(v).length ? huecoLibre(v, min) : null;       // «Nuevo fragmento»: que no pise los que ya hay
-  let e = libre ? libre[0] : inicioDePrevia(v);
+  const libre = trozosDe(v).length && !hitoLibre(v) ? huecoLibre(v, min) : null;       // «Nuevo fragmento»: que no pise los que ya hay
+  let e = libre ? libre[0] : hitoLibre(v) ? hitoBuscado(v).s : primeroLibre(v);
   const s = libre ? Math.min(libre[1], e + largo) : dur ? Math.min(dur, e + largo) : e + largo;
   if (dur && s - e < min) e = Math.max(0, s - min);
   return { entrada_s: redondear(e), salida_s: redondear(s), voz: false, tras: "" };
@@ -1065,6 +1101,15 @@ function iniciarCajon() {
   if (parar) parar.addEventListener("click", () => cerrarPrevia());
   const filtro = $("#cajon-filtro");
   if (filtro) for (const x of Array.from(filtro.children)) x.addEventListener("click", () => filtrarCajon(x.dataset.filtro));
+  const busca = $("#cajon-buscar");
+  if (busca) {
+    busca.addEventListener("input", () => buscarEnCajon(busca.value));
+    busca.addEventListener("keydown", ev => {
+      if (ev.key !== "Escape") return;
+      if (busca.value) { busca.value = ""; buscarEnCajon(""); } else busca.blur();
+      ev.preventDefault(); ev.stopPropagation();
+    });
+  }
   const repintar = () => {                    // un solo repintado por fotograma, aunque lleguen muchos eventos
     if (!CJ.abierto || CJ.raf) return;
     CJ.raf = requestAnimationFrame(() => { CJ.raf = 0; if (CJ.abierto) pintarFichasVisibles(); });

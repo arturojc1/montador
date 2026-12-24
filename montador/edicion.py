@@ -1897,11 +1897,12 @@ def foto_encuadre(d, sid, archivos, cambios=None, quitar=False):
     return _editar_fotos(d, sid, mutar)
 
 
-def audio(d, refs, cambios=None, quitar=False, preset=None):
+def audio(d, refs, cambios=None, quitar=False, preset=None, bajar=None):
     """Corrección del sonido propio de uno o varios clips (ver audio.py). `cambios`: {campo: valor, o None para quitarlo};
-    `preset`: uno de audio.PRESETS (sustituye lo que hubiera); `quitar`: todo fuera."""
-    if sum((cambios is not None, bool(quitar), preset is not None)) != 1:
-        raise ErrorEdicion("audio: da una sola cosa: cambios, preset o quitar")
+    `preset`: uno de audio.PRESETS (sustituye lo que hubiera, menos los trozos bajados); `quitar`: todo fuera; `bajar`: [desde_s, hasta_s, db], un trozo
+    del vídeo que suena más bajo, además de los que ya haya."""
+    if sum((cambios is not None, bool(quitar), preset is not None, bajar is not None)) != 1:
+        raise ErrorEdicion("audio: da una sola cosa: cambios, preset, bajar o quitar")
     if preset is not None and preset not in mod_audio.PRESETS:
         raise ErrorEdicion(f"audio: no existe el ajuste {preset!r} (hay {', '.join(mod_audio.PRESETS)})")
     if cambios is not None and not (isinstance(cambios, dict) and cambios):
@@ -1909,7 +1910,9 @@ def audio(d, refs, cambios=None, quitar=False, preset=None):
 
     def mutar(k, t, ctx, avisos):
         try:
-            a = {} if quitar else dict(mod_audio.PRESETS[preset]["audio"]) if preset else mod_audio.fundir(t.get("audio"), cambios)
+            tenia = t.get("audio") or {}
+            a = {} if quitar else {**mod_audio.PRESETS[preset]["audio"], **{k: v for k, v in tenia.items() if k == "bajadas"}} if preset else \
+                mod_audio.fundir(tenia, {"bajadas": [*(tenia.get("bajadas") or ()), bajar]} if bajar is not None else cambios)
         except ValueError as x:
             raise ErrorEdicion(str(x)) from None
         if a and elecciones.sonido_de(t) == "mudo" and t.get("ancla") != "apertura":

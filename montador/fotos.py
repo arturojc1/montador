@@ -152,8 +152,8 @@ def medidas(f, W, H):
     return render.dimensiones(f["ruta"]) if encuadre.otro_formato(W / H) or encuadre.apaisado(f.get("encuadre")) else None
 
 
-def _foto_encadenada(f, previa, frames, frames_previa, W, H, alto, destino, que):
-    """La foto `f` fundiéndose con la `previa`, que se queda como acaba, en un vídeo intermedio de `frames` fotogramas."""
+def _foto_encadenada(f, previa, frames, frames_previa, W, H, textos):
+    """(argumentos de entrada, grafo hasta [v0]) de la foto `f` fundiéndose con la `previa`, que se queda como acaba. `textos`: el fichero para los suyos."""
     n = encadenado.fotogramas(f, frames, FPS)
     sin = lambda x: {k: v for k, v in x.items() if not k.startswith("fundido_img")}
     ep = encuadre.limpio(previa.get("encuadre"))
@@ -163,17 +163,17 @@ def _foto_encadenada(f, previa, frames, frames_previa, W, H, alto, destino, que)
     if previa.get("fundido_img_salida_s"):
         cola = cola.removesuffix("[v1]") + ",lutyuv=y=16:u=128:v=128[v1]"
     cad = render.con_cola(cadena_foto(0, frames, W, H, orientacion_exif(f["ruta"]), giro=f.get("giro", 0), efectos=sin(f), medidas=medidas(f, W, H)),
-                          0, "v1", n, render.sobre_imagen(f, frames, destino + ".ass"), encadenado.tipo(f))
-    render.ffmpeg(["-noautorotate", "-i", f["ruta"], "-noautorotate", "-i", previa["ruta"], "-filter_complex", render.grafo(f"{cola};{cad}"),
-                   "-map", "[v0]", "-an", "-r", str(FPS), *render.intermedia(alto), "-frames:v", str(frames), destino], f"{que}, foto {f['archivo']}")
+                          0, "v1", n, render.sobre_imagen(f, frames, textos), encadenado.tipo(f))
+    return ["-noautorotate", "-i", f["ruta"], "-noautorotate", "-i", previa["ruta"]], f"{cola};{cad}"
 
 
-def segmento_fotos(p, seg, eleccion, tramo, salida, alto=540, hueco_f=0):
+def segmento_fotos(p, seg, eleccion, tramo, salida, alto=540, hueco_f=0, ventana=None, solo_pieza=False):
     """Renderiza el segmento `fotos` en `salida` (mp4 W×alto, 25 fps, yuv420p, AAC 48 kHz; con `hueco_f`
     fotogramas más de transición horneada: fundido a negro y negro en silencio).
 
     p: directorio del proyecto (para el catálogo); seg: el segmento de proyecto.json; eleccion: estudio/<id>.json
-    ({fotos, final, compases_por_foto}) o, ya calculado, el resultado de `plan`; tramo: el del segmento."""
+    ({fotos, final, compases_por_foto}) o, ya calculado, el resultado de `plan`; tramo: el del segmento.
+    `ventana`: (desde, hasta), en fotogramas: las fotos que caen fuera salen en negro. `solo_pieza`: ver render.segmento_clips. -> cuántas piezas ya estaban hechas"""
     from . import catalogo
     que = f"segmento «{seg.get('id')}»"
     pl = eleccion if "fotos" in eleccion and eleccion["fotos"] and isinstance(eleccion["fotos"][0], dict) \
@@ -189,21 +189,20 @@ def segmento_fotos(p, seg, eleccion, tramo, salida, alto=540, hueco_f=0):
         if not f.get("ruta") or not os.path.isfile(f["ruta"]):
             raise ValueError(f"{que}: no encuentro la foto {f.get('ruta') or f['archivo']}")
 
-    def foto(i, j):
-        f = pl["fotos"][i]
+    def foto(i, destino, _cola, _previa, pieza):
+        f, textos = pl["fotos"][i], os.path.join(tomas_dir, f"foto{i:03d}.ass")
         if i and encadenado.de(f):
-            ruta = os.path.join(tomas_dir, f"foto{i:03d}.mp4")
-            _foto_encadenada(f, pl["fotos"][i - 1], frames_fotos[i], frames_fotos[i - 1], W, H, alto, ruta, que)
-            return ["-i", ruta], render._cadena_video(j, W, H, frames_fotos[i], W, H), [ruta]
-        return (["-noautorotate", "-i", f["ruta"]],
-                cadena_foto(j, frames_fotos[i], W, H, orientacion_exif(f["ruta"]), giro=f.get("giro", 0),
-                            efectos=f, textos=titulos.filtro_toma(f, frames_fotos[i], FPS, os.path.join(tomas_dir, f"foto{i:03d}.ass")), medidas=medidas(f, W, H)), [])
-    # el vídeo por tandas de pocas fotos (cada JPEG se decodifica entero: decenas a la vez agotan la memoria) y un
-    # paso solo de audio con el vídeo copiado
+            entrada, cad = _foto_encadenada(f, pl["fotos"][i - 1], frames_fotos[i], frames_fotos[i - 1], W, H, textos)
+        else:
+            entrada, cad = ["-noautorotate", "-i", f["ruta"]], cadena_foto(0, frames_fotos[i], W, H, orientacion_exif(f["ruta"]), giro=f.get("giro", 0), efectos=f,
+                                                                           textos=titulos.filtro_toma(f, frames_fotos[i], FPS, textos), medidas=medidas(f, W, H))
+        pieza.escribir(entrada, cad, frames_fotos[i], 0, alto, destino, f"{que}, foto {f['archivo']}")
+    # el vídeo, foto a foto (cada JPEG se decodifica entero: decenas a la vez agotan la memoria), y un paso solo de audio con el vídeo copiado
     with render.directorio_de_trabajo(salida) as tomas_dir:
-        fragmentos = render.video_por_tandas(frames_fotos, foto, tomas_dir, W, H, alto, que, hueco_f,
-                                                  nombre="Fotos")
-        lista = os.path.join(tomas_dir, "tandas.txt")
+        fragmentos, aprovechadas = render.video_por_piezas(p, pl["fotos"], frames_fotos, foto, tomas_dir, alto, hueco_f, "Foto", ventana, presta=False)
+        if solo_pieza:
+            return render.pieza_guardada(fragmentos, tomas_dir)
+        lista = os.path.join(tomas_dir, "piezas.txt")
         render.lista_concat(fragmentos, lista)
         cmd = ["-f", "concat", "-safe", "0", "-i", lista, *render.entrada_musica(tramo, total, que)]
         off, mezcla = narracion.tramos(pl["fotos"], total), ["[mus]"]
@@ -211,3 +210,4 @@ def segmento_fotos(p, seg, eleccion, tramo, salida, alto=540, hueco_f=0):
         narracion.poner(cmd, partes, mezcla, off, 2)
         partes.append(("".join(mezcla) + f"amix=inputs={len(mezcla)}:normalize=0:duration=first," if off else "[mus]") + render.limitador(total))
         render.audio_sobre_video(cmd, partes, salida, n_total, que, hueco_f)
+    return aprovechadas

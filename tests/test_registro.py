@@ -114,24 +114,17 @@ class TestMensajesDeRender(unittest.TestCase):
         self.assertIsNone(render.MENSAJE)
         render.mensaje("x")
 
-    def test_tandas_de_tomas_y_de_fotos(self):
-        msgs = []
-        def preparar(i, j):
-            return ["-i", "x"], f"[{j}:v]null[v{j}]", []
-        with mock.patch.object(render, "MENSAJE", msgs.append), \
-                mock.patch.object(render, "_tanda_video", lambda *a, **k: ("r", a[1][a[0][0]])):
-            render.video_por_tandas([10] * 5, preparar, "d", 1, 1, 540, "q")
-            render.video_por_tandas([10] * 5, preparar, "d", 1, 1, 540, "q", nombre="Fotos")
-        k = (5 + render.TANDA_TOMAS - 1) // render.TANDA_TOMAS
-        self.assertEqual(msgs[0], f"Tomas 1–{min(5, render.TANDA_TOMAS)} de 5 (tanda 1 de {k})")
-        self.assertTrue(any(m.startswith("Fotos 1–") and m.endswith(f"de {k})") for m in msgs))
+    def test_piezas(self):
+        msgs, d = [], tempfile.mkdtemp(prefix="montador-piezas-")
+        self.addCleanup(shutil.rmtree, d, True)
 
-    def test_tanda_final_corta_avisa_tambien_como_mensaje(self):
-        msgs = []
-        with mock.patch.object(render, "MENSAJE", msgs.append), contextlib.redirect_stderr(io.StringIO()):
-            render.tandas([100, 3], 12, 1)
-        self.assertEqual(len(msgs), 1)
-        self.assertTrue(msgs[0].startswith("Aviso: la última tanda"))
+        def hacer(i, destino, *_):
+            with open(destino, "wb") as f:
+                f.write(b"x")
+        with mock.patch.object(render, "MENSAJE", msgs.append):
+            for nombre, n in (("Toma", 2), ("Toma", 3), ("Foto", 1)):
+                render.video_por_piezas(d, [{"archivo": str(i)} for i in range(n)], [10] * n, hacer, d, 540, nombre=nombre)
+        self.assertEqual(msgs, ["Toma 1 de 2", "Toma 2 de 2", "2 de 3 no han cambiado: se aprovechan", "Toma 3 de 3", "Foto 1 de 1"])
 
 
 class TestMensajesDeMontaje(unittest.TestCase):
@@ -160,18 +153,18 @@ class TestMensajesDeMontaje(unittest.TestCase):
         return msgs
 
     def test_a_montar_y_reutilizar_y_final(self):
-        # montar: Empieza, segmentos, tandas, unir y Terminado, en orden
+        # montar: Empieza, segmentos, piezas, unir y Terminado, en orden
         msgs = self.mensajes(lambda: montaje.montar(self.d))
         self.assertEqual(msgs[0], "Empieza: previa 540p")
         self.assertEqual(msgs[1], "Segmento 1 de 2: «Día 1» (2 tomas, 0:08)")
-        self.assertIn("Tomas 1–2 de 2 (tanda 1 de 1)", msgs)
-        self.assertIn("Fotos 1–2 de 2 (tanda 1 de 1)", msgs)
+        for m in ("Toma 1 de 2", "Toma 2 de 2", "Foto 1 de 2", "Foto 2 de 2"):
+            self.assertIn(m, msgs)
         self.assertIn("Segmento 2 de 2: «Fotos» (2 fotos, 0:12)", msgs)
         self.assertIn("Música y voces del segmento", msgs)
         self.assertIn("Midiendo el pico de sonido", msgs)
         self.assertIn("Uniendo 2 segmentos sin recodificar", msgs)
         self.assertRegex(msgs[-1], r"^Terminado en (\d+ min )?\d+ s · «Viaje 'Día 1' v\d+ \(baja\)\.mp4», [\d,]+ MB$")
-        orden = [msgs.index(m) for m in (msgs[0], msgs[1], "Tomas 1–2 de 2 (tanda 1 de 1)", msgs[-1])]
+        orden = [msgs.index(m) for m in (msgs[0], msgs[1], "Toma 1 de 2", msgs[-1])]
         self.assertEqual(orden, sorted(orden))
         # otra vez: todo reutilizado
         msgs = self.mensajes(lambda: montaje.montar(self.d))

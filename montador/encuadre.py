@@ -235,10 +235,12 @@ def filtros(e, aspecto, pw, ph, W, H, avance="0", foto=False, i=0):
     x0, y0, x1, y1 = min(v[0] for v in lados), min(v[1] for v in lados), max(v[2] for v in lados), max(v[3] for v in lados)
     ex, ey = W * k, H * k                                       # px por cuadro
     rw, rh = min(cw, _par((x1 - x0) * ex)), min(ch, _par((y1 - y0) * ey))
-    rx = min(max(int(cw / 2 + x0 * ex + 0.5), 0), cw - rw)
-    ry = min(max(int(ch / 2 + y0 * ey + 0.5), 0), ch - rh)
+    # en posición par: el color va a la mitad de tamaño y, con más de un byte por muestra (10 bits, o lo que da la gráfica), `crop` se equivoca en
+    # las impares y lo destroza. Lo que mueve la imagen (perspective) cuenta desde aquí, así que no se nota.
+    rx = min(max(int(cw / 2 + x0 * ex + 0.5), 0), cw - rw) // 2 * 2
+    ry = min(max(int(ch / 2 + y0 * ey + 0.5), 0), ch - rh) // 2 * 2
     if (rw, rh) != (cw, ch):
-        res.append(f"crop={rw}:{rh}:{rx}:{ry}:exact=1")
+        res.append(f"crop={rw}:{rh}:{rx}:{ry}")
     if (rw, rh) != (W, H):
         res.append(f"scale={W}:{H}:flags=lanczos")
     res.append("setsar=1")

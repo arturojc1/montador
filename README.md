@@ -53,6 +53,7 @@ proyecto (o con `--proyecto`):
 | Propuesta automática | `bin/montador proponer` |
 | Estudio web | `bin/montador estudio` (abre un servidor en `127.0.0.1`) |
 | Versión en baja | `bin/montador montar --baja` (540p, en `previas/`) |
+| Guardar un fotograma en 4K | `bin/montador fotograma S` (el segundo de la Línea; en `Montajes/<Título>/Fotogramas/`) |
 | Versión final | `bin/montador final --confirmado` (1080p, 540p, móvil y `.mlt` de Shotcut); con `--perfil 4k\|1080\|sonido` (`sonido`: solo el audio, en `.m4a`), `--segmento ID` o `--desde S --hasta S` (un segmento o un tramo, en segundos de la Línea) y `--extras copia1080,capitulos,miniaturas,movil,previa,mlt,subtitulos` y `--volumen normal\|youtube\|tv` (ver la [guía](docs/GUIA.md#opciones-de-exportación)). Por la CLI no hay tope de memoria: ver la nota de abajo |
 
 Un 4K gasta bastante memoria: la app lanza la final con un tope (ver [app/README.md](app/README.md)); por la CLI, lánzala
@@ -63,7 +64,7 @@ que usa el Claude de la app. Para el material que ya está grabado: `segmento ma
 rangos, `trozo nuevo SID ARCHIVO --entrada S (--salida S | --duracion S | --compases N) [--tras REF | --inicio]` añade un trozo y
 `trozo sustituir REF --por REF2` (o `--por ARCHIVO --entrada S`) cambia un clip por otro; `trozo mover … --elegir` además pasa lo movido a elegido.
 
-El botón **Material** de la Línea abre una franja con el material: los vídeos del segmento que suena, con lo ya usado;
+El botón **Material** de la Línea abre una franja con el material: los vídeos del segmento que suena, con lo ya usado y un buscador;
 se arrastran a un hueco entre clips (insertar) o sobre un clip (sustituir) y con un clip elegido se pueden probar las alternativas
 (ver la [guía](docs/GUIA.md#material)).
 

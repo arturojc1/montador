@@ -11,7 +11,7 @@ versión en baja (`montar`) y, solo con confirmación, la final en Montajes/ (`f
 
 Memoria acotada: cada segmento se renderiza ya con su transición (fundido a negro y negro en silencio al final), el
 techo de tasa y las etiquetas de color de su alto, y la unión de los fragmentos es `concat -c:v copy`; dentro de un
-segmento, las tomas se componen en tandas de pocas entradas (render.TANDA_TOMAS). El pico no depende del número de
+segmento, cada toma se renderiza aparte (render.video_por_piezas). El pico no depende del número de
 segmentos ni de la duración.
 
 Un segmento `clips` cuya composición no cuadra con el tramo (falta o sobra material) o tiene errores no se
@@ -269,16 +269,20 @@ def _sin_vertical(t):
     return {**{k: v for k, v in t.items() if k != "encuadre"}, **({"encuadre": enc} if enc else {})}
 
 
-def huella(x, alto, hueco_f=0):
+def huella(x, alto, hueco_f=0, ventana=None):
     """sha256 del EDL, el tramo (con sus pulsos), los parámetros del render y el tamaño/mtime de las fuentes.
     `hueco_f`: los fotogramas de transición horneada al final (0 = el último segmento o un corte): un segmento con
-    otro fundido, o que deja de ser el último, es otro render."""
+    otro fundido, o que deja de ser el último, es otro render. `ventana`: ver render_segmento."""
     datos = {"version": render.VERSION_RENDER, "alto": alto, "fps": FPS, "codificacion": render.codificacion(alto),
              "audio": render.AUDIO, "edl": _sin_comentarios(x["edl"]),
              "pulsos": x["tramo"].get("pulsos"), "fuentes": _fuentes(x),
              "zoom": fotos.ZOOM_POR_S if x["edl"]["tipo"] == "fotos" else None}
     if hueco_f:
         datos["transicion_f"] = hueco_f
+    if any(t.get("encuadre") for t in [*datos["edl"].get("tomas", ()), *datos["edl"].get("fotos", ())]):
+        datos["recorte"] = 2                              # 2: en posición par (ver encuadre.filtros)
+    if ventana:
+        datos["ventana"] = list(ventana)
     if render.formato() != "horizontal":
         datos["formato"] = render.formato()
     # el techo de tasa, el perfil y el color van en el fragmento, no en la unión
@@ -299,18 +303,25 @@ def _hoja(video, destino, dur):
             os.unlink(tmp)
 
 
-def render_segmento(d, x, alto, hoja=False, hueco_f=0, aparte=False, orden=None):
+def render_segmento(d, x, alto, hoja=False, hueco_f=0, aparte=False, orden=None, ventana=None):
     """Renderiza el segmento en previas/segmentos/<id>_<alto>.mp4 si cambió su huella; si no, lo reutiliza.
     El fragmento sale ya con su transición (`hueco_f` fotogramas de fundido a negro y de negro en silencio al final;
     0 en el último), el techo de tasa y las etiquetas de color de su alto: la unión solo lo copia. `aparte`: es una
     variante de una exportación parcial (otro `hueco_f` que en el montaje entero): va en «<id>_<alto>_aparte.mp4»
     para no pisar la caché del montaje. `orden`: (i, n) del segmento entre los que se renderizan, para el registro.
-    -> {ruta, dur_s (sin la transición), pico_db, reutilizado, hoja, frames (sin la transición), hueco_f, avisos}."""
+    `ventana`: (desde, hasta), en fotogramas, si solo se va a usar ese trozo: si el segmento entero no está hecho, va en «<id>_<alto>_tramo.mp4»
+    con lo demás en negro.
+    -> {ruta, dur_s (sin la transición), pico_db, reutilizado, aprovechadas (las tomas que ya estaban hechas), hoja, frames (sin la transición),
+    hueco_f, avisos}."""
+    if ventana:
+        entero = render_segmento(d, x, alto, hoja, hueco_f, aparte, orden, ventana=False)
+        if entero:
+            return entero
     sid = x["seg"]["id"]
-    nombre = f"{sid}_{alto}" + ("_aparte" if aparte else "") + ("_10b" if render.bits() == 10 else "") + (f"_{render.formato()}" if render.formato() != "horizontal" else "")
+    nombre = f"{sid}_{alto}" + ("_tramo" if ventana else "_aparte" if aparte else "") + ("_10b" if render.bits() == 10 else "") + (f"_{render.formato()}" if render.formato() != "horizontal" else "")
     salida = os.path.join(d, "previas", "segmentos", f"{nombre}.mp4")
     cache = os.path.join(d, ".cache", "segmentos", f"{nombre}.json")
-    h = huella(x, alto, hueco_f)
+    h = huella(x, alto, hueco_f, ventana)
     previo = None
     try:
         with open(cache, encoding="utf-8") as f:
@@ -321,7 +332,9 @@ def render_segmento(d, x, alto, hoja=False, hueco_f=0, aparte=False, orden=None)
     if previo and previo.get("huella") == h and os.path.isfile(salida):
         st = os.stat(salida)
         reutilizado = [st.st_size, st.st_mtime_ns] == previo.get("salida")
-    titulo = _titulo_segmento(x["seg"])
+    titulo, aprovechadas = _titulo_segmento(x["seg"]), 0
+    if ventana is False and not reutilizado:             # solo se preguntaba si ya estaba
+        return None
     if reutilizado:
         render.mensaje(f"Segmento «{titulo}»: ya estaba hecho, se reutiliza")
         dur, pico = previo["dur_s"], previo["pico_db"]
@@ -331,9 +344,9 @@ def render_segmento(d, x, alto, hoja=False, hueco_f=0, aparte=False, orden=None)
         cuando = f" {orden[0]} de {orden[1]}:" if orden else ""
         render.mensaje(f"Segmento{cuando} «{titulo}» ({cuantas}, {render.mmss(x['edl']['frames'] / FPS)})")
         if x["edl"]["tipo"] == "clips":
-            render.segmento_clips(d, x["seg"], x["edl"]["tomas"], x["tramo"], salida, alto, hueco_f)
+            aprovechadas = render.segmento_clips(d, x["seg"], x["edl"]["tomas"], x["tramo"], salida, alto, hueco_f, ventana)
         else:
-            fotos.segmento_fotos(d, x["seg"], x["edl"], x["tramo"], salida, alto, hueco_f)
+            aprovechadas = fotos.segmento_fotos(d, x["seg"], x["edl"], x["tramo"], salida, alto, hueco_f, ventana)
         dur = round(render.duracion(salida) - hueco_f / FPS, 3)
         render.mensaje("Midiendo el pico de sonido")
         pico = round(render.pico_real_db(salida), 2)
@@ -345,7 +358,7 @@ def render_segmento(d, x, alto, hoja=False, hueco_f=0, aparte=False, orden=None)
         ruta_hoja = os.path.join(d, "previas", f"{sid}.jpg")
         if not reutilizado or not os.path.isfile(ruta_hoja):
             _hoja(salida, ruta_hoja, dur)
-    return {"ruta": salida, "dur_s": dur, "pico_db": pico, "reutilizado": reutilizado, "hoja": ruta_hoja,
+    return {"ruta": salida, "dur_s": dur, "pico_db": pico, "reutilizado": reutilizado, "aprovechadas": aprovechadas, "hoja": ruta_hoja,
             "frames": x["edl"]["frames"], "hueco_f": hueco_f, "avisos": list(x["edl"].get("avisos") or [])}
 
 
@@ -661,12 +674,12 @@ def _pid_vivo(pid):
 
 def barrer_restos(d, ahora=None):
     """Borra los restos de ejecuciones muertas: `.tomas_*` y `grafo_*` en previas/segmentos, `tarjetas.*`, `grafo_*` y
-    `concat_*.txt` en .cache, y los «….en_curso.mp4» de previas/segmentos con más de RESTOS_HORAS horas. Nunca toca lo
+    `concat_*.txt` en .cache, y los «….en_curso.mp4» de previas/segmentos y .cache/piezas con más de RESTOS_HORAS horas. Nunca toca lo
     de un PID que sigue vivo (otra exportación en curso); sin PID en el nombre, solo si es antiguo.
     -> lista de las rutas borradas."""
     ahora = time.time() if ahora is None else ahora
     borradas = []
-    for sub in (os.path.join("previas", "segmentos"), ".cache"):
+    for sub in (os.path.join("previas", "segmentos"), os.path.join(".cache", "piezas"), ".cache"):
         carpeta = os.path.join(d, sub)
         try:
             nombres = os.listdir(carpeta)
@@ -695,9 +708,15 @@ def barrer_restos(d, ahora=None):
     return borradas
 
 
-def _render_segmentos(d, xs, alto, progreso, hoja=False, huecos=None):
+def _ventanas(plan, lista):
+    """El trozo de cada segmento de la unión `lista` que entra en un tramo, en sus fotogramas."""
+    a, b = plan["ventana"]
+    return [(max(a - pz["en_f"], 0), min(b - pz["en_f"], pz["frames"])) for pz in lista]
+
+
+def _render_segmentos(d, xs, alto, progreso, hoja=False, huecos=None, ventanas=None):
     """Renderiza cada segmento avisando del paso («segmento», i, n, id) y de su avance. `huecos`: [(hueco_f,
-    aparte)] por segmento (ver huecos_segmentos); sin él, sin transición horneada."""
+    aparte)] por segmento (ver huecos_segmentos); sin él, sin transición horneada. `ventanas`: el trozo que se usa de cada uno (_ventanas)."""
     segs = []
     for k, x in enumerate(xs, 1):
         sid = x["seg"]["id"]
@@ -707,11 +726,12 @@ def _render_segmentos(d, xs, alto, progreso, hoja=False, huecos=None):
         try:
             hueco_f, aparte = huecos[k - 1] if huecos else (0, False)
             segs.append((x, render_segmento(d, x, alto, hoja=hoja, hueco_f=hueco_f, aparte=aparte,
-                                            orden=(k, len(xs)))))
+                                            orden=(k, len(xs)), ventana=ventanas[k - 1] if ventanas else None)))
             for a in segs[-1][1]["avisos"]:
                 render.mensaje(f"Aviso: {a}")
         finally:
             render.PROGRESO_CODIFICAR = None
+            render.limpiar_piezas(d)
     return segs
 
 
@@ -1048,11 +1068,10 @@ def _comprobar_pico(ruta, tmp, sonido=None):
 def _recortar(origen, tmp, off_f, dur_f, alto, techo, progreso):
     """Recorta `origen` a [off_f, off_f+dur_f) recodificando (exacto al fotograma) con fundidos de sonido de 0,3 s."""
     dur = dur_f / FPS
-    ini = off_f / FPS       # el -ss de salida recorta tras los filtros: los fundidos van en el tiempo del origen
-    fade = (f"afade=t=in:st={ini:.3f}:d={FADE_BORDE_S},"
-            f"afade=t=out:st={ini + max(dur - FADE_BORDE_S, 0):.3f}:d={FADE_BORDE_S}")
+    # el -ss va delante: salta a la imagen clave anterior y desde ahí descarta hasta el fotograma justo, en vez de descodificarlo todo desde el principio
+    fade = f"afade=t=in:st=0:d={FADE_BORDE_S},afade=t=out:st={max(dur - FADE_BORDE_S, 0):.3f}:d={FADE_BORDE_S}"
     extra = COLOR_BT709 if alto in (1080, 2160) else []
-    render.ffmpeg(["-i", origen, "-ss", f"{off_f / FPS:.3f}", "-t", f"{dur:.3f}", "-af", fade,
+    render.ffmpeg(["-ss", f"{off_f / FPS:.3f}", "-i", origen, "-t", f"{dur:.3f}", "-af", fade,
                    *render.codificacion(alto), "-pix_fmt", render.pixel(), *techo, *extra, *render.AUDIO, "-r", str(FPS),
                    "-map_chapters", "-1", "-movflags", "+faststart", tmp], "recorte del tramo",
                   progreso=_avance(progreso, dur))
@@ -1063,6 +1082,43 @@ def _un_segmento(origen, tmp, dur_f, progreso):
     alto, así que se copia (remux con +faststart)."""
     render.ffmpeg(["-i", origen, "-c", "copy", "-map_chapters", "-1", "-movflags", "+faststart", tmp],
                   "segmento suelto", progreso=_avance(progreso, dur_f / FPS))
+
+
+def fotograma(d, t, alto=2160, salida_dir=None):
+    """Guarda en Montajes/<título>/Fotogramas la imagen del instante `t` de la Línea, tal como saldría en el montaje. Solo renderiza la toma o la foto en
+    la que cae, y esa pieza queda hecha para cuando se exporte. -> la ruta del .jpg"""
+    p, f, de = proyecto.cargar(d), int(t * FPS + 1e-6), None
+    marca = f"{_marca(f // FPS)}s{f % FPS:02d}"                  # minuto, segundo y fotograma
+    lineas = frames_linea(d, p)
+    if not 0 <= f < sum(n or 0 for _, n, _e in lineas):
+        raise ValueError(f"el instante {t} no está en la línea de tiempo")
+    for sid, n, _e in lineas:
+        if f < (n or 0):
+            de = sid
+            break
+        f -= n or 0
+    x = preparar(d, p, solo=[de])[0]
+    hueco = _huecos(p, [s.get("id") for s in p["segmentos"]])[de]
+    clips = x["edl"]["tipo"] == "clips"
+    i, desde = max((k, c) for k, c in enumerate(round(c["t_segmento_s"] * FPS) for c in x["edl"]["tomas" if clips else "fotos"]) if c <= f)
+    entero = render_segmento(d, x, alto, hueco_f=hueco, ventana=False)
+    if entero:
+        origen, desde = entero["ruta"], 0
+    else:
+        junto = os.path.join(d, "previas", "segmentos", "fotograma.mp4")              # no se escribe: solo dice dónde trabajar
+        origen = render.segmento_clips(d, x["seg"], x["edl"]["tomas"], x["tramo"], junto, alto, hueco, (f, f + 1), True) if clips else \
+            fotos.segmento_fotos(d, x["seg"], x["edl"], x["tramo"], junto, alto, hueco, (f, f + 1), True)
+    base = os.path.join(proyecto.carpeta_de(p["titulo"], salida_dir), "Fotogramas")
+    os.makedirs(base, exist_ok=True)
+    nombre, k = f"{p['titulo']} {marca}", 1
+    ruta = os.path.join(base, f"{nombre}.jpg")
+    while os.path.exists(ruta):
+        k += 1
+        ruta = os.path.join(base, f"{nombre} ({k}).jpg")
+    _escribir_atomico(ruta, hacer=lambda tmp: render.ffmpeg(
+        ["-ss", f"{max((f - desde) / FPS - 0.5 / FPS, 0):.4f}", "-i", origen, "-frames:v", "1", "-vf", "scale=out_range=pc,format=yuvj444p", "-q:v", "2", "-update", "1", "-f", "image2", tmp], "fotograma"))
+    render.limpiar_piezas(d)
+    return ruta
 
 
 def final(d, confirmado=False, bits=8, perfil=None, formato=None, **opciones):
@@ -1129,10 +1185,14 @@ def _final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None
     maestro = os.path.splitext(rutas["final"])[0] + ".mp4"      # donde se monta (un temporal suyo); la final, salvo si es solo el sonido
     proyecto.comprobar_libres(_planas(rutas))
     # la duración se conoce sin renderizar: los frames de cada segmento están en su EDL
-    _, _, unida_f = piezas(p_unir, [(x, {"ruta": None, "frames": x["edl"]["frames"]}) for x in xs])
-    # el tramo escribe además una unión intermedia de todos los segmentos tocados
-    comprobar_espacio([d, os.path.dirname(rutas["final"])],
-                      unida_f / FPS + (plan["dur_f"] / FPS if plan["tipo"] == "tramo" else 0), alto)
+    prevista, _, unida_f = piezas(p_unir, [(x, {"ruta": None, "frames": x["edl"]["frames"]}) for x in xs])
+    # el tramo escribe sus piezas, los segmentos y la unión de la que se corta; de las demás tomas, nada
+    espacio = lambda: comprobar_espacio([d, os.path.dirname(rutas["final"])], (unida_f if plan["tipo"] != "tramo" else 3 * plan["dur_f"]) / FPS, alto)
+    try:
+        espacio()
+    except EspacioInsuficiente:                 # las piezas de otras exportaciones se pueden volver a hacer
+        render.limpiar_piezas(d, 0)
+        espacio()
     os.makedirs(os.path.join(d, ".cache"), exist_ok=True)
     barrer_restos(d)
     t0 = time.monotonic()
@@ -1141,7 +1201,8 @@ def _final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None
     for a in resultado.get("avisos", []):
         render.mensaje(f"Aviso: {a}")
     segs = _render_segmentos(d, xs, alto, progreso,
-                             huecos=huecos_segmentos(p_unir, [x["seg"]["id"] for x in xs], p))
+                             huecos=huecos_segmentos(p_unir, [x["seg"]["id"] for x in xs], p),
+                             ventanas=[(0, 0)] * len(xs) if solo_sonido else _ventanas(plan, prevista) if plan["tipo"] == "tramo" else None)
     os.makedirs(os.path.dirname(rutas["final"]), exist_ok=True)
     if plan["tipo"] == "segmento":
         lista = piezas(p_unir, [(xs[0], {"ruta": segs[0][1]["ruta"], "frames": xs[0]["edl"]["frames"]})])[0]
@@ -1250,7 +1311,7 @@ def _final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None
     try:
         # solo una final completa y sin segmentos sacados de la caché: con alguno reutilizado el tiempo sería de
         # menos trabajo y falsearía la estimación del diálogo
-        if not parcial and not solo_sonido and not any(i["reutilizado"] for _, i in segs):
+        if not parcial and not solo_sonido and not any(i["reutilizado"] or i["aprovechadas"] for _, i in segs):
             _guardar_tiempo(d, clave_tiempo(nombre_perfil), seg_render, total_s)
     except OSError:
         pass                                # el tiempo es solo una estimación: no estropea una final hecha

@@ -10,6 +10,9 @@ no necesitan escapado; lo que sí va en un filtro (drawtext) pasa por `escapar_f
 """
 import contextlib
 import contextvars
+import functools
+import glob
+import hashlib
 import json
 import math
 import os
@@ -43,7 +46,8 @@ ALTOS = (540, 1080, 2160)
 # Codificación de los segmentos y de la unión según el alto (los tests la abrevian con mock.patch.dict).
 CODIFICACION = {540: ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"],
                 1080: ["-c:v", "libx264", "-preset", "medium", "-crf", "18"],
-                2160: ["-c:v", "libx264", "-preset", "medium", "-crf", "18"]}
+                # «faster» y no «medium»: a la misma tasa, SSIM 0,9659 frente a 0,9665 y un tercio menos de tiempo
+                2160: ["-c:v", "libx264", "-preset", "faster", "-crf", "18"]}
 AUDIO = ["-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
 # Techo de tasa del vídeo (maxrate/bufsize/profile/level) según el alto, y etiquetas de color (bt709): se aplican
 # a cada fragmento (segmento, tarjeta), no a la unión, que solo copia. El perfil y el nivel se fijan siempre (también
@@ -63,16 +67,12 @@ TECHO_10 = {540: ["-profile:v", "main10", "-tag:v", "hvc1"],
             2160: ["-maxrate", "40M", "-bufsize", "80M", "-profile:v", "main10", "-tag:v", "hvc1"]}
 _BITS = contextvars.ContextVar("bits", default=8)
 COLOR_BT709 = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
-# Hilos del decodificador del original (HEVC de 5K) y del codificador de la toma intermedia, solo en 4K: con todos los
-# núcleos, una toma de 2160p pasa de 2,6 GB de pico a 1,5 GB con estos tope por unos 18 % más de tiempo (ver el informe).
+# Hilos del decodificador del original (HEVC de 5K) y del codificador, solo en 4K: con todos los núcleos la memoria se dispara.
+# `HILOS_TOMA` es de una toma suelta casi sin pérdida (la cola que presta a la siguiente); `HILOS_PIEZA`, de una pieza del montaje.
 HILOS_TOMA = {2160: {"entrada": 2, "salida": 3}}
-# Hilos de la tanda (varios decodificadores 4K y el codificador final): en 4K y con todos los núcleos, 8 entradas pasaban
-# de 4 GB; con estos topes la tanda de 4 entradas da unos 2,9 GB (ver el informe).
-HILOS_TANDA = {2160: {"entrada": 1, "salida": 4}}
-# Tomas que como mucho junta una orden de ffmpeg al componer un segmento (valor por medida: ver el informe; el pico
-# crece unos 0,23 GB por entrada en 4K sobre una base de 1,9 GB del codificador).
-TANDA_TOMAS = 4
-TANDA_TOMAS_10 = 3         # en 4K con 10 bits, cada entrada son unos 0,37 GB
+HILOS_PIEZA = {2160: {"entrada": 2, "salida": 6}}
+# La cola que se presta son unos pocos fotogramas: sin mirar hacia delante, su codificador gasta 450 MB menos en 4K y tarda lo mismo.
+COLA_LIGERA = ["-rc-lookahead", "0", "-bf", "0", "-threads", "2"]
 # Tomas con sonido ambiente que como mucho abre a la vez el paso de audio del segmento: si hay más, cada grupo se mezcla
 # antes en un fichero aparte (solo audio) y el paso final abre ese.
 TANDA_AMBIENTE = 8
@@ -80,6 +80,12 @@ INTERMEDIA_CRF = {540: "16", 1080: "10", 2160: "12"}   # tomas sueltas antes de 
 # Los efectos (sonido ambiente, zoom y fundidos de imagen) no la suben: sus campos van en el EDL y ya cambian la huella,
 # y subirla obligaría a volver a renderizar los montajes que no los llevan.
 VERSION_RENDER = 6         # súbela si cambia el render: invalida las huellas de los segmentos (6: transición, techo y color horneados, tandas)
+VERSION_PIEZA = 1          # y esta, las de las piezas de las que se hacen
+# Lo que lleva una toma o una foto y no cambia su imagen: no rehace su pieza
+SIN_IMAGEN = {"t_segmento_s", "comentario", "marcadores", "audio", "narracion", "compases", "ancla", "tras", "trozo_entrada_s", "trozo_salida_s", "sonido", "nivel_db",
+              "volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s", "voz", "voz_inicio_s", "voz_fin_s", "voz_frases", "voz_texto"}
+PIEZAS_BYTES = 10e9        # lo que como mucho ocupan las piezas guardadas de un proyecto (un montaje de 6 min en 4K son unos 2,5 GB)
+PIXELES_GRAFICA = 3840 * 2160        # los originales más pequeños se descodifican igual de rápido sin la gráfica
 HORIZONTAL_MIN = 1.2       # w/h desde el que una toma no 16:9 se recorta para llenar el cuadro (4:3 = 1,33)
 
 
@@ -360,6 +366,49 @@ def dimensiones(ruta):
     return (h, w) if abs(rot) % 180 == 90 else (w, h)
 
 
+@functools.lru_cache(maxsize=None)
+def _igual_en_la_grafica(ruta, codec, pixel, w, h):
+    """El dispositivo que descodifica vídeo como el de `ruta` y saca exactamente la misma imagen que el procesador, o None. Se comprueba una vez
+    por cada clase de vídeo, con sus primeros fotogramas."""
+    crudo, rango = "p010le" if "10" in pixel else "nv12", "pc" if pixel.startswith("yuvj") else "tv"
+    suma = lambda *a: subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", *a, "-an", "-frames:v", "3", "-f", "md5", "-"], capture_output=True,
+                                     text=True, stdin=subprocess.DEVNULL).stdout.strip()
+    bien = None
+    for d in sorted(glob.glob("/dev/dri/renderD*")):
+        suya = suma("-hwaccel", "vaapi", "-hwaccel_device", d, "-hwaccel_output_format", "vaapi", "-noautorotate", "-i", ruta, "-map", "0:v:0", "-vf",
+                    f"hwdownload,format={crudo},setparams=range={rango},format={pixel}")
+        if suya:
+            bien = bien or suma("-noautorotate", "-i", ruta, "-map", "0:v:0", "-pix_fmt", pixel)
+            if suya == bien:
+                return d
+    return None
+
+
+def en_grafica(ruta):
+    """Los argumentos que van delante de `-i ruta` para descodificarlo en la gráfica, si acelera y da lo mismo; si no, []. Si a medias la
+    gráfica falla, ffmpeg sigue con el procesador."""
+    if os.environ.get("MONTADOR_SIN_GRAFICA"):
+        return []
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,pix_fmt,width,height", "-of", "json", ruta],
+                         capture_output=True, text=True).stdout
+    try:
+        v = json.loads(out)["streams"][0]
+        if v["width"] * v["height"] < PIXELES_GRAFICA:
+            return []
+        d = _igual_en_la_grafica(ruta, v["codec_name"], v["pix_fmt"], v["width"], v["height"])
+    except (ValueError, LookupError):
+        return []
+    return ["-hwaccel", "vaapi", "-hwaccel_device", d] if d else []
+
+
+def planos(ruta):
+    """El filtro que deja la imagen que da la gráfica (con los dos canales de color intercalados) en planos sueltos, como la da el procesador:
+    no todos los filtros se llevan bien con lo otro. Se escribe con `pix_fmts=` para que `grafo` lo deje como es también en 10 bits."""
+    pixel_origen = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=pix_fmt", "-of", "csv=p=0", ruta],
+                                  capture_output=True, text=True).stdout.strip().strip(",")
+    return f"format=pix_fmts={pixel_origen.replace('yuvj', 'yuv') or 'yuv420p'}"
+
+
 _CAMPOS_FIRMA = ("codec_type,codec_name,profile,level,width,height,pix_fmt,r_frame_rate,time_base,sample_rate,"
                  "channels,channel_layout,sample_fmt,color_space,color_primaries,color_transfer,color_range,field_order")
 
@@ -582,9 +631,11 @@ def _ganancia_duck(rangos):
     return "*".join(partes)
 
 
-def correccion_audio(c):
-    """Los filtros de la velocidad y de la corrección de sonido de la toma `c`, para poner al principio de su cadena («» sin corrección)."""
-    return "".join(x + "," for x in velocidad.filtros_audio(velocidad.de(c)) + audio.filtros(c.get("audio")))
+def correccion_audio(c, desde_s):
+    """Los filtros de la velocidad y de la corrección de sonido de la toma `c`, para poner al principio de su cadena («» sin corrección). `desde_s`: el
+    segundo del original en que empieza lo que se lee."""
+    v = velocidad.de(c)
+    return "".join(x + "," for x in velocidad.filtros_audio(v) + audio.filtros(c.get("audio"), desde_s, v))
 
 
 def _sonido_toma(c, dur, entrada_def, salida_def):
@@ -635,16 +686,17 @@ def entrada_musica(tramo, total, que):
     return ["-ss", f"{tramo['inicio_s']:.3f}", "-t", f"{total + 0.5:.3f}", "-i", ruta]
 
 
-def _cola_video(partes, frames, hueco_f):
-    """El vídeo del remate de la transición horneada: se funde a negro en los últimos `hueco_f` fotogramas de sus
-    `frames` y siguen `hueco_f` de negro. Cambia la etiqueta final [vout] por la de entrada del remate."""
+def remate(frames, faltan, hueco_f):
+    """Los filtros del final de una pieza de `frames` fotogramas a la que siguen otros `faltan` del segmento: la parte que le toca del
+    fundido a negro de los últimos `hueco_f`, que puede venir de la pieza anterior; y, si es la última, otros `hueco_f` de negro."""
     if not hueco_f:
-        return list(partes)
-    td = hueco_f / FPS
-    res = [x.replace("[vout]", "[vbase]") for x in partes]
-    res.append(f"[vbase]fade=t=out:st={max(frames / FPS - td, 0):.3f}:d={td:.3f},"
-               f"tpad=stop_mode=add:stop_duration={td:.3f}:color=black,format=yuv420p[vout]")
-    return res
+        return []
+    td, ini, res = hueco_f / FPS, (frames + faltan - hueco_f) / FPS, []
+    if ini >= 0 and faltan < hueco_f:
+        res = [f"fade=t=out:st={ini:.3f}:d={td:.3f}"]
+    elif faltan < hueco_f:                # empezó antes de esta pieza
+        res = [f"setpts=PTS+{-ini:.3f}/TB", f"fade=t=out:st=0:d={td:.3f}", f"setpts=PTS-{-ini:.3f}/TB"]
+    return res if faltan else [*res, f"tpad=stop_mode=add:stop_duration={td:.3f}:color=black"]
 
 
 def _cola_audio(partes, frames, hueco_f):
@@ -655,12 +707,6 @@ def _cola_audio(partes, frames, hueco_f):
     res = [x.replace("[aout]", "[abase]") for x in partes]
     res.append(f"[abase]apad=pad_dur={td:.3f},atrim=duration={(frames + hueco_f) / FPS:.3f}[aout]")
     return res
-
-
-def cola_transicion(partes, frames, hueco_f):
-    """Hornea la transición al final del segmento (la unión ya no mezcla nada): el vídeo se funde a negro en los
-    últimos `hueco_f` fotogramas y siguen `hueco_f` de negro; el audio sigue con otros tantos de silencio."""
-    return _cola_audio(_cola_video(partes, frames, hueco_f), frames, hueco_f)
 
 
 def _escribir_grafo(partes, dir=None):
@@ -682,12 +728,14 @@ def rangos_voz(edl):
     return res
 
 
-def segmento_clips(p, seg, edl, tramo, salida, alto=540, hueco_f=0):
+def segmento_clips(p, seg, edl, tramo, salida, alto=540, hueco_f=0, ventana=None, solo_pieza=False):
     """Renderiza el segmento `clips` en `salida` (mp4 W×alto, 25 fps, yuv420p, AAC 48 kHz).
 
     p: directorio del proyecto; seg: el segmento de proyecto.json; edl: las tomas de `componer` con `ruta`
     (y opcionales `corregir_luz` y `realce_cara`); tramo: el de `tramo_del_segmento`. Dura exactamente el tramo
-    (en fotogramas) más `hueco_f` de transición horneada (fundido a negro y negro en silencio, ver cola_transicion)."""
+    (en fotogramas) más `hueco_f` de transición horneada (fundido a negro y negro en silencio, ver remate).
+    `ventana`: (desde, hasta), en fotogramas: las tomas que caen fuera salen en negro. `solo_pieza`: no se escribe
+    `salida`; basta con tener la pieza de esa ventana, que es lo que se devuelve. -> cuántas piezas ya estaban hechas"""
     que = f"segmento «{seg.get('id')}»"
     if not edl:
         raise ValueError(f"{que}: no tiene tomas")
@@ -706,16 +754,17 @@ def segmento_clips(p, seg, edl, tramo, salida, alto=540, hueco_f=0):
         if not os.path.isfile(c["ruta"]):
             raise ValueError(f"{que}: no encuentro el vídeo {c['ruta']}")
     with directorio_de_trabajo(salida) as tomas_dir:
-        _segmento_clips(seg, edl, tramo, salida, alto, que, W, H, total, n_total, inicios, tomas_dir,
-                        total_mus, ap_s, hueco_f)
+        return _segmento_clips(p, seg, edl, tramo, salida, alto, que, W, H, total, n_total, inicios, tomas_dir,
+                               total_mus, ap_s, hueco_f, ventana, solo_pieza)
 
 
-def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None):
+def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None, pieza=None):
     """Renderiza la toma `c` sola (un único decodificador del original) a W×H, 25 fps y `frames` fotogramas, con
     su luz, su realce, su zoom y sus fundidos de imagen, en `destino`. Así el grafo del segmento no abre todos los originales a la vez: con
     originales grandes (5K HEVC de GoPro) decenas de decodificadores simultáneos agotan la memoria.
     `cola`: los fotogramas de más que se dejan al final para que la siguiente se funda con ella. `previa`: (fichero, fotogramas) de la
-    anterior, si esta se funde con ella: su cola va por debajo de los textos y de los fundidos a negro."""
+    anterior, si esta se funde con ella: su cola va por debajo de los textos y de los fundidos a negro.
+    Sin `pieza` sale casi sin pérdida, para volver a leerla. Con `pieza`, un Pieza, sale como va en el montaje."""
     todos, n_enc = frames + cola, encadenado.fotogramas(c, frames, FPS) if previa else 0
     # el antiparpadeo mira los fotogramas de después: se le dan, y `-frames:v` los corta
     leidos = todos + color.mira_delante(c.get("color"))
@@ -735,7 +784,8 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
     # `ini`: el segundo de lo leído en que empieza la toma
     ritmo_desde = lambda ini: velocidad.filtros_video(v, fps_origen, FPS, (rampa, ini, frames / FPS) if rampa else None)
     ritmo = ritmo_desde(0)
-    entrada = [*(["-threads", str(hilos["entrada"])] if hilos else []),
+    grafica = en_grafica(ruta) if hilos else []
+    entrada = [*grafica, *(["-threads", str(hilos["entrada"])] if hilos else []),
                "-ss", f"{c['entrada_s']:.3f}", "-t", f"{(leidos / FPS + 0.5) * v:.3f}", "-i", ruta]
     o = optica.limpio(c.get("optica") or {})
     trf, desde, borrar = None, 0, []
@@ -762,6 +812,8 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
         rec, efectos = c.get("recuadro"), ([zoom] if zoom else []) + ([] if n_enc else resto)
         cad = _cadena_video(0, w, h, leidos, W, H, c.get("corregir_luz"), c.get("realce_cara"), [] if rec else efectos, etalonaje, optica.filtros_lente(o),
                             optica.filtro_mover(o, trf, ancho, FPS) if trf else None, desde, ritmo, revela, encuadra, velocidad.parada(rampa, frames))
+        if grafica:
+            cad = cad.replace("[0:v]", f"[0:v]{planos(ruta)},", 1)
         if n_enc:
             entrada = [*entrada, *entrada_cola(previa)]
         if rec:
@@ -770,10 +822,14 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
             cad = f"{cad.removesuffix('[v0]')}[sin];{encima};[con]{','.join(efectos or ['null'])}[v0]"
         if n_enc:
             cad = con_cola(cad, 0, "1:v", n_enc, resto, encadenado.tipo(c))
-        ffmpeg([*entrada,
-            "-filter_complex", grafo(cad), "-map", "[v0]", "-an", "-r", str(FPS), *intermedia(alto),
-            *(["-threads", str(hilos["salida"])] if hilos else []),
-            "-frames:v", str(todos), destino], f"{que}, toma {i + 1} ({c.get('archivo')})")
+        nombre = f"{que}, toma {i + 1} ({c.get('archivo')})"
+        if pieza:
+            pieza.escribir(entrada, cad, frames, cola, alto, destino, nombre)
+        else:
+            ffmpeg([*entrada,
+                "-filter_complex", grafo(cad), "-map", "[v0]", "-an", "-r", str(FPS), *intermedia(alto),
+                *(["-threads", str(hilos["salida"])] if hilos else []),
+                "-frames:v", str(todos), destino], nombre)
     finally:
         for f in [*borrar, *([trf] if trf else []), *([orden] if orden else [])]:
             os.unlink(f)
@@ -802,86 +858,155 @@ def _medir_movimiento(entrada, o, w, h, W, H, alto, ritmo, revela=()):
     return optica.ampliar(trf, k)
 
 
-def tandas(frames_tomas, hueco_f=0, maximo=None):
-    """Reparte las tomas (sus fotogramas) en tandas de como mucho `maximo` (TANDA_TOMAS) tomas: [[i, ...], ...].
-    La última tanda tiene que ser más larga que la transición horneada (el fundido a negro va en ella): si no,
-    toma antes tomas de la anterior (hasta `maximo`)."""
-    maximo = maximo or TANDA_TOMAS
-    n = len(frames_tomas)
-    res = [list(range(a, min(a + maximo, n))) for a in range(0, n, maximo)]
-    while len(res) > 1 and hueco_f and sum(frames_tomas[i] for i in res[-1]) <= hueco_f and len(res[-1]) < maximo:
-        res[-1].insert(0, res[-2].pop())
-        if not res[-2]:
-            del res[-2]
-    if hueco_f and sum(frames_tomas[i] for i in res[-1]) <= hueco_f:
-        aviso = (f"Aviso: la última tanda ({sum(frames_tomas[i] for i in res[-1])} fotogramas) no cubre el fundido de "
-                 f"{hueco_f}: el fundido a negro de la transición será más corto.")
-        print(aviso, file=sys.stderr)
-        mensaje(aviso)
-    return res
-
-
 ETIQUETAS_COLOR = "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv"
 
 
-def con_etiquetas_color(partes):
-    """Etiqueta el cuadro de [vout] (bt709, rango limitado) al final del grafo: los fragmentos tienen que llevar los
-    mismos parámetros para juntarse sin recodificar y las etiquetas que heredan de la fuente (GoPro, JPEG) varían."""
-    res = list(partes)
-    assert res[-1].endswith("[vout]")
-    res[-1] = res[-1][:-len("[vout]")] + f",{ETIQUETAS_COLOR}[vout]"
+class Pieza:
+    """Cómo sale una toma o una foto que va tal cual en el montaje: con la codificación final y los filtros de su `remate`.
+    `extra`: los fotogramas de negro que se le añaden. `cola`: dónde se deja, casi sin pérdida, la cola que presta a la siguiente."""
+
+    def __init__(self, filtros=(), extra=0, cola=None, progreso=None):
+        self.filtros, self.extra, self.cola, self.progreso = list(filtros), extra, cola, progreso
+
+    def escribir(self, entrada, cad, frames, cola, alto, destino, que):
+        """`cad`: el grafo, que acaba en [v0] con `frames` fotogramas y, detrás, los `cola` de la que presta. El cuadro se etiqueta (bt709, rango
+        limitado): los fragmentos tienen que llevar los mismos parámetros para juntarse sin recodificar y los que heredan de la fuente varían."""
+        fin = ",".join([f"trim=end_frame={frames}", *self.filtros, "format=yuv420p", ETIQUETAS_COLOR])
+        partes = f"{cad};[v0]{fin}[vout]"
+        if cola:
+            partes = f"{cad};[v0]split[va][vb];[va]{fin}[vout];[vb]trim=start_frame={frames}:end_frame={frames + cola},setpts=PTS-STARTPTS[vcola]"
+        hilos = ["-threads", str(HILOS_PIEZA[alto]["salida"])] if alto in HILOS_PIEZA else []
+        ffmpeg([*entrada, "-filter_complex", grafo(partes), "-map", "[vout]", "-an", "-r", str(FPS), *salida_video(alto), *hilos,
+                "-frames:v", str(frames + self.extra), "-map_chapters", "-1", destino,
+                *(["-map", "[vcola]", "-an", "-r", str(FPS), *intermedia(alto), *COLA_LIGERA, "-frames:v", str(cola), self.cola] if cola else [])],
+               que, progreso=self.progreso)
+
+
+def carpeta_piezas(d):
+    return os.path.join(d, ".cache", "piezas")
+
+
+def limpiar_piezas(d, maximo=None):
+    """Borra las piezas que hace más que no se usan hasta que las que quedan ocupen como mucho `maximo` bytes (PIEZAS_BYTES)."""
+    maximo = PIEZAS_BYTES if maximo is None else maximo
+    lista = []
+    for f in glob.glob(os.path.join(glob.escape(carpeta_piezas(d)), "*.mp4")):
+        if ".en_curso." in f:                    # de otra exportación en marcha
+            continue
+        with contextlib.suppress(OSError):
+            st = os.stat(f)
+            lista.append((st.st_mtime_ns, st.st_size, f))
+    ocupan = 0
+    for _, tam, f in sorted(lista, reverse=True):
+        ocupan += tam
+        if ocupan > maximo:
+            with contextlib.suppress(OSError):
+                os.unlink(f)
+
+
+def fuentes_imagen(t):
+    """Los ficheros de los que sale la imagen de una toma o de una foto."""
+    rec = t.get("recuadro") or {}
+    rutas = [t.get("ruta"), rec.get("ruta"), (t.get("color") or {}).get("lut_ruta"), (t.get("revelado") or {}).get("lut_ruta"), (rec.get("revelado") or {}).get("lut_ruta")]
+    return [r for r in rutas if r]
+
+
+def _firma(t):
+    """Lo que decide cómo se ve una toma o una foto, con el tamaño y la fecha de sus ficheros."""
+    if formato() == "horizontal" and t.get("encuadre"):              # hacia dónde se corta en vertical no cambia nada aquí
+        t = {**t, "encuadre": encuadre.apaisado(t["encuadre"])}
+    st = [os.stat(r) if os.path.exists(r) else None for r in fuentes_imagen(t)]
+    return [{k: v for k, v in t.items() if k not in SIN_IMAGEN}, [[x.st_size, x.st_mtime_ns] if x else None for x in st]]
+
+
+def _negro(frames, tomas_dir, alto):
+    """Los fragmentos de `frames` fotogramas en negro: el mismo segundo, repetido, y lo que sobre."""
+    W, H = tamano(alto)
+    res = []
+    for n, veces in ((FPS, frames // FPS), (frames % FPS, 1)):
+        if n and veces:
+            ruta = os.path.join(tomas_dir, f"negro{n:02d}.mp4")
+            if not os.path.isfile(ruta):
+                Pieza().escribir(["-f", "lavfi", "-i", f"color=black:s={W}x{H}:r={FPS}"], f"[0:v]trim=end_frame={n},setsar=1[v0]", n, 0, alto, ruta, "negro")
+            res += [ruta] * veces
     return res
 
 
-def _tanda_video(tanda, frames_tomas, preparar, tomas_dir, k, W, H, alto, que, hueco_f, fin, hecho_f):
-    """Una tanda de tomas -> un fragmento de vídeo (sin audio) con la codificación final, con a lo sumo TANDA_TOMAS
-    entradas en la orden. `preparar(i, j)` -> (argumentos de entrada, parte del grafo [v{j}], ficheros a borrar):
-    para una toma de clips es su intermedia (un decodificador del original por vez); para una foto, la foto.
-    `fin`: es la última tanda y lleva la transición horneada."""
-    cmd, partes, etiquetas, borrar = [], [], [], []
-    frames_tanda = 0
-    hilos = HILOS_TANDA.get(alto)
-    hilos_salida = ["-threads", str(hilos["salida"])] if hilos else []
-    for j, i in enumerate(tanda):
-        frames_tanda += frames_tomas[i]
-        args, parte, tmp = preparar(i, j)
-        borrar += tmp
-        cmd += (["-threads", str(hilos["entrada"])] if hilos else []) + args
-        partes.append(parte)
-        etiquetas.append(f"[v{j}]")
-    partes.append("".join(etiquetas) + f"concat=n={len(tanda)}:v=1:a=0,format=yuv420p[vout]")
-    if fin:
-        partes = _cola_video(partes, frames_tanda, hueco_f)
-    partes = con_etiquetas_color(partes)
-    salida = os.path.join(tomas_dir, f"tanda{k:03d}.mp4")
-    script = _escribir_grafo(partes, tomas_dir)
-    try:
-        prog = PROGRESO_CODIFICAR
-        ffmpeg(cmd + ["-filter_complex_script", script, "-map", "[vout]", "-an", "-r", str(FPS),
-                      *salida_video(alto), *hilos_salida, "-frames:v", str(frames_tanda + (hueco_f if fin else 0)),
-                      "-map_chapters", "-1", salida], que,
-               progreso=(lambda h: prog(hecho_f / FPS + h)) if prog else None)
-    finally:
-        os.unlink(script)
-        for r in borrar:
-            if os.path.exists(r):
-                os.unlink(r)
-    return salida, frames_tanda
+def video_por_piezas(d, xs, frames_xs, hacer, tomas_dir, alto, hueco_f=0, nombre="Toma", ventana=None, presta=True):
+    """El vídeo de un segmento, pieza a pieza: cada toma o foto de `xs` es un fragmento con la codificación final, que se guarda en el proyecto `d` y se
+    vuelve a usar mientras no cambie nada de lo que se ve en ella. Así un cambio solo rehace lo suyo y una exportación cortada sigue donde iba.
+
+    `hacer(i, destino, cola, previa, pieza)` la renderiza: `cola`, los fotogramas que presta a la siguiente para fundirse con ella; `previa`, (fichero,
+    fotograma en que empieza) de la que le prestan; `pieza`, un Pieza, o None si solo se quiere su cola. `presta`: False si se funden sin prestarse nada.
+    `ventana`: (desde, hasta), en fotogramas del segmento: las que caen fuera salen en negro, sin renderizar.
+    -> (los fragmentos, en orden; cuántas piezas ya estaban hechas)"""
+    n = len(xs)
+    prestan = colas(xs, frames_xs) if presta else [0] * n
+    en_f = [sum(frames_xs[:i]) for i in range(n + 1)]
+    guardar = carpeta_piezas(d) if isinstance(d, str) else tomas_dir
+    os.makedirs(guardar, exist_ok=True)
+    firmas = [_firma(x) for x in xs]
+    comun = [VERSION_RENDER, VERSION_PIEZA, nombre, FPS, formato(), alto, salida_video(alto), intermedia(alto)]
+    plan = []
+    for i in range(n):
+        faltan = en_f[n] - en_f[i + 1]
+        filtros, extra = remate(frames_xs[i], faltan, hueco_f), 0 if faltan else hueco_f
+        toca = ventana is None or (en_f[i] < ventana[1] and en_f[i + 1] + extra > ventana[0])
+        datos = [comun, frames_xs[i], prestan[i], filtros, firmas[i], [frames_xs[i - 1], firmas[i - 1]] if i and encadenado.de(xs[i]) else None]
+        clave = os.path.join(guardar, hashlib.sha256(json.dumps(datos, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:32])
+        plan.append((toca, clave + ".mp4", clave + ".cola.mp4", filtros, extra))
+
+    def hecha(i):
+        return os.path.isfile(plan[i][1]) and (not prestan[i] or os.path.isfile(plan[i][2]))
+    aprovechadas = sum(toca and hecha(i) for i, (toca, *_) in enumerate(plan))
+    if aprovechadas:
+        mensaje(f"{aprovechadas} de {sum(x[0] for x in plan)} no han cambiado: se aprovechan")
+    fragmentos, prog = [], PROGRESO_CODIFICAR
+    for i, (toca, ruta, cola, filtros, extra) in enumerate(plan):
+        if not toca:
+            fragmentos += _negro(frames_xs[i] + extra, tomas_dir, alto)
+        elif hecha(i):
+            for f in (ruta, cola):
+                with contextlib.suppress(OSError):
+                    os.utime(f)                           # la última vez que se usó: ver limpiar_piezas
+            fragmentos.append(ruta)
+        else:
+            mensaje(f"{nombre} {i + 1} de {n}")
+            previa = None
+            if i and prestan[i - 1]:
+                previa = plan[i - 1][2], 0
+                if not hecha(i - 1):                      # se quedó fuera de la ventana: de ella solo hace falta la cola
+                    previa = os.path.join(tomas_dir, f"{i - 1:03d}.mp4"), frames_xs[i - 1]
+                    hacer(i - 1, previa[0], prestan[i - 1], None, None)
+            a_medias = [temporal_junto(f"{f[:-4]}.{os.getpid()}.mp4") for f in (ruta, cola)]
+            try:
+                pieza = Pieza(filtros, extra, a_medias[1], (lambda h, ya=en_f[i] / FPS: prog(ya + h)) if prog else None)
+                try:
+                    hacer(i, a_medias[0], prestan[i], previa, pieza)
+                except SinMemoria:                        # en dos pasos: primero la imagen, casi sin pérdida, y después la codificación
+                    if not presta:                        # las fotos ya gastan poco
+                        raise
+                    mensaje(f"{nombre} {i + 1} de {n}: falta memoria, se repite en dos pasos")
+                    imagen = os.path.join(tomas_dir, f"{i:03d}_imagen.mp4")
+                    hacer(i, imagen, prestan[i], previa, None)
+                    pieza.escribir(["-i", imagen], "[0:v]null[v0]", frames_xs[i], prestan[i], alto, a_medias[0], f"{nombre} {i + 1}")
+                    os.unlink(imagen)
+                for f, buena in reversed([*zip(a_medias, (ruta, cola))]):
+                    if os.path.exists(f):
+                        os.replace(f, buena)
+            finally:
+                for f in [*a_medias, a_medias[0] + ".ass"]:       # el .ass, el texto sobre la imagen (ver sobre_imagen)
+                    if os.path.exists(f):
+                        os.unlink(f)
+            fragmentos.append(ruta)
+        if prog:
+            prog((en_f[i + 1] + extra) / FPS)
+    return fragmentos, aprovechadas
 
 
-def video_por_tandas(frames_tomas, preparar, tomas_dir, W, H, alto, que, hueco_f=0, nombre="Tomas"):
-    """El vídeo del segmento por tandas de pocas tomas (TANDA_TOMAS): cada tanda se codifica aparte en un fragmento y
-    el fragmento de la última lleva la transición horneada. `nombre`: cómo se llaman las piezas en el registro
-    («Tomas», «Fotos»). -> lista de rutas de los fragmentos, en orden."""
-    reparto = tandas(frames_tomas, hueco_f, TANDA_TOMAS_10 if bits() == 10 and alto == 2160 else None)
-    fragmentos, hecho_f = [], 0
-    for k, tanda in enumerate(reparto):
-        mensaje(f"{nombre} {tanda[0] + 1}–{tanda[-1] + 1} de {len(frames_tomas)} (tanda {k + 1} de {len(reparto)})")
-        ruta, fr = _tanda_video(tanda, frames_tomas, preparar, tomas_dir, k, W, H, alto, que, hueco_f,
-                                k == len(reparto) - 1, hecho_f)
-        fragmentos.append(ruta)
-        hecho_f += fr
-    return fragmentos
+def pieza_guardada(fragmentos, tomas_dir):
+    """La primera pieza de verdad de una ventana (lo demás es negro, en la carpeta de trabajo)."""
+    return next(f for f in fragmentos if os.path.dirname(f) != tomas_dir)
 
 
 @contextlib.contextmanager
@@ -937,7 +1062,7 @@ def _cadena_ambiente(idx, c, inicio_s, dur, etiqueta, origen_s=0.0):
     g = nivel if lufs is None else ganancia_db(lufs, OBJETIVO_MUSICA_LUFS + nivel, GANANCIA_AMBIENTE_DB)
     f = min(FUNDIDO_AMBIENTE_S, dur / 2)
     ms = int(round((inicio_s - origen_s) * 1000))
-    return (f"[{idx}:a]{correccion_audio(c)}aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f}dB,"
+    return (f"[{idx}:a]{correccion_audio(c, c['entrada_s'])}aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f}dB,"
             f"afade=t=in:st=0:d={f:g},afade=t=out:st={dur - f:.3f}:d={f:g},adelay={ms}|{ms}[{etiqueta}]")
 
 
@@ -985,21 +1110,16 @@ def _audio_ambiente(ambientes, primera, cmd, partes, mezcla, tomas_dir, que):
         mezcla.append(f"[amb{n}]")
 
 
-def _segmento_clips(seg, edl, tramo, salida, alto, que, W, H, total, n_total, inicios, tomas_dir, total_mus,
-                    ap_s=0.0, hueco_f=0):
-    # 1. el vídeo, por tandas de pocas tomas, cada una un fragmento con la codificación final
+def _segmento_clips(p, seg, edl, tramo, salida, alto, que, W, H, total, n_total, inicios, tomas_dir, total_mus,
+                    ap_s=0.0, hueco_f=0, ventana=None, solo_pieza=False):
+    # 1. el vídeo, pieza a pieza
     frames_tomas = [inicios[i + 1] - inicios[i] for i in range(len(edl))]
-
-    cola = colas(edl, frames_tomas)
-
-    def toma(i, j):
-        ruta = os.path.join(tomas_dir, f"{i:03d}.mp4")
-        previa = (os.path.join(tomas_dir, f"{i - 1:03d}.mp4"), frames_tomas[i - 1]) if i and cola[i - 1] else None
-        _toma_intermedia(i, edl[i], frames_tomas[i], W, H, alto, ruta, que, cola[i], previa)
-        # la que presta su cola se borra con la que la usa (puede ir en otra tanda)
-        return ["-i", ruta], _cadena_video(j, W, H, frames_tomas[i], W, H), ([] if cola[i] else [ruta]) + ([previa[0]] if previa else [])
-    fragmentos = video_por_tandas(frames_tomas, toma, tomas_dir, W, H, alto, que, hueco_f)
-    lista = os.path.join(tomas_dir, "tandas.txt")
+    fragmentos, aprovechadas = video_por_piezas(
+        p, edl, frames_tomas, lambda i, destino, cola, previa, pieza: _toma_intermedia(i, edl[i], frames_tomas[i], W, H, alto, destino, que, cola, previa, pieza),
+        tomas_dir, alto, hueco_f, ventana=ventana)
+    if solo_pieza:
+        return pieza_guardada(fragmentos, tomas_dir)
+    lista = os.path.join(tomas_dir, "piezas.txt")
     lista_concat(fragmentos, lista)
     # 2. un paso solo de audio sobre el segmento entero (música, apertura, voces y ducking), con el vídeo copiado
     cmd = ["-f", "concat", "-safe", "0", "-i", lista]
@@ -1025,7 +1145,7 @@ def _segmento_clips(seg, edl, tramo, salida, alto, que, W, H, total, n_total, in
             extra = 1
             cmd += ["-ss", f"{ap['entrada_s']:.3f}", "-t", f"{ap_s * velocidad.de(ap):.3f}", "-i", ap["ruta"]]
             g = ganancia_db(sonoridad_lufs(ap["ruta"], ap["entrada_s"], ap_s * velocidad.de(ap), audio.filtros(ap.get("audio"))), OBJETIVO_VOZ_LUFS, GANANCIA_VOZ_DB)
-            partes.append(f"[2:a]{correccion_audio(ap)}aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f}dB,"
+            partes.append(f"[2:a]{correccion_audio(ap, ap['entrada_s'])}aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f}dB,"
                           f"{_sonido_toma(ap, ap_s, 0.1, (0.4, 0.4))}"
                           f"apad,atrim=duration={total:.3f}[apert]")
             mezcla.append("[apert]")
@@ -1034,7 +1154,7 @@ def _segmento_clips(seg, edl, tramo, salida, alto, que, W, H, total, n_total, in
         cmd += ["-ss", f"{c['voz_inicio_s']:.3f}", "-t", f"{(b - a) * velocidad.de(c):.3f}", "-i", c["ruta"]]
         ms = int(round(a * 1000))
         g = ganancia_db(sonoridad_lufs(c["ruta"], c["voz_inicio_s"], (b - a) * velocidad.de(c), audio.filtros(c.get("audio"))), OBJETIVO_VOZ_LUFS, GANANCIA_VOZ_DB)
-        partes.append(f"[{idx}:a]{correccion_audio(c)}aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f}dB,"
+        partes.append(f"[{idx}:a]{correccion_audio(c, c['voz_inicio_s'])}aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f}dB,"
                       f"{_sonido_toma(c, b - a, 0.05, (0.05, 0.05))}"
                       f"adelay={ms}|{ms}[voz{k}]")
         mezcla.append(f"[voz{k}]")
@@ -1044,6 +1164,7 @@ def _segmento_clips(seg, edl, tramo, salida, alto, que, W, H, total, n_total, in
                     tomas_dir, que)
     partes.append("".join(mezcla) + f"amix=inputs={len(mezcla)}:normalize=0:duration=first," + limitador(total))
     audio_sobre_video(cmd, partes, salida, n_total, que, hueco_f)
+    return aprovechadas
 
 
 def audio_sobre_video(cmd, partes, salida, frames, que, hueco_f=0):

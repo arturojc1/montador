@@ -65,7 +65,7 @@ function corLanzar() {
 async function corSiguiente() {
   if (COR.volando || L.jugando || APP.cerrada) return;
   const faltan = corFaltan();
-  if (!CAL.generando) textoCalidad(faltan.length ? `Preparando las correcciones: ${faltan.length === 1 ? "queda 1" : `quedan ${faltan.length}`}` : "");
+  if (!CAL.generando) textoCalidad(faltan.length ? `Preparando ${faltan.length}…` : "", false, "Correcciones que faltan por preparar para reproducirlas");
   if (!faltan.length) return;
   const { p, id } = faltan[0];
   COR.volando = true;
@@ -807,7 +807,33 @@ function corCurvaTonos(xs, refs) {
 
 const COR_SONIDO = [["ruido", "Reducir ruido", 0, 100, 1], ["eq_graves", "Graves", -12, 12, 0.5], ["eq_medios", "Medios", -12, 12, 0.5],
   ["eq_agudos", "Agudos", -12, 12, 0.5], ["sibilancia", "Suavizar las eses", 0, 100, 1], ["compresor", "Igualar volumen", 0, 100, 1]];
+const COR_BAJADAS = [[-6, "−6 dB"], [-12, "−12 dB"], [-20, "−20 dB"], [-60, "Silencio"]];
 const COR_PRESETS = [["voz", "Voz clara"], ["viento", "Quitar viento"], ["ambiente", "Ambiente limpio"]];
+
+/** Los trozos del clip que suenan más bajo (una tos, un golpe): uno por fila, y el botón que añade el que hay entre las marcas. */
+function corBajadas(x, refs) {
+  const caja = ins("div", "ins-grupo"), b = ((x.toma.audio || {}).bajadas || []).map(y => y.slice());
+  const guardar = () => { corCambiar("audio", [x], refs, { bajadas: b.length ? b : null }); insVolcar(); };
+  b.forEach((y, i) => {
+    const t = s => mmss(limitar(mcdTiempo(x, { s }) ?? (s < x.toma.entrada_s ? x.ini : x.fin), x.ini, x.fin));
+    const donde = ins("button", "ins-etq ins-ir", `${t(y[0])} – ${t(y[1])}`);
+    donde.type = "button"; donde.title = "Ir a este trozo";
+    donde.addEventListener("click", () => buscarLinea(limitar(mcdTiempo(x, { s: y[0] }) ?? x.ini, x.ini, x.fin)));
+    const opciones = COR_BAJADAS.some(o => o[0] === y[2]) ? COR_BAJADAS : [[y[2], `${textoSigno(y[2])} dB`], ...COR_BAJADAS];
+    const fila = ins("div", "ins-fila");
+    fila.append(donde, insSelect(opciones, y[2], v => { y[2] = Number(v); guardar(); }), insBoton("Quitar", () => { b.splice(i, 1); guardar(); pintarInspector(); }));
+    caja.append(fila);
+  });
+  const poner = ins("div", "ins-botones");
+  poner.append(insBoton("Bajar entre marcas", () => {
+    const m = L.marcas, a = Math.max(m.a ?? x.ini, x.ini), z = Math.min(m.b ?? x.fin, x.fin);
+    if (!hayMarcas() || z - a < 0.04) { estadoLinea("Marca antes ese trozo del clip (I y O)", true); return; }
+    b.push([mcdSegundo(x, a), mcdSegundo(x, z - 1e-3), -60]);
+    guardar(); pintarInspector();
+  }, { titulo: "Baja el sonido solo en el trozo marcado (I y O): una tos, un golpe" }));
+  caja.append(poner);
+  return caja;
+}
 
 function corPanelSonido(xs, refs) {
   const caja = ins("div", "ins-grupo"), hay = xs.some(x => x.toma.audio), botones = ins("div", "ins-botones");
@@ -819,6 +845,7 @@ function corPanelSonido(xs, refs) {
     ayuda: "Quita el viento, los golpes y el motor", hacer: v => ({ graves_hz: v < 40 ? null : v }) }));
   caja.append(insFila("Zumbido eléctrico", insSelectComun([["0", "No quitar"], ["50", "50 Hz (Europa)"], ["60", "60 Hz (América)"]],
     insComun(xs, x => String((x.toma.audio || {}).zumbido || 0)), v => { corCambiar("audio", xs, refs, { zumbido: Number(v) || null }); insVolcar(); })));
+  if (xs.length === 1 && !xs[0].toma.rampa) caja.append(corBajadas(xs[0], refs));
   for (const [k, etq, min, max, paso] of COR_SONIDO) caja.append(corRango("audio", xs, refs, k, etq, { min, max, paso, texto: min < 0 ? v => `${textoSigno(v)} dB` : String }));
   return caja;
 }

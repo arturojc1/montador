@@ -151,12 +151,14 @@ def _evento(obj):
     print(json.dumps(obj, ensure_ascii=False), flush=True)
 
 
+def _cancelar(*_):
+    raise KeyboardInterrupt
+
+
 def _con_progreso(args, tarea):
     """Con --progreso: una línea JSON por evento en stdout y, al final, {"resultado": …} o {"error": …} (salida 1).
     SIGTERM cancela: se corta el ffmpeg en curso y se da el error «cancelado»."""
-    def cancelar(*_):
-        raise KeyboardInterrupt
-    anterior = signal.signal(signal.SIGTERM, cancelar)
+    anterior = signal.signal(signal.SIGTERM, _cancelar)
     mensaje_anterior = render.MENSAJE
     render.MENSAJE = lambda texto: _evento({"mensaje": texto})
     ultima_memoria = [float("-inf")]
@@ -199,6 +201,10 @@ def cmd_montar(args):
     r = montaje.montar(d, baja=True)
     _lineas_segmentos(d, r["segmentos"])
     print(f"Montaje en baja v{r['version']} ({_seg(r['dur_s'])}): {r['salida']}")
+
+
+def cmd_fotograma(args):
+    print(montaje.fotograma(_dir_proyecto(args), args.segundo))
 
 
 def _opciones_final(args):
@@ -778,9 +784,11 @@ def cmd_version(args):
 
 def cmd_trozo_audio(args):
     cambios = {k: v or None for k in audio.CAMPOS if (v := getattr(args, k)) is not None}
-    if not (cambios or args.preset or args.quitar):
-        raise edicion.ErrorEdicion("di qué cambiar: un control, --preset o --quitar")
-    _editar(args, lambda d: edicion.audio(d, args.refs, cambios=cambios or None, preset=args.preset, quitar=args.quitar))
+    if args.sin_bajadas:
+        cambios["bajadas"] = None
+    if not (cambios or args.preset or args.quitar or args.bajar):
+        raise edicion.ErrorEdicion("di qué cambiar: un control, --preset, --bajar o --quitar")
+    _editar(args, lambda d: edicion.audio(d, args.refs, cambios=cambios or None, preset=args.preset, quitar=args.quitar, bajar=args.bajar))
 
 
 def cmd_segmento_comprobar(args):
@@ -935,6 +943,11 @@ def construir_parser():
     p.add_argument("--baja", action="store_true", help="obligatorio: solo se monta en baja (la final es «final»)")
     p.add_argument("--progreso", action="store_true", help="una línea JSON por evento en stdout y, al final, el resultado")
     p.set_defaults(func=cmd_montar)
+
+    p = sub.add_parser("fotograma", help="guarda en Montajes/<título>/Fotogramas la imagen del montaje en un instante, en 4K")
+    p.add_argument("--proyecto", help="carpeta del proyecto (montaje/); por defecto, la actual")
+    p.add_argument("segundo", type=float, metavar="S", help="el segundo de la línea de tiempo")
+    p.set_defaults(func=cmd_fotograma)
 
     p = sub.add_parser("final", help="versión final en Montajes/<título>/ (por defecto 1080p, 540p, móvil y .mlt; 4K y tramos con opciones); "
                                      "solo con --confirmado")
@@ -1161,6 +1174,9 @@ def construir_parser():
         q.add_argument("--" + k.replace("_", "-"), type=float, metavar="N", help=f"de {a:g} a {b:g} (0 lo quita)")
     g = q.add_mutually_exclusive_group()
     g.add_argument("--preset", choices=list(audio.PRESETS), help="un ajuste ya hecho (sustituye lo que hubiera)")
+    g.add_argument("--bajar", type=float, nargs=3, metavar=("DESDE", "HASTA", "DB"),
+                   help="baja el sonido entre dos segundos del vídeo (de -60, silencio, a 0): una tos, un golpe")
+    g.add_argument("--sin-bajadas", action="store_true", help="quita los trozos bajados")
     g.add_argument("--quitar", action="store_true", help="quita toda la corrección")
     q.set_defaults(func=cmd_trozo_audio)
 
@@ -1245,8 +1261,12 @@ def construir_parser():
 
 def main(argv=None):
     args = construir_parser().parse_args(argv)
+    anterior = signal.signal(signal.SIGTERM, _cancelar)          # parar con kill corta también el ffmpeg en curso y borra lo que deja a medias
     try:
         return args.func(args) or 0
+    except KeyboardInterrupt:
+        print("montador: cancelado", file=sys.stderr)
+        return 130
     except (FileExistsError, FileNotFoundError, NotADirectoryError, ValueError, RuntimeError) as e:
         print(f"montador: error: {e}", file=sys.stderr)
         return 1
@@ -1262,6 +1282,8 @@ def main(argv=None):
         ultima = (detalle.strip().splitlines() or [""])[-1]
         print(f"montador: error: falló {e.cmd[0]} ({ultima or f'código {e.returncode}'})", file=sys.stderr)
         return 1
+    finally:
+        signal.signal(signal.SIGTERM, anterior)
     return 0
 
 

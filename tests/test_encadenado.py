@@ -208,7 +208,7 @@ class Transiciones(tc.Base):
 
 class Segmentos(tc.Base):
     def test_un_segmento_entero_y_no_quedan_restos(self):
-        """Con una toma por tanda, la cola pasa de una tanda a la siguiente."""
+        """La cola de cada pieza pasa a la siguiente, también si la anterior cae fuera de la ventana."""
         orig = {}
         for n, c in (("A", "604030"), ("B", "8090c0")):
             orig[n] = os.path.join(self.d, "orig", n + ".MP4")
@@ -218,13 +218,21 @@ class Segmentos(tc.Base):
                {"archivo": "A.MP4", "ruta": orig["A"], "entrada_s": 3, "salida_s": 5, "t_segmento_s": 4, "encadenado_s": 0.4}]
         salida = os.path.join(self.d, "seg.mp4")
         tramo = {"inicio_s": 0, "fin_s": 6, "ruta": orig["A"], "cancion": "x"}
-        with mock.patch.object(render, "TANDA_TOMAS", 1):
-            render.segmento_clips(self.d, {"id": "s1"}, edl, tramo, salida)
+        render.segmento_clips(self.d, {"id": "s1"}, edl, tramo, salida)
         for f, esperado in ((49, MARRON), (50, MARRON), (55, entre(MARRON, AZUL, 0.5)), (62, AZUL), (99, AZUL), (105, entre(AZUL, MARRON, 0.5)), (149, MARRON)):
             visto = cuadro(salida, f)
             for x, y in zip(visto, esperado):
                 self.assertAlmostEqual(x, y, delta=7, msg=f"fotograma {f}: {visto} y no {esperado}")
         self.assertFalse([x for x in os.listdir(self.d) if x.startswith(".tomas_")])
+        self.assertEqual(len([x for x in os.listdir(render.carpeta_piezas(self.d)) if x.endswith(".cola.mp4")]), 2)
+        # si cambia la primera, la segunda (que lleva su cola) también; la tercera, no
+        edl[0]["zoom"] = "acercar"
+        self.assertEqual(render.segmento_clips(self.d, {"id": "s1"}, edl, tramo, salida), 1)
+        otro = os.path.join(self.d, "otro")
+        render.segmento_clips(otro, {"id": "s1"}, edl, tramo, salida, ventana=(100, 150))
+        for f, esperado in ((99, (0, 0, 0)), (105, entre(AZUL, MARRON, 0.5)), (149, MARRON)):
+            for x, y in zip(cuadro(salida, f), esperado):
+                self.assertAlmostEqual(x, y, delta=7, msg=f"fotograma {f}")
 
     def test_fotos(self):
         rutas = []
