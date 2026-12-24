@@ -169,7 +169,7 @@ function pintarCajon() {
   if (!c.fichas.length) return vaciarCajon("Este segmento no tiene vídeos.");
   const vistas = fichasVistas(), firma = vistas.map(v => v.archivo).join("|");
   if (CJ.pintadoDe !== c.fichas || CJ.firma !== firma) { for (const e of CJ.els.values()) e.remove(); CJ.els.clear(); CJ.pintadoDe = c.fichas; CJ.firma = firma; }   // otra lista (otro segmento o recién llegada): fichas nuevas
-  if (c.estado === "listo") $("#cajon-estado").textContent = vistas.length === c.fichas.length ? `${vistas.length} vídeo${vistas.length === 1 ? "" : "s"}` : `${vistas.length} de ${c.fichas.length} vídeos`;
+  if (c.estado === "listo") $("#cajon-estado").textContent = vistas.length === c.fichas.length ? `${vistas.length} vídeo${vistas.length === 1 ? "" : "s"}` : `${vistas.length} de ${c.fichas.length}`;
   $("#cajon-lienzo").style.width = `${vistas.length * FICHA_PASO}px`;
   pintarFichasVisibles();
   alternativasCajon();

@@ -3057,10 +3057,10 @@ function copiaVieja(v, tm, t, libre) {
 
 function faltanLigeros() { return L.items.some(x => x.tipo === "video" && x.toma.proxy && !x.toma.proxy_ligero); }
 
-function textoCalidad(t, error = false) {
+function textoCalidad(t, error = false, titulo = "") {
   const e = $("#tl-calidad-estado");
   if (!e) return;
-  e.textContent = t; e.hidden = !t; e.classList.toggle("error", error);
+  e.textContent = t; e.hidden = !t; e.title = titulo; e.classList.toggle("error", error);
 }
 
 /** Genera (solo en la app, una vez por elección) los ligeros que faltan; en la web solo avisa de que faltan; se avisa con `tarea-progreso`/`tarea-fin`. */

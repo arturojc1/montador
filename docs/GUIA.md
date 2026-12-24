@@ -119,12 +119,16 @@ pasan por 8 bits en ese paso.
 En una exportación parcial el nombre lleva el segmento o el tramo («<Título> vN – Día 1.mp4», «<Título> vN – tramo
 1m05-2m10.mp4»). Los capítulos solo se hacen con todo el montaje; en un parcial se ignoran y se avisa.
 
-**Cuánto tarda:** el 4K tarda unas 3-4 veces más que el 1080p, y un montaje largo puede ser cuestión de horas. El
-máster se une por fragmentos, así que no hace falta mucha memoria, pero sí disco libre (un 4K ocupa unos 30 MB por
+**Se hace por piezas.** Cada clip y cada foto es una pieza que se guarda en el proyecto (`.cache/piezas`, hasta 10 GB: se borran solas las
+que hace más que no se usan). Si paras una exportación o se corta, la siguiente sigue donde iba; si cambias un clip, solo se rehace el suyo
+(y el que se funde con él); y un tramo solo renderiza los clips que caen dentro.
+
+**Cuánto tarda:** el 4K tarda unas 3-4 veces más que el 1080p, y un montaje largo puede ser cuestión de horas. Las
+piezas se unen sin recodificar, así que no hace falta mucha memoria, pero sí disco libre (un 4K ocupa unos 30 MB por
 segundo de vídeo mientras se hace). Si falta espacio, se para antes de empezar. Si falta memoria, la exportación se detiene con un aviso
 (prueba con 1080p o cierra otras aplicaciones). Tras un primer render, la app
 estima el tiempo con lo que tardó el anterior de cada perfil (solo cuenta el render del máster, y solo si en
-ese render no se reutilizó ningún segmento de una vez anterior).
+ese render no se reutilizó nada de una vez anterior).
 
 **Por la línea de órdenes** no hay tope de memoria (la app sí lo pone). Al lanzar `final` a mano, y sobre todo un
 4K, hazlo así, con un tope de en torno al 60 % de tu RAM:
@@ -183,7 +187,8 @@ Si sale el aviso **«Revisar»**, el ritmo detectado es dudoso: escúchalo con e
 El botón **Material** de la barra de la Línea abre una franja con los vídeos grabados del segmento que suena, uno por ficha y en
 orden de grabación, con su miniatura, la hora, la duración y una raya con sus fragmentos: verde, *elegido* (está en el montaje);
 amarillo, *propuesto*; gris, *descartado*. La ✓ marca los que ya están en el montaje, y arriba puedes ver **Todos**, los **Sin usar** o
-los que están **En el montaje**.
+los que están **En el montaje**. La **lupa** busca en el nombre, en lo que se ve (la descripción, los momentos y las etiquetas del catálogo) y
+en lo que se dice, sin que importen las tildes: el vídeo se abre en el momento encontrado y, si lo arrastras a la Línea, entra desde ahí.
 
 Un clic en una ficha pone el vídeo en el visor, con una **barra debajo** que lo enseña entero:
 
@@ -233,6 +238,15 @@ En la pista se ve como una rampa al principio del clip. Nada cambia de sitio ni 
 mientras entra el nuevo; si su vídeo ya no tiene más, se queda en el último fotograma. Entre clips se prepara por detrás, como el color.
 Es solo de imagen (el sonido lleva sus fundidos), no pasa de un segmento a otro y sustituye al fundido desde negro del mismo clip. Las
 fotos no tienen el barrido, el círculo ni el desenfoque. Por la línea de órdenes: `trozo fundido-imagen REF --transicion zoom`.
+
+### Elegir varios
+Ctrl + clic añade o quita un clip y Mayús + clic elige hasta él. **Ctrl+A** elige todo el segmento (otra vez, toda la línea), igual que el
+doble clic en su nombre: lo que cambies en el inspector, como el aspecto de color, se aplica a todos de una vez.
+
+### Guardar un fotograma
+La **cámara** de debajo del visor (o Ctrl+Alt+F) guarda la imagen del cabezal en 4K en `Vídeos/Montajes/<Título>/Fotogramas/`, tal como
+saldrá en el vídeo, con su color y sus textos. Sale del original, así que tarda unos segundos; puedes seguir editando. Por la línea de
+órdenes: `montador fotograma S`, con el segundo de la Línea.
 
 ### Marcadores
 La tecla **M** pone una marca de color en el cabezal, parado o mientras se reproduce, para acordarte de algo: «aquí el título», «buscar
@@ -325,7 +339,7 @@ exporta en 10 bits.
 
 ### Corregir el color
 Elige un clip o una foto (o varios) y abre la sección **Color** del inspector. En pausa, el cambio se ve al momento en el
-visor; al soltar se guarda y Montador prepara por detrás una copia corregida de ese trozo («Preparando las correcciones»,
+visor; al soltar se guarda y Montador prepara por detrás una copia corregida de ese trozo («Preparando», con los que quedan;
 unos segundos por clip) para que al reproducir vaya igual de fluido que siempre. Si das al play antes de que acabe, ese clip
 se ve como estaba y la copia se prepara al parar.
 
@@ -365,6 +379,10 @@ Un clip con voz, en ambiente o en la apertura tiene la sección **Mejorar el son
 *Quitar viento*, *Ambiente limpio*) y los controles sueltos: cortar graves, zumbido eléctrico, reducir ruido, graves, medios y
 agudos, suavizar las eses e igualar volumen. Se oye al reproducir, en cuanto la copia está lista. No cambia cuánto suena el
 clip en el montaje: eso sigue siendo el volumen o el nivel.
+
+**Bajar un trozo.** Para una tos, un golpe o una palabra que no quieres que se oiga: marca dónde empieza y dónde acaba (I y O) y pulsa
+**Bajar entre marcas**. Queda en silencio; en su fila puedes dejarlo solo más bajo, ir a él o quitarlo. Va con el vídeo: sigue en su sitio
+aunque muevas o recortes el clip.
 
 El montaje aplica todas las correcciones sobre el vídeo original, no sobre la copia. Por la línea de órdenes: `trozo color`,
 `foto color`, `trozo audio`, `trozo optica` y `lut` (añade ficheros `.cube`).

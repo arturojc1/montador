@@ -6420,7 +6420,7 @@ class TestOrdenes(unittest.TestCase):
         r = self.r
         self.assertEqual([o[0] for o in r["ordenes"]], ["reproducir", "atras5", "adelante5", "corte_anterior", "corte_siguiente",
                                                          "inicio_segmento", "fin_segmento", "deshacer", "rehacer", "herramienta_seleccion", "herramienta_recorte",
-                                                         "herramienta_cuchilla", "marcar_entrada", "marcar_salida", "quitar_marcas", "alternar_bucle",
+                                                         "herramienta_cuchilla", "marcar_entrada", "marcar_salida", "elegir_segmento", "quitar_marcas", "guardar_fotograma", "alternar_bucle",
                                                          "plegar_izq", "plegar_linea", "plegar_claude", "solo_visor"])
         self.assertEqual([o[2][0] for o in r["ordenes"] if o[2]], ["Espacio", "←", "→", "↑", "↓", "Inicio", "Fin", "Ctrl+Z", "Ctrl+Mayús+Z", "V", "T", "C", "I", "O", "Alt+X",
                                                                       "Ctrl+Alt+I", "Ctrl+Alt+L", "Ctrl+Alt+C", "Ctrl+Alt+V"])
@@ -6452,7 +6452,7 @@ class TestOrdenes(unittest.TestCase):
 
     def test_ayuda_listada_desde_el_registro(self):
         ayuda = self.r["ayuda"]
-        self.assertEqual(len(ayuda), 21)                               # 19 órdenes con tecla + los dos gestos con el ratón
+        self.assertEqual(len(ayuda), 23)                               # 21 órdenes con tecla + los dos gestos con el ratón
         for fila in ("Espacio Reproducir o parar", "← 5 s atrás", "→ 5 s adelante", "↑ Corte anterior", "↓ Corte siguiente",
                      "Inicio Inicio del segmento", "Fin Fin del segmento", "Ctrl+Z Deshacer el último cambio", "V Herramienta Selección", "T Herramienta Recorte",
                      "C Herramienta Cuchilla"):
@@ -8255,7 +8255,7 @@ console.log(JSON.stringify([vm.runInContext('rutaAOp("GET", "/api/material?sid=d
 
     def test_buscar(self):
         self.assertEqual(self.r["busca"], {
-            "horreo": ["A.mp4", "B.mp4"], "estado": "2 de 4 vídeos", "desde": 12, "nuevo": {"ref": None, "entrada_s": 12},
+            "horreo": ["A.mp4", "B.mp4"], "estado": "2 de 4", "desde": 12, "nuevo": {"ref": None, "entrada_s": 12},
             "usado": 0,                                                       # el momento ya está en el montaje: se ofrece lo libre
             "dos": ["B.mp4"], "titulo": "B.mp4 · 0:12 – hórreo con montaña", "rio": ["C.mp4"], "nombre": ["E.mp4"], "nada": [],
             "cabra": 36, "pueblo": 0, "todas": ["A.mp4", "B.mp4", "C.mp4", "E.mp4"]})

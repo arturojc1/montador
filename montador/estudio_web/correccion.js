@@ -65,7 +65,7 @@ function corLanzar() {
 async function corSiguiente() {
   if (COR.volando || L.jugando || APP.cerrada) return;
   const faltan = corFaltan();
-  if (!CAL.generando) textoCalidad(faltan.length ? `Preparando las correcciones: ${faltan.length === 1 ? "queda 1" : `quedan ${faltan.length}`}` : "");
+  if (!CAL.generando) textoCalidad(faltan.length ? `Preparando ${faltan.length}…` : "", false, "Correcciones que faltan por preparar para reproducirlas");
   if (!faltan.length) return;
   const { p, id } = faltan[0];
   COR.volando = true;
@@ -824,12 +824,14 @@ function corBajadas(x, refs) {
     fila.append(donde, insSelect(opciones, y[2], v => { y[2] = Number(v); guardar(); }), insBoton("Quitar", () => { b.splice(i, 1); guardar(); pintarInspector(); }));
     caja.append(fila);
   });
-  caja.append(insBoton("Bajar entre marcas", () => {
+  const poner = ins("div", "ins-botones");
+  poner.append(insBoton("Bajar entre marcas", () => {
     const m = L.marcas, a = Math.max(m.a ?? x.ini, x.ini), z = Math.min(m.b ?? x.fin, x.fin);
     if (!hayMarcas() || z - a < 0.04) { estadoLinea("Marca antes ese trozo del clip (I y O)", true); return; }
     b.push([mcdSegundo(x, a), mcdSegundo(x, z - 1e-3), -60]);
     guardar(); pintarInspector();
   }, { titulo: "Baja el sonido solo en el trozo marcado (I y O): una tos, un golpe" }));
+  caja.append(poner);
   return caja;
 }
 
