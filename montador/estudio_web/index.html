@@ -428,6 +428,12 @@ try {
     <label class="casilla exp-op"><input type="checkbox" id="exp-extra-mlt"><span>Proyecto de Shotcut</span></label>
     <label class="casilla exp-op"><input type="checkbox" id="exp-extra-subtitulos"><span>Subtítulos en un fichero aparte (.srt)</span></label>
   </fieldset>
+  <label class="exp-fila exp-volumen"><span class="etq">Color</span>
+    <select id="exp-bits" title="Con 10 bits los cielos y los degradados salen sin escalones, sobre todo en vídeo logarítmico o HDR. Lo leen las teles y los móviles de los últimos años y YouTube">
+      <option value="8">8 bits, H.264 (lo lee todo)</option>
+      <option value="10">10 bits, HEVC (degradados más limpios)</option>
+    </select>
+  </label>
   <label class="exp-fila exp-volumen"><span class="etq">Volumen</span>
     <select id="exp-volumen" title="YouTube baja lo que suena más fuerte que −14 LUFS y no sube lo que suena más flojo; las televisiones europeas emiten a −23">
       <option value="normal">Como sale de la mezcla</option>

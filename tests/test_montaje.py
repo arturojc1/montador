@@ -727,6 +727,37 @@ class TestMontaje(unittest.TestCase):
         with self.assertRaises(ValueError):
             montaje.final(self.d, confirmado=True, salida_dir=salida_dir, volumen="a tope")
 
+    def test_final_en_10_bits(self):
+        """Todo el camino en 10 bits (tomas, fotos, tarjetas, unión sin recodificar y tramo), en HEVC; la copia de 1080 y la previa, como siempre."""
+        carpeta = os.path.join(self.d, "previas", "segmentos")
+        estaban = set(os.listdir(carpeta)) if os.path.isdir(carpeta) else set()
+        self.addCleanup(lambda: [os.unlink(os.path.join(carpeta, x)) for x in set(os.listdir(carpeta)) - estaban])
+        salida_dir = tempfile.mkdtemp(dir=self.tmp, prefix="Montajes-10 ")
+        campos = lambda ruta: subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                                              "stream=codec_name,codec_tag_string,profile,pix_fmt,color_space,color_range", "-of", "csv=p=0", ruta],
+                                             capture_output=True, text=True).stdout.strip()
+        rapido = {k: ["-c:v", "libx265", "-preset", "ultrafast", "-crf", "30", *v[-2:]] for k, v in render.CODIFICACION_10.items()}
+        with mock.patch.dict(render.CODIFICACION_10, rapido), mock.patch.object(render, "mensaje") as dice:
+            r = montaje.final(self.d, confirmado=True, salida_dir=salida_dir, bits=10, extras=["previa"])
+            tramo = montaje.final(self.d, confirmado=True, salida_dir=salida_dir, bits=10, extras=[], alcance={"tipo": "tramo", "desde": 2, "hasta": 6})
+        for x in (r, tramo):
+            self.assertEqual(campos(x["rutas"]["final"]), "hevc,Main 10,hvc1,yuv420p10le,tv,bt709")
+        self.assertIn("h264", campos(r["rutas"]["previa"]))
+        self.assertAlmostEqual(dur_video(r["rutas"]["final"]), 20.5, delta=2 / render.FPS + 1e-6)
+        self.assertFalse([c for c in dice.call_args_list if "recodificando" in c.args[0]])
+        self.assertEqual((render.bits(), render.pixel()), (8, "yuv420p"))          # lo siguiente vuelve a ser como siempre
+        self.assertTrue([x for x in os.listdir(carpeta) if x.endswith("_10b.mp4")])         # la caché de 8 bits no se pisa
+        for malo in (9, "10", None):
+            with self.assertRaises(ValueError):
+                montaje.final(self.d, confirmado=True, salida_dir=salida_dir, bits=malo)
+
+    def test_grafo_en_10_bits(self):
+        g = "[0:v]scale=1:1,format=yuv420p[a];[b]format=yuva420p[c];[a][c]overlay=eof_action=pass,format=yuv420p,lutyuv=y=16:u=128:v=128,format=yuv420p10le[v]"
+        self.assertEqual(render.grafo(g), g)
+        with render.a_bits(10):
+            self.assertEqual(render.grafo(g), "[0:v]scale=1:1,format=yuv420p10le[a];[b]format=yuva420p10le[c];[a][c]overlay=format=yuv420p10:eof_action=pass,"
+                                              "format=yuv420p10le,format=yuv420p,lutyuv=y=16:u=128:v=128,format=yuv420p10le[v]")
+
     def test_final_solo_el_sonido(self):
         """Un .m4a que suena igual que la versión en baja, sin renderizar nada que ya esté hecho en ella ni dejar vídeos."""
         salida_dir = tempfile.mkdtemp(dir=self.tmp, prefix="Montajes-sonido ")
@@ -2057,7 +2088,8 @@ class TestCliFinalOpciones(unittest.TestCase):
 
     def test_cli_final_perfil_y_extras(self):
         _, _, kw = self.final("--confirmado", "--perfil", "4k")
-        self.assertEqual((kw["perfil"], kw["extras"], kw["alcance"]), ("4k", None, None))
+        self.assertEqual((kw["perfil"], kw["extras"], kw["alcance"], kw["bits"]), ("4k", None, None, 8))
+        self.assertEqual(self.final("--confirmado", "--bits", "10")[2]["bits"], 10)
         _, _, kw = self.final("--confirmado", "--perfil", "4k", "--extras", "movil, mlt")
         self.assertEqual(kw["extras"], ["movil", "mlt"])
         _, _, kw = self.final("--confirmado", "--extras", "")

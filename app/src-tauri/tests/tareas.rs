@@ -430,6 +430,7 @@ fn op(perfil: &str, alcance: &str, extras: &[&str]) -> OpcionesExportar {
         hasta: None,
         extras: extras.iter().map(|s| s.to_string()).collect(),
         volumen: None,
+        bits: None,
     }
 }
 
@@ -499,6 +500,17 @@ fn extras_coinciden_con_montaje_py() {
     a.sort();
     b.sort();
     assert_eq!(a, b);
+}
+
+#[test]
+fn bits_de_la_final() {
+    let con = |p: &str, b: u8| OpcionesExportar { bits: Some(b), ..op(p, "todo", &["subtitulos"]) };
+    let orden = |o: &OpcionesExportar| tareas::orden_tarea_con(std::path::Path::new("/m"), "final", Some(o), None).unwrap().join(" ");
+    assert!(orden(&con("4k", 10)).ends_with("--extras subtitulos --bits 10 --progreso"));
+    assert!(!orden(&con("4k", 8)).contains("--bits"));
+    assert!(!orden(&con("sonido", 10)).contains("--bits"));
+    assert!(tareas::validar_opciones(&con("4k", 12)).is_err());
+    assert_eq!(tareas::texto_de_tarea("final", Some(&con("4k", 10))), "Exportación 4K · todo el montaje · 10 bits · subtítulos");
 }
 
 #[test]

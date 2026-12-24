@@ -519,7 +519,7 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .ins-comentario { flex: 1; min-width: 0; width: 100%; resize: vertical; font: inherit; color: inherit; }
 .ins-grupo { display: flex; flex-direction: column; gap: 4px; }
 .ins-botones { display: flex; gap: 6px; flex-wrap: wrap; }
-.rev-prueba { display: block; width: 100%; min-height: 60px; border-radius: var(--radio); background: var(--video); }
+.rev-prueba { display: block; width: 100%; min-height: 60px; max-height: 190px; object-fit: contain; border-radius: var(--radio); background: var(--video); }
 .rev-prueba[hidden] { display: none; }
 /* elegir lo que va en el recuadro */
 .rec-buscador { display: flex; flex-direction: column; gap: 6px; }

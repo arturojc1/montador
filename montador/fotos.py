@@ -130,9 +130,8 @@ def _foto_encadenada(f, previa, frames, frames_previa, W, H, alto, destino, que)
         cola = cola.removesuffix("[v1]") + ",lutyuv=y=16:u=128:v=128[v1]"
     cad = render.con_cola(cadena_foto(0, frames, W, H, orientacion_exif(f["ruta"]), giro=f.get("giro", 0), efectos=sin(f)),
                           0, "v1", n, render.sobre_imagen(f, frames, destino + ".ass"))
-    render.ffmpeg(["-noautorotate", "-i", f["ruta"], "-noautorotate", "-i", previa["ruta"], "-filter_complex", f"{cola};{cad}",
-                   "-map", "[v0]", "-an", "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast", "-crf", render.INTERMEDIA_CRF[alto],
-                   "-pix_fmt", "yuv420p", "-frames:v", str(frames), destino], f"{que}, foto {f['archivo']}")
+    render.ffmpeg(["-noautorotate", "-i", f["ruta"], "-noautorotate", "-i", previa["ruta"], "-filter_complex", render.grafo(f"{cola};{cad}"),
+                   "-map", "[v0]", "-an", "-r", str(FPS), *render.intermedia(alto), "-frames:v", str(frames), destino], f"{que}, foto {f['archivo']}")
 
 
 def segmento_fotos(p, seg, eleccion, tramo, salida, alto=540, hueco_f=0):

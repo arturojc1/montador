@@ -234,7 +234,7 @@ def cmd_final(args):
     def lanzar(progreso=None):
         perfil, alcance, extras = _opciones_final(args)
         return montaje.final(_dir_proyecto(args), confirmado=True, progreso=progreso, perfil=perfil,
-                             alcance=alcance, extras=extras, volumen=args.volumen)
+                             alcance=alcance, extras=extras, volumen=args.volumen, bits=args.bits)
     if args.progreso:
         return _con_progreso(args, lanzar)
     d = _dir_proyecto(args)
@@ -842,6 +842,8 @@ def construir_parser():
                    help="salidas además del máster: " + ", ".join(montaje.EXTRAS) +
                         " (sustituye a las de por defecto; «» = ninguna)")
     p.add_argument("--volumen", metavar="V", help="normal (como sale de la mezcla), youtube (−14 LUFS) o tv (−23 LUFS)")
+    p.add_argument("--bits", type=int, default=8, choices=montaje.BITS,
+                   help="bits por color: 8 (H.264, por defecto) o 10 (HEVC: degradados más limpios, tarda el doble o más)")
     p.add_argument("--progreso", action="store_true", help="una línea JSON por evento en stdout y, al final, el resultado")
     p.set_defaults(func=cmd_final)
 

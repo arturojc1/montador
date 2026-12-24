@@ -9,9 +9,11 @@ Las rutas solo van como argumentos de `-i` (nunca dentro de un filtro), así que
 no necesitan escapado; lo que sí va en un filtro (drawtext) pasa por `escapar_filtro`.
 """
 import contextlib
+import contextvars
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -49,6 +51,16 @@ AUDIO = ["-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
 TECHO = {540: ["-profile:v", "high", "-level", "3.1"],
          1080: ["-maxrate", "20M", "-bufsize", "40M", "-profile:v", "high", "-level", "4.1"],
          2160: ["-maxrate", "40M", "-bufsize", "80M", "-profile:v", "high", "-level", "5.1"]}
+# Lo mismo con 10 bits por color: HEVC Main10, que es lo que leen las teles (H.264 de 10 bits no lo leen). Tarda unas 2-3 veces más que H.264.
+# Las cabeceras se repiten y el nivel se fija para juntar los fragmentos sin recodificar; los hilos se limitan por la memoria.
+_X265 = "log-level=error:repeat-headers=1:open-gop=0:pools=6:frame-threads=2:level-idc="
+CODIFICACION_10 = {540: ["-c:v", "libx265", "-preset", "veryfast", "-crf", "24", "-x265-params", _X265 + "3.1"],
+                   1080: ["-c:v", "libx265", "-preset", "fast", "-crf", "18", "-x265-params", _X265 + "4.1"],
+                   2160: ["-c:v", "libx265", "-preset", "fast", "-crf", "19", "-x265-params", _X265 + "5.1"]}
+TECHO_10 = {540: ["-profile:v", "main10", "-tag:v", "hvc1"],
+            1080: ["-maxrate", "20M", "-bufsize", "40M", "-profile:v", "main10", "-tag:v", "hvc1"],
+            2160: ["-maxrate", "40M", "-bufsize", "80M", "-profile:v", "main10", "-tag:v", "hvc1"]}
+_BITS = contextvars.ContextVar("bits", default=8)
 COLOR_BT709 = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
 # Hilos del decodificador del original (HEVC de 5K) y del codificador de la toma intermedia, solo en 4K: con todos los
 # núcleos, una toma de 2160p pasa de 2,6 GB de pico a 1,5 GB con estos tope por unos 18 % más de tiempo (ver el informe).
@@ -76,13 +88,50 @@ def tamano(alto):
     return alto * 16 // 9, alto
 
 
+@contextlib.contextmanager
+def a_bits(bits):
+    """Dentro, todo se renderiza con `bits` por color, 8 o 10: las tomas intermedias, los fragmentos y la unión."""
+    antes = _BITS.set(bits)
+    try:
+        yield
+    finally:
+        _BITS.reset(antes)
+
+
+def bits():
+    return _BITS.get()
+
+
+def pixel():
+    return "yuv420p10le" if bits() == 10 else "yuv420p"
+
+
 def codificacion(alto):
-    return list(CODIFICACION[alto])
+    return list((CODIFICACION_10 if bits() == 10 else CODIFICACION)[alto])
+
+
+def techo(alto):
+    return list((TECHO_10 if bits() == 10 else TECHO)[alto])
+
+
+def intermedia(alto):
+    """La codificación de lo que se vuelve a leer enseguida (una toma suelta, el montaje del que se corta un tramo): casi sin pérdida."""
+    return ["-c:v", "libx264", "-preset", "veryfast", "-crf", INTERMEDIA_CRF[alto], "-pix_fmt", pixel()]
+
+
+def grafo(texto):
+    """El grafo de filtros `texto`, escrito para 8 bits, con los bits que tocan. Lo que solo sabe trabajar con 8 (el zoom, la viñeta, el
+    grano y la cámara lenta interpolada) lo sigue haciendo: ffmpeg convierte, con tramado, antes y después."""
+    if bits() != 10:
+        return texto
+    texto = re.sub(r"format=(yuva?420p)(?![0-9a-z])", r"format=\1XX", texto).replace("XX", "10le")
+    texto = re.sub(r"overlay=(?!format)", "overlay=format=yuv420p10:", texto)
+    return re.sub(r"(lutyuv=y=\d+:u=128:v=128)", r"format=yuv420p,\1", texto)     # sus números son de 8 bits
 
 
 def salida_video(alto):
     """Opciones de vídeo de un fragmento a `alto`: codificación, píxel, techo de tasa y etiquetas de color."""
-    return [*codificacion(alto), "-pix_fmt", "yuv420p", *TECHO[alto], *COLOR_BT709]
+    return [*codificacion(alto), "-pix_fmt", pixel(), *techo(alto), *COLOR_BT709]
 
 
 def escapar_filtro(valor):
@@ -589,7 +638,7 @@ def _escribir_grafo(partes, dir=None):
     """Escribe el grafo en un script temporal (en `dir` si se da: el proyecto, no /tmp)."""
     fd, script = tempfile.mkstemp(prefix=f"grafo_{os.getpid()}_", suffix=".txt", dir=dir)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(";\n".join(partes) + "\n")
+        f.write(grafo(";\n".join(partes)) + "\n")
     return script
 
 
@@ -671,14 +720,13 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
         if n_enc:
             entrada = [*entrada, *entrada_cola(previa)]
         if rec:
-            mas, grafo = _con_recuadro(c, 2 if n_enc else 1, frames, W, H, borrar)
+            mas, encima = _con_recuadro(c, 2 if n_enc else 1, frames, W, H, borrar)
             entrada += mas
-            cad = f"{cad.removesuffix('[v0]')}[sin];{grafo};[con]{','.join(efectos or ['null'])}[v0]"
+            cad = f"{cad.removesuffix('[v0]')}[sin];{encima};[con]{','.join(efectos or ['null'])}[v0]"
         if n_enc:
             cad = con_cola(cad, 0, "1:v", n_enc, resto)
         ffmpeg([*entrada,
-            "-filter_complex", cad, "-map", "[v0]", "-an", "-r", str(FPS),
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", INTERMEDIA_CRF[alto], "-pix_fmt", "yuv420p",
+            "-filter_complex", grafo(cad), "-map", "[v0]", "-an", "-r", str(FPS), *intermedia(alto),
             *(["-threads", str(hilos["salida"])] if hilos else []),
             "-frames:v", str(todos), destino], f"{que}, toma {i + 1} ({c.get('archivo')})")
     finally:

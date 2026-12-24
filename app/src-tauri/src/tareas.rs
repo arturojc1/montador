@@ -56,6 +56,9 @@ pub struct OpcionesExportar {
     /// Sin él (una página de antes), como sale de la mezcla.
     #[serde(default)]
     pub volumen: Option<String>,
+    /// Bits por color, 8 o 10 (`BITS` de `montaje.py`). Sin él, 8.
+    #[serde(default)]
+    pub bits: Option<u8>,
 }
 
 /// ¿Es un id de segmento aceptable? `^[A-Za-z0-9_-]{1,64}$`.
@@ -97,6 +100,9 @@ pub fn validar_opciones(o: &OpcionesExportar) -> Result<(), String> {
     }
     if let Some(v) = o.volumen.as_deref().filter(|v| !VOLUMENES.contains(v)) {
         return Err(format!("volumen no válido: {v}"));
+    }
+    if let Some(b) = o.bits.filter(|b| ![8, 10].contains(b)) {
+        return Err(format!("bits no válidos: {b}"));
     }
     for (i, e) in o.extras.iter().enumerate() {
         if !EXTRAS.contains(&e.as_str()) {
@@ -185,6 +191,9 @@ pub fn orden_tarea_con(
         if let Some(v) = volumen_pedido(o) {
             nuevas.extend(["--volumen".into(), v.into()]);
         }
+        if diez_bits(o) {
+            nuevas.extend(["--bits".into(), "10".into()]);
+        }
         let pos = args.len() - 1;
         args.splice(pos..pos, nuevas);
     }
@@ -221,6 +230,11 @@ pub fn murio_sin_memoria(codigo: Option<i32>, senal: Option<i32>, marca_sin_memo
 /// El volumen al que hay que llevar la final, si no es el de la mezcla.
 fn volumen_pedido(o: &OpcionesExportar) -> Option<&str> {
     o.volumen.as_deref().filter(|v| *v != "normal")
+}
+
+/// ¿Con 10 bits por color? El sonido solo no tiene color.
+fn diez_bits(o: &OpcionesExportar) -> bool {
+    o.bits == Some(10) && o.perfil != "sonido"
 }
 
 fn nombre_volumen(v: &str) -> &str {
@@ -279,7 +293,8 @@ pub fn texto_confirmacion_final(titulo: &str, aviso_previa: bool, opciones: Opti
                 ),
                 _ => "todo el montaje".to_string(),
             };
-            let nombres: Vec<&str> = (volumen_pedido(o).map(nombre_volumen).into_iter())
+            let nombres: Vec<&str> = (diez_bits(o).then_some("10 bits por color").into_iter())
+                .chain(volumen_pedido(o).map(nombre_volumen))
                 .chain(ORDEN_EXTRAS.iter().filter(|e| o.extras.iter().any(|x| x == *e)).map(|e| nombre_extra(e)))
                 .collect();
             let con = match nombres.as_slice() {
@@ -321,6 +336,7 @@ pub fn texto_de_tarea(tipo: &str, opciones: Option<&OpcionesExportar>) -> String
                     _ => "todo el montaje".to_string(),
                 },
             ];
+            partes.extend(diez_bits(o).then(|| "10 bits".to_string()));
             partes.extend(volumen_pedido(o).map(|v| nombre_volumen(v).to_string()));
             partes.extend(ORDEN_EXTRAS.iter().filter(|e| o.extras.iter().any(|x| x == *e)).map(|e| nombre_extra(e).to_string()));
             partes.join(" · ")

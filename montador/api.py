@@ -1217,7 +1217,7 @@ class Api:
         return {"al_dia": all(t <= t_previa for t in fuentes), "previa": nombre}
 
     def tiempos_render(self):
-        """{"4k": f|null, "1080": f|null}: segundos de render por segundo de vídeo del último render de cada perfil
+        """{"4k": f|null, "1080": f|null, "4k-10": …, "1080-10": …} (los «-10», en 10 bits): segundos de render por segundo de vídeo del último render de cada perfil
         (.cache/tiempos.json, que escribe montaje.final). Lo que falte o no sea un número positivo es null."""
         try:
             with open(os.path.join(self.d, ".cache", "tiempos.json"), encoding="utf-8") as f:
@@ -1231,7 +1231,7 @@ class Api:
             v = datos.get(k)
             ok = isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v > 0
             return v if ok else None
-        return {"4k": valor("4k"), "1080": valor("1080")}
+        return {k: valor(k) for k in ("4k", "1080", "4k-10", "1080-10")}
 
     def api_estado(self):
         """{ficheros: {rel: rev}, conjuntos: {nombre: rev}}: la revisión de cada fichero que lee la página (el sondeo del

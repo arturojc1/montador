@@ -65,6 +65,7 @@ EXTRAS_HOY = ("previa", "movil", "mlt")
 EXTRAS_4K = ("copia1080", "capitulos", "miniaturas")
 # El volumen de la final (LUFS): None lo deja como sale de la mezcla. YouTube baja lo que pasa de −14 y no sube lo que no llega;
 # −23 es el de las televisiones europeas.
+BITS = (8, 10)
 VOLUMENES = {"normal": None, "youtube": -14.0, "tv": -23.0}
 MB_POR_S = {540: 2, 1080: 8, 2160: 30}      # disco estimado por segundo de vídeo y alto (con intermedias)
 
@@ -264,7 +265,7 @@ def huella(x, alto, hueco_f=0):
     if hueco_f:
         datos["transicion_f"] = hueco_f
     # el techo de tasa, el perfil y el color van en el fragmento, no en la unión
-    datos["techo"] = [render.TECHO[alto], render.COLOR_BT709]
+    datos["techo"] = [render.techo(alto), render.COLOR_BT709]
     return hashlib.sha256(json.dumps(datos, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -289,7 +290,7 @@ def render_segmento(d, x, alto, hoja=False, hueco_f=0, aparte=False, orden=None)
     para no pisar la caché del montaje. `orden`: (i, n) del segmento entre los que se renderizan, para el registro.
     -> {ruta, dur_s (sin la transición), pico_db, reutilizado, hoja, frames (sin la transición), hueco_f, avisos}."""
     sid = x["seg"]["id"]
-    nombre = f"{sid}_{alto}" + ("_aparte" if aparte else "")
+    nombre = f"{sid}_{alto}" + ("_aparte" if aparte else "") + ("_10b" if render.bits() == 10 else "")
     salida = os.path.join(d, "previas", "segmentos", f"{nombre}.mp4")
     cache = os.path.join(d, ".cache", "segmentos", f"{nombre}.json")
     h = huella(x, alto, hueco_f)
@@ -516,7 +517,7 @@ def _unir_filtro(rutas, frames, tmp, alto, total_f, progreso, techo, codif, dir_
     try:
         extra = COLOR_BT709 if alto in (1080, 2160) else []
         render.ffmpeg(cmd + ["-filter_complex_script", script, "-map", "[vout]", "-map", "[aout]",
-                             "-r", str(FPS), *(codif or render.codificacion(alto)), "-pix_fmt", "yuv420p", *techo,
+                             "-r", str(FPS), *(codif or [*render.codificacion(alto), "-pix_fmt", render.pixel()]), *techo,
                              *extra, *render.AUDIO, "-frames:v", str(total_f), "-map_chapters", "-1",
                              "-movflags", "+faststart", tmp], "unión de los segmentos",
                       progreso=_avance(progreso, total_f / FPS))
@@ -855,6 +856,10 @@ def aviso_final_incompleto(rutas, salida=None, perfil=None):
     return texto
 
 
+def clave_tiempo(perfil):
+    return perfil + ("-10" if render.bits() == 10 else "")
+
+
 def _guardar_tiempo(d, perfil, segundos_render, dur_s):
     """.cache/tiempos.json: {perfil: segundos de render por segundo de vídeo} de la última final completa que
     renderizó todos sus segmentos. Mide el máster (segmentos y unión); los extras (copia 1080p, previa, móvil, mlt,
@@ -1024,7 +1029,7 @@ def _recortar(origen, tmp, off_f, dur_f, alto, techo, progreso):
             f"afade=t=out:st={ini + max(dur - FADE_BORDE_S, 0):.3f}:d={FADE_BORDE_S}")
     extra = COLOR_BT709 if alto in (1080, 2160) else []
     render.ffmpeg(["-i", origen, "-ss", f"{off_f / FPS:.3f}", "-t", f"{dur:.3f}", "-af", fade,
-                   *render.codificacion(alto), "-pix_fmt", "yuv420p", *techo, *extra, *render.AUDIO, "-r", str(FPS),
+                   *render.codificacion(alto), "-pix_fmt", render.pixel(), *techo, *extra, *render.AUDIO, "-r", str(FPS),
                    "-map_chapters", "-1", "-movflags", "+faststart", tmp], "recorte del tramo",
                   progreso=_avance(progreso, dur))
 
@@ -1036,8 +1041,16 @@ def _un_segmento(origen, tmp, dur_f, progreso):
                   "segmento suelto", progreso=_avance(progreso, dur_f / FPS))
 
 
-def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None, perfil=None, alcance=None,
-          extras=None, volumen=None):
+def final(d, confirmado=False, bits=8, perfil=None, **opciones):
+    """La versión final (ver `_final`), con `bits` por color: 8 (H.264) o 10 (HEVC). El sonido solo no tiene color."""
+    if bits not in BITS:
+        raise ValueError(f"bits no válidos: {bits!r} (vale {' o '.join(map(str, BITS))})")
+    with render.a_bits(8 if perfil == "sonido" else bits):
+        return _final(d, confirmado, perfil=perfil, **opciones)
+
+
+def _final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None, perfil=None, alcance=None,
+           extras=None, volumen=None):
     """La versión final en Montajes/<título>/ («<título> vN» siguiente libre). Se niega sin `confirmado`.
     `perfil`: "1080" (None) o "4k": el alto del máster; o "sonido": solo el sonido, en un .m4a, con los extras de EXTRAS_SONIDO. `extras`: de EXTRAS; None = previa, móvil y .mlt (lo de
     hoy) y, con perfil "4k", copia 1080p, capítulos y miniaturas. `copia1080` se ignora con el perfil 1080.
@@ -1070,7 +1083,7 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
     solo_sonido = nombre_perfil == "sonido"
     if solo_sonido:
         extras = [e for e in extras if e in EXTRAS_SONIDO]
-    alto, techo = PERFILES[nombre_perfil]["alto"], PERFILES[nombre_perfil]["techo"]
+    alto, techo = PERFILES[nombre_perfil]["alto"], render.techo(PERFILES[nombre_perfil]["alto"])
     p = proyecto.cargar(d)
     titulo = p["titulo"]
     plan = plan_alcance(p, frames_linea(d, p) if alcance["tipo"] != "todo" else (), alcance)
@@ -1117,7 +1130,7 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
             progreso({"paso": "unir"})
         interm = os.path.join(d, ".cache", "tramo.mp4")
         lista, _, tmp_interm = unir(d, p_unir, segs, interm, alto, progreso, techo=(),
-                                    codif=["-c:v", "libx264", "-preset", "veryfast", "-crf", render.INTERMEDIA_CRF[alto]])
+                                    codif=render.intermedia(alto))
         total_f = plan["dur_f"]
         tmp = render.temporal_junto(maestro)
         try:
@@ -1161,7 +1174,7 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
                 progreso({"paso": extra})
             if extra == "copia1080":
                 recodificar(rutas["final"], rutas["copia1080"], 1920, 1080,
-                            render.CODIFICACION[1080] + PERFILES["1080"]["techo"] + COLOR_BT709, None,
+                            render.CODIFICACION[1080] + render.TECHO[1080] + COLOR_BT709, None,
                             progreso=progreso, total_s=total_s)
             elif extra in ("previa", "movil"):
                 recodificar(rutas["final"], rutas[extra], *(PREVIA if extra == "previa" else MOVIL),
@@ -1208,7 +1221,7 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
         # solo una final completa y sin segmentos sacados de la caché: con alguno reutilizado el tiempo sería de
         # menos trabajo y falsearía la estimación del diálogo
         if not parcial and not solo_sonido and not any(i["reutilizado"] for _, i in segs):
-            _guardar_tiempo(d, nombre_perfil, seg_render, total_s)
+            _guardar_tiempo(d, clave_tiempo(nombre_perfil), seg_render, total_s)
     except OSError:
         pass                                # el tiempo es solo una estimación: no estropea una final hecha
     _terminado(t0, rutas["final"])

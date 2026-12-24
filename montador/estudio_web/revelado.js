@@ -117,7 +117,7 @@ function revSecciones(xs) {
     t.textContent = texto(r.ev || 0);
     const cambiar = v => { i.value = String(v); t.textContent = texto(v); revElegir(x, { perfil: r.perfil, ...(v ? { ev: v } : {}) }); poner(); };
     i.addEventListener("input", () => cambiar(Number(i.value)));
-    const fila = insFila("Exposición en cámara", i, t);
+    const fila = insFila("Exposición (EV)", i, t);
     fila.title = "En pasos de diafragma, sobre lo que grabó la cámara: hacia abajo recupera cielos que parecían quemados. Doble clic: 0";
     fila.addEventListener("dblclick", () => { if (!ocupado) cambiar(0); });
     hijos.push(fila);
