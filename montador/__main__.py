@@ -151,12 +151,14 @@ def _evento(obj):
     print(json.dumps(obj, ensure_ascii=False), flush=True)
 
 
+def _cancelar(*_):
+    raise KeyboardInterrupt
+
+
 def _con_progreso(args, tarea):
     """Con --progreso: una línea JSON por evento en stdout y, al final, {"resultado": …} o {"error": …} (salida 1).
     SIGTERM cancela: se corta el ffmpeg en curso y se da el error «cancelado»."""
-    def cancelar(*_):
-        raise KeyboardInterrupt
-    anterior = signal.signal(signal.SIGTERM, cancelar)
+    anterior = signal.signal(signal.SIGTERM, _cancelar)
     mensaje_anterior = render.MENSAJE
     render.MENSAJE = lambda texto: _evento({"mensaje": texto})
     ultima_memoria = [float("-inf")]
@@ -1259,8 +1261,12 @@ def construir_parser():
 
 def main(argv=None):
     args = construir_parser().parse_args(argv)
+    anterior = signal.signal(signal.SIGTERM, _cancelar)          # parar con kill corta también el ffmpeg en curso y borra lo que deja a medias
     try:
         return args.func(args) or 0
+    except KeyboardInterrupt:
+        print("montador: cancelado", file=sys.stderr)
+        return 130
     except (FileExistsError, FileNotFoundError, NotADirectoryError, ValueError, RuntimeError) as e:
         print(f"montador: error: {e}", file=sys.stderr)
         return 1
@@ -1276,6 +1282,8 @@ def main(argv=None):
         ultima = (detalle.strip().splitlines() or [""])[-1]
         print(f"montador: error: falló {e.cmd[0]} ({ultima or f'código {e.returncode}'})", file=sys.stderr)
         return 1
+    finally:
+        signal.signal(signal.SIGTERM, anterior)
     return 0
 
 

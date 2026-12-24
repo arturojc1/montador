@@ -1302,8 +1302,10 @@ class TestMontaje(unittest.TestCase):
         tomas[0]["comentario"], tomas[0]["volumen_db"] = "nota", -6      # lo que no se ve tampoco
         self.assertEqual(renderiza(tomas), (n, []))
         tomas[0]["color"] = {"exposicion": 0.3}
+        tomas[0]["titulo"] = {"texto": "Hola"}
         hechas, video = renderiza(tomas)
         self.assertEqual((hechas, len(video)), (n - 1, 1))
+        self.assertEqual({os.path.splitext(f)[1] for f in os.listdir(render.carpeta_piezas(d))}, {".mp4"})     # ni el texto ni nada a medias
         # si se corta a medias, sigue donde iba
         shutil.rmtree(render.carpeta_piezas(d))
         real, vistas = render._toma_intermedia, []
@@ -2113,11 +2115,12 @@ class TestAlto2160(unittest.TestCase):
                 render._toma_intermedia(0, c, 100, 3840, 2160, 2160, "i.mp4", "t", 5, None, pieza)
                 render._toma_intermedia(0, c, 100, 1920, 1080, 1080, "i.mp4", "t", 5, None, pieza)
         cola4k, cola1080, pieza4k, pieza1080 = cap
-        for cmd, hilos in ((cola4k, ["2", "3"]), (pieza4k, ["2", "6", "6"])):
+        for cmd, hilos in ((cola4k, ["2", "3"]), (pieza4k, ["2", "6", "2"])):
             self.assertEqual(cmd[:4], ["-hwaccel", "vaapi", "-threads", "2"])
             self.assertEqual([cmd[k + 1] for k, x in enumerate(cmd) if x == "-threads"], hilos)
+        self.assertNotIn("-threads", cola1080)
+        self.assertEqual([pieza1080[k + 1] for k, x in enumerate(pieza1080) if x == "-threads"], ["2"])      # solo la cola
         for cmd in (cola1080, pieza1080):
-            self.assertNotIn("-threads", cmd)
             self.assertNotIn("-hwaccel", cmd)
         self.assertEqual([pieza4k[k + 1] for k, x in enumerate(pieza4k) if x == "-frames:v"], ["100", "5"])
 
