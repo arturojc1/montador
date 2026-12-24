@@ -464,7 +464,7 @@ def _opciones_color(q):
     q.add_argument("--zona", action="append", nargs="+", metavar=("FORMA", "CAMPO=N"),
                    help=f"ajusta solo una parte de la imagen: {', '.join(color.FORMAS_ZONA)}. Dónde, en %% de lo que se ve: x=N, y=N (el centro; 50), ancho=N, "
                         "alto=N, giro=N (grados), borde=N (suavidad); «invertir» la cambia por lo de fuera. Un degradado va de arriba (entra) abajo "
-                        f"en `alto`. Qué se le hace: {', '.join(k + '=N' for k in color.ZONA_AJUSTES)}. Hasta 3 veces; sustituye a las que hubiera («ninguna» las quita)")
+                        f"en `alto`. Qué se le hace: {', '.join(k + '=N' for k in color.ZONA_HACE)}. Hasta 3 veces; sustituye a las que hubiera («ninguna» las quita)")
     q.add_argument("--por-tonos", action="append", nargs=2, metavar=("QUÉ", "PUNTOS"),
                    help='cambia el tono, la saturacion o la luz de cada color según su tono: puntos «x,v» con x de 0 a 1 (rojo 0, verde '
                         '0.33, azul 0.67) y v de -1 a 1: saturacion "0.33,0 0.6,0.5 0.8,0" (o «ninguna»)')

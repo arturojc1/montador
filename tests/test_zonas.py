@@ -140,6 +140,9 @@ class ParidadPagina(unittest.TestCase):
         c = js("COLOR", 0)
         self.assertEqual({k: tuple(v) for k, v in c["ZONA_CAMPOS"].items()}, color.ZONA_CAMPOS)
         self.assertEqual((tuple(c["ZONA_AJUSTES"]), c["MAX_ZONAS"], tuple(c["FUERA_DE_LUT"])), (color.ZONA_AJUSTES, color.MAX_ZONAS, color.FUERA_DE_LUT))
+        self.assertEqual((c["DESENFOQUE"], tuple(c["PIXEL"]), {k: tuple(v) for k, v in c["ZONA_TAPAR"].items()}, tuple(c["ALREDEDOR"])), (color.DESENFOQUE, color.PIXEL, color.ZONA_TAPAR, color.ALREDEDOR))
+        self.assertEqual((c["LINEAS_NEBLINA"], c["LINEAS_LUZ"], tuple(c["NEBLINA"]), c["CLARIDAD_SUAVE"], tuple(c["RESPLANDOR"]), c["RADIOS"]),
+                         (color.LINEAS_NEBLINA, color.LINEAS_LUZ, color.NEBLINA, color.CLARIDAD_SUAVE, color.RESPLANDOR, color.RADIOS))
 
 
 if __name__ == "__main__":

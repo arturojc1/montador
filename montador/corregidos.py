@@ -356,7 +356,8 @@ def _filtros_video(d, e, cor, desde_s, entrada, ligero, borrar, hasta_s=None):
         vf.append(optica.filtro_mover(o, borrar[-1], pw, render.FPS))
     if r:
         vf += velocidad.parada(r, round((r["salida_s"] - r["entrada_s"]) / v * render.FPS), round((r["entrada_s"] - desde_s) / v * render.FPS))
-    vf += color.filtros(color.con_lut(d, c), ph, esquina, _visto(pw, ph, esquina))
+    visto = _visto(pw, ph, esquina)
+    vf += color.filtros(color.con_lut(d, c), round(ph * visto[1]), esquina, visto)
     if en:
         dura = (en["salida_s"] - en["entrada_s"]) / v
         avance = f"((in-1)/{render.FPS}-{(en['entrada_s'] - desde_s) / v:.4f})/{dura:.4f}"
@@ -409,7 +410,7 @@ def hacer_foto(d, fid, c, fondo=None):
                 detras = [*([fotos.GIRO[fondo].rstrip(",")] if fondo else []), f"scale={pw}:{ph}:flags=lanczos,setsar=1,format=gbrp",
                           *([encuadre.difuminado(pw, ph, 1920, 1080, rgb=True)] if (pw, ph) != (1920, 1080) else [])]
             _ffmpeg(destino, ["-i", vista, "-frames:v", "1", "-vf",
-                              ",".join((color.filtros_foto(color.con_lut(d, color.limpio(c)), 900) if c else []) + detras + ["format=yuvj420p"]), "-q:v", "3", "-update", "1"])
+                              ",".join((color.filtros_foto(color.con_lut(d, color.limpio(c)), render.dimensiones(vista)[1]) if c else []) + detras + ["format=yuvj420p"]), "-q:v", "3", "-update", "1"])
             _podar(os.path.dirname(destino), destino)
     return {"ruta": rel}
 

@@ -5,10 +5,11 @@
 const COLOR = {
   RANGOS: { exposicion: [-2, 2], contraste: [-100, 100], luces: [-100, 100], sombras: [-100, 100], temperatura: [-100, 100],
     tinte: [-100, 100], saturacion: [-100, 100], intensidad: [-100, 100], nitidez: [0, 100], ruido: [0, 100],
-    vineta: [0, 100], grano: [0, 100], parpadeo: [0, 100] },
+    vineta: [0, 100], grano: [0, 100], parpadeo: [0, 100], neblina: [0, 100], claridad: [-100, 100], resplandor: [0, 100] },
   RUEDAS: ["sombras", "medios", "luces"],
   CANALES: ["rojo", "verde", "azul"],
-  FUERA_DE_LUT: ["nitidez", "ruido", "vineta", "grano", "parpadeo", "zonas"],
+  FUERA_DE_LUT: ["nitidez", "ruido", "vineta", "grano", "parpadeo", "zonas", "neblina", "claridad", "resplandor"],
+  ALREDEDOR: ["neblina", "claridad", "resplandor"],
   MAX_PUNTOS: 8,
   CURVAS_TONO: ["tono", "saturacion", "luz"],
   GIRO_CURVA: 60,
@@ -20,6 +21,10 @@ const COLOR = {
   MAX_ZONAS: 3,
   ZONA_CAMPOS: { x: [-20, 120, 50], y: [-20, 120, 50], ancho: [2, 200, 40], alto: [2, 200, 60], giro: [-180, 180, 0], borde: [0, 100, 50] },
   ZONA_AJUSTES: ["exposicion", "contraste", "luces", "sombras", "temperatura", "tinte", "saturacion", "intensidad"],
+  ZONA_TAPAR: { desenfoque: [0, 100], pixelar: [0, 100] },
+  DESENFOQUE: 0.045, PIXEL: [0.01, 0.07],                     // como en color.py, igual que todo lo de aquí abajo
+  LINEAS_NEBLINA: 54, LINEAS_LUZ: 136, NEBLINA: [0.8, 0.7, 0.25], CLARIDAD_SUAVE: 0.156, RESPLANDOR: [0.55, 1.5],
+  RADIOS: { neblina: 2.5, claridad: 5, resplandor: 6 },
   LOOKS: {
     cine: { nombre: "Cine", color: { contraste: 14, saturacion: -8, luces: -12, ruedas: { sombras: [0.18, -0.16, 0], luces: [-0.14, 0.12, 0] } } },
     calido: { nombre: "Cálido", color: { temperatura: 28, contraste: 6, intensidad: 15 } },
@@ -232,7 +237,8 @@ function aplicarTabla(t, ent, sal) {
 function colorHace(q) { return COLOR.COLOR_EFECTOS.some(k => q[k]); }
 
 /** Si una zona cambia algo. */
-function zonaHace(z) { return COLOR.ZONA_AJUSTES.some(k => z[k]); }
+function zonaHace(z) { return COLOR.ZONA_AJUSTES.some(k => z[k]) || zonaTapa(z); }
+function zonaTapa(z) { return Object.keys(COLOR.ZONA_TAPAR).some(k => z[k]); }
 
 /** La corrección sin lo neutro (como color.limpio), para saber si queda algo. */
 function limpiarColor(c) {
@@ -335,6 +341,149 @@ function aplicarZona(t, px, ancho, m, pesos) {
       const w = pesos[p];
       if (w) for (let q = 0; q < 3; q++) px[o + i + q] += (fila[i + q] - px[o + i + q]) * w;
     }
+  }
+}
+
+/** Tapa lo de dentro de la zona `z` (desenfocado o a cuadros), después de sus ajustes de color (`t`, su tabla, o null), como color._zona. */
+function taparZona(t, px, ancho, m, pesos, z) {
+  const n = m.w * m.h, alto = Math.round(m.h * vistoDe(m)[1]), sal = [0, 1, 2].map(() => new Float32Array(n)), fila = new Uint8ClampedArray(m.w * 4);
+  for (let y = 0, p = 0; y < m.h; y++) {
+    const o = ((y + m.y) * ancho + m.x) * 4, de = px.subarray(o, o + m.w * 4), f = t ? aplicarTabla(t, de, fila) : de;
+    for (let x = 0; x < m.w; x++, p++) for (let q = 0; q < 3; q++) sal[q][p] = f[x * 4 + q];
+  }
+  if (z.desenfoque) for (const q of sal) difuminar(q, m.w, m.h, Math.max(COLOR.DESENFOQUE * z.desenfoque / 100 * alto, 0.3));
+  if (z.pixelar) {
+    const L = Math.max(Math.floor((COLOR.PIXEL[0] + COLOR.PIXEL[1] * z.pixelar / 100) * alto + 0.5), 2);
+    for (const q of sal) for (let y0 = 0; y0 < m.h; y0 += L) for (let x0 = 0; x0 < m.w; x0 += L) {
+      const y1 = Math.min(y0 + L, m.h), x1 = Math.min(x0 + L, m.w);
+      let s = 0;
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) s += q[y * m.w + x];
+      s /= (y1 - y0) * (x1 - x0);
+      for (let y = y0; y < y1; y++) q.fill(s, y * m.w + x0, y * m.w + x1);
+    }
+  }
+  for (let y = 0, p = 0; y < m.h; y++) for (let x = 0, i = ((y + m.y) * ancho + m.x) * 4; x < m.w; x++, p++, i += 4) {
+    const w = pesos[p];
+    if (w) for (let q = 0; q < 3; q++) px[i + q] += (sal[q][p] - px[i + q]) * w;
+  }
+}
+
+/** Desenfoca el plano `v` de w×h en el sitio: tres medias seguidas, que dan casi una campana de `sigma`. Los bordes se repiten. */
+function difuminar(v, w, h, sigma) {
+  const ideal = Math.sqrt(4 * sigma * sigma + 1), a = Math.floor(ideal) - (Math.floor(ideal) % 2 ? 0 : 1);
+  const n = Math.round((12 * sigma * sigma - 3 * a * a - 12 * a - 9) / (-4 * a - 4)), linea = new Float32Array(Math.max(w, h));
+  const pasar = (o, paso, largo, r) => {
+    for (let i = 0; i < largo; i++) linea[i] = v[o + i * paso];
+    let s = 0;
+    for (let i = -r; i <= r; i++) s += linea[Math.min(Math.max(i, 0), largo - 1)];
+    for (let i = 0; i < largo; i++) {
+      v[o + i * paso] = s / (2 * r + 1);
+      s += linea[Math.min(i + r + 1, largo - 1)] - linea[Math.max(i - r, 0)];
+    }
+  };
+  for (let k = 0; k < 3; k++) {
+    const r = ((k < n ? a : a + 2) - 1) / 2;
+    if (r < 1) continue;
+    for (let y = 0; y < h; y++) pasar(y * w, 1, w, r);
+    for (let x = 0; x < w; x++) pasar(x, w, h, r);
+  }
+}
+
+// --- lo que mira alrededor de cada punto: neblina, claridad y resplandor ------------------------------------------------------
+
+/** La imagen `m` en pequeño, con `lineas` líneas en lo que se ve: {w, h, v: un plano por cada función de `que`(r, g, b)}, de 0 a 1. */
+function enPequeno(px, ancho, m, lineas, que) {
+  const h = Math.round(lineas / vistoDe(m)[1] / 2) * 2, w = Math.max(Math.round(m.w * h / m.h / 2) * 2, 2), v = que.map(() => new Float32Array(w * h));
+  // cada punto es la media de los que tapa, contando los del borde por la parte que entra
+  const tramos = (n, de) => Array.from({ length: n }, (_, i) => {
+    const a = i * de / n, b = (i + 1) * de / n, r = [];
+    for (let k = Math.floor(a); k < Math.min(Math.ceil(b - 1e-9), de); k++) r.push([k, (Math.min(b, k + 1) - Math.max(a, k)) / (b - a)]);
+    return r;
+  });
+  const xs = tramos(w, m.w), ys = tramos(h, m.h);
+  for (let y = 0, p = 0; y < h; y++) for (let x = 0; x < w; x++, p++) {
+    let r = 0, g = 0, b = 0;
+    for (const [j, pj] of ys[y]) for (const [i, pi] of xs[x]) {
+      const o = ((j + m.y) * ancho + i + m.x) * 4, k = pj * pi / 255;
+      r += px[o] * k; g += px[o + 1] * k; b += px[o + 2] * k;
+    }
+    que.forEach((f, q) => { v[q][p] = f(r, g, b); });
+  }
+  return { w, h, v };
+}
+
+/** Recorre la imagen `m` dando a `hacer(i, vs)` el sitio de cada punto en `px` y lo que vale ahí cada plano de `c` (ver enPequeno), sin escalones. */
+function conAmpliada(c, ancho, m, hacer) {
+  const vs = new Float32Array(c.v.length), n = c.v.length, X = [];
+  for (let x = 0; x < m.w; x++) {
+    const u = Math.min(Math.max((x + 0.5) * c.w / m.w - 0.5, 0), c.w - 1), a = Math.min(Math.floor(u), c.w - 2);
+    X.push([a, u - a]);
+  }
+  for (let y = 0; y < m.h; y++) {
+    const u = Math.min(Math.max((y + 0.5) * c.h / m.h - 0.5, 0), c.h - 1), b = Math.min(Math.floor(u), c.h - 2), t = u - b, o = b * c.w;
+    for (let x = 0, i = ((y + m.y) * ancho + m.x) * 4; x < m.w; x++, i += 4) {
+      const a = o + X[x][0], s = X[x][1];
+      for (let q = 0; q < n; q++) {
+        const v = c.v[q], p = v[a] + (v[a + 1] - v[a]) * s, r = v[a + c.w] + (v[a + c.w + 1] - v[a + c.w]) * s;
+        vs[q] = p + (r - p) * t;
+      }
+      hacer(i, vs);
+    }
+  }
+}
+
+/** Aplica «neblina», «claridad» o «resplandor» con su valor a los píxeles `px` de la imagen `m`. Como color._alrededor. */
+function aplicarAlrededor(clave, valor, px, ancho, m) {
+  const k = valor / 100, [LR, LG, LB] = COLOR.LUMA;
+  if (clave === "neblina") {
+    const [quita, techo, luz] = COLOR.NEBLINA, c = enPequeno(px, ancho, m, COLOR.LINEAS_NEBLINA, [(r, g, b) => Math.min(r, g, b)]), v = c.v[0], e = new Float32Array(v.length);
+    for (let y = 0, p = 0; y < c.h; y++) for (let x = 0; x < c.w; x++, p++) {           // lo más oscuro de los de al lado
+      let n = 1;
+      for (let j = Math.max(y - 1, 0); j <= Math.min(y + 1, c.h - 1); j++) for (let i = Math.max(x - 1, 0); i <= Math.min(x + 1, c.w - 1); i++) n = Math.min(n, v[j * c.w + i]);
+      e[p] = n;
+    }
+    difuminar(e, c.w, c.h, COLOR.RADIOS.neblina);
+    c.v[0] = e.map(x => 1 - quita * k * Math.min(x, techo));
+    const sube = new Uint8ClampedArray(1024);
+    for (let i = 0; i < 1024; i++) sube[i] = 255 * Math.pow(i / 1023, 1 - luz * k);
+    conAmpliada(c, ancho, m, (i, [t]) => { for (let q = 0; q < 3; q++) px[i + q] = sube[Math.max(1023 - (255 - px[i + q]) * 1023 / 255 / t, 0) | 0]; });
+    return;
+  }
+  if (clave === "claridad") {
+    const luma = (r, g, b) => LR * r + LG * g + LB * b, c = enPequeno(px, ancho, m, COLOR.LINEAS_LUZ, [luma]);
+    difuminar(c.v[0], c.w, c.h, COLOR.RADIOS.claridad);
+    conAmpliada(c, ancho, m, (i, [y]) => {
+      const d = luma(px[i], px[i + 1], px[i + 2]) / 255 - y, s = d / (1 + Math.abs(d) / COLOR.CLARIDAD_SUAVE) * k * 255;
+      px[i] += s; px[i + 1] += s; px[i + 2] += s;
+    });
+    return;
+  }
+  const [desde, curva] = COLOR.RESPLANDOR, f = v => Math.pow(Math.min(Math.max((v - desde) / (1 - desde), 0), 1), curva);
+  const c = enPequeno(px, ancho, m, COLOR.LINEAS_LUZ, [r => f(r), (r, g) => f(g), (r, g, b) => f(b)]);
+  for (const v of c.v) difuminar(v, c.w, c.h, COLOR.RADIOS.resplandor);
+  conAmpliada(c, ancho, m, (i, vs) => { for (let q = 0; q < 3; q++) px[i + q] += (255 - px[i + q]) * vs[q] * k; });
+}
+
+/** La corrección `c` en los píxeles `px` (de `ancho` por fila) de la imagen `m`, en el orden de color.filtros y sin la viñeta. `tabla`: la de su
+ *  color, o null; `zonas`: quien las pone (con lo que ya tenga calculado). */
+function corregirImagen(px, ancho, m, c, tabla = tieneColor(c) ? tablaColor(c) : null, zonas = () => ponerZonas(px, ancho, m, c.zonas || [])) {
+  if (c.neblina) aplicarAlrededor("neblina", c.neblina, px, ancho, m);
+  // por filas de la imagen: las bandas negras se quedan negras
+  if (tabla) for (let y = m.y; y < m.y + m.h; y++) { const f = px.subarray((y * ancho + m.x) * 4, (y * ancho + m.x + m.w) * 4); aplicarTabla(tabla, f, f); }
+  if (c.claridad) aplicarAlrededor("claridad", c.claridad, px, ancho, m);
+  zonas();
+  if (c.resplandor) aplicarAlrededor("resplandor", c.resplandor, px, ancho, m);
+  return px;
+}
+
+/** Pone una zona detrás de otra. `peso` y `tabla` dan los pesos de una zona y la tabla de sus ajustes: por defecto, calculándolos. */
+function ponerZonas(px, ancho, m, zonas, peso = z => pesosZona(z, m), tabla = tablaColor) {
+  for (const z of zonas) {
+    const ajustes = {};
+    for (const k of COLOR.ZONA_AJUSTES) if (z[k]) ajustes[k] = z[k];
+    const t = Object.keys(ajustes).length ? tabla(ajustes) : null;
+    if (zonaTapa(z)) taparZona(t, px, ancho, m, peso(z), z);
+    else if (t) aplicarZona(t, px, ancho, m, peso(z));
   }
 }
 

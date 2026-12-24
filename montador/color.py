@@ -18,6 +18,9 @@ El campo `color` de un trozo o de una foto es un dict con solo lo que no es neut
   lut, lut_pct         el nombre de una LUT del proyecto (luts/<nombre>.cube) y su intensidad; va la última
   vineta               0 a 100: oscurece los bordes (no va en la LUT: depende del sitio)
   nitidez, ruido, grano   0 a 100: enfoque, reducción de ruido y grano de película (no van en la LUT)
+  neblina              0 a 100: quita el velo blanco de la distancia (mira lo clara que es cada zona; no va en la LUT)
+  claridad             −100 a 100: el contraste de lo mediano, sin tocar los bordes grandes; en negativo, suaviza (no va en la LUT)
+  resplandor           0 a 100: lo muy claro derrama luz alrededor (no va en la LUT)
   parpadeo             0 a 100: iguala la luz de cada fotograma con la de los siguientes, para los timelapses que parpadean (no va en la LUT)
 
 Para aplicar una corrección con `lut` hay que saber dónde está el fichero: `con_lut(d, c)` añade su ruta en `lut_ruta`, un campo
@@ -38,7 +41,8 @@ from . import biblioteca
 RANGOS = {"exposicion": (-2.0, 2.0), "contraste": (-100.0, 100.0), "luces": (-100.0, 100.0),
           "sombras": (-100.0, 100.0), "temperatura": (-100.0, 100.0), "tinte": (-100.0, 100.0),
           "saturacion": (-100.0, 100.0), "intensidad": (-100.0, 100.0), "nitidez": (0.0, 100.0), "ruido": (0.0, 100.0),
-          "vineta": (0.0, 100.0), "grano": (0.0, 100.0), "parpadeo": (0.0, 100.0)}
+          "vineta": (0.0, 100.0), "grano": (0.0, 100.0), "parpadeo": (0.0, 100.0), "neblina": (0.0, 100.0), "claridad": (-100.0, 100.0),
+          "resplandor": (0.0, 100.0)}
 RUEDAS = ("sombras", "medios", "luces")
 CANALES = ("rojo", "verde", "azul")
 MAX_PUNTOS = 8
@@ -60,6 +64,8 @@ FORMAS_ZONA = ("circulo", "rectangulo", "degradado")
 ZONA_CAMPOS = {"x": (-20.0, 120.0, 50.0), "y": (-20.0, 120.0, 50.0), "ancho": (2.0, 200.0, 40.0), "alto": (2.0, 200.0, 60.0),
                "giro": (-180.0, 180.0, 0.0), "borde": (0.0, 100.0, 50.0)}
 ZONA_AJUSTES = ("exposicion", "contraste", "luces", "sombras", "temperatura", "tinte", "saturacion", "intensidad")
+ZONA_TAPAR = {"desenfoque": (0.0, 100.0), "pixelar": (0.0, 100.0)}       # y estos, que solo hay en las zonas: tapan lo de dentro
+ZONA_HACE = ZONA_AJUSTES + tuple(ZONA_TAPAR)
 # los aspectos son correcciones ya hechas, con los mismos parámetros
 LOOKS = {
     "cine": {"nombre": "Cine", "color": {"contraste": 14, "saturacion": -8, "luces": -12, "ruedas": {
@@ -74,7 +80,8 @@ LOOKS = {
     "bn": {"nombre": "Blanco y negro", "color": {"saturacion": -100, "contraste": 18}},
 }
 CAMPOS = tuple(RANGOS) + ("ruedas", "curva", "curvas", "tonos", "colores", "zonas", "look", "look_pct", "lut", "lut_pct")
-FUERA_DE_LUT = ("nitidez", "ruido", "vineta", "grano", "parpadeo", "zonas")
+ALREDEDOR = ("neblina", "claridad", "resplandor")      # los que miran lo que hay alrededor de cada punto
+FUERA_DE_LUT = ("nitidez", "ruido", "vineta", "grano", "parpadeo", "zonas") + ALREDEDOR
 CARPETA_LUTS = "luts"
 MAX_LUT = 65              # el lado de la tabla más grande que se admite
 TAMANO_LUT = 33
@@ -122,9 +129,9 @@ def _zonas_invalidas(v):
     if not isinstance(v, (list, tuple)) or len(v) > MAX_ZONAS or not all(isinstance(z, dict) for z in v):
         return f"color: zonas debe ser una lista de hasta {MAX_ZONAS} zonas"
     for z in v:
-        raros = sorted(set(map(str, z)) - {"forma", "invertir", "sigue", *ZONA_CAMPOS, *ZONA_AJUSTES})
+        raros = sorted(set(map(str, z)) - {"forma", "invertir", "sigue", *ZONA_CAMPOS, *ZONA_HACE})
         if raros:
-            return f"color: en zonas no existe {', '.join(raros)} (hay forma, invertir, {', '.join((*ZONA_CAMPOS, *ZONA_AJUSTES))})"
+            return f"color: en zonas no existe {', '.join(raros)} (hay forma, invertir, {', '.join((*ZONA_CAMPOS, *ZONA_HACE))})"
         if z.get("forma") not in FORMAS_ZONA:
             return f"color: la forma de una zona debe ser {', '.join(FORMAS_ZONA)}"
         if not isinstance(z.get("invertir", False), bool):
@@ -133,8 +140,8 @@ def _zonas_invalidas(v):
         if s is not None and not (isinstance(s, (list, tuple)) and 0 < len(s) <= MAX_SIGUE and all(isinstance(p, (list, tuple)) and len(p) == 3 and all(map(_num, p))
                                   and abs(p[1]) <= 140 and abs(p[2]) <= 140 for p in s) and all(a[0] < b[0] for a, b in zip(s, s[1:]))):
             return f"color: en zonas, sigue debe ser una lista de hasta {MAX_SIGUE} [segundo, x, y], por orden"
-        for k in (*ZONA_CAMPOS, *ZONA_AJUSTES):
-            a, b = (ZONA_CAMPOS.get(k) or RANGOS[k])[:2]
+        for k in (*ZONA_CAMPOS, *ZONA_HACE):
+            a, b = (ZONA_CAMPOS.get(k) or ZONA_TAPAR.get(k) or RANGOS[k])[:2]
             if k in z and not (_num(z[k]) and a <= z[k] <= b):
                 return f"color: en zonas, {k} debe ser un número entre {a:g} y {b:g}"
     return None
@@ -234,9 +241,9 @@ def limpio(c):
         res["colores"] = colores
     zonas = [{"forma": z["forma"], **({"invertir": True} if z.get("invertir") else {}),
               **{k: _corto(z[k]) for k, (_, _, n) in ZONA_CAMPOS.items() if k in z and _corto(z[k]) != n},
-              **{k: _corto(z[k]) for k in ZONA_AJUSTES if _corto(z.get(k, 0)) != 0},
+              **{k: _corto(z[k]) for k in ZONA_HACE if _corto(z.get(k, 0)) != 0},
               **({"sigue": [list(p) for p in z["sigue"]]} if z.get("sigue") else {})} for z in c.get("zonas") or ()]
-    zonas = [z for z in zonas if any(k in z for k in ZONA_AJUSTES)]
+    zonas = [z for z in zonas if any(k in z for k in ZONA_HACE)]
     if zonas:
         res["zonas"] = zonas
     for k in ("look", "lut"):
@@ -754,17 +761,70 @@ def peso_zona(z, visto=(1.0, 1.0), tope=255, veces=(1, 1)):
 
 
 def _zona(z, visto, fmt, alto=0):
-    """El filtro de una zona sobre una imagen en `fmt` (gbrp o gbrp10le): la mezcla de la imagen con ella misma corregida. La máscara se
-    calcula una vez, con el primer fotograma; si la zona se mueve, se calcula mayor y se va eligiendo qué parte de ella toca."""
+    """El filtro de una zona sobre una imagen en `fmt` (gbrp o gbrp10le), con `alto` líneas a la vista: la mezcla de la imagen con ella misma
+    corregida, desenfocada o pixelada. La máscara se calcula una vez, con el primer fotograma; si la zona se mueve, se calcula mayor y se va
+    eligiendo qué parte de ella toca."""
     a, b, r, m, c = (f"[z{next(_ZONAS)}]" for _ in range(5))
     gris, tope = ("gray10le", 1023) if fmt == "gbrp10le" else ("gray", 255)
-    tabla = lut({k: z[k] for k in ZONA_AJUSTES if k in z})
+    ajustes = {k: z[k] for k in ZONA_AJUSTES if k in z}
+    hace = [f"lut3d=file='{lut(ajustes)}':interp=tetrahedral"] if ajustes else []
+    if z.get("desenfoque"):
+        hace.append(f"gblur=sigma={max(DESENFOQUE * z['desenfoque'] / 100 * alto, 0.3):.3f}:steps=2")
+    if z.get("pixelar"):
+        hace.append("pixelize=w={0}:h={0}".format(lado_pixel(z["pixelar"], alto)))
     if z.get("mueve"):
         mascara = _mascara_movil(z, visto, tope, 2 if alto > 1200 else 1)
     else:
         mascara = f"geq=lum='{peso_zona(z, visto, tope)}'"
     return (f"split=3{a}{b}{r};{r}trim=end_frame=1,format={gris},{mascara},mergeplanes=0x000000:{fmt}{m};"
-            f"{b}lut3d=file='{tabla}':interp=tetrahedral{c};{a}{c}{m}maskedmerge")
+            f"{b}{','.join(hace)}{c};{a}{c}{m}maskedmerge")
+
+
+DESENFOQUE = 0.045        # el radio (sigma) del desenfoque al máximo, en partes del alto que se ve
+PIXEL = (0.01, 0.07)      # el lado de los cuadros al pixelar: con nada y lo que crece hasta el máximo, igual
+
+
+def lado_pixel(pct, alto):
+    return max(int((PIXEL[0] + PIXEL[1] * pct / 100) * alto + 0.5), 2)
+
+
+# Lo que mira alrededor de cada punto se mide en pequeño, a unas líneas fijas de lo que se ve, y se amplía: cuesta poco y sale igual a cualquier
+# resolución. color.js hace las mismas cuentas.
+LINEAS_NEBLINA, LINEAS_LUZ = 54, 136
+NEBLINA = (0.8, 0.7, 0.25)                  # cuánto velo se quita al máximo; desde qué claridad ya no se quita más; la luz que se devuelve
+CLARIDAD_SUAVE = 0.156                      # las diferencias mayores que esto (el borde de un monte con el cielo) cuentan cada vez menos: sin halos
+RESPLANDOR = (0.55, 1.5)                    # desde qué claridad se derrama, y con qué curva
+RADIOS = {"neblina": 2.5, "claridad": 5.0, "resplandor": 6.0}        # en líneas de las de arriba
+
+
+def _reducida(lineas, visto):
+    return f"scale=-2:{round(lineas / visto[1] / 2) * 2}:flags=area"
+
+
+def _alrededor(clave, valor, visto, fmt):
+    """El filtro de «neblina», «claridad» o «resplandor» sobre una imagen en `fmt` (gbrp o gbrp10le)."""
+    gris, tope = ("gray10le", 1023) if fmt == "gbrp10le" else ("gray", 255)
+    a, b, c, d, e, f, g = (f"[a{next(_ZONAS)}]" for _ in range(7))
+    k, suave = valor / 100, f"gblur=sigma={RADIOS[clave]:g}:steps=2"
+    if clave == "neblina":
+        # el velo es claro y sin color: donde ni el canal más bajo es oscuro, hay velo. I = J·(1−h) + h  ->  J = 1 − (1−I)/(1−h), que es «burn»
+        quita, techo, luz = NEBLINA
+        sube = f"{tope}*pow(val/{tope},{1 - luz * k:.5f})"
+        return (f"split=3{a}{b}{c};{b}{_reducida(LINEAS_NEBLINA, visto)},format={fmt},extractplanes=g+b+r{d}{e}{f};{d}{e}blend=all_mode=darken{g};"
+                f"{g}{f}blend=all_mode=darken,format={gris},erosion,{suave},lutyuv=y='{tope}*(1-{quita * k:.5f}*min(val/{tope},{techo}))'{d};"
+                f"{d}{c}scale=w=rw:h=rh:flags=bilinear,mergeplanes=0x000000:{fmt}{e};{e}{a}blend=all_mode=burn,lutrgb=r='{sube}':g='{sube}':b='{sube}'")
+    if clave == "claridad":
+        medio = (tope + 1) // 2
+        return (f"split=3{a}{b}{c};{b}{_reducida(LINEAS_LUZ, visto)},{_LUMA},format={fmt},extractplanes=g,format={gris},{suave}{d};{c}{_LUMA},format={fmt},extractplanes=g,format={gris},split{e}{f};{d}{f}scale=w=rw:h=rh:flags=bilinear{g};"
+                f"{e}{g}blend=all_mode=grainextract,lutyuv=y='{medio}+(val-{medio})/(1+abs(val-{medio})/{CLARIDAD_SUAVE * tope:.2f})',mergeplanes=0x000000:{fmt}{b};"
+                f"{a}{b}blend=all_mode={'grainmerge' if k > 0 else 'grainextract'}:all_opacity={abs(k):.4f}")
+    desde, curva = RESPLANDOR
+    x = f"{tope}*pow(clip((val/{tope}-{desde})/{1 - desde:.4f},0,1),{curva})"
+    return (f"split=3{a}{b}{c};{b}{_reducida(LINEAS_LUZ, visto)},lutrgb=r='{x}':g='{x}':b='{x}',{suave}{d};{d}{c}scale=w=rw:h=rh:flags=bilinear{e};"
+            f"{a}{e}blend=all_mode=screen:all_opacity={k:.4f}")
+
+
+_LUMA = "colorchannelmixer=" + ":".join(f"{x}r={LR}:{x}g={LG}:{x}b={LB}" for x in "rgb")
 
 
 def _mascara_movil(z, visto, tope, entre):
@@ -793,18 +853,17 @@ def mira_delante(c):
 
 def filtros(c, alto, esquina=1.0, visto=(1.0, 1.0)):
     """Los filtros de ffmpeg de la corrección para un cuadro yuv bt709 de rango limitado de `alto` líneas, en orden:
-    parpadeo (cuenta con 25 fotogramas por segundo), ruido, color, zonas, viñeta, nitidez y grano. [] sin corrección. El paso por RGB va a 10 bits (a 8 se pierden un par de niveles).
+    parpadeo (cuenta con 25 fotogramas por segundo), ruido, neblina, color, claridad, zonas, resplandor, viñeta, nitidez y grano. [] sin corrección. El paso por RGB va a 10 bits (a 8 se pierden un par de niveles).
     `esquina`: la diagonal de esta imagen partida por la de lo que se acabará viendo de ella (la viñeta es del cuadro que se ve).
-    `visto`: ver peso_zona. El grano a más de ALTO_GRANO lleva etiquetas propias: cabe una sola corrección por grafo."""
+    `visto`: ver peso_zona; `alto` son las líneas que se ven. El grano a más de ALTO_GRANO lleva etiquetas propias: cabe una sola corrección por grafo."""
     c = c or {}
     res = [f"deflicker=size={mira_delante(c)}"] if c.get("parpadeo") else []
     if c.get("ruido"):
         k = c["ruido"] / 100
         res.append(f"hqdn3d={6 * k:.2f}:{4.5 * k:.2f}:{8 * k:.2f}:{6 * k:.2f}")
-    if solo_lut(c) or c.get("vineta") or c.get("zonas"):
+    if solo_lut(c) or c.get("vineta") or c.get("zonas") or any(c.get(k) for k in ALREDEDOR):
         res += ["scale=in_color_matrix=bt709:in_range=tv:out_range=pc", "format=gbrp10le",
-                *([f"lut3d=file='{lut(c)}':interp=tetrahedral"] if solo_lut(c) else []),
-                *(_zona(z, visto, "gbrp10le", alto) for z in c.get("zonas") or ()),
+                *_en_rgb(c, visto, "gbrp10le", alto),
                 *(["format=rgb24", _vineta(c, esquina)] if c.get("vineta") else []),
                 "scale=out_color_matrix=bt709:out_range=tv", "format=yuv420p"]
     if c.get("nitidez"):
@@ -815,7 +874,14 @@ def filtros(c, alto, esquina=1.0, visto=(1.0, 1.0)):
     return res
 
 
-def filtros_foto(c, alto):
+def _en_rgb(c, visto, fmt, alto):
+    """Los filtros del color sobre una imagen en `fmt`, por orden: lo que quita la neblina, la LUT, la claridad, las zonas y el resplandor."""
+    mira = lambda k: [_alrededor(k, c[k], visto, fmt)] if c.get(k) else []
+    return [*mira("neblina"), *([f"lut3d=file='{lut(c)}':interp=tetrahedral"] if solo_lut(c) else []), *mira("claridad"),
+            *(_zona(z, visto, fmt, alto) for z in c.get("zonas") or ()), *mira("resplandor")]
+
+
+def filtros_foto(c, alto, visto=(1.0, 1.0)):
     """Como `filtros`, para una imagen que ya va en RGB plano (gbrp), como las fotos del montaje. Sin parpadeo ni grano: la foto se
     corrige una vez y se repite, y un grano parado parece suciedad."""
     c = c or {}
@@ -823,10 +889,8 @@ def filtros_foto(c, alto):
     if c.get("ruido"):
         k = c["ruido"] / 100
         res += [f"hqdn3d={6 * k:.2f}:{4.5 * k:.2f}:0:0"]
-    if solo_lut(c):
-        res += ["format=gbrp", f"lut3d=file='{lut(c)}':interp=tetrahedral"]
-    if c.get("zonas"):
-        res += ["format=gbrp", *(_zona(z, (1.0, 1.0), "gbrp") for z in c["zonas"])]
+    if x := _en_rgb(c, visto, "gbrp", alto):
+        res += ["format=gbrp", *x]
     if c.get("vineta"):
         res += ["format=rgb24", _vineta(c, 1.0)]
     if c.get("nitidez"):

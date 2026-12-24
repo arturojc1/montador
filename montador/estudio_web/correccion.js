@@ -126,8 +126,11 @@ function corHaceFalta(x) {
   if (corAlDia(x)) return false;
   const e = corDelante(x);
   const d = insDe(x);
-  return !!d.recuadro || tieneColor(d.color) || !!(d.color && (d.color.vineta || d.color.zonas)) || !!(d.optica && d.optica.lente) || !!(e && (e.dataset.src || "").includes("corregidos/"));
+  return !!d.recuadro || tieneColor(d.color) || !!(d.color && (d.color.vineta || d.color.zonas || corMiraAlrededor(d.color))) || !!(d.optica && d.optica.lente) || !!(e && (e.dataset.src || "").includes("corregidos/"));
 }
+
+/** Si la corrección lleva algo que mira alrededor de cada punto (neblina, claridad, resplandor). */
+function corMiraAlrededor(c) { return COLOR.ALREDEDOR.some(k => c[k]); }
 
 function corScope() { return document.getElementById("cor-scope"); }
 function corScopeVisible() { const s = corScope(); return !!s && !s.hidden && s.offsetParent !== null; }
@@ -168,7 +171,7 @@ function corTransforma(x, t) {
 function corCorregido(ent, v) {
   const d = insDe(v.x), col = d.color || {}, lente = (d.optica && d.optica.lente) || 0, ver = corVerDe(v.x);
   const zonas = typeof zonAplicar === "function" && !ver && (!!col.zonas || zonViendo(v.x));
-  if (!tieneColor(col) && !lente && !col.vineta && !ver && !zonas) return ent;
+  if (!tieneColor(col) && !lente && !col.vineta && !ver && !zonas && !corMiraAlrededor(col)) return ent;
   const w = ent.width, m = marcoImagen(w, ent.height, v.x.tipo === "foto" ? null : d.aspecto);
   if (v.x.tipo === "foto") m.esquina = 1;
   let px = ent.data;
@@ -178,18 +181,15 @@ function corCorregido(ent, v) {
     px = COR.recta.px;
   }
   const sal = new ImageData(new Uint8ClampedArray(px), w, ent.height);
+  let tabla = null;
   if (tieneColor(col) || ver) {
     if (col.lut && !COLOR.LUTS[col.lut]) corLeerLut(col.lut);
     // sin lo que va aparte: arrastrar una zona no rehace la tabla
     const clave = JSON.stringify([Object.entries(col).filter(([k]) => !COLOR.FUERA_DE_LUT.includes(k)), ver]) + !!(col.lut && COLOR.LUTS[col.lut]);
     if (COR.tabla.clave !== clave) COR.tabla = { clave, t: tablaColor(col, ver) };
-    // por filas de la imagen: las bandas negras se quedan negras
-    for (let y = m.y; y < m.y + m.h; y++) {
-      const a = (y * w + m.x) * 4, b = a + m.w * 4;
-      aplicarTabla(COR.tabla.t, px.subarray(a, b), sal.data.subarray(a, b));
-    }
+    tabla = COR.tabla.t;
   }
-  if (zonas) zonAplicar(sal.data, w, m, v.x);
+  corregirImagen(sal.data, w, m, col, tabla, () => { if (zonas) zonAplicar(sal.data, w, m, v.x); });
   if (col.vineta) oscurecerBordes(sal.data, w, m, col.vineta);
   return sal;
 }
@@ -317,6 +317,8 @@ const COR_AYUDAS = {
   exposicion: "Aclara u oscurece toda la imagen, en pasos de diafragma", luces: "Recupera o levanta solo lo claro (cielos, nieve)",
   sombras: "Aclara u oscurece solo lo oscuro", temperatura: "De más frío (azul) a más cálido (naranja)",
   tinte: "De verde a magenta", intensidad: "Satura más lo apagado que lo que ya es vivo: no quema las pieles ni los cielos",
+  neblina: "Quita el velo blanco de la distancia: montes, valles, vuelos con el dron", claridad: "Da cuerpo a la roca, las nubes y la hierba sin quemar nada; en negativo, suaviza",
+  resplandor: "La luz de lo más claro se derrama un poco, como en un atardecer o con un filtro de cine",
   nitidez: "Marca los bordes. Se ve al acabar de preparar la copia", ruido: "Limpia el grano de las tomas con poca luz. Se ve al acabar de preparar la copia",
   vineta: "Oscurece los bordes para llevar la mirada al centro", grano: "Grano de película, solo en los clips. Se ve al acabar de preparar la copia",
   parpadeo: "Iguala la luz de un fotograma a otro: para los timelapses que parpadean. Se ve al acabar de preparar la copia",
@@ -392,9 +394,9 @@ function corPanelColor(xs, refs) {
   for (const [k, etq] of [["sombras", "Sombras"], ["medios", "Medios"], ["luces", "Luces"]]) ruedas.append(corRueda(xs, refs, k, etq));
   caja.append(insSubseccion("color_ruedas", "Ruedas de color", ruedas), insSubseccion("color_curva", "Curva", corCurva(xs, refs)),
     insSubseccion("color_uno", "Un solo color", corUnColor(xs, refs)), ...(typeof zonPanel === "function" ? [insSubseccion("color_zonas", "Zonas", zonPanel(xs, refs))] : []), insSubseccion("color_tonos", "Curvas por tonos", corCurvaTonos(xs, refs)),
-    insSubseccion("color_detalle", "Detalle y película", ...[["nitidez", "Nitidez"], ["ruido", "Reducir ruido"], ["vineta", "Viñeta"],
+    insSubseccion("color_detalle", "Detalle y película", ...[["neblina", "Quitar neblina"], ["claridad", "Claridad"], ["nitidez", "Nitidez"], ["ruido", "Reducir ruido"], ["resplandor", "Resplandor"], ["vineta", "Viñeta"],
       ...(xs.some(x => x.tipo !== "foto") ? [["grano", "Grano"], ["parpadeo", "Quitar parpadeo"]] : [])].map(([k, etq]) =>
-      corRango("color", xs, refs, k, etq, { min: 0, max: 100, paso: 1, texto: String, ayuda: COR_AYUDAS[k] }))));
+      corRango("color", xs, refs, k, etq, { min: COLOR.RANGOS[k][0], max: 100, paso: 1, texto: COLOR.RANGOS[k][0] ? textoSigno : String, ayuda: COR_AYUDAS[k] }))));
   corPedirPintado();
   return caja;
 }

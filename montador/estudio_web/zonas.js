@@ -13,13 +13,17 @@ const ZON = {
   MAX_CACHE: 6, PX_ASA: 11,
 };
 const ZON_FORMAS = { circulo: "Círculo", rectangulo: "Rectángulo", degradado: "Degradado" };
-const ZON_NUEVA = { circulo: { forma: "circulo" }, rectangulo: { forma: "rectangulo", ancho: 50, borde: 30 }, degradado: { forma: "degradado", y: 35, alto: 40 } };
+/** Las que se añaden de un clic: cada forma y, para tapar una cara o una matrícula, una ya a cuadros. */
+const ZON_ANADIR = [["circulo", "Círculo", "Una elipse: para una cara o un objeto"], ["rectangulo", "Rectángulo", "Un rectángulo, que se puede girar"],
+  ["degradado", "Degradado", "De un lado al otro: para el cielo o el suelo"], ["tapar", "Tapar", "Una elipse que tapa a cuadros lo que tenga dentro: una cara, una matrícula. Después puedes hacer que lo siga"]];
+const ZON_TAPAR = [["desenfoque", "Desenfocar", "Deja borroso lo de dentro. Con «Al revés», lo de fuera"], ["pixelar", "Pixelar", "Tapa lo de dentro con cuadros"]];
+const ZON_NUEVA = { tapar: { forma: "circulo", ancho: 14, alto: 32, borde: 15, pixelar: 50 }, circulo: { forma: "circulo" }, rectangulo: { forma: "rectangulo", ancho: 50, borde: 30 }, degradado: { forma: "degradado", y: 35, alto: 40 } };
 
 function zonIguales(a, b) { return JSON.stringify(a.map(zonNormal)) === JSON.stringify(b.map(zonNormal)); }
 function zonNormal(z) {
   const r = { forma: z.forma, invertir: !!z.invertir };
   for (const k of Object.keys(COLOR.ZONA_CAMPOS)) r[k] = zonaDe(z, k);
-  for (const k of COLOR.ZONA_AJUSTES) r[k] = z[k] || 0;
+  for (const k of [...COLOR.ZONA_AJUSTES, ...Object.keys(COLOR.ZONA_TAPAR)]) r[k] = z[k] || 0;
   r.sigue = z.sigue || null;
   return r;
 }
@@ -68,11 +72,7 @@ function zonGuardado(mapa, clave, hacer) {
 /** Pone las zonas del elemento `x` en los píxeles `px` (de `ancho` por fila), solo en su imagen `m`. */
 function zonAplicar(px, ancho, m, x) {
   const pesos = z => zonGuardado(ZON.pesos, JSON.stringify([z.forma, !!z.invertir, Object.keys(COLOR.ZONA_CAMPOS).map(k => zonaDe(z, k)), m]), () => pesosZona(z, m));
-  for (const z of (insDe(x).color || {}).zonas || []) {
-    const ajustes = {};
-    for (const k of COLOR.ZONA_AJUSTES) if (z[k]) ajustes[k] = z[k];
-    if (Object.keys(ajustes).length) aplicarZona(zonGuardado(ZON.tablas, JSON.stringify(ajustes), () => tablaColor(ajustes)), px, ancho, m, pesos(zonAhora(z, x)));
-  }
+  ponerZonas(px, ancho, m, (insDe(x).color || {}).zonas || [], z => pesos(zonAhora(z, x)), a => zonGuardado(ZON.tablas, JSON.stringify(a), () => tablaColor(a)));
   const a = ZON.viendo && zonActivaDe(x);
   if (a) apagarFuera(px, ancho, m, pesos(a.z));
 }
@@ -272,18 +272,19 @@ function zonPanel(xs, refs) {
       caja.append(insFila("Movimiento", b));
     }
     caja.append(...ZON_AJUSTES.map(([k, etq, paso]) => fila(k, etq, ...COLOR.RANGOS[k], paso, 0, textoSigno, COR_AYUDAS[k])),
+      ...ZON_TAPAR.map(([k, etq, ayuda]) => fila(k, etq, ...COLOR.ZONA_TAPAR[k], 1, 0, String, ayuda)),
       ...(z.forma === "degradado" ? [] : [fila("borde", "Borde suave", ...campo("borde").slice(0, 2), 1, campo("borde")[2], textoPorcentaje, "Lo que tarda en desaparecer el ajuste hacia el borde")]), alReves,
       insSubseccion("color_zona_sitio", "Posición exacta", ...ZON_SITIO.filter(([k]) => z.forma !== "degradado" || k !== "ancho").map(([k, etq, paso]) =>
         fila(k, etq, ...campo(k).slice(0, 2), paso, campo(k)[2], k === "giro" ? v => `${String(v).replace("-", "−").replace(".", ",")}°` : textoPorcentaje))));
   });
   if (lista.length < COLOR.MAX_ZONAS) {
     const b = ins("div", "ins-botones");
-    for (const [forma, nombre] of Object.entries(ZON_FORMAS)) b.append(insBoton(nombre, () => {
-      lista.push({ ...ZON_NUEVA[forma] });
+    for (const [cual, nombre, titulo] of ZON_ANADIR) b.append(insBoton(nombre, () => {
+      lista.push({ ...ZON_NUEVA[cual] });
       ZON.activa = { refs: [...refs], i: lista.length - 1 }; ZON.viendo = false;
-      ZON.borrador = { refs: [...refs], lista: lista.map(z => ({ ...z })) };
+      zonGuardar(xs, refs, lista);                  // «Tapar» ya cambia algo; las demás, cuando se ajusten
       corVer(xs); pintarInspector(); pintarLinea();
-    }, { titulo: { circulo: "Una elipse: para una cara o un objeto", rectangulo: "Un rectángulo, que se puede girar", degradado: "De un lado al otro: para el cielo o el suelo" }[forma] }));
+    }, { titulo }));
     caja.append(insFila(lista.length ? "Añadir otra" : "Añadir", b));
   }
   return caja;
