@@ -83,6 +83,8 @@ Se piden a Claude («renderiza en 4K», «exporta solo el día 1») o desde la a
 | `--desde S --hasta S` | Exporta un tramo, en segundos de la Línea (el tiempo del montaje unido). Van juntas y no se combinan con `--segmento`. |
 | `--extras a,b,…` | Qué salidas se hacen además del máster. Valen `copia1080`, `capitulos`, `miniaturas`, `movil`, `previa`, `mlt` y `subtitulos`. `--extras ""` no hace ninguna. |
 | `--volumen normal`, `youtube` o `tv` | A qué volumen sale: como en la mezcla (lo de siempre), a −14 LUFS o a −23 LUFS. |
+| `--formato horizontal`, `vertical` o `cuadrado` | La forma del cuadro: 16:9 (lo de siempre), 9:16 o 1:1. |
+| `--bits 8` o `10` | Los bits por color: 8 en H.264 (lo de siempre) o 10 en HEVC. |
 | `--progreso` | Una línea JSON por evento; la usa la app. |
 
 Valores por defecto de los extras:
@@ -103,6 +105,16 @@ Salidas nuevas:
 **El volumen.** Al acabar, la app dice cómo ha quedado el sonido: el volumen medio (en LUFS, como lo miden YouTube y las televisiones) y el
 pico. YouTube baja lo que pasa de −14 LUFS y no sube lo que no llega, así que un vídeo a −16 se oye algo más flojo que los demás. En
 **Volumen** puedes pedir que se ajuste; solo se rehace el sonido, la imagen no se toca y el pico se queda por debajo de −1 dB.
+
+**Vertical y cuadrado.** Para el móvil y las historias. Cada clip se vuelve a encuadrar desde el original, así que no pierde calidad: se ve
+la misma altura de imagen que en horizontal y se cortan los lados, por el centro si no dices otra cosa (ver «Encuadre»). Los vídeos
+grabados en vertical llenan el cuadro y las fotos van enteras sobre un fondo borroso. El fichero se llama «<Título> vN – vertical.mp4» y no
+hay proyecto de Shotcut.
+
+**Color de 10 bits.** Los cielos y los degradados salen sin escalones; se nota sobre todo si grabas en logarítmico o en HDR. Tarda el doble
+o más. Lo leen las teles y los móviles de los últimos años y YouTube; si algún aparato no lo abre, usa 8 bits. La copia de 1080p, la del
+móvil y la previa van siempre en 8 bits, y los clips con viñeta, grano, cámara lenta suavizada, zoom o encuadre en movimiento
+pasan por 8 bits en ese paso.
 
 En una exportación parcial el nombre lleva el segmento o el tramo («<Título> vN – Día 1.mp4», «<Título> vN – tramo
 1m05-2m10.mp4»). Los capítulos solo se hacen con todo el montaje; en un parcial se ignoran y se avisa.
@@ -128,6 +140,9 @@ Para abrir el estudio, **pídeselo a Claude** («ábreme el estudio») y abre en
 indique (normalmente `http://127.0.0.1:8766`). Solo se ve desde tu ordenador. (Si alguna vez lo quieres abrir tú
 desde una terminal, dentro de la carpeta `montaje/`, la orden completa es
 `/home/arturojc/Vídeos/montador/bin/montador estudio`.)
+
+En la Línea puedes **plegar** el inspector, la línea de tiempo y el chat con las flechas que hay en sus bordes, o con Ctrl+Alt+I,
+Ctrl+Alt+L y Ctrl+Alt+C, para dejar más sitio al vídeo. Ctrl+Alt+V deja solo el visor, y otra vez lo devuelve todo.
 
 Arriba hay cuatro pestañas y un selector con el segmento que estás editando.
 
@@ -216,12 +231,23 @@ delante su velocidad («2× GX011137»). En cámara lenta, si el vídeo no tiene
 los vecinos. La voz cambia de ritmo, no de tono.
 
 **Ritmo** hace que la velocidad cambie dentro del clip: *Acelera*, *Frena*, *Lento en medio* o *Rápido en medio*, con su cantidad. El
-clip dura lo mismo y enseña el mismo trozo de vídeo. No vale para los clips con voz.
+clip dura lo mismo y enseña el mismo trozo de vídeo. También puedes **Congelar** la imagen (donde esté el cabezal, y el rato que digas),
+ponerlo **Marcha atrás** o de **Ida y vuelta**; el sonido ambiente sigue hacia delante. Nada de esto vale para los clips con voz.
 
 ### Imagen dentro de imagen
 En **Imagen dentro de imagen** (solo en los clips) eliges otro vídeo o una foto del proyecto y sale en pequeño encima: su sitio, su
 tamaño, su forma, el borde blanco, desde qué segundo se enseña y cuánto rato se ve. Va sin sonido y sin las correcciones de color del
 clip. Al reproducir se ve cuando la copia está lista; si el clip lleva zoom, el recuadro crece con él.
+
+### Encuadre
+En **Encuadre** eliges qué parte de la imagen se ve: **Ampliar** (hasta 4 veces), moverla en **Horizontal** y **Vertical**, y **Enderezar** el
+horizonte. Con **Colocar en el visor** la arrastras directamente y la rueda la amplía. Si el vídeo no llena el cuadro (los grabados en
+vertical, por ejemplo), **Fondo** deja las franjas negras, las rellena con la propia imagen borrosa o amplía hasta que no haya huecos.
+
+- **Ir a otro encuadre** mueve la imagen despacio de un sitio a otro mientras dura el clip: ajusta cómo está **Al empezar** y **Al acabar**.
+- **Ver el corte vertical** oscurece lo que se perdería al exportar en vertical, también al reproducir, y **Hacia dónde** elige el lado.
+
+Ampliar mucho se ve blando aquí porque se trabaja con una copia pequeña; al exportar se usa el original.
 
 ### Voz en off
 Elige un clip o una foto y abre **Voz en off**. Pon el cabezal donde quieras empezar a hablar y pulsa **Grabar**: hay una cuenta atrás de
@@ -258,6 +284,18 @@ Con la herramienta **Recorte** (tecla T):
 - **El corte entre dos clips** se mueve de compás en compás: lo que gana uno lo pierde el otro y el resto no se mueve.
 - **Los lados de un clip** lo recortan o lo alargan, como con la herramienta Selección, y lo de detrás se corre.
 
+### Vídeo logarítmico y HDR
+El vídeo logarítmico sale gris y apagado de la cámara a propósito: guarda más luces y más sombras. **Revelado (log y HDR)**, en el
+inspector, lo convierte antes de cualquier corrección. Vale para el vídeo entero, no solo para ese clip.
+
+1. Elige la **curva** con la que grabaste. El HDR de los móviles y el logarítmico de Sony se detectan solos.
+2. Ajusta la **exposición** mirando la muestra: aquí se recuperan las luces que en la corrección ya estarían quemadas.
+3. **Aplicar**, a ese vídeo o a todos los de la misma cámara. Montador rehace su copia de trabajo; a partir de ahí se edita igual.
+
+Si tu cámara no está en la lista (Samsung Log, por ejemplo), descarga la LUT de conversión a Rec.709 que da el fabricante y añádela ahí
+mismo como **LUT de cámara**. No uses para esto la LUT de la sección Color, que va al final. Para no perder lo que ganas al grabar así,
+exporta en 10 bits.
+
 ### Corregir el color
 Elige un clip o una foto (o varios) y abre la sección **Color** del inspector. En pausa, el cambio se ve al momento en el
 visor; al soltar se guarda y Montador prepara por detrás una copia corregida de ese trozo («Preparando las correcciones»,
@@ -281,7 +319,8 @@ se ve como estaba y la copia se prepara al parar.
 - **Zonas:** ajusta solo una parte de la imagen, con un **círculo**, un **rectángulo** o un **degradado** (para cielos). Con **Colocar**
   la mueves, la giras y le cambias el tamaño sobre el visor; **Ver qué entra** apaga lo que queda fuera. Cada una tiene su exposición,
   contraste, luces, sombras, temperatura, tinte, saturación e intensidad, y **Al revés** ajusta lo de fuera. Hasta tres por clip o foto.
-  Se quedan quietas: no siguen a algo que se mueva.
+  **Seguir lo de dentro** hace que un círculo o un rectángulo acompañe a lo que tiene debajo: pon el cabezal donde esté bien
+  colocada y púlsalo. Sigue la posición, no el tamaño ni el giro; si lo pierde de vista, te dice en qué momento.
 - **Curvas por tonos:** una curva de tono, saturación o luz que recorre todos los colores, del rojo al rojo. Sube o baja el que quieras.
 - **Detalle y película:** nitidez, reducir ruido, quitar parpadeo (los saltos de luz de los timelapses), viñeta (oscurece los bordes)
   y grano. Menos la viñeta, se ven cuando la copia está lista. El grano y el parpadeo son solo para los clips.

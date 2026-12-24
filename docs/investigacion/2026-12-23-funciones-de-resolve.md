@@ -43,8 +43,9 @@ Estado: ✅ ya estaba · 🟢 hecho en esta fase · 🔜 siguiente · ⏳ despu�
 | Viñeta y grano | «Detalle y película» | ninguno | 🟢 |
 | Cualificadores HSL (tocar solo un color) | «Un solo color», con cuentagotas y «Ver qué entra» | ninguno | 🟢 |
 | Power Windows (ventanas) | «Zonas»: círculo, rectángulo y degradado, hasta tres | ninguno | 🟢 |
-| Seguimiento de las ventanas | Que la zona siga a algo que se mueve | ninguno | ⏳ |
-| Nodos, HDR, Color Warper, ACES, RAW | Para etalonaje de cine; el material es de GoPro y móvil | — | ✖ |
+| Seguimiento de las ventanas | «Seguir lo de dentro»: la posición, no el tamaño ni el giro | ninguno | 🟢 |
+| Gestión de color: vídeo logarítmico y HDR | «Revelado»: la curva de la cámara, o la LUT del fabricante, antes de todo lo demás | ninguno | 🟢 |
+| Nodos, salida en HDR, Color Warper, ACES, RAW | Para etalonaje de cine; el material es de GoPro y móvil | — | ✖ |
 
 ### Reparación de imagen
 
@@ -77,10 +78,11 @@ Estado: ✅ ya estaba · 🟢 hecho en esta fase · 🔜 siguiente · ⏳ despu�
 | Función de Resolve | En Montador | Coste al reproducir | Estado |
 |---|---|---|---|
 | Insertar, sustituir, cuchilla, recortar, deshacer | — | ninguno | ✅ |
-| Dynamic Zoom | Zoom lento | ninguno | ✅ |
+| Dynamic Zoom | Zoom lento, y «Ir a otro encuadre» para ir de un punto a otro | ninguno | 🟢 |
+| Transform: ampliar, mover, girar, fondo borroso | «Encuadre», también arrastrando en el visor | solo la posición de la imagen | 🟢 |
 | Roll y slip | Herramienta «Recorte»: el corte entre dos clips y el centro de un clip | ninguno | 🟢 |
 | Velocidad del clip | «Velocidad», de 0,25× a 8× (en la copia corregida) | ninguno | 🟢 |
-| Rampas de velocidad | «Ritmo»: acelera, frena, lento o rápido en medio (en la copia corregida) | ninguno | 🟢 |
+| Rampas de velocidad | «Ritmo»: acelera, frena, lento o rápido en medio, congelar, marcha atrás e ida y vuelta (en la copia corregida) | ninguno | 🟢 |
 | Títulos | Textos sobre la imagen de clips y fotos, en cuatro estilos (los capítulos con rótulo, en la rama `rotulos`) | una imagen ya dibujada; solo cambia su opacidad | 🟢 |
 | Transiciones | Fundido a negro y encadenado, entre clips (en la copia) y entre fotos | ninguno | 🟢 |
 | Imagen dentro de imagen | Un vídeo o una foto en pequeño sobre el clip (en la copia corregida) | ninguno | 🟢 |
@@ -92,6 +94,8 @@ Estado: ✅ ya estaba · 🟢 hecho en esta fase · 🔜 siguiente · ⏳ despu�
 |---|---|---|---|
 | Perfiles, cola, capítulos | — | ninguno | ✅ |
 | Subtítulos (incrustados o SRT) | Salen de la transcripción y se corrigen en el inspector | cambia el texto al cambiar de frase | 🟢 |
+| Exportar en 10 bits | HEVC de 10 bits | ninguno | 🟢 |
+| Vertical y cuadrado (Smart Reframe [Studio] lo hace solo) | «Formato» al exportar; el corte se elige en cada clip | ninguno | 🟢 |
 | Exportar solo el audio | «Solo el sonido (.m4a)» en Exportar | ninguno | 🟢 |
 
 ## Fuentes

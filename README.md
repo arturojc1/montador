@@ -83,7 +83,10 @@ bin/montador trozo audio REF… [--graves-hz HZ] [--ruido N] … | --preset voz|
 bin/montador trozo optica REF… [--estabilizar N] [--lente N] | --quitar            # de 0 a 100
 bin/montador trozo velocidad REF… --a N [--rango]                     # de 0.25 a 8; con --rango cambia la duración
 bin/montador trozo color REF… --zona degradado y=30 exposicion=-0.6    # ajusta solo una parte: circulo, rectangulo o degradado
-bin/montador trozo rampa REF… acelera|frena|lento_en_medio|rapido_en_medio|ninguna [--cantidad N]
+bin/montador trozo rampa REF… acelera|frena|lento_en_medio|rapido_en_medio|congela|atras|vaiven|ninguna [--cantidad N] [--en PCT]
+bin/montador trozo encuadre REF… [--escala N] [--x N] [--y N] [--giro N] [--fondo negro|difuminado|llenar] [--hasta-escala N] … [--vertical N] | --quitar
+bin/montador foto encuadre REF… (igual que trozo encuadre)
+bin/montador trozo seguir REF [--zona N] [--desde S] [--quieta]       # la zona de color sigue a lo que tiene dentro
 bin/montador trozo recuadro REF… --archivo A [--entrada S] [--posicion P] [--tam PCT] … | --quitar   # imagen dentro de imagen
 bin/montador trozo narracion REF --archivo A [--desde S] [--entrada S] [--dura S] [--volumen DB] [--musica DB] [--limpiar on|off] | --quitar
 bin/montador foto narracion REF (igual que trozo narracion)
@@ -93,6 +96,7 @@ bin/montador trozo frase ID --texto T                                 # corrige 
 bin/montador linea --subtitulos on|off                                # los subtítulos sobre la imagen
 bin/montador trozo deslizar REF… --s S                                # otra parte del vídeo, sin cambiar duración ni sitio
 bin/montador trozo rodar REF_A REF_B --compases N                     # mueve el corte entre dos clips seguidos
+bin/montador revelar ARCHIVO… --perfil slog3|gplog2|hlg|lut:NOMBRE|ninguno [--ev N]   # vídeo logarítmico o HDR; sin --perfil, lo que hay
 bin/montador lut [FICHERO.cube…]                                      # añade LUT al proyecto; sin ficheros, las lista
 ```
 
