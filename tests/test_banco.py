@@ -1,9 +1,11 @@
 """Banco de fluidez (montador/banco.py): el generador del montaje paralelo. Origen sintético en un temporal (120 bpm,
 compás de 2 s), sin ffmpeg ni numpy; los «proxies» son ficheros pequeños (el generador no los abre)."""
+import ast
 import hashlib
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -180,6 +182,14 @@ class TestCrear(Base):
         self.crear()
         ids = [s["id"] for s in _leer(self.destino, "proyecto.json")["segmentos"]]
         self.assertEqual(ids, ["N0", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9", "N10", "F0", "F1", "F2"])
+
+    def test_la_pagina_y_el_informe_conocen_todos_los_niveles(self):
+        raiz = os.path.dirname(os.path.dirname(os.path.abspath(banco.__file__)))
+        with open(os.path.join(raiz, "montador", "estudio_web", "banco.js"), encoding="utf-8") as f:
+            rx = re.search(r"BANCO_NIVELES = /(.+)/;", f.read()).group(1)
+        self.assertEqual([n for n in banco.NIVELES if not re.match(rx, n)], [])
+        with open(os.path.join(raiz, "tools", "banco", "informe.py"), encoding="utf-8") as f:
+            self.assertEqual(ast.literal_eval(re.search(r"^NIVELES = (\(.+\))$", f.read(), re.M).group(1)), banco.NIVELES)
 
     def test_niveles_en_orden_y_sin_repetir(self):
         self.crear(niveles=["F0", "N0", "N0"])

@@ -19,7 +19,7 @@
 
 const BANCO_VERSION = 1;
 const BANCO_CALENTAMIENTO_S = 5;
-const BANCO_NIVELES = /^[NF]\d$/;
+const BANCO_NIVELES = /^[NF]\d+$/;
 const BANCO_FIN_MARGEN_S = 0.2;        // se para un poco antes del final del segmento (no entra el fundido final de la música)
 
 // --- estadística (pura) ---------------------------------------------------------------------------------------------
