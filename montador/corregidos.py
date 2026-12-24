@@ -26,9 +26,11 @@ _CERROJO = threading.Lock()
 
 
 def _correccion(t):
-    """{color, audio, optica, velocidad} de la toma o foto que cambian algo, o {}."""
+    """{color, audio, optica, velocidad, rampa} de la toma o foto que cambian algo, o {}."""
     res = {k: c for k, mod in (("color", color), ("audio", audio), ("optica", optica)) if t.get(k) and (c := mod.limpio(t[k]))}
-    return {**res, **({"velocidad": v} if (v := velocidad.de(t)) != 1 else {})}
+    # la rampa depende de dónde empieza y acaba la toma
+    return {**res, **({"velocidad": v} if (v := velocidad.de(t)) != 1 else {}),
+            **({"rampa": {**t["rampa"], "entrada_s": t["entrada_s"], "salida_s": t["salida_s"]}} if t.get("rampa") else {})}
 
 
 def _huella_lut(d, c):
@@ -173,7 +175,7 @@ def hacer(d, e, toma, ligero=False, previo=None):
             entrada = ["-ss", f"{p['desde_s']:g}", "-t", f"{p['hasta_s'] - p['desde_s']:.3f}", "-i", os.path.join(d, p["origen"])]
             trf = []
             try:
-                vf, af = _filtros_video(d, e, cor, entrada, es_ligero, trf), velocidad.filtros_audio(cor.get("velocidad", 1)) + audio.filtros(cor.get("audio"))
+                vf, af = _filtros_video(d, e, cor, p["desde_s"], entrada, es_ligero, trf), velocidad.filtros_audio(cor.get("velocidad", 1)) + audio.filtros(cor.get("audio"))
                 if cola:
                     grafo = _con_cola(vf, enc, (enc["entrada_s"] - p["desde_s"]) / cor.get("velocidad", 1), cola[1], es_ligero)
                     imagen = [*cola[0], "-filter_complex", grafo, "-map", "[v]"]
@@ -212,15 +214,17 @@ def _con_cola(vf, enc, desde_s, antes, ligero):
             f"{',lutyuv=y=16:u=128:v=128' if enc['negro'] else ''}[c];" + encadenado.mezcla("p", "c", n, desde_s) + "[v]")
 
 
-def _filtros_video(d, e, cor, entrada, ligero, borrar):
+def _filtros_video(d, e, cor, desde_s, entrada, ligero, borrar):
     """Los filtros de imagen de la copia: óptica y color sobre la imagen sin sus bandas, que se vuelven a poner al final. El
-    fichero con el movimiento medido se apunta en `borrar`."""
+    fichero con el movimiento medido se apunta en `borrar`. `desde_s`: el segundo del clip en que empieza la copia."""
     W, H = (proxies.LIGERO_W, proxies.LIGERO_H) if ligero else (PROXY_W, PROXY_H)
     pw, ph, esquina = _marco(e, W, H)
     recorte = [f"crop={pw}:{ph}"] if (pw, ph) != (W, H) else []
     o = cor.get("optica") or {}
     v = cor.get("velocidad", 1)
-    ritmo = [x for y in velocidad.filtros_video(v, render.FPS, render.FPS) for x in y] if v != 1 else []
+    r = cor.get("rampa")
+    rampa = ({k: r[k] for k in ("forma", "cantidad") if k in r}, r["entrada_s"] - desde_s, (r["salida_s"] - r["entrada_s"]) / v) if r else None
+    ritmo = [x for y in velocidad.filtros_video(v, render.FPS, render.FPS, rampa) for x in y] if v != 1 or r else []
     if color.mira_delante(cor.get("color")) and not ritmo:
         ritmo = [f"fps={render.FPS}"]
     antes = recorte + ritmo + optica.filtros_lente(o)

@@ -9,7 +9,7 @@ Operaciones (op: args):
   linea: {}                    vista_foto: {fid} -> {"ruta": "vistas/<fid>.jpg"} (relativa al proyecto)
   picos: {audio: "audio/<f>.mp3"} -> {"picos": "audio/<f>.picos"} (los genera si faltan; ver picos.py)
   fotograma: {archivo, t_s?} -> {imagen: "data:image/jpeg;base64,…"}   (sin corregir; de un vídeo, en t_s del clip)
-  corregir: {archivo, entrada_s, salida_s, color?, audio?, optica?, velocidad?, ligero?} -> {ruta, desde_s}   (la copia corregida; ver corregidos.py)
+  corregir: {archivo, entrada_s, salida_s, color?, audio?, optica?, velocidad?, rampa?, ligero?} -> {ruta, desde_s}   (la copia corregida; ver corregidos.py)
   titulo: {titulo} -> {imagen: "data:image/png;base64,…"}   (el texto sobre la imagen, transparente; ver titulos.py)
   luts: {} -> {luts: [nombre]}; lut: {nombre} -> {nombre, tabla}; lut_anadir: {nombre, texto} -> {nombre, luts}   (LUT .cube del proyecto)
             {archivo, color} -> {ruta}   (de una foto)
@@ -593,7 +593,7 @@ class Api:
                                            "proxy_ligero": proxies.ruta_ligero(self.d, c) if c else None,
                                            **({"previo": antes} if antes else {}),
                                            **({"corregido": corregidos.estado(self.d, c, tm, antes and (idx.get(antes["archivo"]), antes))}
-                                              if c and (antes or tm.get("color") or tm.get("audio") or tm.get("optica") or tm.get("velocidad")) else {}),
+                                              if c and (antes or tm.get("color") or tm.get("audio") or tm.get("optica") or tm.get("velocidad") or tm.get("rampa")) else {}),
                                            "aspecto": (w / h if w and h else None), "hoja": self._hoja(c),
                                            "duracion_clip_s": c.get("duracion_s"),
                                            **({"rotulos": subs} if (subs := subtitulos.de_toma(tm)) else {}),
@@ -669,6 +669,9 @@ class Api:
         if not malo and a.get("velocidad") is not None:
             malo = mod_velocidad.invalida(a["velocidad"])
             t["velocidad"] = a["velocidad"]
+        if not malo and a.get("rampa") is not None:
+            malo = mod_velocidad.rampa_invalida(a["rampa"])
+            t["rampa"] = a["rampa"]
         if malo:
             raise ErrorApi(malo)
         try:
@@ -995,6 +998,8 @@ class Api:
             r = edicion.optica(self.d, refs, cambios=a.get("cambios"), quitar=bool(a.get("quitar")))
         elif accion == "velocidad":
             r = edicion.velocidad(self.d, refs, a.get("v"), rango=bool(a.get("rango")))
+        elif accion == "rampa":
+            r = edicion.rampa(self.d, refs, a.get("forma"), a.get("cantidad"))
         elif accion == "deslizar":
             r = edicion.deslizar(self.d, refs, a.get("delta_s"))
         elif accion == "rodar":

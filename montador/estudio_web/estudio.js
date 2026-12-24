@@ -9,7 +9,7 @@
 
 const CAMPOS = ["archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen", "comentario", "tras",
   "volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s",
-  "sonido", "nivel_db", "zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "color", "audio", "optica", "velocidad", "titulo"];     // lo que guarda el autoguardado de Escenas: lo que no esté aquí se borraría
+  "sonido", "nivel_db", "zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "color", "audio", "optica", "velocidad", "rampa", "titulo"];     // lo que guarda el autoguardado de Escenas: lo que no esté aquí se borraría
 const RETARDO_VISTA = 350;   // ms tras el último cambio antes de pedir /vista
 const EPS = 0.005;
 const MARGEN_2C = 0.05;      // s de holgura al dimensionar n compases (como elecciones.MARGEN_2C)
@@ -697,6 +697,19 @@ function vocesDe(archivo) { return (E.datos.voces || []).filter(v => v.archivo =
 function velDe(o) { return o.velocidad || 1; }
 function largoDe(o) { return (o.salida_s - o.entrada_s) / velDe(o); }
 function segundoDe(x, t) { return x.toma.entrada_s + (t - x.ini) * velDe(x.toma); }
+/** Cómo cambia la velocidad en cada forma de rampa: [signo, vueltas, nombre]. Con FUERZA_RAMPA y `recorrido`, como velocidad.py. */
+const RAMPAS = { acelera: [-1, 1, "Acelera"], frena: [1, 1, "Frena"], lento_en_medio: [1, 2, "Lento en medio"], rapido_en_medio: [-1, 2, "Rápido en medio"] };
+const FUERZA_RAMPA = 0.85, CANTIDAD_RAMPA = 60;
+function recorrido(r, u) {
+  if (!r || !(u > 0 && u < 1)) return u;
+  const [signo, n] = RAMPAS[r.forma], k = FUERZA_RAMPA * (r.cantidad == null ? CANTIDAD_RAMPA : r.cantidad) / 100;
+  return u + signo * k * Math.sin(n * Math.PI * u) / (n * Math.PI);
+}
+/** El segundo del original que de verdad se ve en `t`, con la rampa. `segundoDe` es el de reproducir: la copia ya lleva la rampa puesta. */
+function segundoVisto(x, t) {
+  const tm = x.toma, dur = x.fin - x.ini;
+  return tm.rampa && dur > 0 ? tm.entrada_s + recorrido(tm.rampa, (t - x.ini) / dur) * dur * velDe(tm) : segundoDe(x, t);
+}
 function textoVelocidad(v) { return `${String(v).replace(".", ",")}×`; }
 
 function duracionClip(tz) { return tz.duracion_clip_s || Math.max(tz.salida_s + 5, 10); }
@@ -3535,7 +3548,7 @@ function contextoSeleccion() {
     }
     const tm = x.toma;
     return { n: i + 1, ref: refDe(x), sid: base.sid, archivo: tm.archivo,
-             entrada_s: tm.entrada_s, salida_s: tm.salida_s, ...(tm.velocidad ? { velocidad: tm.velocidad } : {}), ...base, voz: !!tm.voz, ancla: tm.ancla || null,
+             entrada_s: tm.entrada_s, salida_s: tm.salida_s, ...(tm.velocidad ? { velocidad: tm.velocidad } : {}), ...(tm.rampa ? { rampa: tm.rampa } : {}), ...base, voz: !!tm.voz, ancla: tm.ancla || null,
              tras: tm.tras || null, descripcion: tm.descripcion || "", ...(tm.titulo ? { titulo: tm.titulo } : {}),
              ...(tm.voz_frases && tm.voz_frases.length ? { frases: tm.voz_frases.map(([, , texto, id]) => ({ id, texto })) } : {}), tipo: "video" };
   });

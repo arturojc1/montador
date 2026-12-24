@@ -302,6 +302,23 @@ function insAplicarSelect(cuerpos, refs) {
   insEditarGrupos(cuerpos, refs).then(ok => { if (!ok) pintarInspector(); }, () => pintarInspector());
 }
 
+/** «Ritmo»: que la velocidad cambie dentro del clip. Los que suenan con su voz no la llevan. */
+function insRampa(caja, clips, refs) {
+  const comun = insComun(clips, x => x.toma.rampa ? x.toma.rampa.forma : "ninguna"), suyas = clips.map(refDe);
+  const cuantoDe = x => x.toma.rampa && x.toma.rampa.cantidad != null ? x.toma.rampa.cantidad : CANTIDAD_RAMPA;
+  const sel = insSelectComun([["ninguna", "Constante"], ...Object.entries(RAMPAS).map(([k, r]) => [k, r[2]])], comun,
+    forma => insAplicarSelect([{ accion: "rampa", refs: suyas, forma }], refs));
+  sel.title = "Hace que la velocidad cambie dentro del clip. Dura lo mismo y enseña el mismo trozo de vídeo; se ve cuando la copia está lista";
+  caja.append(insFila("Ritmo", sel));
+  if (!comun || comun === "ninguna") return;
+  const [r, t] = insRango("efecto_rampa", { min: 10, max: 100, paso: 5, texto: textoPorcentaje, refs, valor: cuantoDe(clips[0]),
+    varios: insComun(clips, cuantoDe) === undefined, cuerpo: v => [{ accion: "rampa", refs: suyas, forma: comun, cantidad: v }],
+    local: v => { const antes = clips.map(x => x.toma.rampa); for (const x of clips) x.toma.rampa = { forma: comun, cantidad: v };
+      return () => clips.forEach((x, i) => { x.toma.rampa = antes[i]; }); } });
+  r.title = "Cuánto se nota el cambio de velocidad";
+  caja.append(insFila("Cuánto cambia", r, t));
+}
+
 /** Efectos de los elegidos (clips, fotos o ambos): sonido (solo los clips), zoom y fundidos de imagen. */
 function insEfectos(xs, refs) {
   const caja = ins("div", "ins-grupo");
@@ -332,6 +349,8 @@ function insEfectos(xs, refs) {
       v => insAplicarSelect([{ accion: "velocidad", refs: clips.map(refDe), v: Number(v) }], refs));
     sv.title = "Cámara rápida o lenta. El clip sigue durando lo mismo y enseña más o menos trozo de vídeo; los que llevan voz conservan la frase entera y cambia lo que duran";
     caja.append(insFila("Velocidad", sv));
+    const mudos = clips.filter(x => !x.toma.voz && x.toma.ancla !== "apertura");
+    if (mudos.length) insRampa(caja, mudos, refs);
   }
   // zoom: «Predeterminado» (el lento de siempre) solo existe en las fotos
   const soloFotos = !clips.length;

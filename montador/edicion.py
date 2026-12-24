@@ -903,6 +903,24 @@ def velocidad(d, refs, v, rango=False):
     return _editar(d, refs, mutar)
 
 
+def rampa(d, refs, forma, cantidad=None):
+    """Hace que la velocidad cambie dentro del clip: `forma` es una de velocidad.FORMAS o «ninguna»; `cantidad`, de 1 a 100 (None:
+    la que tuviera, o velocidad.CANTIDAD). La velocidad media no cambia: el clip dura lo mismo y enseña el mismo trozo de vídeo."""
+    if forma not in (*mod_velocidad.FORMAS, "ninguna"):
+        raise ErrorEdicion(f"rampa no válida: {forma!r} ({', '.join(mod_velocidad.FORMAS)} o ninguna)")
+    if forma == "ninguna":
+        return _editar(d, refs, lambda k, t, c, a: {"rampa": None})
+
+    def mutar(k, t, ctx, avisos):
+        if t.get("voz") or t.get("ancla") == "apertura":
+            raise ErrorEdicion(f"{ref_de(ctx[k][0], t)}: suena con su voz, y una rampa descuadraría la imagen del sonido")
+        r = {"forma": forma, "cantidad": cantidad if cantidad is not None else (t.get("rampa") or {}).get("cantidad", mod_velocidad.CANTIDAD)}
+        if error := mod_velocidad.rampa_invalida(r):
+            raise ErrorEdicion(error)
+        return {"rampa": r}
+    return _editar(d, refs, mutar)
+
+
 def _arriba(x):
     """Segundos redondeados HACIA ARRIBA a una décima («1,94» → «2,0 s»): lo que se propone ha de valer."""
     return f"{math.ceil(round(x * 10, 6)) / 10:.1f}".replace(".", ",") + " s"
@@ -936,6 +954,9 @@ def dividir(d, ref, en_s):
         elif original.get("ancla"):
             avisos.append(f"{nombre}: el ancla «{original['ancla']}» se queda en la primera mitad; "
                           f"la segunda va en su hora (no detrás de la primera)")
+        if original.get("rampa"):
+            cambio["rampa"] = None
+            avisos.append(f"{nombre}: la rampa era del clip entero; las dos mitades van a velocidad constante")
         return cambio
 
     def anadir(k, primera):
@@ -1662,7 +1683,7 @@ def _efectos_visibles(x, foto=False):
             res["zoom_pct"] = x.get("zoom_pct", elecciones.ZOOM_PCT_DEFECTO)
     if x.get("sonido") == "ambiente":
         res["nivel_db"] = x.get("nivel_db", elecciones.NIVEL_DEFECTO_DB)
-    for k in ("fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "color", "audio", "optica", "velocidad", "titulo"):
+    for k in ("fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "color", "audio", "optica", "velocidad", "rampa", "titulo"):
         if x.get(k):
             res[k] = x[k]
     if x.get("voz_frases"):

@@ -643,8 +643,11 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
     ruta = c["ruta"]
     w, h = dimensiones(ruta)
     hilos = HILOS_TOMA.get(alto, {})
-    v = velocidad.de(c)
-    ritmo = velocidad.filtros_video(v, _fps(ruta) if v < 1 else None, FPS)
+    v, rampa = velocidad.de(c), c.get("rampa")
+    fps_origen = _fps(ruta) if v < 1 or rampa else None
+    # `ini`: el segundo de lo leído en que empieza la toma
+    ritmo_desde = lambda ini: velocidad.filtros_video(v, fps_origen, FPS, (rampa, ini, frames / FPS) if rampa else None)
+    ritmo = ritmo_desde(0)
     entrada = [*(["-threads", str(hilos["entrada"])] if hilos else []),
                "-ss", f"{c['entrada_s']:.3f}", "-t", f"{(leidos / FPS + 0.5) * v:.3f}", "-i", ruta]
     o = optica.limpio(c.get("optica") or {})
@@ -654,6 +657,7 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
         a, b = optica.ventana(c["entrada_s"], c["entrada_s"] + frames / FPS * v, v=v)
         desde = math.floor((c["entrada_s"] - a) / v * FPS + 1e-6)
         a = c["entrada_s"] - desde / FPS * v
+        ritmo = ritmo_desde(c["entrada_s"] - a)
         entrada = [*entrada[:-6], "-ss", f"{a:.3f}", "-t", f"{b - a + 0.5 * v:.3f}", "-i", ruta]
         trf = _medir_movimiento(entrada, o, w, h, W, H, alto, ritmo)
     try:

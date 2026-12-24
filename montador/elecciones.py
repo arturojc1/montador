@@ -58,7 +58,7 @@ Trozo = dict
 CAMPOS = ("archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen")
 SONIDO = ("volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s", "sonido", "nivel_db", "audio")   # el sonido propio del clip
 IMAGEN = ("zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "color", "titulo")   # zoom, fundidos, color y texto
-EFECTOS = SONIDO + IMAGEN + ("optica", "velocidad")      # la óptica (estabilizar, gran angular) y la velocidad son solo de los clips
+EFECTOS = SONIDO + IMAGEN + ("optica", "velocidad", "rampa")      # la óptica (estabilizar, gran angular), la velocidad y su rampa son solo de los clips
 OPCIONALES = ("comentario", "tras") + EFECTOS
 SONIDOS = ("mudo", "ambiente", "voz")   # qué se oye del clip
 NIVEL_DEFECTO_DB = -12.0   # nivel del sonido «ambiente» (respecto a la música) si el trozo no dice otro
@@ -276,10 +276,11 @@ def sonido_de(t):
 
 def efectos_de(t, voz=None):
     """Los campos de efectos de un trozo que valen para el montaje: los de `EFECTOS` que tiene, salvo `sonido` y
-    `nivel_db` si su sonido efectivo no es «ambiente» (`voz` true manda, y sin ambiente el nivel no cuenta) y `audio` si va mudo.
+    `nivel_db` si su sonido efectivo no es «ambiente» (`voz` true manda, y sin ambiente el nivel no cuenta) y `audio` si va mudo. La rampa de velocidad
+    descuadraría la voz de la imagen: tampoco cuenta.
     `voz`: para forzar el valor de `voz` (la apertura suena siempre entera, con su sonido)."""
     sonido = sonido_de(t if voz is None else dict(t, voz=voz))
-    fuera = () if sonido == "ambiente" else ("sonido", "nivel_db") if sonido == "voz" else ("sonido", "nivel_db", "audio")
+    fuera = () if sonido == "ambiente" else ("sonido", "nivel_db", "rampa") if sonido == "voz" else ("sonido", "nivel_db", "audio")
     return {k: t[k] for k in EFECTOS if k in t and k not in fuera}
 
 
@@ -324,7 +325,7 @@ def _sonido_invalido(t):
     for k in ("fundido_entrada_s", "fundido_salida_s"):
         if k in t and not (_num_finito(t[k]) and 0 <= t[k] <= FUNDIDO_MAX_S):
             return f"{k}: el fundido debe ser un número entre 0 y {FUNDIDO_MAX_S:g} s"
-    return ((mod_velocidad.invalida(t["velocidad"]) if "velocidad" in t else None) or (mod_audio.invalido(t["audio"]) if "audio" in t else None) or (mod_optica.invalido(t["optica"]) if "optica" in t else None)
+    return ((mod_velocidad.invalida(t["velocidad"]) if "velocidad" in t else None) or (mod_velocidad.rampa_invalida(t["rampa"]) if "rampa" in t else None) or (mod_audio.invalido(t["audio"]) if "audio" in t else None) or (mod_optica.invalido(t["optica"]) if "optica" in t else None)
             or _imagen_invalida(t))
 
 

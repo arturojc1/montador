@@ -549,6 +549,11 @@ def cmd_trozo_velocidad(args):
     _editar(args, lambda d: edicion.velocidad(d, args.refs, args.a, rango=args.rango))
 
 
+def cmd_trozo_rampa(args):
+    refs, forma = _refs_y_valor(args, (*velocidad.FORMAS, "ninguna"))
+    _editar(args, lambda d: edicion.rampa(d, refs, forma, args.cantidad))
+
+
 def cmd_trozo_deslizar(args):
     _editar(args, lambda d: edicion.deslizar(d, args.refs, args.s))
 
@@ -878,6 +883,10 @@ def construir_parser():
     q.add_argument("--a", type=float, required=True, metavar="N", help="de 0.25 a 8: 2 es el doble de rápido, 0.5 cámara lenta, 1 lo normal")
     q.add_argument("--rango", action="store_true", help="conserva el trozo de vídeo y cambia lo que dura el clip (sin esto, dura lo mismo)")
     q.set_defaults(func=cmd_trozo_velocidad)
+    q = comun(st.add_parser("rampa", help="que la velocidad cambie dentro del clip (dura lo mismo)"))
+    q.add_argument("refs_y_valor", nargs="+", metavar="REF… FORMA", help=f"los clips y, al final, la forma: {', '.join(velocidad.FORMAS)} o ninguna")
+    q.add_argument("--cantidad", type=float, metavar="N", help=f"de 1 a 100 (por defecto {velocidad.CANTIDAD})")
+    q.set_defaults(func=cmd_trozo_rampa)
     q = comun(st.add_parser("deslizar", help="enseñar otra parte del vídeo sin cambiar la duración ni el sitio del clip"))
     q.add_argument("refs", nargs="+", metavar="REF")
     q.add_argument("--s", type=float, required=True, metavar="S", help="segundos del original: positivo, más adelante")
