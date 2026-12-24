@@ -474,7 +474,7 @@ function insPanelClip(x) {
   const pos = ins("span", "ins-valor", insPosicion(x.toma));
   pos.title = pos.textContent;
   const com = ins("textarea", "ins-comentario"); com.rows = 2; com.value = tm.comentario || "";
-  com.placeholder = "Comentario (no cambia el montaje)";
+  com.placeholder = "Nota (no cambia el montaje)";
   com.addEventListener("change", () => insEditar({ accion: "comentario", refs, texto: com.value }, refs));
   caja.append(insSeccion("montaje", "Montaje",
     insFila("Estado", insSelect([["elegido", "Elegido"], ["descartado", "Descartado"]], "elegido",
@@ -484,7 +484,7 @@ function insPanelClip(x) {
     insFila("Posición", pos,
       insBoton("Volver a su hora", () => insEditar({ accion: "mover", refs, en_su_hora: true }, refs),
         { desactivado: !tm.tras, titulo: "Quita el «tras» y lo deja en su hora" })),
-    insFila("Comentario", com),
+    insFila("Nota", com),
     insBoton("Ver en Escenas", () => insVerEnEscenas(x), { titulo: "Abre la pestaña Escenas con este trozo a la vista" })));
   return caja;
 }

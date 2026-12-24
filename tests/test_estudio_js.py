@@ -4821,7 +4821,7 @@ const A = "d1/A.mp4@20.0", B = "d1/B.mp4@20.0", C = "d1/C.mp4@20.0";
   sel("d1#0");
   const selA2 = fila("Ancla").children[1]; selA2.value = "ninguna"; selA2.oy.change(); await pausa();
   sel("d1#0");
-  const com = fila("Comentario").children[1]; com.value = "ojo"; com.oy.change(); await pausa();
+  const com = fila("Nota").children[1]; com.value = "ojo"; com.oy.change(); await pausa();
   res.otros = editar();
 
   // posición
@@ -5131,7 +5131,7 @@ class TestInspector(unittest.TestCase):
     def test_un_clip_campos(self):
         r = self.r
         for e in ( "Volumen", "Música bajo el clip", "Fundido al entrar",
-                  "Fundido al salir", "Estado", "Ancla", "Posición", "Comentario"):
+                  "Fundido al salir", "Estado", "Ancla", "Posición", "Nota"):
             self.assertIn(e, r["etiquetas"])
         self.assertEqual((r["archivo"], r["descripcion"]), ("A.mp4", "Descripción de A.mp4"))
         self.assertEqual((r["entrada"], r["salida"]), ("20", "30"))
@@ -5178,7 +5178,7 @@ class TestInspector(unittest.TestCase):
     def test_sin_sonido_oculta_controles(self):
         s = self.r["sinsonido"]
         self.assertEqual(s["etq"], ["Entrada", "Salida", "Duración", "En el montaje", "Con voz",
-                                    "Sonido del clip", "Velocidad", "Ritmo", "Zoom", "Entra desde negro", "Sale a negro", "Estado", "Ancla", "Posición", "Comentario"])
+                                    "Sonido del clip", "Velocidad", "Ritmo", "Zoom", "Entra desde negro", "Sale a negro", "Estado", "Ancla", "Posición", "Nota"])
         # Sonido del clip, Zoom, Estado y Ancla; y los dos fundidos de imagen: ni volumen, fundidos de sonido ni música
         self.assertEqual((s["rangos"], s["selects"]), (2, 6))
         self.assertEqual(s["nota"], ["Este clip no lleva sonido"])

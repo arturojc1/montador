@@ -63,20 +63,20 @@ que usa el Claude de la app. Para el material que ya está grabado: `segmento ma
 rangos, `trozo nuevo SID ARCHIVO --entrada S (--salida S | --duracion S | --compases N) [--tras REF | --inicio]` añade un trozo y
 `trozo sustituir REF --por REF2` (o `--por ARCHIVO --entrada S`) cambia un clip por otro; `trozo mover … --elegir` además pasa lo movido a elegido.
 
-El estudio tiene además un **cajón de material** en la Línea (botón «Material»): los vídeos del segmento que suena, con lo ya usado;
+El botón **Material** de la Línea abre una franja con el material: los vídeos del segmento que suena, con lo ya usado;
 se arrastran a un hueco entre clips (insertar) o sobre un clip (sustituir) y con un clip elegido se pueden probar las alternativas
-(ver la [guía](docs/GUIA.md#el-cajón-de-material)).
+(ver la [guía](docs/GUIA.md#material)).
 
-En el cajón, al elegir un vídeo se abre además el panel **«Fragmento»**, donde se edita su trozo (dónde empieza y
-acaba, estado, voz, orden y comentario) o se añade uno nuevo. Cada clip tiene en el inspector una sección **«Efectos»**:
-sonido (mudo, ambiente o voz), zoom, fundidos de imagen a negro y fundido encadenado con el anterior (las fotos, lo mismo menos el sonido). Por la línea de órdenes:
+Al elegir uno de esos vídeos se ve entero bajo el visor, con asas para marcar el fragmento, y en el inspector salen sus fragmentos
+(estado, voz, sitio y nota). Cada clip tiene en el inspector una sección **«Efectos»**:
+sonido (mudo, ambiente o voz), zoom, fundidos de imagen a negro y transición con el anterior (las fotos, lo mismo menos el sonido). Por la línea de órdenes:
 
 ```sh
 bin/montador trozo sonido REF… mudo|ambiente|voz [--nivel-db N]        # −30 a 0 dB respecto a la música (−12)
 bin/montador trozo zoom REF… ninguno|acercar|alejar [--pct N]          # 2 a 20 % (8)
-bin/montador trozo fundido-imagen REF… [--entrada S] [--salida S] [--encadenado S]   # 0 a 1 s; 0 lo quita
+bin/montador trozo fundido-imagen REF… [--entrada S] [--salida S] [--encadenado S] [--transicion T]   # 0 a 1 s; 0 lo quita
 bin/montador foto zoom REF… ninguno|acercar|alejar|predeterminado [--pct N]
-bin/montador foto fundido-imagen REF… [--entrada S] [--salida S] [--encadenado S]
+bin/montador foto fundido-imagen REF… [--entrada S] [--salida S] [--encadenado S] [--transicion T]
 bin/montador trozo color REF… [--exposicion N] [--contraste N] … [--look cine] [--un-color azul giro=20] [--por-tonos saturacion "…"] [--parpadeo N] | --auto | --igualar REF2 | --quitar
 bin/montador foto color REF… (igual que trozo color)
 bin/montador trozo audio REF… [--graves-hz HZ] [--ruido N] … | --preset voz|viento|ambiente | --quitar
@@ -97,6 +97,9 @@ bin/montador linea --subtitulos on|off                                # los subt
 bin/montador trozo deslizar REF… --s S                                # otra parte del vídeo, sin cambiar duración ni sitio
 bin/montador trozo rodar REF_A REF_B --compases N                     # mueve el corte entre dos clips seguidos
 bin/montador revelar ARCHIVO… --perfil slog3|gplog2|hlg|lut:NOMBRE|ninguno [--ev N]   # vídeo logarítmico o HDR; sin --perfil, lo que hay
+bin/montador trozo marcador REF --en S [--texto T] [--color C] | --quitar   # una nota en un instante (foto marcador, igual)
+bin/montador version lista | guardar NOMBRE | volver ID | renombrar ID NOMBRE | borrar ID   # copias con nombre del montaje
+bin/montador aspecto [--guardar NOMBRE --de REF]                      # correcciones de color para todos los proyectos
 bin/montador lut [FICHERO.cube…]                                      # añade LUT al proyecto; sin ficheros, las lista
 ```
 

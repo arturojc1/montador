@@ -116,7 +116,8 @@ fn argumentos_exactos_nueva_y_resume() {
             "--append-system-prompt-file", "/opt/montador/montador/claude/linea.md",
             "--permission-mode", "dontAsk", "--tools", "Bash",
             "--allowedTools", "Bash(montador linea:*)", "Bash(montador trozo:*)", "Bash(montador segmento:*)",
-            "Bash(montador deshacer:*)", "Bash(montador rehacer:*)", "Bash(montador foto:*)",
+            "Bash(montador deshacer:*)", "Bash(montador rehacer:*)", "Bash(montador foto:*)", "Bash(montador aspecto:*)",
+            "Bash(montador version lista:*)", "Bash(montador version guardar:*)", "Bash(montador version volver:*)",
             "--strict-mcp-config", "--setting-sources", "project", "--disable-slash-commands",
             "--system-prompt-snapshot", "off",
         ];
@@ -139,7 +140,8 @@ fn argumentos_interactivos_exactos() {
             "--append-system-prompt-file", "/opt/montador/montador/claude/linea.md",
             "--permission-mode", "dontAsk", "--tools", "Bash",
             "--allowedTools", "Bash(montador linea:*)", "Bash(montador trozo:*)", "Bash(montador segmento:*)",
-            "Bash(montador deshacer:*)", "Bash(montador rehacer:*)", "Bash(montador foto:*)",
+            "Bash(montador deshacer:*)", "Bash(montador rehacer:*)", "Bash(montador foto:*)", "Bash(montador aspecto:*)",
+            "Bash(montador version lista:*)", "Bash(montador version guardar:*)", "Bash(montador version volver:*)",
             "--strict-mcp-config", "--setting-sources", "project", "--disable-slash-commands",
             "--system-prompt-snapshot", "off",
         ];

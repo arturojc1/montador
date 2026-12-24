@@ -144,7 +144,7 @@ desde una terminal, dentro de la carpeta `montaje/`, la orden completa es
 En la Línea puedes **plegar** el inspector, la línea de tiempo y el chat con las flechas que hay en sus bordes, o con Ctrl+Alt+I,
 Ctrl+Alt+L y Ctrl+Alt+C, para dejar más sitio al vídeo. Ctrl+Alt+V deja solo el visor, y otra vez lo devuelve todo.
 
-Arriba hay cuatro pestañas y un selector con el segmento que estás editando.
+Arriba están las pestañas y un selector con el segmento que estás editando.
 
 ### Escenas
 La lista de trozos de vídeo del segmento. Cada trozo tiene una barra para elegir dónde empieza y dónde acaba
@@ -165,8 +165,8 @@ dónde empiezan y acaban, y con **«Llevar a escena»** añadir el trozo de víd
 Escenas. En el montaje, la música baja mientras suena la frase para que se entienda.
 
 ### Fotos
-Para los segmentos de fotos. Arriba están las **elegidas**, en orden (arrástralas o usa ◀ ▶ para cambiarlo); abajo,
-las demás (un clic las añade). La foto **«de cierre»** va siempre la última y se queda en pantalla unos 12 s.
+Para los segmentos de fotos. Arriba están las **elegidas**, en orden (arrástralas o usa sus
+flechas para cambiarlo; los demás botones la giran, la ponen de cierre o la quitan); abajo, las demás (un clic las añade). La foto **«de cierre»** va siempre la última y se queda en pantalla unos 12 s.
 Puedes cambiar cuántos compases dura cada foto. El contador dice si **caben** en el tramo de música o cuántas
 **sobran** (las que no caben se marcan).
 
@@ -176,29 +176,29 @@ a los compases). Puedes **escuchar el tramo**, o escucharlo **con metrónomo** p
 Con **Mayúsculas + clic** marcas dónde empieza el estribillo (vale para todos los segmentos con esa canción).
 Si sale el aviso **«Revisar»**, el ritmo detectado es dudoso: escúchalo con el metrónomo y díselo a Claude.
 
-### El cajón de material
-El botón **Material** de la barra de la Línea abre una franja con los vídeos grabados del segmento que suena (el del
-cabezal), uno por ficha y en orden de grabación. Cada ficha lleva su miniatura, la hora, la duración y una barra con el vídeo
-entero y sus rangos (verde: en el montaje; gris: descartado; el color de «propuesto» para lo que el motor sugirió). Las
-fichas atenuadas ya están en el montaje; «sin usar» marca las que no tienen ningún trozo. Un clic en una ficha la reproduce
-en el monitor.
+### Material
+El botón **Material** de la barra de la Línea abre una franja con los vídeos grabados del segmento que suena, uno por ficha y en
+orden de grabación, con su miniatura, la hora, la duración y una raya con sus fragmentos: verde, *elegido* (está en el montaje);
+amarillo, *propuesto*; gris, *descartado*. La ✓ marca los que ya están en el montaje, y arriba puedes ver **Todos**, los **Sin usar** o
+los que están **En el montaje**.
 
-- **Insertar:** arrastra una ficha a un hueco entre dos clips del segmento (la línea blanca marca el sitio). Si el vídeo
-  tiene un trozo propuesto, se elige y se mueve ahí; si no, se crea un trozo nuevo de 2 compases desde el principio de su
-  primera parte sin usar.
+Un clic en una ficha pone el vídeo en el visor, con una **barra debajo** que lo enseña entero:
+
+- **Arrastra las asas** para elegir dónde empieza y dónde acaba el fragmento (o usa ← →, con Mayús de segundo en segundo). Se guarda
+  al soltar; Esc cancela.
+- **«Añadir al montaje»** lo mete en la Línea.
+- A la izquierda, el inspector lista los **fragmentos** de ese vídeo. Elige uno para cambiarle el estado (*Elegido*, *Propuesto* o
+  *Descartado*), **Con voz**, su **Sitio** (en su hora o detrás de otro) y una **Nota**. **«Nuevo fragmento»** marca otro trozo del mismo vídeo.
+- **«Cerrar»** vuelve a la línea de tiempo.
+
+También se puede arrastrar:
+
+- **Insertar:** arrastra una ficha a un hueco entre dos clips (la línea blanca marca el sitio). Si el vídeo tiene un fragmento
+  propuesto, se elige y se mueve ahí; si no, se crea uno nuevo de 2 compases desde el principio de su primera parte sin usar.
 - **Sustituir:** suelta la ficha sobre un clip. El clip viejo pasa a propuesto y lo nuevo hereda su sitio y su duración.
-- **Alternativas:** con un clip elegido se resaltan las fichas de su mismo vídeo y las grabadas a menos de 2 minutos. Cada
-  una tiene **Probar**: se reproduce en bucle en el monitor, durante lo que dura el clip, con la música de la Línea en ese
-  tramo. No se cambia nada hasta pulsar **Usar aquí** (sustituye el clip elegido). **Parar**, Esc o mover el cabezal lo dejan.
-- Nada se edita hasta soltar; Esc cancela el arrastre. Insertar hace sobrar material y el motor acorta otros clips: el
-  aviso sale en la barra de estado. Todo se deshace con ↶. Por la línea de órdenes: `segmento material`, `trozo nuevo` y
-  `trozo sustituir` (ver el README).
-
-El botón **Material** abre a la derecha de las fichas, al elegir una, el panel **«Fragmento»**: el vídeo entero en una
-barra, con el trozo que se edita y sus dos asas. Arrástralas (o usa ← →, con Mayús de segundo en segundo) para cambiar
-dónde empieza y dónde acaba; nada se guarda hasta soltar y Esc cancela. Desde ahí también se elige, descarta o deja en
-propuesto, se activa **Con voz**, se cambia su **Orden** (solo en los elegidos) y se le pone un comentario. Si el vídeo no
-tiene ningún trozo, el panel propone uno en el primer hueco libre y **«Añadir al montaje»** lo crea.
+- **Alternativas:** con un clip elegido, **«Probar en su lugar»** reproduce el vídeo en bucle, lo que dura el clip y con su música.
+  Nada cambia hasta pulsar **«Usar en su lugar»**; **«Dejar de probar»**, Esc o mover el cabezal lo dejan.
+- Insertar hace sobrar material y el motor acorta otros clips: el aviso sale en la barra de estado. Todo se deshace con ↶.
 
 ### El sonido, el zoom y los fundidos
 Al elegir un clip en la Línea, el inspector tiene una sección **Efectos** (con varios elegidos, se aplican a todos; con
@@ -218,11 +218,30 @@ La Línea lo enseña aproximado, reproduciendo y también en pausa (la imagen de
 en baja es la referencia. Por la línea de órdenes: `trozo sonido`, `trozo zoom`, `trozo fundido-imagen`, `foto zoom` y
 `foto fundido-imagen` (ver el README).
 
-### Fundido encadenado
-En **Efectos**, **Encadenado** (hasta 1 s) mezcla el final del clip o de la foto anterior con el principio de este. En la pista se ve
-como una rampa al principio del clip. Nada cambia de sitio ni de duración: el anterior sigue un poco más por debajo mientras entra
-el nuevo; si su vídeo ya no tiene más, se queda en el último fotograma. Entre clips se prepara por detrás, como el color. Es solo
-de imagen (el sonido lleva sus fundidos), no pasa de un segmento a otro y sustituye al fundido desde negro del mismo clip.
+### Transiciones
+Lo normal entre dos clips es el corte. En **Efectos**, **Transición** cambia cómo se pasa del anterior a este, y **Dura** dice cuánto
+(hasta 1 s):
+
+- **Disolver:** uno se funde con el otro.
+- **Barrido** (izquierda o derecha): el nuevo descubre al viejo con un borde suave. **Empuje** (izquierda, derecha o arriba): lo saca del cuadro.
+- **Zoom**, **Círculo que se abre**, **Desenfoque**, **Destello blanco** y **Pasar por negro**.
+
+En la pista se ve como una rampa al principio del clip. Nada cambia de sitio ni de duración: el anterior sigue un poco más por debajo
+mientras entra el nuevo; si su vídeo ya no tiene más, se queda en el último fotograma. Entre clips se prepara por detrás, como el color.
+Es solo de imagen (el sonido lleva sus fundidos), no pasa de un segmento a otro y sustituye al fundido desde negro del mismo clip. Las
+fotos no tienen el barrido, el círculo ni el desenfoque. Por la línea de órdenes: `trozo fundido-imagen REF --transicion zoom`.
+
+### Marcadores
+La tecla **M** pone una marca de color en el cabezal, parado o mientras se reproduce, para acordarte de algo: «aquí el título», «buscar
+otra toma». El botón de la bandera, al lado de Material, abre la lista: ahí escribes la nota, cambias el color (clic en el círculo),
+saltas a cada una y las quitas. **Ctrl+↑** y **Ctrl+↓** van a la anterior y a la siguiente. Van con su clip o su foto aunque los muevas o
+los recortes, y no salen en el vídeo. Claude las ve: puedes pedirle «haz lo que dicen los marcadores».
+
+### Versiones del montaje
+El botón de las capas, junto a ↶ ↷, guarda el montaje con un nombre para probar otra cosa sin miedo. Con **Volver** queda como estaba
+en esa versión; si lo que tenías no estaba guardado, se guarda solo antes. También se deshace con ↶. Guarda los clips, las fotos, la
+música, los textos y las correcciones de cada segmento; no copia los vídeos, así que casi no ocupa. No tiene que ver con los vídeos
+exportados, que siguen llamándose «Título vN». Por la línea de órdenes: `version lista`, `version guardar`, `version volver`.
 
 ### Velocidad: cámara rápida y lenta
 En **Efectos**, **Velocidad** va de 0,25× (cuatro veces más lento) a 8×. El clip sigue durando lo mismo en el montaje y enseña
@@ -293,8 +312,9 @@ inspector, lo convierte antes de cualquier corrección. Vale para el vídeo ente
 3. **Aplicar**, a ese vídeo o a todos los de la misma cámara. Montador rehace su copia de trabajo; a partir de ahí se edita igual.
 
 **Drones y cámaras pequeñas de DJI** (Mini 5 Pro, Mini 4 Pro, Osmo…): graban en **D-Log M**, que no es el D-Log de la lista y cuya fórmula
-DJI no publica. Usa su LUT oficial, «D-Log M to Rec.709», que está en [dji.com/lut](https://www.dji.com/lut); hay una para cada modelo. Si
-grabas en HLG se detecta solo.
+DJI no publica. Usa su LUT oficial, «D-Log M to Rec.709», que está en [dji.com/lut](https://www.dji.com/lut); hay una para cada modelo. Es
+un fichero `.cube`, que vale igual en Linux. Añádela una vez y la tendrás en todos los proyectos; cuando un vídeo de DJI venga en 10
+bits, Montador la propondrá solo. Mira la muestra antes de aplicarla: si grabaste en color normal, no la necesitas. HLG se detecta solo.
 
 Si tu cámara no está en la lista (Samsung Log, por ejemplo), descarga la LUT de conversión a Rec.709 que da el fabricante y añádela ahí
 mismo como **LUT de cámara**. No uses para esto la LUT de la sección Color, que va al final. Para no perder lo que ganas al grabar así,
@@ -311,8 +331,9 @@ se ve como estaba y la copia se prepara al parar.
   anterior o al siguiente. **Sin corregir** enseña el original para comparar. **Copiar** y **Pegar** llevan la corrección a
   otros clips.
 - **Aspecto:** cine, cálido, frío, vivo, película, atardecer, noche o blanco y negro, con su cantidad.
-- **LUT:** un aspecto en un fichero `.cube`, como los que se usan en DaVinci Resolve. «Añadir un fichero…» lo copia a la
-  carpeta `luts` del proyecto; va encima de todo lo demás, con su cantidad.
+- **LUT:** un aspecto en un fichero `.cube`, como los que se usan en DaVinci Resolve. «Añadir un fichero…» lo deja
+  listo para todos tus proyectos; va encima de todo lo demás, con su cantidad.
+- **Mis aspectos:** guarda con un nombre la corrección de un clip y úsala en otros, también en otros proyectos.
 - **Exposición, contraste, luces, sombras, temperatura, tinte, saturación e intensidad.** Doble clic en cualquiera lo
   devuelve a cero.
 - **Ruedas de color** para sombras, medios y luces (arrastra el punto; con Mayús, más fino) con su nivel debajo; **Curva**
