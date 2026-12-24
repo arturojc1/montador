@@ -3550,12 +3550,12 @@ function contextoSeleccion() {
   const fragmentos = itemsSeleccionados().map((x, i) => {
     const base = { sid: x.seg.id, duracion_linea_s: r3(x.fin - x.ini), inicio_linea_s: r3(x.ini), fin_linea_s: r3(x.fin) };
     if (x.tipo === "foto") {
-      return { n: i + 1, ref: refDe(x), sid: base.sid, archivo: x.foto.archivo, ...base, descripcion: x.foto.descripcion || "", ...(x.foto.titulo ? { titulo: x.foto.titulo } : {}), tipo: "foto" };
+      return { n: i + 1, ref: refDe(x), sid: base.sid, archivo: x.foto.archivo, ...base, descripcion: x.foto.descripcion || "", ...(x.foto.titulo ? { titulo: x.foto.titulo } : {}), ...(x.foto.narracion ? { narracion: x.foto.narracion } : {}), tipo: "foto" };
     }
     const tm = x.toma;
     return { n: i + 1, ref: refDe(x), sid: base.sid, archivo: tm.archivo,
              entrada_s: tm.entrada_s, salida_s: tm.salida_s, ...(tm.velocidad ? { velocidad: tm.velocidad } : {}), ...(tm.rampa ? { rampa: tm.rampa } : {}), ...(tm.recuadro ? { recuadro: tm.recuadro } : {}), ...base, voz: !!tm.voz, ancla: tm.ancla || null,
-             tras: tm.tras || null, descripcion: tm.descripcion || "", ...(tm.titulo ? { titulo: tm.titulo } : {}),
+             tras: tm.tras || null, descripcion: tm.descripcion || "", ...(tm.titulo ? { titulo: tm.titulo } : {}), ...(tm.narracion ? { narracion: tm.narracion } : {}),
              ...(tm.voz_frases && tm.voz_frases.length ? { frases: tm.voz_frases.map(([, , texto, id]) => ({ id, texto })) } : {}), tipo: "video" };
   });
   const ctx = { proyecto: { titulo: st.proyecto ? st.proyecto.titulo : null }, cabezal_s: r3(tiempoLinea()),

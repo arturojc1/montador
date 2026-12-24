@@ -639,10 +639,10 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .tl-etq-sub { opacity: .8; font-variant-numeric: tabular-nums; }
 .tl-seg .tl-etq, .tl-mus .tl-etq { color: var(--texto); }
 .tl-voz { top: 4px; bottom: 4px; border-radius: var(--radio); background: color-mix(in srgb, var(--frase-borde) 75%, var(--tarjeta)); }
-/* la voz en off: en la misma pista, con el color de la acción principal apagado, y por encima si se pisa con otra voz */
-.tl-voz.tl-narracion { background: color-mix(in srgb, var(--acento) 55%, var(--tarjeta)); cursor: pointer; z-index: 1; }
+/* la voz en off: en la misma pista, en otro color, y por encima si se pisa con otra voz */
+.tl-voz.tl-narracion { background: color-mix(in srgb, var(--estribillo) 55%, var(--tarjeta)); cursor: pointer; z-index: 1; }
 .nar-estado { gap: 8px; }
-.nar-punto { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--acento); }
+.nar-punto { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--error); }
 .nar-medidor { flex: 1 1 0; height: 8px; border-radius: 4px; background: var(--boton); overflow: hidden; }
 .nar-nivel { height: 100%; background: var(--texto); transform: scaleX(0); transform-origin: left; }
 .tl-voz.apertura { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--frase-borde) 75%, var(--tarjeta)) 0 6px,

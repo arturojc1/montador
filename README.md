@@ -82,6 +82,11 @@ bin/montador foto color REF… (igual que trozo color)
 bin/montador trozo audio REF… [--graves-hz HZ] [--ruido N] … | --preset voz|viento|ambiente | --quitar
 bin/montador trozo optica REF… [--estabilizar N] [--lente N] | --quitar            # de 0 a 100
 bin/montador trozo velocidad REF… --a N [--rango]                     # de 0.25 a 8; con --rango cambia la duración
+bin/montador trozo color REF… --zona degradado y=30 exposicion=-0.6    # ajusta solo una parte: circulo, rectangulo o degradado
+bin/montador trozo rampa REF… acelera|frena|lento_en_medio|rapido_en_medio|ninguna [--cantidad N]
+bin/montador trozo recuadro REF… --archivo A [--entrada S] [--posicion P] [--tam PCT] … | --quitar   # imagen dentro de imagen
+bin/montador trozo narracion REF --archivo A [--desde S] [--entrada S] [--dura S] [--volumen DB] [--musica DB] [--limpiar on|off] | --quitar
+bin/montador foto narracion REF (igual que trozo narracion)
 bin/montador trozo titulo REF… --texto "Día 1\nLa Farfada" [--estilo grande|cine|rotulo|sencillo] [--posicion P] … | --quitar
 bin/montador foto titulo REF… (igual que trozo titulo)
 bin/montador trozo frase ID --texto T                                 # corrige lo que se dice (los subtítulos)
