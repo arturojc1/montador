@@ -88,8 +88,9 @@ async fn una_llamada_que_espera_al_motor_mientras_se_cambia_no_llega_al_nuevo() 
     cambio.await.unwrap();
     for l in llamadas {
         let (estado, cuerpo) = l.await.unwrap();
-        // o llegó a A antes del cambio, o se rechaza
-        assert!(estado == 409 || cuerpo["proyecto"].as_str().is_some_and(|s| s.contains("/A/")), "{estado} {cuerpo}");
+        // o llegó a A antes del cambio, o se rechaza, o A se cerró sin contestarle (un error): nunca contesta B
+        let de_a = cuerpo["proyecto"].as_str().is_some_and(|s| s.contains("/A/"));
+        assert!(estado == 409 || de_a || (estado >= 500 && cuerpo["errores"].is_array()), "{estado} {cuerpo}");
     }
     tokio::task::spawn_blocking(move || p.cerrar()).await.unwrap();
 }
