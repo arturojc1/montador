@@ -928,6 +928,18 @@ button.claude-fila:hover { background: var(--boton); }
 .mcd-caja .mcd-tiempo { flex: none; min-width: 48px; padding: 0 4px; border-color: transparent; background: transparent; font-variant-numeric: tabular-nums; }
 .mcd-caja .ico-btn { flex: none; padding: 0; border-color: transparent; background: transparent; }
 
+/* versiones del montaje */
+.ver-caja { width: 420px; }
+.ver-caja .nota { margin: 0; }
+.ver-caja .nota.error { color: var(--error); }
+.ver-alta { display: flex; gap: 6px; }
+.ver-alta input { flex: 1; min-width: 0; }
+.ver-fila { display: flex; flex-direction: column; gap: 4px; padding: 6px 0; border-top: 1px solid var(--borde); }
+.ver-fila > input { font-weight: 600; border-color: transparent; background: transparent; padding-inline: 4px; }
+.ver-fila > input:hover, .ver-fila > input:focus { background: var(--boton); }
+.ver-pregunta { display: flex; align-items: center; gap: 6px; min-height: var(--ctl); padding-left: 4px; }
+.ver-pregunta > span { flex: 1; color: var(--suave); font-size: 12px; }
+
 /* marcas de entrada y salida sobre la regla: franja de 10 px con --hilo y dos asas (sin bordes de acento) */
 .tl-franja { position: absolute; top: 0; height: 10px; background: var(--hilo); pointer-events: none; }
 .tl-marca { position: absolute; top: 0; bottom: 0; width: 9px; margin-left: -4px; cursor: ew-resize; z-index: 2; }

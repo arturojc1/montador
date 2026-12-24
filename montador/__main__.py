@@ -759,6 +759,23 @@ def cmd_aspecto(args):
     _salida(args, {"aspectos": todos}, "\n".join(f"{n}: {', '.join(c)}" for n, c in todos.items()) or "No hay ningún aspecto guardado.")
 
 
+def cmd_version(args):
+    from . import versiones
+    d = _dir_proyecto(args)
+    r = {}
+    if args.accion == "guardar":
+        r = {"id": versiones.guardar(d, args.nombre)}
+    elif args.accion == "volver":
+        r = versiones.volver(d, args.id)
+    elif args.accion == "renombrar":
+        versiones.renombrar(d, args.id, args.nombre)
+    elif args.accion == "borrar":
+        versiones.borrar(d, args.id)
+    todas = versiones.lista(d)
+    lineas = [f"{v['id']}  {v['nombre']}{'  (la de ahora)' if v['actual'] else ''}" for v in todas]
+    _salida(args, {"versiones": todas, **r}, "\n".join(lineas) or "No hay ninguna versión guardada.")
+
+
 def cmd_trozo_audio(args):
     cambios = {k: v or None for k in audio.CAMPOS if (v := getattr(args, k)) is not None}
     if not (cambios or args.preset or args.quitar):
@@ -968,6 +985,16 @@ def construir_parser():
     p.add_argument("--de", metavar="REF", help="el clip o la foto de donde se toma")
     p.add_argument("--sustituir", action="store_true", help="si ya hay uno con ese nombre, lo cambia")
     p.set_defaults(func=cmd_aspecto)
+
+    p = sub.add_parser("version", help="guardar el montaje con un nombre y volver a él")
+    vt = p.add_subparsers(dest="accion", required=True, metavar="accion")
+    for accion, args_, ayuda in (("lista", (), "las que hay"), ("guardar", ("nombre",), "guarda el montaje como está"),
+                                 ("volver", ("id",), "deja el montaje como en esa versión (se puede deshacer)"),
+                                 ("renombrar", ("id", "nombre"), "le cambia el nombre"), ("borrar", ("id",), "la borra (no se puede deshacer)")):
+        q = comun(vt.add_parser(accion, help=ayuda))
+        for x in args_:
+            q.add_argument(x, metavar=x.upper())
+        q.set_defaults(func=cmd_version)
 
     p = comun(sub.add_parser("revelar", help="pasar a color normal los vídeos logarítmicos o HDR; sin archivos, dice cuáles lo llevan y qué perfiles hay"))
     p.add_argument("archivos", nargs="*", metavar="ARCHIVO")

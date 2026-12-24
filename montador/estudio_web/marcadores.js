@@ -122,15 +122,21 @@ function mcdCrear() {
   return { caja, vacia, lista, filas: new Map() };
 }
 
+/** Coloca un cuadro encima de su botón de la barra: la línea sigue a la vista. */
+function ponerSobreBoton(caja, boton) {
+  const r = boton.getBoundingClientRect(), c = caja.getBoundingClientRect();
+  caja.style.left = `${Math.max(4, Math.min(r.left, window.innerWidth - c.width - 4))}px`;
+  caja.style.bottom = `${window.innerHeight - r.top + 4}px`;
+}
+
 function mcdAbrir(si) {
+  if (si && typeof VER !== "undefined" && VER.abierto) verAbrir(false);
   if (!MCD.el) MCD.el = mcdCrear();
   if (!si && MCD.abierto && MCD.el.caja.contains(document.activeElement)) document.activeElement.blur();      // guarda lo que se estaba escribiendo
   MCD.abierto = si; MCD.el.caja.hidden = !si;
   mcdPintarLista();
   if (!si) return;
-  const r = $("#tl-marcadores").getBoundingClientRect(), c = MCD.el.caja.getBoundingClientRect();
-  MCD.el.caja.style.left = `${Math.max(4, Math.min(r.left, window.innerWidth - c.width - 4))}px`;
-  MCD.el.caja.style.bottom = `${window.innerHeight - r.top + 4}px`;           // encima de la barra: la línea sigue a la vista
+  ponerSobreBoton(MCD.el.caja, $("#tl-marcadores"));
 }
 
 registrar({ id: "poner_marcador", zona: "linea", texto: "Poner un marcador", teclas: ["M"], disponible: () => !!L.total, hacer: mcdPoner });

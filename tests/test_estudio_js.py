@@ -6225,7 +6225,7 @@ class TestDistribucionLinea(unittest.TestCase):
         ids = [[n["attrs"]["id"] for n in _buscar(g, lambda n: "id" in n["attrs"] and n["tag"] in ("button", "select", "input", "span"))]
                for g in grupos]
         self.assertEqual(ids[0], ["tl-cajon", "tl-marcadores"])
-        self.assertEqual(ids[1], ["lin-deshacer", "lin-rehacer", "lin-recargar"])
+        self.assertEqual(ids[1], ["lin-deshacer", "lin-rehacer", "tl-versiones", "lin-recargar"])
         self.assertEqual(ids[3], ["tl-menos", "tl-zoom", "tl-mas", "tl-ajustar"])
         self.assertEqual(ids[2][0], "tl-seguir")
         self.assertIn("tl-calidad", ids[2])

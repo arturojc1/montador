@@ -13,6 +13,7 @@ Operaciones (op: args):
   corregir: {archivo, entrada_s, salida_s, color?, audio?, optica?, velocidad?, rampa?, recuadro?, encuadre?, ligero?} -> {ruta, desde_s}   (la copia corregida; ver corregidos.py)
   titulo: {titulo} -> {imagen: "data:image/png;base64,…"}   (el texto sobre la imagen, transparente; ver titulos.py)
   luts: {} -> {luts: [nombre]}; lut: {nombre} -> {nombre, tabla}; lut_anadir: {nombre, texto} -> {nombre, luts}   (LUT .cube; ver biblioteca.py)
+  versiones: {} -> {versiones: [...]}; version: {accion: guardar|volver|renombrar|borrar, id?, nombre?} -> {versiones, id? o lote?, guardada?}   (ver versiones.py)
   aspectos: {} -> {aspectos: {nombre: color}}; aspecto_guardar: {nombre, color, sustituir?} y aspecto_quitar: {nombre} -> {aspectos}   (de todos los proyectos)
             {archivo, color} -> {ruta}   (de una foto)
   revelado: {archivo, t_s?, revelado?} -> {perfiles: [[clave, nombre]], luts, revelado, misma_camara, sugerido?, imagen?}   (cómo quedaría; ver revelado.py)
@@ -1207,6 +1208,26 @@ class Api:
                                                salida_s=a.get("salida_s"), encadenado_s=a.get("encadenado_s"), transicion=a.get("transicion"))
         return edicion.foto_final(self.d, sid, archivo)
 
+    def versiones(self, a):
+        """Las versiones guardadas del montaje, después de lo que diga `accion` (ver versiones.py)."""
+        from . import edicion, versiones
+        accion, r = a.get("accion"), {}
+        try:
+            with self._escritura(), edicion.lote_propio():
+                if accion == "guardar":
+                    r = {"id": versiones.guardar(self.d, a.get("nombre"))}
+                elif accion == "volver":
+                    r = versiones.volver(self.d, a.get("id"))
+                elif accion == "renombrar":
+                    versiones.renombrar(self.d, a.get("id"), a.get("nombre"))
+                elif accion == "borrar":
+                    versiones.borrar(self.d, a.get("id"))
+                elif accion is not None:
+                    raise edicion.ErrorEdicion(f"acción no válida: {accion!r}")
+                return 200, {"versiones": versiones.lista(self.d), **r}
+        except edicion.ErrorEdicion as x:
+            return 400, {"errores": x.errores}
+
     def deshacer(self, a):
         """{lote?, forzar?} -> 200 {lote, ficheros, pisados, hay_deshacer, hay_rehacer} | 400 {errores} | 409 {errores, necesita_forzar}."""
         from . import edicion
@@ -1411,6 +1432,8 @@ class Api:
             return self.elegir_tramo(a["sid"], a["cuerpo"], rev_base, forzar)
         if op == "editar":
             return self.editar(a)
+        if op in ("versiones", "version"):
+            return self.versiones(a if op == "version" else {})
         if op == "deshacer":
             return self.deshacer(a)
         if op == "rehacer":

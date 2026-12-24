@@ -121,11 +121,11 @@ function rutaAOp(metodo, ruta, cuerpo) {
     if (get && area === "tiempos_render") return { op: "tiempos_render", args: {} };
     if (get && area === "estado") return { op: "estado", args: {} };
     if (get && area === "archivos") return { op: "archivos", args: {} };
-    if (get && (area === "luts" || area === "aspectos")) return { op: area, args: {} };
+    if (get && (area === "luts" || area === "aspectos" || area === "versiones")) return { op: area, args: {} };
     if (post && area === "editar") return { op: "editar", args: c };
     if (post && area === "deshacer") return { op: "deshacer", args: c };
     if (post && area === "rehacer") return { op: "rehacer", args: c };
-    if (post && ["fotograma", "corregir", "lut", "lut_anadir", "aspecto_guardar", "aspecto_quitar", "revelado", "revelar", "seguir", "titulo", "grabar", "narracion_anadir"].includes(area)) return { op: area, args: c };
+    if (post && ["fotograma", "corregir", "lut", "lut_anadir", "aspecto_guardar", "aspecto_quitar", "revelado", "revelar", "seguir", "titulo", "grabar", "narracion_anadir", "version"].includes(area)) return { op: area, args: c };
     if (get && area === "picos") {
       const audio = new URLSearchParams(consulta).get("audio");
       return audio == null ? null : { op: "picos", args: { audio } };
@@ -3514,6 +3514,7 @@ document.addEventListener("keydown", ev => {
   if (sola && !enCampo(ev.target) && ev.key === "Escape") {
     if (typeof MENU_FOTO !== "undefined" && MENU_FOTO.el) { cerrarMenuFoto(); return; }
     if (typeof MCD !== "undefined" && MCD.abierto) { mcdAbrir(false); return; }
+    if (typeof VER !== "undefined" && VER.abierto) { verAbrir(false); return; }
     if (typeof cancelarGestoCajon === "function" && cancelarGestoCajon()) return;
     if (typeof edicionCancelar === "function" && edicionCancelar()) return;
     limpiarSeleccion(); return;
