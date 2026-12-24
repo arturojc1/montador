@@ -1095,7 +1095,7 @@ class Api:
         elif accion == "velocidad":
             r = edicion.velocidad(self.d, refs, a.get("v"), rango=bool(a.get("rango")))
         elif accion == "rampa":
-            r = edicion.rampa(self.d, refs, a.get("forma"), a.get("cantidad"))
+            r = edicion.rampa(self.d, refs, a.get("forma"), a.get("cantidad"), a.get("en"))
         elif accion == "deslizar":
             r = edicion.deslizar(self.d, refs, a.get("delta_s"))
         elif accion == "rodar":

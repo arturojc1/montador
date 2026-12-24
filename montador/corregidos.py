@@ -238,8 +238,16 @@ def hacer(d, e, toma, ligero=False, previo=None):
             cor = p["correccion"]
             es_ligero = ligero and p["origen"] == proxies.ruta_ligero(d, e)
             entrada = ["-ss", f"{p['desde_s']:g}", "-t", f"{p['hasta_s'] - p['desde_s']:.3f}", "-i", os.path.join(d, p["origen"])]
-            trf = []
+            trf, suena = [], ["-map", "0:a:0?"]
             try:
+                r = cor.get("rampa")
+                if r and r["forma"] in velocidad.ORDENES:         # del revés: la imagen sale de un trozo ya en ese orden; el sonido, del de siempre
+                    os.makedirs(os.path.dirname(destino), exist_ok=True)
+                    trf.append(f"{destino}.orden.mp4")
+                    velocidad.reordenar(os.path.join(d, p["origen"]), trf[0], r["forma"], r["entrada_s"], r["salida_s"], r["entrada_s"] - p["desde_s"], p["hasta_s"] - r["salida_s"], e.get("duracion_s"))
+                    sonido, entrada = entrada, ["-i", trf[0]]
+                else:
+                    sonido = []
                 vf, af = _filtros_video(d, e, cor, p["desde_s"], entrada, es_ligero, trf), velocidad.filtros_audio(cor.get("velocidad", 1)) + audio.filtros(cor.get("audio"))
                 if cola or cor.get("recuadro"):
                     v, grafo, mas = cor.get("velocidad", 1), [f"[0:v:0]{','.join([*vf, f'fps={render.FPS}'])},setsar=1[p]"], []
@@ -251,14 +259,19 @@ def hacer(d, e, toma, ligero=False, previo=None):
                     imagen = [*(cola[0] if cola else []), *mas, "-filter_complex", ";".join(grafo), "-map", "[v]" if cola else "[q]"]
                 else:
                     imagen = ["-map", "0:v:0", *(["-vf", ",".join(vf)] if vf else [])]
-                _ffmpeg(destino, ["-threads", "2", *entrada, *imagen, "-map", "0:a:0?", *(["-af", ",".join(af)] if af else []),
+                if sonido:
+                    k = 1 + imagen.count("-i")                    # las entradas van delante de los filtros
+                    corte = next((i for i, x in enumerate(imagen) if x in ("-filter_complex", "-map")), 0)
+                    imagen, suena = [*imagen[:corte], *sonido, *imagen[corte:]], ["-map", f"{k}:a:0?"]
+                _ffmpeg(destino, ["-threads", "2", *entrada, *imagen, *suena, *(["-af", ",".join(af)] if af else []),
                               "-c:v", "libx264", "-preset", "superfast", "-crf", "21", "-maxrate", MAX_CAUDAL, "-bufsize", MAX_CAUDAL, "-bf", "0", "-g", "12",
                               "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
                               "-color_range", "tv", "-threads", "3", "-c:a", "aac", "-b:a", "128k", "-ac", "2",
                               "-movflags", "+faststart", "-map_metadata", "-1"])
             finally:
                 for f in trf:
-                    os.unlink(f)
+                    if os.path.exists(f):
+                        os.unlink(f)
             _podar(os.path.dirname(destino), destino)
     return {"ruta": p["rel"], "desde_s": p["desde_s"], **({"velocidad": v} if (v := velocidad.de(toma)) != 1 else {})}
 
@@ -316,7 +329,7 @@ def _filtros_video(d, e, cor, desde_s, entrada, ligero, borrar):
     o = cor.get("optica") or {}
     v = cor.get("velocidad", 1)
     r = cor.get("rampa")
-    rampa = ({k: r[k] for k in ("forma", "cantidad") if k in r}, r["entrada_s"] - desde_s, (r["salida_s"] - r["entrada_s"]) / v) if r else None
+    rampa = ({k: r[k] for k in ("forma", "cantidad", "en") if k in r}, r["entrada_s"] - desde_s, (r["salida_s"] - r["entrada_s"]) / v) if r else None
     ritmo = [x for y in velocidad.filtros_video(v, render.FPS, render.FPS, rampa) for x in y] if v != 1 or r else []
     en = cor.get("encuadre")
     if (color.mira_delante(cor.get("color")) or en) and not ritmo:
@@ -326,6 +339,8 @@ def _filtros_video(d, e, cor, desde_s, entrada, ligero, borrar):
     if o.get("estabilizar"):
         borrar.append(optica.medir(entrada, antes, tempfile.gettempdir(), ("-threads", "2")))
         vf.append(optica.filtro_mover(o, borrar[-1], pw, render.FPS))
+    if r:
+        vf += velocidad.parada(r, round((r["salida_s"] - r["entrada_s"]) / v * render.FPS), round((r["entrada_s"] - desde_s) / v * render.FPS))
     vf += color.filtros(color.con_lut(d, cor.get("color")), ph, esquina, _visto(pw, ph, esquina))
     if en:
         dura = (en["salida_s"] - en["entrada_s"]) / v

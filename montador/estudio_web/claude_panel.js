@@ -146,7 +146,7 @@ function textoCambio(campo, antes, despues) {
     case "velocidad": return despues ? `a velocidad ${textoVelocidad(despues)}` : "a velocidad normal";
     case "recuadro": return despues ? `${nombreSinExt(despues.archivo)} en un recuadro` : "sin recuadro";
     case "narracion": return despues ? `voz en off: ${nombreSinExt(despues.archivo)}` : "sin voz en off";
-    case "rampa": return despues ? `ritmo: ${RAMPAS[despues.forma][2].toLowerCase()} al ${numeroComa(despues.cantidad == null ? CANTIDAD_RAMPA : despues.cantidad, 0)} %` : "a ritmo constante";
+    case "rampa": return despues ? `ritmo: ${RAMPAS[despues.forma][2].toLowerCase()}` + (["atras", "vaiven"].includes(despues.forma) ? "" : ` al ${numeroComa(despues.cantidad == null ? CANTIDAD_RAMPA : despues.cantidad, 0)} %`) : "a ritmo constante";
     case "optica": return despues ? [despues.estabilizar && `estabilizado al ${numeroComa(despues.estabilizar, 0)} %`,
       despues.lente && `ojo de pez corregido al ${numeroComa(despues.lente, 0)} %`].filter(Boolean).join(", ") : "sin estabilizar ni corregir el objetivo";
     case "comentario": return despues ? "comentario" : "sin comentario";

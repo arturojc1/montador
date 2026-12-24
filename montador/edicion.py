@@ -903,18 +903,26 @@ def velocidad(d, refs, v, rango=False):
     return _editar(d, refs, mutar)
 
 
-def rampa(d, refs, forma, cantidad=None):
-    """Hace que la velocidad cambie dentro del clip: `forma` es una de velocidad.FORMAS o «ninguna»; `cantidad`, de 1 a 100 (None:
-    la que tuviera, o velocidad.CANTIDAD). La velocidad media no cambia: el clip dura lo mismo y enseña el mismo trozo de vídeo."""
-    if forma not in (*mod_velocidad.FORMAS, "ninguna"):
-        raise ErrorEdicion(f"rampa no válida: {forma!r} ({', '.join(mod_velocidad.FORMAS)} o ninguna)")
+def rampa(d, refs, forma, cantidad=None, en=None):
+    """Hace que la velocidad cambie dentro del clip: `forma` es una de velocidad.TODAS o «ninguna»; `cantidad`, de 1 a 100 (None:
+    la que tuviera, o velocidad.CANTIDAD). La velocidad media no cambia: el clip dura lo mismo y enseña el mismo trozo de vídeo.
+    Con «congela», `en` es dónde se para la imagen, de 0 a 100 (% del clip); «atras» y «vaiven» no llevan nada más."""
+    if forma not in (*mod_velocidad.TODAS, "ninguna"):
+        raise ErrorEdicion(f"rampa no válida: {forma!r} ({', '.join(mod_velocidad.TODAS)} o ninguna)")
     if forma == "ninguna":
         return _editar(d, refs, lambda k, t, c, a: {"rampa": None})
 
     def mutar(k, t, ctx, avisos):
         if t.get("voz") or t.get("ancla") == "apertura":
             raise ErrorEdicion(f"{ref_de(ctx[k][0], t)}: suena con su voz, y una rampa descuadraría la imagen del sonido")
-        r = {"forma": forma, "cantidad": cantidad if cantidad is not None else (t.get("rampa") or {}).get("cantidad", mod_velocidad.CANTIDAD)}
+        antes = t.get("rampa") or {}
+        r = {"forma": forma}
+        if forma not in mod_velocidad.ORDENES:
+            r["cantidad"] = cantidad if cantidad is not None else antes.get("cantidad", mod_velocidad.CANTIDAD if forma != mod_velocidad.CONGELA else 40)
+        if forma == mod_velocidad.CONGELA:
+            r["en"] = en if en is not None else antes.get("en", mod_velocidad.EN)
+        elif en is not None:
+            raise ErrorEdicion("rampa: «en» solo vale con «congela»")
         if error := mod_velocidad.rampa_invalida(r):
             raise ErrorEdicion(error)
         return {"rampa": r}

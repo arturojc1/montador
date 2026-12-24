@@ -308,15 +308,27 @@ function insRampa(caja, clips, refs) {
   const cuantoDe = x => x.toma.rampa && x.toma.rampa.cantidad != null ? x.toma.rampa.cantidad : CANTIDAD_RAMPA;
   const sel = insSelectComun([["ninguna", "Constante"], ...Object.entries(RAMPAS).map(([k, r]) => [k, r[2]])], comun,
     forma => insAplicarSelect([{ accion: "rampa", refs: suyas, forma }], refs));
-  sel.title = "Hace que la velocidad cambie dentro del clip. Dura lo mismo y enseña el mismo trozo de vídeo; se ve cuando la copia está lista";
+  sel.title = "Hace que la velocidad cambie dentro del clip, que la imagen se pare o que vaya hacia atrás. Dura lo mismo y enseña el mismo trozo de vídeo; se ve cuando la copia está lista";
   caja.append(insFila("Ritmo", sel));
-  if (!comun || comun === "ninguna") return;
+  if (!comun || comun === "ninguna" || comun === "atras" || comun === "vaiven") return;
+  const para = comun === "congela", poner = (x, c) => { x.toma.rampa = { ...(x.toma.rampa || {}), forma: comun, ...c }; };
+  if (para) {
+    const enDe = x => x.toma.rampa && x.toma.rampa.en != null ? x.toma.rampa.en : EN_RAMPA;
+    const [re, te] = insRango("efecto_rampa_en", { min: 0, max: 100, paso: 1, texto: textoPorcentaje, refs, valor: enDe(clips[0]), varios: insComun(clips, enDe) === undefined,
+      cuerpo: v => [{ accion: "rampa", refs: suyas, forma: comun, en: v }],
+      local: v => { const antes = clips.map(x => x.toma.rampa); clips.forEach(x => poner(x, { en: v })); return () => clips.forEach((x, i) => { x.toma.rampa = antes[i]; }); } });
+    re.title = "En qué punto del clip se para la imagen";
+    caja.append(insFila("Se para en", re, te));
+    const x = clips[0], t = tiempoLinea();
+    if (clips.length === 1 && t > x.ini && t < x.fin) caja.append(insBoton("Congelar en el cabezal", () =>
+      insAplicarSelect([{ accion: "rampa", refs: suyas, forma: comun, en: Math.round(limitar((tiempoLinea() - x.ini) / (x.fin - x.ini), 0, 1) * 1000) / 10 }], refs), { titulo: "Para la imagen en el instante que se ve" }));
+  }
   const [r, t] = insRango("efecto_rampa", { min: 10, max: 100, paso: 5, texto: textoPorcentaje, refs, valor: cuantoDe(clips[0]),
     varios: insComun(clips, cuantoDe) === undefined, cuerpo: v => [{ accion: "rampa", refs: suyas, forma: comun, cantidad: v }],
-    local: v => { const antes = clips.map(x => x.toma.rampa); for (const x of clips) x.toma.rampa = { forma: comun, cantidad: v };
+    local: v => { const antes = clips.map(x => x.toma.rampa); for (const x of clips) poner(x, { cantidad: v });
       return () => clips.forEach((x, i) => { x.toma.rampa = antes[i]; }); } });
-  r.title = "Cuánto se nota el cambio de velocidad";
-  caja.append(insFila("Cuánto cambia", r, t));
+  r.title = para ? "Qué parte del clip está parada" : "Cuánto se nota el cambio de velocidad";
+  caja.append(insFila(para ? "Parada" : "Cuánto cambia", r, t));
 }
 
 /** Efectos de los elegidos (clips, fotos o ambos): sonido (solo los clips), zoom y fundidos de imagen. */

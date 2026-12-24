@@ -699,10 +699,17 @@ function velDe(o) { return o.velocidad || 1; }
 function largoDe(o) { return (o.salida_s - o.entrada_s) / velDe(o); }
 function segundoDe(x, t) { return x.toma.entrada_s + (t - x.ini) * velDe(x.toma); }
 /** Cómo cambia la velocidad en cada forma de rampa: [signo, vueltas, nombre]. Con FUERZA_RAMPA y `recorrido`, como velocidad.py. */
-const RAMPAS = { acelera: [-1, 1, "Acelera"], frena: [1, 1, "Frena"], lento_en_medio: [1, 2, "Lento en medio"], rapido_en_medio: [-1, 2, "Rápido en medio"] };
-const FUERZA_RAMPA = 0.85, CANTIDAD_RAMPA = 60;
+const RAMPAS = { acelera: [-1, 1, "Acelera"], frena: [1, 1, "Frena"], lento_en_medio: [1, 2, "Lento en medio"], rapido_en_medio: [-1, 2, "Rápido en medio"],
+  congela: [0, 0, "Se congela"], atras: [0, 0, "Marcha atrás"], vaiven: [0, 0, "Ida y vuelta"] };
+const FUERZA_RAMPA = 0.85, CANTIDAD_RAMPA = 60, EN_RAMPA = 50;
 function recorrido(r, u) {
+  if (r && r.forma === "atras") return 1 - u;
+  if (r && r.forma === "vaiven") return Math.min(u, 1 - u);
   if (!r || !(u > 0 && u < 1)) return u;
+  if (r.forma === "congela") {
+    const en = (r.en == null ? EN_RAMPA : r.en) / 100, c = (r.cantidad == null ? CANTIDAD_RAMPA : r.cantidad) / 100;
+    return u < en ? u : Math.max(en, u - c);
+  }
   const [signo, n] = RAMPAS[r.forma], k = FUERZA_RAMPA * (r.cantidad == null ? CANTIDAD_RAMPA : r.cantidad) / 100;
   return u + signo * k * Math.sin(n * Math.PI * u) / (n * Math.PI);
 }

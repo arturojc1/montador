@@ -498,19 +498,20 @@ def colas(tomas, frames_tomas):
     return [encadenado.fotogramas(tomas[i + 1], frames_tomas[i + 1], FPS) if i + 1 < len(tomas) else 0 for i in range(len(tomas))]
 
 
-def _cadena_video(i, w, h, frames, W, H, luz=False, realce=None, efectos=(), correccion=None, lente=(), mover=None, desde=0, ritmo=None, revela=(), encuadra=None):
+def _cadena_video(i, w, h, frames, W, H, luz=False, realce=None, efectos=(), correccion=None, lente=(), mover=None, desde=0, ritmo=None, revela=(), encuadra=None, para=()):
     """[i:v] -> [v{i}]: la toma encajada en W×H a 25 fps, con su óptica, su luz, su corrección de color, su realce y sus efectos.
     `lente`: los filtros que la enderezan; `mover`: el que la estabiliza, con `desde` fotogramas de más por delante (los que
     necesita para suavizar), que se quitan. `ritmo`: los filtros de su velocidad, (antes, después) de darle tamaño. `revela`: los que
     la pasan a color normal (revelado.py), que van lo primero después de darle tamaño. `encuadra`: (su encuadre, los px a los que se prepara la
-    imagen entera, cuánto es eso respecto a como sale sin encuadrar, la expresión de lo que se lleva del clip), o None (ver encuadre.py)."""
+    imagen entera, cuánto es eso respecto a como sale sin encuadrar, la expresión de lo que se lleva del clip), o None (ver encuadre.py).
+    `para`: los que congelan la imagen (velocidad.parada)."""
     etalonaje = "".join("," + x for x in color.filtros(correccion, H))
     antes, mezcla = ritmo or ([f"fps={FPS}"], [])
     corte = ["tpad=stop_mode=clone:stop_duration=2", f"trim=end_frame={frames}", "setpts=PTS-STARTPTS"]
     f = ",".join(antes if mover or mezcla else ["tpad=stop_mode=clone:stop_duration=2", *antes, *corte[1:]])
     # la óptica es de la imagen entera: después de darle tamaño y antes de recortarla o ponerle bandas
     op = "".join("," + x for x in [*revela, *mezcla, *(corte if mezcla and not mover else ()), *lente, *([mover, "tpad=stop_mode=clone:stop_duration=2", f"trim=start_frame={desde}:end_frame={desde + frames}",
-                                              "setpts=PTS-STARTPTS"] if mover else [])])
+                                              "setpts=PTS-STARTPTS"] if mover else []), *para])
     fin = f"r{i}" if realce else f"v{i}"
     if encuadra:
         e, (pw, ph), k, avance = encuadra
@@ -697,10 +698,16 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
     todos, n_enc = frames + cola, encadenado.fotogramas(c, frames, FPS) if previa else 0
     # el antiparpadeo mira los fotogramas de después: se le dan, y `-frames:v` los corta
     leidos = todos + color.mira_delante(c.get("color"))
-    ruta = c["ruta"]
-    w, h = dimensiones(ruta)
     hilos = HILOS_TOMA.get(alto, {})
     v, rampa = velocidad.de(c), c.get("rampa")
+    orden = None
+    if rampa and rampa["forma"] in velocidad.ORDENES:           # del revés: se prepara el trozo ya en ese orden y se sigue con él
+        orden, antes = destino + ".orden.mp4", min(c["entrada_s"], optica.MARGEN_S * max(v, 1) + optica.PASO_S) if (c.get("optica") or {}).get("estabilizar") else 0
+        salida_s = c["entrada_s"] + frames / FPS * v
+        velocidad.reordenar(c["ruta"], orden, rampa["forma"], c["entrada_s"], salida_s, antes, (leidos - frames) / FPS * v + optica.MARGEN_S * max(v, 1) + 0.5, None, hilos.get("entrada", 2))
+        c, rampa = {**c, "ruta": orden, "entrada_s": antes, "salida_s": antes + salida_s - c["entrada_s"]}, None
+    ruta = c["ruta"]
+    w, h = dimensiones(ruta)
     fps_origen = _fps(ruta) if v < 1 or rampa else None
     # `ini`: el segundo de lo leído en que empieza la toma
     ritmo_desde = lambda ini: velocidad.filtros_video(v, fps_origen, FPS, (rampa, ini, frames / FPS) if rampa else None)
@@ -727,7 +734,7 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
         zoom, resto = zoom_de(c, frames, cola), sobre_imagen(c, frames, destino + ".ass")
         rec, efectos = c.get("recuadro"), ([zoom] if zoom else []) + ([] if n_enc else resto)
         cad = _cadena_video(0, w, h, leidos, W, H, c.get("corregir_luz"), c.get("realce_cara"), [] if rec else efectos, c.get("color"), optica.filtros_lente(o),
-                            optica.filtro_mover(o, trf, ancho, FPS) if trf else None, desde, ritmo, revela, encuadra)
+                            optica.filtro_mover(o, trf, ancho, FPS) if trf else None, desde, ritmo, revela, encuadra, velocidad.parada(rampa, frames))
         if n_enc:
             entrada = [*entrada, *entrada_cola(previa)]
         if rec:
@@ -741,7 +748,7 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
             *(["-threads", str(hilos["salida"])] if hilos else []),
             "-frames:v", str(todos), destino], f"{que}, toma {i + 1} ({c.get('archivo')})")
     finally:
-        for f in [*borrar, *([trf] if trf else [])]:
+        for f in [*borrar, *([trf] if trf else []), *([orden] if orden else [])]:
             os.unlink(f)
 
 

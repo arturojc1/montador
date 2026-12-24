@@ -63,11 +63,13 @@ class Pagina(unittest.TestCase):
             js = f.read()
         js = js[js.index("const RAMPAS = "):js.index("/** El segundo del original que de verdad")]
         casos = [({"forma": f, **c}, u / 10) for f in velocidad.FORMAS for c in ({}, {"cantidad": 100}, {"cantidad": 15}) for u in range(11)]
+        otras = [({"forma": "congela", **c}, u / 10) for c in ({}, {"en": 0, "cantidad": 100}, {"en": 80, "cantidad": 40}) for u in range(11)]
+        casos += otras + [({"forma": f}, u / 10) for f in velocidad.ORDENES for u in range(11)]
         out = subprocess.run(["node", "-e", js + f"console.log(JSON.stringify({json.dumps(casos)}.map(([r, u]) => recorrido(r, u))))"],
                              capture_output=True, text=True, check=True).stdout
         for (r, u), x in zip(casos, json.loads(out)):
             self.assertAlmostEqual(velocidad.recorrido(r, u), x, places=9, msg=f"{r} {u}")
-        for r in (r for r, _ in casos):                           # siempre hacia delante
+        for r in (r for r, _ in casos if r["forma"] in velocidad.FORMAS):          # siempre hacia delante
             xs = [velocidad.recorrido(r, i / 50) for i in range(51)]
             self.assertTrue(xs[0] == 0 and xs[-1] == 1 and all(b > a for a, b in zip(xs, xs[1:])), r)
 
@@ -115,6 +117,18 @@ class Edicion(tc.Base):
         t = dict(tel.trozo("A.MP4", 1.0, 9.0), rampa={"forma": "frena"})
         self.assertIn("rampa", elecciones.efectos_de(t))
         self.assertNotIn("rampa", elecciones.efectos_de(dict(t, voz=True)))
+
+    def test_congelar_y_marcha_atras(self):
+        edicion.rampa(self.d, [A], "congela")
+        self.assertEqual(self.t()["rampa"], {"forma": "congela", "cantidad": 40, "en": 50})
+        edicion.rampa(self.d, [A], "congela", en=12.5)
+        edicion.rampa(self.d, [A], "congela", 70)
+        self.assertEqual(self.t()["rampa"], {"forma": "congela", "cantidad": 70, "en": 12.5})
+        edicion.rampa(self.d, [A], "atras")
+        self.assertEqual(self.t()["rampa"], {"forma": "atras"})
+        for args in (("congela", 40, 101), ("congela", 40, "x"), ("frena", 40, 10), ("atras", None, 10)):
+            with self.assertRaises(ErrorEdicion, msg=args):
+                edicion.rampa(self.d, [A], *args)
 
     def test_ajustar_y_dividir_van_en_tiempo_de_montaje(self):
         edicion.velocidad(self.d, [A], 2, rango=True)                                 # 8 s de vídeo en 4 s
@@ -247,6 +261,45 @@ class PreviaYMontaje(unittest.TestCase):
                 self.assertAlmostEqual(segundo(salida, t), visto, delta=0.1 + 0.08 * v, msg=f"montaje {forma} a {v}, {t}")
                 self.assertAlmostEqual(segundo(copia, (3.4 - c["desde_s"]) / v + t), visto, delta=0.16 + 0.08 * v, msg=f"previa {forma} a {v}, {t}")
             self.assertAlmostEqual(render.duracion(salida), dur, delta=0.05)
+
+    def test_piezas(self):
+        """Cada fotograma del trozo reordenado, el que toca; si el vídeo no llega, el primero o el último, parado."""
+        def frames(*a):
+            return [k for ini, n, s in velocidad._piezas(*a) for k in (range(ini, ini + n) if s > 0 else range(ini + n - 1, ini - 1, -1) if s else [ini] * n)]
+        self.assertEqual(frames("atras", 1, 2, 0, 0, 100, 5), [9, 8, 7, 6, 5])
+        self.assertEqual(frames("atras", 1, 2, 0.4, 0.4, 100, 5), [11, 10, 9, 8, 7, 6, 5, 4, 3])
+        self.assertEqual(frames("atras", 0.2, 1, 0.4, 0.6, 6, 5), [5, 5, 4, 3, 2, 1, 0, 0, 0])
+        self.assertEqual(frames("vaiven", 1, 2, 0.4, 0.2, 100, 5), [3, 4, 5, 6, 7, 7, 6, 5])
+        self.assertEqual(frames("vaiven", 0, 1.2, 0.2, 0.2, 100, 5), [0, 0, 1, 2, 2, 1, 0, 0])
+
+    def test_congelado_y_en_otro_orden(self):
+        """El montaje y la copia, en cada instante, lo que dice `recorrido`; el sonido de la copia sigue hacia delante."""
+        for v, r, optica in ((1, {"forma": "congela", "en": 30, "cantidad": 40}, None), (0.5, {"forma": "congela", "en": 50, "cantidad": 50}, {"estabilizar": 40}),
+                             (1, {"forma": "atras"}, None), (2, {"forma": "atras"}, {"estabilizar": 40}), (1.5, {"forma": "vaiven"}, None)):
+            dur = 2.0
+            toma = {"archivo": "o.mp4", "ruta": self.orig, "entrada_s": 3.4, "salida_s": 3.4 + dur * v, "rampa": r,
+                    **({"velocidad": v} if v != 1 else {}), **({"optica": optica} if optica else {})}
+            salida = os.path.join(self.d, "e.mp4")
+            render._toma_intermedia(0, toma, 50, 960, 540, 540, salida, "p")
+            c = corregidos.hacer(self.d, self.e, toma)
+            copia = os.path.join(self.d, c["ruta"])
+            for t in (0.0, 0.4, 1.0, 1.6, 1.92):
+                visto = 3.4 + velocidad.recorrido(r, t / dur) * dur * v
+                self.assertAlmostEqual(segundo(salida, t), visto, delta=0.1 + 0.08 * v, msg=f"montaje {r} a {v}, {t}")
+                self.assertAlmostEqual(segundo(copia, (3.4 - c["desde_s"]) / v + t), visto, delta=0.16 + 0.08 * v, msg=f"previa {r} a {v}, {t}")
+            self.assertAlmostEqual(render.duracion(salida), dur, delta=0.05)
+            self.assertAlmostEqual(tono(copia)[0], (5 - c["desde_s"]) / v, delta=0.12, msg=str(r))
+            self.assertFalse([x for k in (self.d, os.path.dirname(copia)) for x in os.listdir(k) if "orden" in x])
+
+    def test_del_reves_con_encadenado(self):
+        """Con más entradas en la copia, el sonido sigue saliendo de donde debe."""
+        toma = {"archivo": "o.mp4", "ruta": self.orig, "entrada_s": 3.4, "salida_s": 5.4, "rampa": {"forma": "atras"}, "encadenado_s": 0.4}
+        previo = {"archivo": "o.mp4", "entrada_s": 8.0, "salida_s": 10.0, "rampa": {"forma": "atras"}}
+        c = corregidos.hacer(self.d, self.e, toma, previo=(self.e, previo))
+        copia = os.path.join(self.d, c["ruta"])
+        self.assertAlmostEqual(segundo(copia, 3.4 - c["desde_s"]), 7.7, delta=0.4)             # la cola del anterior sigue hacia atrás
+        self.assertAlmostEqual(segundo(copia, 3.4 - c["desde_s"] + 1), 4.4, delta=0.2)
+        self.assertAlmostEqual(tono(copia)[0], 5 - c["desde_s"], delta=0.12)
 
     def test_con_estabilizado(self):
         for v in (0.5, 2):
