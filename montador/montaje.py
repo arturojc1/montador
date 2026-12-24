@@ -148,10 +148,10 @@ def _edl_clips(d, seg, entradas):
         if not toma["ruta"] or not os.path.isfile(toma["ruta"]):
             raise ValueError(f"no encuentro el vídeo {toma['ruta'] or t['archivo']}")
         if toma.get("recuadro"):
-            r = idx.get(toma["recuadro"]["archivo"]) or {}
-            if not r.get("ruta") or not os.path.isfile(r["ruta"]):
-                raise ValueError(f"{t['archivo']}: no encuentro lo que va en su recuadro, {r.get('ruta') or toma['recuadro']['archivo']}")
-            toma["recuadro"] = dict(toma["recuadro"], ruta=r["ruta"], tipo=r.get("tipo"), duracion_s=r.get("duracion_s"))
+            dentro = idx.get(toma["recuadro"]["archivo"]) or {}
+            if not dentro.get("ruta") or not os.path.isfile(dentro["ruta"]):
+                raise ValueError(f"{t['archivo']}: no encuentro lo que va en su recuadro, {dentro.get('ruta') or toma['recuadro']['archivo']}")
+            toma["recuadro"] = dict(toma["recuadro"], ruta=dentro["ruta"], tipo=dentro.get("tipo"), duracion_s=dentro.get("duracion_s"))
         _ruta_narracion(d, toma)
         tomas.append(toma)
     return tramo, {"tomas": tomas, "avisos": r["avisos"], "apertura_s": r.get("apertura_s", 0.0)}

@@ -787,7 +787,7 @@ function corPintarScope(lienzo, im) {
 }
 
 $(".lin-pantalla").addEventListener("click", corClicGotas, true);
-document.addEventListener("keydown", ev => { if (ev.key === "Escape" && COR.gotas) { ev.preventDefault(); ev.stopPropagation(); corSoltarGotas(); } }, true);
+window.addEventListener("keydown", ev => { if (ev.key === "Escape" && COR.gotas) { ev.preventDefault(); ev.stopPropagation(); corSoltarGotas(); } }, true);
 
 // al plegar o desplegar la sección, el medidor se pinta si hace falta
 document.addEventListener("toggle", ev => { if (ev.target && ev.target.closest && ev.target.closest("#inspector")) corPedirPintado(); }, true);

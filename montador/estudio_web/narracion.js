@@ -278,5 +278,6 @@ function narCancelar() {
   pintarInspector();
 }
 
-document.addEventListener("keydown", ev => { if (ev.key === "Escape" && NAR.grabando) { ev.preventDefault(); ev.stopPropagation(); narCancelar(); } }, true);
+// en `window`: antes que el Esc de la Línea, que quita la selección y también escucha en la captura del documento
+window.addEventListener("keydown", ev => { if (ev.key === "Escape" && NAR.grabando) { ev.preventDefault(); ev.stopPropagation(); narCancelar(); } }, true);
 window.addEventListener("pagehide", () => { if (NAR.grabando) narCancelar(); });

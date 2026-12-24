@@ -106,10 +106,26 @@ class Edicion(tc.Base):
         self.assertIn(("B.MP4", "video"), [(x["archivo"], x["tipo"]) for x in lista])
         self.assertNotIn("ruta", lista[0])
 
-    def test_la_exportacion_dice_si_falta(self):
-        edicion.recuadro(self.d, [A], {"archivo": "B.MP4"})
-        with self.assertRaisesRegex(ValueError, "."):
-            montaje.preparar(self.d)
+    def test_la_exportacion_lo_prepara(self):
+        """El camino entero hasta la lista de lo que se exporta, no solo el render: sale con su ruta, o se dice qué falta."""
+        with open(os.path.join(self.d, "catalogo.json"), encoding="utf-8") as f:
+            entradas = json.load(f)["entradas"]
+        for e in entradas:
+            e["ruta"] = os.path.join(self.d, e["archivo"])
+            os.makedirs(os.path.dirname(e["ruta"]), exist_ok=True)
+            open(e["ruta"], "wb").close()
+        componer = montaje.elecciones.componer_segmento
+        cuadrado = mock.patch.object(montaje.elecciones, "componer_segmento",
+                                     lambda *a: {**componer(*a), "falta_s": 0, "sobra_s": 0, "avisos": ["uno"], "apertura_s": 1.5})
+        dentro = next(e for e in entradas if e["archivo"] == "C.MP4" or e["archivo"].endswith("/C.MP4"))
+        edicion.recuadro(self.d, [A], {"archivo": dentro["archivo"]})
+        with cuadrado:
+            edl = montaje._edl_clips(self.d, {"id": "s1"}, entradas)[1]
+            self.assertEqual((edl["avisos"], edl["apertura_s"]), (["uno"], 1.5))
+            self.assertEqual([t["recuadro"]["ruta"] for t in edl["tomas"] if t.get("recuadro")], [dentro["ruta"]])
+            os.unlink(dentro["ruta"])
+            with self.assertRaisesRegex(ValueError, "en su recuadro"):
+                montaje._edl_clips(self.d, {"id": "s1"}, entradas)
 
 
 class LoQueSeVe(tc.Base):
