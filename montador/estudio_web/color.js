@@ -8,7 +8,7 @@ const COLOR = {
     vineta: [0, 100], grano: [0, 100], parpadeo: [0, 100] },
   RUEDAS: ["sombras", "medios", "luces"],
   CANALES: ["rojo", "verde", "azul"],
-  FUERA_DE_LUT: ["nitidez", "ruido", "vineta", "grano", "parpadeo"],
+  FUERA_DE_LUT: ["nitidez", "ruido", "vineta", "grano", "parpadeo", "zonas"],
   MAX_PUNTOS: 8,
   CURVAS_TONO: ["tono", "saturacion", "luz"],
   GIRO_CURVA: 60,
@@ -17,6 +17,9 @@ const COLOR = {
     giro: [-180, 180, 0], saturacion: [-100, 100, 0], luz: [-100, 100, 0], resto: [0, 100, 0] },
   COLOR_EFECTOS: ["giro", "saturacion", "luz", "resto"],
   LOOK_PCT_DEFECTO: 100,
+  MAX_ZONAS: 3,
+  ZONA_CAMPOS: { x: [-20, 120, 50], y: [-20, 120, 50], ancho: [2, 200, 40], alto: [2, 200, 60], giro: [-180, 180, 0], borde: [0, 100, 50] },
+  ZONA_AJUSTES: ["exposicion", "contraste", "luces", "sombras", "temperatura", "tinte", "saturacion", "intensidad"],
   LOOKS: {
     cine: { nombre: "Cine", color: { contraste: 14, saturacion: -8, luces: -12, ruedas: { sombras: [0.18, -0.16, 0], luces: [-0.14, 0.12, 0] } } },
     calido: { nombre: "Cálido", color: { temperatura: 28, contraste: 6, intensidad: 15 } },
@@ -228,6 +231,9 @@ function aplicarTabla(t, ent, sal) {
 /** Si una selección de `colores` cambia algo. */
 function colorHace(q) { return COLOR.COLOR_EFECTOS.some(k => q[k]); }
 
+/** Si una zona cambia algo. */
+function zonaHace(z) { return COLOR.ZONA_AJUSTES.some(k => z[k]); }
+
 /** La corrección sin lo neutro (como color.limpio), para saber si queda algo. */
 function limpiarColor(c) {
   const res = {};
@@ -245,6 +251,8 @@ function limpiarColor(c) {
   if (Object.keys(tonos).length) res.tonos = tonos;
   const colores = (c.colores || []).filter(colorHace);
   if (colores.length) res.colores = colores;
+  const zonas = (c.zonas || []).filter(zonaHace);
+  if (zonas.length) res.zonas = zonas;
   for (const k of ["look", "lut"]) {
     const pct = c[k + "_pct"];
     if (c[k] && pct !== 0) { res[k] = c[k]; if (pct != null && pct !== COLOR.LOOK_PCT_DEFECTO) res[k + "_pct"] = pct; }
@@ -288,6 +296,53 @@ function oscurecerBordes(px, ancho, m, pct) {
   for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) {
     const c = Math.cos(ang * Math.min(1, Math.hypot(x - m.w / 2, y - m.h / 2) / dmax)), f = c * c * c * c, i = ((y + m.y) * ancho + x + m.x) * 4;
     px[i] *= f; px[i + 1] *= f; px[i + 2] *= f;
+  }
+}
+
+// --- las zonas (máscaras) ------------------------------------------------------------------------------------------------
+
+/** El valor de un campo de la zona, o el de partida. */
+function zonaDe(z, k) { return z[k] == null ? COLOR.ZONA_CAMPOS[k][2] : z[k]; }
+
+/** La parte del ancho y del alto de la imagen `m` (ver marcoImagen) que se ve, centrada: un 4:3 se ve recortado a 16:9. */
+function vistoDe(m) { return m.esquina !== 1 ? [Math.min(1, m.h * 16 / 9 / m.w), Math.min(1, m.w * 9 / 16 / m.h)] : [1, 1]; }
+
+/** Cuánto entra (0 a 1) en la zona `z` cada punto de la imagen `m`. Como color.peso_zona. */
+function pesosZona(z, m) {
+  const [fx, fy] = vistoDe(m), A = m.w * fx / (m.h * fy), res = new Float32Array(m.w * m.h), rad = zonaDe(z, "giro") * Math.PI / 180;
+  const cos = Math.cos(rad), sen = Math.sin(rad), x0 = zonaDe(z, "x") / 100, y0 = zonaDe(z, "y") / 100;
+  const a = zonaDe(z, "ancho") / 200 * A, b = zonaDe(z, "alto") / 200, s = Math.max(zonaDe(z, "borde"), 1) / 100;
+  for (let j = 0, i = 0; j < m.h; j++) {
+    const dy = ((j + 0.5) / m.h - 0.5) / fy + 0.5 - y0;
+    for (let k = 0; k < m.w; k++, i++) {
+      const dx = (((k + 0.5) / m.w - 0.5) / fx + 0.5 - x0) * A, u = dx * cos + dy * sen, v = dy * cos - dx * sen;
+      let t = z.forma === "degradado" ? 0.5 - v / (2 * b) : (1 - (z.forma === "circulo" ? Math.sqrt(u * u / (a * a) + v * v / (b * b)) : Math.max(Math.abs(u) / a, Math.abs(v) / b))) / s;
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const w = t * t * (3 - 2 * t);
+      res[i] = z.invertir ? 1 - w : w;
+    }
+  }
+  return res;
+}
+
+/** Aplica la tabla `t` (ver tablaColor) a los píxeles `px` de la imagen `m`, cada uno según su peso. */
+function aplicarZona(t, px, ancho, m, pesos) {
+  const fila = new Uint8ClampedArray(m.w * 4);
+  for (let y = 0; y < m.h; y++) {
+    const o = ((y + m.y) * ancho + m.x) * 4;
+    aplicarTabla(t, px.subarray(o, o + m.w * 4), fila);
+    for (let x = 0, i = 0, p = y * m.w; x < m.w; x++, i += 4, p++) {
+      const w = pesos[p];
+      if (w) for (let q = 0; q < 3; q++) px[o + i + q] += (fila[i + q] - px[o + i + q]) * w;
+    }
+  }
+}
+
+/** Para ver qué entra en una zona: lo de fuera, en gris oscuro. */
+function apagarFuera(px, ancho, m, pesos) {
+  for (let y = 0, p = 0; y < m.h; y++) for (let x = 0; x < m.w; x++, p++) {
+    const i = ((y + m.y) * ancho + x + m.x) * 4, w = pesos[p], g = (px[i] * 0.2126 + px[i + 1] * 0.7152 + px[i + 2] * 0.0722) * 0.35;
+    for (let q = 0; q < 3; q++) px[i + q] = g + (px[i + q] - g) * w;
   }
 }
 

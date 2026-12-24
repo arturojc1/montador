@@ -28,7 +28,7 @@ const res = {};
   fichas()[0].oy.click(); await pausa();
   res.poner = editar(); res.local = run(`[L.items[0].toma.recuadro, L.items[0].toma.corregido]`); fetches.length = 0;
   const l = linea(); l.segmentos[0].tomas[0].recuadro = { archivo: "b.mp4", entrada_s: 2 };
-  l.segmentos[0].tomas[0].corregido = { normal: null, ligera: null, desde_s: 0 }; l.segmentos[0].tomas[0].proxy = "proxies/A.mp4";
+  l.segmentos[0].tomas[0].corregido = { normal: null, ligera: null, desde_s: 0 }; l.segmentos[0].tomas[0].proxy = "proxies/A.mp4"; l.segmentos[0].tomas[0].zoom = "acercar";
   const recargar = async () => { datosLinea = JSON.parse(JSON.stringify(l)); await run(`cargarLinea(null, st.seqNav)`); };
   await recargar(); sel("d1#0"); fetches.length = 0; timers.length = 0;
   res.filas = ["Se ve", "Empieza en", "Sitio", "Forma", "Borde", "Tamaño", "Aparece a los", "Dura"].map(t => !!fila(t));

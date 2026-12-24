@@ -90,6 +90,7 @@ function corLienzo() { return $("#lin-color"); }
 function corAlPintar(x, t) {
   const c = corLienzo();
   if (!c) return;
+  if (typeof zonPintar === "function") zonPintar(L.jugando ? null : x);
   if (L.jugando) { if (!c.hidden) c.hidden = true; COR.visto = null; if (COR.gotas) corSoltarGotas(); return; }
   const d = x && insDe(x), hay = x && (x.tipo === "foto" ? d.id : d.proxy);
   const seg_ = hay && x.tipo !== "foto" ? Math.round(segundoVisto(x, t) * 1000) / 1000 : null;
@@ -111,11 +112,11 @@ function corAlDia(x) {
 
 /** Si lo que se ve no vale y hay que taparlo con el fotograma corregido aquí. */
 function corHaceFalta(x) {
-  if (COR.sinCorregir || corVerDe(x)) return true;
+  if (COR.sinCorregir || corVerDe(x) || (typeof zonViendo === "function" && zonViendo(x))) return true;
   if (corAlDia(x)) return false;
   const e = corDelante(x);
   const d = insDe(x);
-  return !!d.recuadro || tieneColor(d.color) || !!(d.color && d.color.vineta) || !!(d.optica && d.optica.lente) || !!(e && (e.dataset.src || "").includes("corregidos/"));
+  return !!d.recuadro || tieneColor(d.color) || !!(d.color && (d.color.vineta || d.color.zonas)) || !!(d.optica && d.optica.lente) || !!(e && (e.dataset.src || "").includes("corregidos/"));
 }
 
 function corScope() { return document.getElementById("cor-scope"); }
@@ -149,7 +150,8 @@ function corPintar() {
 /** El fotograma `ent` con la corrección del elemento a la vista: gran angular, color y viñeta, solo donde hay imagen. */
 function corCorregido(ent, v) {
   const d = insDe(v.x), col = d.color || {}, lente = (d.optica && d.optica.lente) || 0, ver = corVerDe(v.x);
-  if (!tieneColor(col) && !lente && !col.vineta && !ver) return ent;
+  const zonas = typeof zonAplicar === "function" && !ver && (!!col.zonas || zonViendo(v.x));
+  if (!tieneColor(col) && !lente && !col.vineta && !ver && !zonas) return ent;
   const w = ent.width, m = marcoImagen(w, ent.height, v.x.tipo === "foto" ? null : d.aspecto);
   if (v.x.tipo === "foto") m.esquina = 1;
   let px = ent.data;
@@ -161,7 +163,8 @@ function corCorregido(ent, v) {
   const sal = new ImageData(new Uint8ClampedArray(px), w, ent.height);
   if (tieneColor(col) || ver) {
     if (col.lut && !COLOR.LUTS[col.lut]) corLeerLut(col.lut);
-    const clave = JSON.stringify([col, ver]) + !!(col.lut && COLOR.LUTS[col.lut]);
+    // sin lo que va aparte: arrastrar una zona no rehace la tabla
+    const clave = JSON.stringify([Object.entries(col).filter(([k]) => !COLOR.FUERA_DE_LUT.includes(k)), ver]) + !!(col.lut && COLOR.LUTS[col.lut]);
     if (COR.tabla.clave !== clave) COR.tabla = { clave, t: tablaColor(col, ver) };
     // por filas de la imagen: las bandas negras se quedan negras
     for (let y = m.y; y < m.y + m.h; y++) {
@@ -169,6 +172,7 @@ function corCorregido(ent, v) {
       aplicarTabla(COR.tabla.t, px.subarray(a, b), sal.data.subarray(a, b));
     }
   }
+  if (zonas) zonAplicar(sal.data, w, m, v.x);
   if (col.vineta) oscurecerBordes(sal.data, w, m, col.vineta);
   return sal;
 }
@@ -364,7 +368,7 @@ function corPanelColor(xs, refs) {
   const ruedas = ins("div", "cor-ruedas");
   for (const [k, etq] of [["sombras", "Sombras"], ["medios", "Medios"], ["luces", "Luces"]]) ruedas.append(corRueda(xs, refs, k, etq));
   caja.append(insSubseccion("color_ruedas", "Ruedas de color", ruedas), insSubseccion("color_curva", "Curva", corCurva(xs, refs)),
-    insSubseccion("color_uno", "Un solo color", corUnColor(xs, refs)), insSubseccion("color_tonos", "Curvas por tonos", corCurvaTonos(xs, refs)),
+    insSubseccion("color_uno", "Un solo color", corUnColor(xs, refs)), ...(typeof zonPanel === "function" ? [insSubseccion("color_zonas", "Zonas", zonPanel(xs, refs))] : []), insSubseccion("color_tonos", "Curvas por tonos", corCurvaTonos(xs, refs)),
     insSubseccion("color_detalle", "Detalle y película", ...[["nitidez", "Nitidez"], ["ruido", "Reducir ruido"], ["vineta", "Viñeta"],
       ...(xs.some(x => x.tipo !== "foto") ? [["grano", "Grano"], ["parpadeo", "Quitar parpadeo"]] : [])].map(([k, etq]) =>
       corRango("color", xs, refs, k, etq, { min: 0, max: 100, paso: 1, texto: String, ayuda: COR_AYUDAS[k] }))));
@@ -412,7 +416,7 @@ async function corPedirLuts() {
 
 /** La corrección copiada como cambios que sustituyen todo lo que hubiera. */
 function corCompleta(c) {
-  const res = { curva: null, look: null, lut: null, colores: null, ruedas: {}, curvas: {}, tonos: {} };
+  const res = { curva: null, look: null, lut: null, colores: null, zonas: null, ruedas: {}, curvas: {}, tonos: {} };
   for (const k of COLOR.CURVAS_TONO) res.tonos[k] = (c.tonos && c.tonos[k]) || null;
   for (const k of COLOR.CANALES) res.curvas[k] = (c.curvas && c.curvas[k]) || null;
   for (const k of Object.keys(COLOR.RANGOS)) res[k] = null;

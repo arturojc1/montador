@@ -64,6 +64,11 @@ def _marco(e, W, H):
     return pw, ph, math.hypot(pw, ph) / math.hypot(vw, vh)
 
 
+def _visto(pw, ph, esquina):
+    """La parte del ancho y del alto de la imagen de pw×ph que se acabará viendo (un 4:3 se ve recortado a 16:9): ver color.peso_zona."""
+    return (1.0, 1.0) if esquina == 1 else (min(1.0, ph * 16 / 9 / pw), min(1.0, pw * 9 / 16 / ph))
+
+
 def _origen(d, e, ligero):
     return (proxies.ruta_ligero(d, e) if ligero else None) or elecciones._proxy(d, e)
 
@@ -292,7 +297,7 @@ def _filtros_video(d, e, cor, desde_s, entrada, ligero, borrar):
     if o.get("estabilizar"):
         borrar.append(optica.medir(entrada, antes, tempfile.gettempdir(), ("-threads", "2")))
         vf.append(optica.filtro_mover(o, borrar[-1], pw, render.FPS))
-    vf += color.filtros(color.con_lut(d, cor.get("color")), ph, esquina)
+    vf += color.filtros(color.con_lut(d, cor.get("color")), ph, esquina, _visto(pw, ph, esquina))
     return (vf + [f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black"] if recorte else vf) if vf else []
 
 

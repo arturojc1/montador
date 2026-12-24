@@ -438,6 +438,10 @@ def _opciones_color(q):
                    help=f"corrige un solo color: su tono en grados (0 a 360) o su nombre ({', '.join(color.NOMBRES_TONO)}) y qué se le hace: "
                         "giro=N (grados), saturacion=N, luz=N, resto=N (quita color a todo lo demás); para afinar qué entra: ancho=N, "
                         "sat_min=N, luz_min=N, luz_max=N. Hasta 3 veces; sustituye a los que hubiera («ninguno» los quita)")
+    q.add_argument("--zona", action="append", nargs="+", metavar=("FORMA", "CAMPO=N"),
+                   help=f"ajusta solo una parte de la imagen: {', '.join(color.FORMAS_ZONA)}. Dónde, en %% de lo que se ve: x=N, y=N (el centro; 50), ancho=N, "
+                        "alto=N, giro=N (grados), borde=N (suavidad); «invertir» la cambia por lo de fuera. Un degradado va de arriba (entra) abajo "
+                        f"en `alto`. Qué se le hace: {', '.join(k + '=N' for k in color.ZONA_AJUSTES)}. Hasta 3 veces; sustituye a las que hubiera («ninguna» las quita)")
     q.add_argument("--por-tonos", action="append", nargs=2, metavar=("QUÉ", "PUNTOS"),
                    help='cambia el tono, la saturacion o la luz de cada color según su tono: puntos «x,v» con x de 0 a 1 (rojo 0, verde '
                         '0.33, azul 0.67) y v de -1 a 1: saturacion "0.33,0 0.6,0.5 0.8,0" (o «ninguna»)')
@@ -449,6 +453,20 @@ def _opciones_color(q):
     g.add_argument("--auto", action="store_true", help="balance automático: mide la imagen")
     g.add_argument("--igualar", metavar="REF", help="acerca el color al de este otro clip o foto")
     g.add_argument("--quitar", action="store_true", help="quita toda la corrección")
+
+
+def _una_zona(forma, *campos):
+    """Una zona de `--zona FORMA CAMPO=N…`."""
+    if forma not in color.FORMAS_ZONA:
+        raise edicion.ErrorEdicion(f"--zona: la forma debe ser {', '.join(color.FORMAS_ZONA)}")
+    z = {"forma": forma}
+    for c in campos:
+        k, _, v = c.partition("=")
+        if c == "invertir":
+            z["invertir"] = True
+        else:
+            z[k] = float(v)
+    return z
 
 
 def _un_color(tono, *campos):
@@ -480,8 +498,10 @@ def _args_color(args):
             cambios["tonos"] = {k: puntos(v) for k, v in args.por_tonos}
         if args.un_color:
             cambios["colores"] = None if args.un_color == [["ninguno"]] else [_un_color(*x) for x in args.un_color]
+        if args.zona:
+            cambios["zonas"] = None if args.zona == [["ninguna"]] else [_una_zona(*x) for x in args.zona]
     except ValueError:
-        raise edicion.ErrorEdicion("--rueda, --curva, --por-tonos y --un-color llevan números (con punto decimal)") from None
+        raise edicion.ErrorEdicion("--rueda, --curva, --por-tonos, --un-color y --zona llevan números (con punto decimal)") from None
     if args.look is not None:
         cambios["look"] = None if args.look == "ninguno" else args.look
     if args.look_pct is not None:
@@ -492,7 +512,7 @@ def _args_color(args):
         cambios["lut_pct"] = args.lut_pct
     r = {"cambios": cambios or None, "quitar": args.quitar, "auto": args.auto, "igualar": args.igualar}
     if not any(r.values()):
-        raise edicion.ErrorEdicion("di qué cambiar: un control, --un-color, --look, --lut, --auto, --igualar o --quitar")
+        raise edicion.ErrorEdicion("di qué cambiar: un control, --un-color, --zona, --look, --lut, --auto, --igualar o --quitar")
     return r
 
 

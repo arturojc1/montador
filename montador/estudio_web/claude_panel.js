@@ -108,6 +108,7 @@ function textoColor(c) {
   if (c.ruedas) xs.push("ruedas");
   if (c.curva) xs.push("curva");
   if (c.curvas) xs.push(`curva del ${Object.keys(c.curvas).join(" y del ")}`);
+  if (c.zonas) xs.push(c.zonas.length > 1 ? `${c.zonas.length} zonas` : "una zona");
   if (c.lut) xs.push(`LUT «${c.lut}»${c.lut_pct != null ? ` al ${numeroComa(c.lut_pct, 0)} %` : ""}`);
   return xs.join(", ");
 }

@@ -111,6 +111,11 @@ try {
         <img id="lin-titulo-b" class="lin-titulo" alt="">
         <div class="lin-cuadro"><p id="lin-rotulo" class="lin-rotulo"></p></div>
         <div id="lin-negro" class="lin-negro" aria-hidden="true"></div>
+        <svg id="lin-zona" class="lin-zona" aria-hidden="true" style="display:none" hidden>
+          <path class="sombra"/><path class="sombra2"/><path class="borde" data-asa="mover"/><path class="dentro"/>
+          <circle data-asa="mover" r="7"><title>Arrastra para mover la zona</title></circle><circle data-asa="ancho" r="6"><title>Arrastra para cambiar el ancho</title></circle>
+          <circle data-asa="alto" r="6"><title>Arrastra para cambiar el alto</title></circle><circle data-asa="giro" class="giro" r="6"><title>Arrastra para girar la zona</title></circle>
+        </svg>
       </div>
       <audio id="lin-audio" preload="auto"></audio>
       <div id="lin-ayuda" class="lin-ayuda" role="dialog" aria-label="Atajos de teclado" hidden>
@@ -571,6 +576,7 @@ try {
 <script src="edicion_linea.js"></script>
 <script src="inspector.js"></script>
 <script src="correccion.js"></script>
+<script src="zonas.js"></script>
 <script src="textos.js"></script>
 <script src="recuadro.js"></script>
 <script src="cajon.js"></script>
