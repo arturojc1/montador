@@ -281,6 +281,9 @@ horizonte. Con **Colocar en el visor** la arrastras directamente y la rueda la a
 vertical, por ejemplo), **Fondo** deja las franjas negras, las rellena con la propia imagen borrosa o amplía hasta que no haya huecos.
 
 - **Ir a otro encuadre** mueve la imagen despacio de un sitio a otro mientras dura el clip: ajusta cómo está **Al empezar** y **Al acabar**.
+- **Seguir algo** hace que la imagen vaya detrás de una persona o de lo que marques: pulsa y márcalo en el visor. Si no estaba ampliada, la amplía
+  un poco para tener por dónde moverse. Al exportar en vertical, el corte también va detrás. Si lo pierde de vista, te dice en qué momento, y
+  desde ahí se queda quieta.
 - **Ver el corte vertical** oscurece lo que se perdería al exportar en vertical, también al reproducir, y **Hacia dónde** elige el lado.
 
 Ampliar mucho se ve blando aquí porque se trabaja con una copia pequeña; al exportar se usa el original.
@@ -361,11 +364,13 @@ se ve como estaba y la copia se prepara al parar.
 - **Zonas:** ajusta solo una parte de la imagen, con un **círculo**, un **rectángulo** o un **degradado** (para cielos). Con **Colocar**
   la mueves, la giras y le cambias el tamaño sobre el visor; **Ver qué entra** apaga lo que queda fuera. Cada una tiene su exposición,
   contraste, luces, sombras, temperatura, tinte, saturación e intensidad, y **Al revés** ajusta lo de fuera. Hasta tres por clip o foto.
+  Para que no se reconozca una cara o una matrícula, añade una con **Tapar** (o usa **Desenfocar** y **Pixelar** en cualquiera) y haz que la siga.
   **Seguir lo de dentro** hace que un círculo o un rectángulo acompañe a lo que tiene debajo: pon el cabezal donde esté bien
   colocada y púlsalo. Sigue la posición, no el tamaño ni el giro; si lo pierde de vista, te dice en qué momento.
 - **Curvas por tonos:** una curva de tono, saturación o luz que recorre todos los colores, del rojo al rojo. Sube o baja el que quieras.
-- **Detalle y película:** nitidez, reducir ruido, quitar parpadeo (los saltos de luz de los timelapses), viñeta (oscurece los bordes)
-  y grano. Menos la viñeta, se ven cuando la copia está lista. El grano y el parpadeo son solo para los clips.
+- **Detalle y película:** quitar neblina (el velo de los montes lejanos), claridad (relieve en los detalles), resplandor (las luces
+  fuertes brillan alrededor), nitidez, reducir ruido, quitar parpadeo (los saltos de luz de los timelapses), viñeta (oscurece los bordes)
+  y grano. La nitidez, el ruido, el parpadeo y el grano se ven cuando la copia está lista. El grano y el parpadeo son solo para los clips.
 
 ### Estabilizar y corregir el objetivo
 En la misma parte del inspector, solo para los clips:
@@ -386,6 +391,16 @@ aunque muevas o recortes el clip.
 
 El montaje aplica todas las correcciones sobre el vídeo original, no sobre la copia. Por la línea de órdenes: `trozo color`,
 `foto color`, `trozo audio`, `trozo optica` y `lut` (añade ficheros `.cube`).
+
+### Mezcla y bandas de cine
+Sin ningún clip elegido, el inspector enseña lo que es de todo el montaje:
+
+- **Mezcla:** el nivel de la **Música**, las **Voces** (las de los clips, la apertura y la voz en off) y el **Ambiente**, de silencio a +6 dB. Se
+  suma a lo que tenga cada clip. Doble clic: como sale sola. Si subes una pista, al reproducir oirás las demás más bajas; la proporción es la
+  del vídeo exportado.
+- **Bandas de cine:** tapa de negro arriba y abajo para que se vea a 2,39:1, 2,35:1… No salen al exportar en vertical o cuadrado.
+
+Por la línea de órdenes: `linea --musica -3 --voz 2` y `linea --bandas 2.39`.
 
 ### Guardar
 Todo se guarda solo: los clics, al momento; lo que escribes, 400 ms después del último cambio, y un recorte
