@@ -254,7 +254,7 @@ def hacer(d, e, toma, ligero=False, previo=None):
                     sonido, entrada = entrada, ["-i", trf[0]]
                 else:
                     sonido = []
-                vf, af = _filtros_video(d, e, cor, p["desde_s"], entrada, es_ligero, trf, p["hasta_s"]), velocidad.filtros_audio(cor.get("velocidad", 1)) + audio.filtros(cor.get("audio"))
+                vf, af = _filtros_video(d, e, cor, p["desde_s"], entrada, es_ligero, trf, p["hasta_s"]), velocidad.filtros_audio(cor.get("velocidad", 1)) + audio.filtros(cor.get("audio"), p["desde_s"], cor.get("velocidad", 1))
                 if cola or cor.get("recuadro"):
                     v, grafo, mas = cor.get("velocidad", 1), [f"[0:v:0]{','.join([*vf, f'fps={render.FPS}'])},setsar=1[p]"], []
                     if cor.get("recuadro"):

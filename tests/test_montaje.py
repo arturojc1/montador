@@ -315,26 +315,6 @@ class TestEfectosImagen(unittest.TestCase):
                     if "fundido_img_entrada_s" in campos:
                         self.assertLess(max(cuadros[0]), 18, (frames, campos))
 
-    def test_la_tanda_no_repite_los_efectos(self):
-        toma = {"ruta": "a.mp4", "entrada_s": 0.0, "salida_s": 2.0, "t_segmento_s": 0.0, "zoom": "acercar",
-                "fundido_img_entrada_s": 0.4, "fundido_img_salida_s": 0.4}
-        partes = []
-
-        class Basta(Exception):
-            pass
-
-        def por_tandas(frames_tomas, preparar, *a, **k):
-            partes.append(preparar(0, 0)[1])
-            raise Basta
-
-        with mock.patch.object(render, "_toma_intermedia") as intermedia, \
-                mock.patch.object(render, "video_por_tandas", por_tandas), self.assertRaises(Basta):
-            render._segmento_clips({"id": "s"}, [toma], {}, "s.mp4", 540, "t", 960, 540, 2.0, 50, [0, 50],
-                                   self.tmp, 2.0)
-        self.assertEqual(intermedia.call_args[0][1], toma)            # los efectos van en la intermedia
-        self.assertNotIn("perspective", partes[0])
-        self.assertNotIn("fade", partes[0])
-
     def test_foto_real_con_efectos_dura_lo_mismo(self):
         foto = os.path.join(self.tmp, "f.png")
         render.ffmpeg(["-f", "lavfi", "-i", "color=white:s=300x500", "-frames:v", "1", foto])
@@ -898,7 +878,7 @@ class TestMontaje(unittest.TestCase):
         x = self.preparado("dia1")
         capturado = []
         with mock.patch.object(render, "audio_sobre_video", lambda cmd, partes, *a, **k: capturado.append(list(partes))), \
-                mock.patch.object(render, "_tanda_video", lambda *a, **k: ("x.mp4", 10)):
+                mock.patch.object(render, "video_por_piezas", lambda *a, **k: (["x.mp4"], 0)):
             render.segmento_clips(self.d, x["seg"], tomas, x["tramo"], os.path.join(self.tmp, "g", "g.mp4"), 540)
         return capturado[0]
 
@@ -947,7 +927,7 @@ class TestMontaje(unittest.TestCase):
         capturado = []
         with mock.patch.object(render, "audio_sobre_video",
                                lambda cmd, partes, *a, **k: capturado.append((list(cmd), list(partes)))), \
-                mock.patch.object(render, "_tanda_video", lambda *a, **k: ("x.mp4", 10)), \
+                mock.patch.object(render, "video_por_piezas", lambda *a, **k: (["x.mp4"], 0)), \
                 mock.patch.object(render, "sonoridad_lufs", lambda *a, **k: lufs), \
                 mock.patch.object(render, "tiene_audio", lambda ruta: audio):
             render.segmento_clips(self.d, x["seg"], tomas, x["tramo"], os.path.join(self.tmp, "g", "g.mp4"), 540)
@@ -1084,7 +1064,7 @@ class TestMontaje(unittest.TestCase):
             open(args[-1], "wb").close()
         capturado = []
         with mock.patch.object(render, "audio_sobre_video", lambda cmd, partes, *a, **k: capturado.append((list(cmd), list(partes)))), \
-                mock.patch.object(render, "_tanda_video", lambda *a, **k: ("x.mp4", 10)), \
+                mock.patch.object(render, "video_por_piezas", lambda *a, **k: (["x.mp4"], 0)), \
                 mock.patch.object(render, "sonoridad_lufs", lambda *a, **k: -20.0), \
                 mock.patch.object(render, "tiene_audio", lambda r: True), \
                 mock.patch.object(render, "ffmpeg", falso):
@@ -1111,13 +1091,17 @@ class TestMontaje(unittest.TestCase):
         mudo = subprocess.run(["ffmpeg", "-hide_banner", "-ss", "8.05", "-i", salida, "-vn", "-af", "volumedetect",
                                "-f", "null", "-"], capture_output=True, text=True).stderr
         self.assertRegex(mudo, r"max_volume: -(9\d|inf)", mudo)            # el hueco es silencio
-        # el cuadro de la cola del grafo: sin hueco no se toca nada
-        partes = ["a[vout]", "b[aout]"]
-        self.assertEqual(render.cola_transicion(partes, 200, 0), partes)
-        cola = render.cola_transicion(partes, 200, 12)
-        self.assertIn("fade=t=out:st=7.520:d=0.480", cola[2])
-        self.assertIn("tpad=stop_mode=add:stop_duration=0.480:color=black", cola[2])
-        self.assertIn("apad=pad_dur=0.480,atrim=duration=8.480", cola[3])
+        self.assertEqual(render._cola_audio(["b[aout]"], 200, 0), ["b[aout]"])
+        self.assertIn("apad=pad_dur=0.480,atrim=duration=8.480", render._cola_audio(["b[aout]"], 200, 12)[1])
+
+    def test_remate(self):
+        negro = "tpad=stop_mode=add:stop_duration=0.480:color=black"
+        self.assertEqual(render.remate(200, 0, 0), [])                         # sin hueco no se toca nada
+        self.assertEqual(render.remate(200, 0, 12), ["fade=t=out:st=7.520:d=0.480", negro])
+        self.assertEqual(render.remate(200, 12, 12), [])                       # todavía no le toca
+        # la última dura menos que el fundido: empieza en la anterior y sigue por donde iba
+        self.assertEqual(render.remate(200, 5, 12), ["fade=t=out:st=7.720:d=0.480"])
+        self.assertEqual(render.remate(5, 0, 12), ["setpts=PTS+0.280/TB", "fade=t=out:st=0:d=0.480", "setpts=PTS-0.280/TB", negro])
 
     def test_ultimo_segmento_sin_transicion(self):
         p = proyecto.cargar(self.d)
@@ -1276,16 +1260,6 @@ class TestMontaje(unittest.TestCase):
             with open(ruta, "w", encoding="utf-8") as f:
                 f.write(ok)
 
-    def test_tanda_final_corta_avisa(self):
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            self.assertEqual(render.tandas([100, 3], 12, 1), [[0], [1]])    # no cabe el fundido ni moviendo tomas
-        self.assertIn("Aviso", err.getvalue())
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            render.tandas([100] * 8 + [5], 12, 8)
-        self.assertEqual(err.getvalue(), "")
-
     def test_parametros_iguales(self):
         rutas = [self.r1["segmentos"][s]["ruta"] for s in ("dia1", "fotos")]
         self.assertTrue(render.parametros_iguales(rutas))
@@ -1296,30 +1270,115 @@ class TestMontaje(unittest.TestCase):
         self.assertFalse(render.parametros_iguales([rutas[0], os.path.join(self.tmp, "no existe.mp4")]))
         self.assertFalse(render.parametros_iguales([]))
 
-    def test_composicion_por_tandas_de_tomas(self):
-        self.assertEqual(render.tandas([100] * 20, 0, 8), [list(range(0, 8)), list(range(8, 16)), list(range(16, 20))])
-        self.assertEqual(render.tandas([100] * 3, 12, 8), [[0, 1, 2]])
-        # la última tanda tiene que poder llevar el fundido: toma tomas de la anterior
-        self.assertEqual(render.tandas([100] * 8 + [5], 12, 8), [list(range(0, 7)), [7, 8]])
-        self.assertEqual(render.TANDA_TOMAS, 4)
-        # con 1 toma por tanda, cada orden de ffmpeg abre una sola entrada de vídeo y el resultado dura lo mismo
-        x = self.preparado("dia1")
-        llamadas = []
-        real = render.ffmpeg
+    def espiar(self):
+        """(contexto, llamadas): las órdenes que se le dan a ffmpeg."""
+        llamadas, real = [], render.ffmpeg
 
         def espia(args, que="ffmpeg", progreso=None):
             llamadas.append(list(args))
             return real(args, que, progreso)
-        salida = os.path.join(self.tmp, "tandas", "dia1.mp4")
-        with mock.patch.object(render, "TANDA_TOMAS", 1), mock.patch.object(render, "ffmpeg", espia):
-            render.segmento_clips(self.d, x["seg"], x["edl"]["tomas"], x["tramo"], salida, 540, 12)
-        n_video = [a.count("-i") for a in llamadas if "-an" in a]
-        self.assertTrue(n_video and max(n_video) == 1, llamadas)
+        return mock.patch.object(render, "ffmpeg", espia), llamadas
+
+    def test_una_pieza_por_toma_y_solo_se_rehace_la_que_cambia(self):
+        x = self.preparado("dia1")
+        d, tomas = os.path.join(self.tmp, "proyecto piezas"), [dict(t) for t in x["edl"]["tomas"]]
+        salida = os.path.join(d, "previas", "segmentos", "dia1.mp4")
+        n = len(tomas)
+        self.assertGreater(n, 1)
+
+        def renderiza(ts, **k):
+            ctx, llamadas = self.espiar()
+            with ctx:
+                hechas = render.segmento_clips(d, x["seg"], ts, x["tramo"], salida, 540, 12, **k)
+            self.assertAlmostEqual(dur_video(salida), 8.0 + 12 / render.FPS, delta=1 / render.FPS + 1e-6)
+            # el último paso solo codifica el audio: el vídeo se copia
+            self.assertEqual(llamadas[-1][llamadas[-1].index("-c:v") + 1], "copy")
+            return hechas, [a for a in llamadas if "-an" in a]
+        hechas, video = renderiza(tomas)
+        self.assertEqual((hechas, len(video)), (0, n))
+        self.assertEqual({a.count("-i") for a in video}, {1})             # cada orden abre un solo original
+        self.assertEqual({a.count("-c:v") for a in video}, {1})           # y lo codifica una sola vez
+        self.assertEqual(renderiza(tomas), (n, []))                       # sin cambios, ninguna
+        tomas[0]["comentario"], tomas[0]["volumen_db"] = "nota", -6      # lo que no se ve tampoco
+        self.assertEqual(renderiza(tomas), (n, []))
+        tomas[0]["color"] = {"exposicion": 0.3}
+        hechas, video = renderiza(tomas)
+        self.assertEqual((hechas, len(video)), (n - 1, 1))
+        # si se corta a medias, sigue donde iba
+        shutil.rmtree(render.carpeta_piezas(d))
+        real, vistas = render._toma_intermedia, []
+
+        def cortada(i, *a, **k):
+            if i == 1:
+                raise KeyboardInterrupt
+            vistas.append(i)
+            return real(i, *a, **k)
+        with mock.patch.object(render, "_toma_intermedia", cortada), self.assertRaises(KeyboardInterrupt):
+            render.segmento_clips(d, x["seg"], tomas, x["tramo"], salida, 540, 12)
+        self.assertEqual(renderiza(tomas)[0], 1)
+        self.assertFalse([f for f in os.listdir(render.carpeta_piezas(d)) if "en_curso" in f])
+
+    def test_una_ventana_solo_renderiza_lo_suyo(self):
+        x = self.preparado("dia1")
+        d, tomas = os.path.join(self.tmp, "proyecto ventana"), x["edl"]["tomas"]
+        salida, corte = os.path.join(d, "previas", "segmentos", "dia1.mp4"), round(tomas[1]["t_segmento_s"] * render.FPS)
+        ctx, llamadas = self.espiar()
+        with ctx:
+            render.segmento_clips(d, x["seg"], tomas, x["tramo"], salida, 540, 12, ventana=(0, corte))
+        self.assertEqual(len([a for a in llamadas if "-an" in a and "lavfi" not in a]), 1)
         self.assertAlmostEqual(dur_video(salida), 8.0 + 12 / render.FPS, delta=1 / render.FPS + 1e-6)
-        # el último paso solo codifica el audio: el vídeo se copia
-        ultima = llamadas[-1]
-        self.assertEqual(ultima[ultima.index("-c:v") + 1], "copy")
-        self.assertEqual(ultima[ultima.index("-f") + 1], "concat")
+        self.assertGreater(gris_medio(salida, 0.5), 40)
+        self.assertLess(gris_medio(salida, corte / render.FPS + 0.5), 18)
+
+    def test_fotograma(self):
+        """La imagen de un instante sale de la pieza en la que cae, que queda hecha, y se guarda sin pisar nada."""
+        d, salida = self.d, os.path.join(self.tmp, "fotogramas")
+        shutil.rmtree(render.carpeta_piezas(d), True)
+        llamadas, de_verdad = [], render._toma_intermedia
+        with mock.patch.object(render, "_toma_intermedia", lambda i, *a, **k: (llamadas.append(i), de_verdad(i, *a, **k))[1]), \
+                mock.patch.object(montaje, "render_segmento", lambda *a, **k: None):             # el segmento entero no está hecho
+            r = montaje.fotograma(d, 5.04, 540, salida)
+        self.assertEqual(os.path.basename(os.path.dirname(r)), "Fotogramas")
+        self.assertRegex(os.path.basename(r), r" 0m05s01\.jpg$")
+        self.assertEqual((len(llamadas), render.dimensiones(r)), (1, (960, 540)))
+        self.assertRegex(montaje.fotograma(d, 5.04, 540, salida), r"0m05s01 \(2\)\.jpg$")
+        self.assertTrue(os.path.isfile(montaje.fotograma(d, 9.0, 540, salida)))                 # una foto
+        with self.assertRaisesRegex(ValueError, "no está en la línea"):
+            montaje.fotograma(d, 1000, 540, salida)
+
+    def test_las_piezas_viejas_se_borran_al_pasar_del_tope(self):
+        d = os.path.join(self.tmp, "proyecto tope")
+        os.makedirs(render.carpeta_piezas(d))
+        rutas = [os.path.join(render.carpeta_piezas(d), n) for n in ("a.mp4", "b.mp4", "c.mp4", "otra.12.en_curso.mp4")]
+        for k, r in enumerate(rutas):
+            with open(r, "wb") as f:
+                f.write(b"x" * 100)
+            os.utime(r, (1000 - k, 1000 - k))
+        render.limpiar_piezas(d, 250)
+        self.assertEqual([os.path.exists(r) for r in rutas], [True, True, False, True])
+        render.limpiar_piezas(d, 0)
+        self.assertEqual([os.path.exists(r) for r in rutas], [False, False, False, True])
+        render.limpiar_piezas(os.path.join(self.tmp, "no existe"))
+
+    def test_la_grafica_solo_si_da_lo_mismo(self):
+        v = {"streams": [{"codec_name": "hevc", "pix_fmt": "yuvj420p", "width": 5120, "height": 3840}]}
+        sumas = {"bien": "MD5=1", "mal": "MD5=2", "no": ""}
+
+        def corre(cmd, **k):
+            if cmd[0] == "ffprobe":
+                return mock.Mock(stdout=json.dumps(v))
+            return mock.Mock(stdout=sumas[cmd[cmd.index("-hwaccel_device") + 1].split("/")[-1]] if "-hwaccel" in cmd else "MD5=1")
+        with mock.patch.object(render.subprocess, "run", corre), mock.patch.dict(os.environ):
+            os.environ.pop("MONTADOR_SIN_GRAFICA", None)
+            for hay, espera in ((["/d/no", "/d/bien"], ["-hwaccel", "vaapi", "-hwaccel_device", "/d/bien"]), (["/d/mal"], []), ([], [])):
+                render._igual_en_la_grafica.cache_clear()
+                with mock.patch.object(render.glob, "glob", lambda _: hay):
+                    self.assertEqual(render.en_grafica("x.mp4"), espera, hay)
+            render._igual_en_la_grafica.cache_clear()
+            v["streams"][0].update(width=1920, height=1080)                 # pequeño: no merece la pena
+            with mock.patch.object(render.glob, "glob", lambda _: ["/d/bien"]):
+                self.assertEqual(render.en_grafica("x.mp4"), [])
+        render._igual_en_la_grafica.cache_clear()
 
     def test_huella_ignora_comentario_pero_no_volumen(self):
         x = self.preparado("dia1")
@@ -1487,10 +1546,10 @@ class TestFinalPerfil(unittest.TestCase):
                 "titulo": "T", "transicion": {"tipo": "corte"}, "segmentos": SEGS}),
             mock.patch.object(montaje, "preparar", self.preparar),
             mock.patch.object(montaje, "frames_linea", lambda d, p=None: list(self.lineas)),
-            mock.patch.object(montaje, "_render_segmentos", lambda d, xs_, alto, prog, hoja=False, huecos=None: self.renders.append(
-                ("render", [x["seg"]["id"] for x in xs_])) or [
+            mock.patch.object(montaje, "_render_segmentos", lambda d, xs_, alto, prog, hoja=False, huecos=None, ventanas=None: self.renders.append(
+                ("render", [x["seg"]["id"] for x in xs_], ventanas)) or [
                 (x, {"ruta": "x.mp4", "frames": x["edl"]["frames"], "dur_s": x["edl"]["frames"] / 25,
-                     "pico_db": -3, "reutilizado": x["seg"]["id"] in self.reutilizados, "hoja": None,
+                     "pico_db": -3, "reutilizado": x["seg"]["id"] in self.reutilizados, "aprovechadas": 0, "hoja": None,
                      "avisos": []}) for x in xs_]),
             mock.patch.object(montaje, "unir", self.unir),
             mock.patch.object(montaje, "comprobar_espacio", lambda dirs, dur, alto: self.espacio.append(
@@ -1771,13 +1830,13 @@ class TestFinalPerfil(unittest.TestCase):
     def test_tramo_que_cruza_dos_segmentos_y_un_hueco_renderiza_solo_esos(self):
         self._con_transicion("fundido")
         r = self.final(alcance={"tipo": "tramo", "desde": 6, "hasta": 16})
-        self.assertIn(("render", ["a", "b"]), self.renders)
+        self.assertIn(("render", ["a", "b"], [(150, 200), (0, 200)]), self.renders)
         a = self._ffmpeg_recorte()
         self.assertEqual(a[a.index("-ss") + 1], "6.000")                 # a empieza en 0: 150 f dentro de a
         self.assertEqual(a[a.index("-t") + 1], "10.480")                 # la Línea (10 s) más el hueco de 12 f
         self.assertAlmostEqual(r["dur_s"], 10.48)
         r2 = self.final(alcance={"tipo": "tramo", "desde": 10, "hasta": 15})
-        self.assertEqual(self.renders[-1], ("render", ["b"]))
+        self.assertEqual(self.renders[-1], ("render", ["b"], [(50, 175)]))
         self.assertAlmostEqual(r2["dur_s"], 5.0)
         # sin tarjetas: la unión del tramo no lleva ni la inicial ni el rótulo final
         p_unir, codif = self.unir_p[0]
@@ -1785,7 +1844,7 @@ class TestFinalPerfil(unittest.TestCase):
         self.assertIn("veryfast", codif)           # el intermedio va rápido y casi sin pérdida
         self.assertEqual(codif[codif.index("-crf") + 1], render.INTERMEDIA_CRF[1080])
         # el espacio cuenta también el intermedio (todos los segmentos tocados enteros)
-        self.assertAlmostEqual(self.espacio[0][1], (500 + 12) / 25 + 10.48)
+        self.assertAlmostEqual(self.espacio[0][1], 3 * 10.48)             # solo lo que se va a renderizar
 
     def test_tramo_fuera_de_rango_rechaza(self):
         for desde, hasta in ((-1, 5), (5, 21), (30, 40), (8, 8), (9, 3)):
@@ -1826,7 +1885,7 @@ class TestFinalPerfil(unittest.TestCase):
         r = self.final(alcance={"tipo": "segmento", "id": "b"}, progreso=prog.append)
         self.assertNotIn({"paso": "unir"}, prog)
         self.assertNotIn("unir", [n for n, _ in self.llamadas])
-        self.assertIn(("render", ["b"]), self.renders)
+        self.assertIn(("render", ["b"], None), self.renders)
         a = next(a for n, a in self.llamadas if n == "ffmpeg")
         self.assertEqual(a[a.index("-c") + 1], "copy")        # el techo y el color ya van en el fragmento
         self.assertNotIn("-maxrate", a)
@@ -2011,7 +2070,7 @@ class TestAlto2160(unittest.TestCase):
     def test_tamano_2160(self):
         self.assertEqual(render.tamano(2160), (3840, 2160))
         self.assertEqual(render.INTERMEDIA_CRF[2160], "12")
-        self.assertEqual(render.codificacion(2160), render.codificacion(1080))
+        self.assertEqual(render.codificacion(2160)[-2:], render.codificacion(1080)[-2:])         # la misma calidad
 
     def test_unir_en_4k_no_usa_el_respaldo_de_filtro(self):
         llamadas = []
@@ -2031,8 +2090,7 @@ class TestAlto2160(unittest.TestCase):
 
     def test_fotos_a_2160(self):
         cap = []
-        with mock.patch.object(render, "_tanda_video", lambda tanda, frames, preparar, *a, **k: (
-                    cap.append(preparar(0, 0)[1]) or ("x.mp4", 50))), \
+        with mock.patch.object(render.Pieza, "escribir", lambda self, entrada, cad, *a: cap.append(cad)), \
                 mock.patch.object(render, "audio_sobre_video", lambda *a, **k: None), \
                 mock.patch.object(render, "entrada_musica", lambda *a, **k: []), \
                 mock.patch.object(render, "cadena_musica", lambda *a, **k: "anull[mus]"), \
@@ -2046,26 +2104,22 @@ class TestAlto2160(unittest.TestCase):
         self.assertIn("3840:2160", cap[0])
 
     def test_hilos_acotados_solo_en_4k(self):
-        """En 4K la toma intermedia y la tanda limitan los hilos de decodificación y codificación (memoria acotada)."""
+        """En 4K se limitan los hilos de decodificación y de codificación (memoria acotada), en las piezas y en las colas."""
         cap = []
         c = {"ruta": "o.mp4", "entrada_s": 0.0, "archivo": "o.mp4"}
-        with mock.patch.object(render, "ffmpeg", lambda args, *a, **k: cap.append(list(args))), \
+        with mock.patch.object(render, "ffmpeg", lambda args, *a, **k: cap.append(list(args))), mock.patch.object(render, "en_grafica", lambda r: ["-hwaccel", "vaapi"]), \
                 mock.patch.object(render, "dimensiones", lambda r: (5120, 3840)):
-            render._toma_intermedia(0, c, 100, 3840, 2160, 2160, "i.mp4", "t")
-            render._toma_intermedia(0, c, 100, 1920, 1080, 1080, "i.mp4", "t")
-            tmp = tempfile.mkdtemp(prefix="hilos-")
-            self.addCleanup(shutil.rmtree, tmp, True)
-            render._tanda_video([0, 1], [100, 100], lambda i, j: (["-i", f"{i}.mp4"], f"[{j}:v]null[v{j}]", []), tmp, 0,
-                                3840, 2160, 2160, "t", 0, True, 0)
-            render._tanda_video([0], [100], lambda i, j: (["-i", f"{i}.mp4"], f"[{j}:v]null[v{j}]", []), tmp, 0,
-                                1920, 1080, 1080, "t", 0, True, 0)
-        toma4k, toma1080, tanda4k, tanda1080 = cap
-        self.assertEqual(toma4k[:2], ["-threads", "2"])
-        self.assertEqual(toma4k[toma4k.index("-pix_fmt") + 2:toma4k.index("-pix_fmt") + 4], ["-threads", "3"])
-        self.assertNotIn("-threads", toma1080)
-        self.assertEqual(tanda4k.count("-threads"), 3)              # uno por entrada y el del codificador
-        self.assertEqual(tanda4k[tanda4k.index("-threads", tanda4k.index("-pix_fmt")) + 1], "4")
-        self.assertNotIn("-threads", tanda1080)
+            for pieza in (None, render.Pieza(cola="c.mp4")):
+                render._toma_intermedia(0, c, 100, 3840, 2160, 2160, "i.mp4", "t", 5, None, pieza)
+                render._toma_intermedia(0, c, 100, 1920, 1080, 1080, "i.mp4", "t", 5, None, pieza)
+        cola4k, cola1080, pieza4k, pieza1080 = cap
+        for cmd, hilos in ((cola4k, ["2", "3"]), (pieza4k, ["2", "6", "6"])):
+            self.assertEqual(cmd[:4], ["-hwaccel", "vaapi", "-threads", "2"])
+            self.assertEqual([cmd[k + 1] for k, x in enumerate(cmd) if x == "-threads"], hilos)
+        for cmd in (cola1080, pieza1080):
+            self.assertNotIn("-threads", cmd)
+            self.assertNotIn("-hwaccel", cmd)
+        self.assertEqual([pieza4k[k + 1] for k, x in enumerate(pieza4k) if x == "-frames:v"], ["100", "5"])
 
     def test_comprobar_espacio_rechaza_con_gb(self):
         libre = mock.Mock(free=int(5e9))

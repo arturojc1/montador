@@ -91,6 +91,15 @@ class Edicion(Base):
         self.assertEqual(a["eq_graves"], -3)
         r = edicion.audio(self.d, [A], cambios={"compresor": 30})
         self.assertTrue(any("mudo" in x for x in r["avisos"]))
+        edicion.audio(self.d, [B], bajar=[3, 4, -60])
+        edicion.audio(self.d, [B], bajar=[1.5, 2, -12])
+        edicion.audio(self.d, [B], preset="viento")                          # el ajuste cambia; lo bajado sigue
+        self.assertEqual(self.trozos()[1]["audio"], {**audio.PRESETS["viento"]["audio"], "bajadas": [[1.5, 2, -12], [3, 4, -60]]})
+        edicion.audio(self.d, [B], cambios={"bajadas": None})
+        self.assertNotIn("bajadas", self.trozos()[1]["audio"])
+        for malo in ([3, 3, -6], [3, 4, 1], [3, 4], "x"):
+            with self.assertRaises(edicion.ErrorEdicion):
+                edicion.audio(self.d, [B], bajar=malo)
         edicion.audio(self.d, [A, B], quitar=True)
         self.assertFalse(any("audio" in t for t in self.trozos()))
         for kw in ({"preset": "nada"}, {"cambios": {"graves_hz": 10}}, {"cambios": {"zumbido": 55}}, {}):
@@ -354,6 +363,21 @@ class Sonido(unittest.TestCase):
         self.assertAlmostEqual(n(2200, {"eq_medios": -6}), n(2200, {}) - 6, delta=1)
         self.assertAlmostEqual(n(12000, {"eq_agudos": 6}), n(12000, {}) + 6, delta=2)
 
+    def test_bajar_un_trozo(self):
+        """Suena más bajo justo ahí, en segundos del vídeo, también a otra velocidad, y al medir la sonoridad no cuenta."""
+        import array
+        a = {"bajadas": [[11, 12, -60], [12.5, 13, -20]]}
+
+        def nivel(filtros, t):
+            x = array.array("h", ff("-f", "lavfi", "-i", "sine=f=1000:d=4:r=48000", "-af", ",".join(filtros), "-ac", "1", "-f", "s16le", "-"))
+            y = x[int((t - 0.05) * 48000):int((t + 0.05) * 48000)]
+            return max(map(abs, y))
+        f, pleno = audio.filtros(a, 10), nivel(["anull"], 0.5)
+        self.assertEqual([round(nivel(f, t) / pleno, 2) for t in (0.5, 0.9, 1.1, 1.9, 2.1, 2.75, 3.1)], [1, 1, 0, 0, 1, 0.1, 1])
+        self.assertEqual([round(nivel(audio.filtros(a, 10, 2), t) / pleno, 2) for t in (0.4, 0.75, 1.1)], [1, 0, 1])
+        self.assertNotIn("volume", ",".join(audio.filtros(a)))
+        self.assertEqual(audio.limpio({"bajadas": [[1, 2, 0]]}), {})
+
     def test_ningun_filtro_descoloca_el_sonido(self):
         """La voz sigue en su sitio (labios) y dura lo mismo con todos los filtros a la vez."""
         todo = {"graves_hz": 90, "zumbido": 50, "ruido": 60, "eq_graves": 3, "eq_medios": 3, "eq_agudos": 3, "sibilancia": 40, "compresor": 60}
@@ -372,7 +396,7 @@ class Sonido(unittest.TestCase):
 class Render(unittest.TestCase):
     def test_sin_correccion_la_orden_es_la_de_siempre(self):
         self.assertEqual(render._cadena_video(0, 1920, 1080, 50, 960, 540, correccion=None), render._cadena_video(0, 1920, 1080, 50, 960, 540))
-        self.assertEqual(render.correccion_audio({}), "")
+        self.assertEqual(render.correccion_audio({}, 0), "")
 
     def test_vertical_se_corrige_antes_de_las_bandas(self):
         cad = render._cadena_video(0, 1080, 1920, 50, 960, 540, luz=True, correccion={"exposicion": 1})

@@ -125,7 +125,7 @@ function rutaAOp(metodo, ruta, cuerpo) {
     if (post && area === "editar") return { op: "editar", args: c };
     if (post && area === "deshacer") return { op: "deshacer", args: c };
     if (post && area === "rehacer") return { op: "rehacer", args: c };
-    if (post && ["fotograma", "corregir", "lut", "lut_anadir", "aspecto_guardar", "aspecto_quitar", "revelado", "revelar", "seguir", "titulo", "grabar", "narracion_anadir", "version"].includes(area)) return { op: area, args: c };
+    if (post && ["fotograma", "fotograma_guardar", "corregir", "lut", "lut_anadir", "aspecto_guardar", "aspecto_quitar", "revelado", "revelar", "seguir", "titulo", "grabar", "narracion_anadir", "version"].includes(area)) return { op: area, args: c };
     if (get && area === "picos") {
       const audio = new URLSearchParams(consulta).get("audio");
       return audio == null ? null : { op: "picos", args: { audio } };
@@ -2529,6 +2529,7 @@ function instalarTransporteLinea() {
 function instalarAyudaLinea() {
   pintarAyudaLinea();
   instalarTransporteLinea();
+  $("#lin-fotograma").addEventListener("click", () => ejecutar("guardar_fotograma"));
   $("#lin-ayuda-btn").addEventListener("click", () => ayudaLinea());
   $("#lin-ayuda-cerrar").addEventListener("click", () => ayudaLinea(false));
 }
@@ -2548,6 +2549,7 @@ function pintarListaSegmentos() {
     b.title = `${s.titulo || s.id}${s.musica && s.musica.cancion ? ` · ${s.musica.cancion}` : ""}`;
     b.append(n, d); li.append(b); ul.append(li);
     b.addEventListener("click", () => buscarLinea(s.inicio_s));
+    b.addEventListener("dblclick", () => seleccionarSegmento(s.id));
   }
 }
 
@@ -3499,7 +3501,10 @@ for (const [h, texto, tecla] of [["seleccion", "Herramienta Selección", "V"], [
 // las marcas de entrada y salida y el bucle (arriba)
 registrar({ id: "marcar_entrada", zona: "linea", texto: "Marcar entrada", teclas: ["I"], hacer: () => { if (L.total) fijarMarca("a", tiempoLinea()); } });
 registrar({ id: "marcar_salida", zona: "linea", texto: "Marcar salida", teclas: ["O"], hacer: () => { if (L.total) fijarMarca("b", tiempoLinea()); } });
+registrar({ id: "elegir_segmento", zona: "linea", texto: "Elegir todo el segmento (otra vez: toda la línea)", teclas: ["Ctrl+A"], disponible: () => !!L.items.length,
+  hacer: () => seleccionarSegmento() });
 registrar({ id: "quitar_marcas", zona: "linea", texto: "Quitar marcas", teclas: ["Alt+X"], hacer: quitarMarcas });
+registrar({ id: "guardar_fotograma", zona: "linea", texto: "Guardar este fotograma en 4K", teclas: ["Ctrl+Alt+F"], disponible: () => !!L.items.length, hacer: guardarFotograma });
 registrar({ id: "alternar_bucle", zona: "linea", texto: "Repetir entre marcas", teclas: [], disponible: hayMarcas, hacer: alternarBucle });
 
 document.addEventListener("keydown", ev => {
@@ -3516,6 +3521,21 @@ document.addEventListener("keydown", ev => {
   }
   if (despachar(ev, "linea")) { ev.preventDefault(); ev.stopPropagation(); }
 }, true);
+
+/** Guarda la imagen del cabezal como saldrá en el montaje. El motor la hace desde el original: tarda unos segundos y se puede seguir editando. */
+async function guardarFotograma() {
+  const b = $("#lin-fotograma");
+  if (b.disabled) return;
+  if (L.jugando) pausarLinea();
+  const t = Math.min(tiempoLinea(), L.total - 0.02);
+  b.disabled = true; b.classList.add("ocupado");
+  estadoLinea("Guardando el fotograma…");
+  const { status, d } = await pedirSeguro("POST", "/api/fotograma_guardar", { t_s: t });
+  b.disabled = false; b.classList.remove("ocupado");
+  if (status !== 200) return estadoLinea(errores(d, status).join(" · "), true);
+  if (EN_APP && typeof mostrarFinCompilar === "function") { estadoLinea(""); mostrarFinCompilar(d.ruta.split("/").pop(), { carpeta: d.ruta.replace(/\/[^/]*$/, "") }); }
+  else estadoLinea(`Guardado: ${d.ruta}`);
+}
 
 // --- selección de fragmentos en la línea ----------------------------------------------------------------------------
 
@@ -3534,6 +3554,22 @@ function seleccionar(clave, { aditivo = false, rango = false } = {}) {
     L.seleccion.clear(); L.seleccion.add(clave);
     L.ancla = clave;
   }
+  pintarSeleccion();
+}
+
+/** Elige todos los bloques del segmento (el del último elegido o el del cabezal); si ya lo estaban, los de toda la línea. */
+function seleccionarSegmento(sid = null) {
+  const otraVez = !sid;
+  if (!sid) {
+    const x = L.items.find(i => i.clave === L.ancla) || itemEn(Math.min(tiempoLinea(), L.total - 1e-3));
+    if (!x) return;
+    sid = x.seg.id;
+  }
+  const suyos = L.items.filter(x => x.seg.id === sid);
+  const ya = otraVez && suyos.length === L.seleccion.size && suyos.every(x => L.seleccion.has(x.clave));
+  L.seleccion.clear();
+  for (const x of ya ? L.items : suyos) L.seleccion.add(x.clave);
+  L.ancla = suyos.length ? suyos[0].clave : null;
   pintarSeleccion();
 }
 

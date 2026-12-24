@@ -553,6 +553,18 @@ class TestEditarEfectos(te.Base):
         s, r = self.editar(accion="zoom", refs=self.refs, modo="predeterminado")
         self.assertEqual(s, 400)
 
+    def test_material_lleva_lo_que_pasa_y_lo_que_se_dice(self):
+        cat = self.leer("catalogo.json")
+        lista = cat if isinstance(cat, list) else cat.get("entradas")
+        e = next(x for x in lista if x["archivo"] == "A.MP4")
+        e.update(momentos=["0:30 – hórreo", "sin hora"], etiquetas=["pueblo"])
+        te.escribir(os.path.join(self.d, "catalogo.json"), cat)
+        te.escribir(os.path.join(self.d, "frases.json"), {"frases": [{"entrada": e["id"], "inicio_s": 3.5, "fin_s": 5, "texto": "Mira la cabra"}]})
+        s, r = self.a.llamar("material", {"sid": "s1"})
+        a = next(v for v in r["material"] if v["archivo"] == "A.MP4")
+        self.assertEqual((s, a["etiquetas"], a["hitos"]), (200, ["pueblo"], [
+            {"s": 30, "texto": "0:30 – hórreo"}, {"s": None, "texto": "sin hora"}, {"s": 3.5, "texto": "Mira la cabra"}]))
+
     def test_material_lleva_voz_tras_y_comentario(self):
         te.escribir(self.fichero(), {"segmento": "s1", "trozos": [
             dict(te.trozo("A.MP4", 10.0, 18.0, estado="propuesto", voz=True), comentario="ojo", tras="inicio")]})

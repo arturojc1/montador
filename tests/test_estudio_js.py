@@ -6013,7 +6013,7 @@ class El {
   remove() {}
 }
 const reales = ["#lin-barra", "#lin-estado", "#lin-errores", "#lin-tiempo .d", "#lin-tiempo .f", "#lin-tiempo .t", "#lin-actual",
-                "#lin-ayuda", "#lin-ayuda-btn", "#lin-ayuda-cerrar"];
+                "#lin-ayuda", "#lin-ayuda-btn", "#lin-ayuda-cerrar", "#lin-fotograma"];
 const els = {}, teclas = [], focos = [];
 for (const r of reales) { els[r] = new El(); els[r].focus = () => focos.push(r); }
 els["#lin-barra"].hidden = true; els["#lin-ayuda"].hidden = true;
@@ -6049,6 +6049,17 @@ const tecla = (key, extra = {}) => { const ev = { key, ctrlKey: false, metaKey: 
   run(`estadoLinea("")`);
   run(`erroresLinea(["Día 1: falta un vídeo"])`); res.barra_con_errores = [barra.hidden, els["#lin-errores"].children.length];
   run(`erroresLinea([])`); res.barra_sin_errores = barra.hidden;
+  // guardar el fotograma del cabezal: el botón espera a que esté, y se dice dónde queda o qué ha fallado
+  const peticiones = []; ctx.__p = peticiones; ctx.__r = { status: 200, d: { ruta: "/m/T/Fotogramas/T 0m12s10.jpg" } };
+  run(`fetch = async (r, o) => { __p.push([r, JSON.parse(o.body).t_s]); return { status: __r.status, json: async () => __r.d }; }; tiempoLinea = () => 12.4; L.total = 20; L.items = [{}]`);
+  const foto = els["#lin-fotograma"], mensaje = els["#lin-estado"];
+  run(`ejecutar("guardar_fotograma")`); run(`ejecutar("guardar_fotograma")`); const durante = [foto.disabled, mensaje.textContent];
+  for (let k = 0; k < 10; k++) await esperar();
+  res.fotograma = { peticiones: peticiones.slice(), durante, despues: [foto.disabled, mensaje.textContent] };
+  ctx.__r = { status: 422, d: { errores: ["no encuentro el vídeo"] } }; run(`ejecutar("guardar_fotograma")`);
+  for (let k = 0; k < 10; k++) await esperar();
+  res.fotograma.fallo = [foto.disabled, mensaje.textContent, mensaje.cl.has("error")];
+  run(`L.items = []; estadoLinea("")`);
   // el tiempo: «m:ss,d / m:ss,d»
   run(`L.total = 391.5; L.relojCifras = null; L.relojDecima = null; L.relojTotal = null`);
   run(`pintarMarcoLinea(23.3, null)`);
@@ -6152,6 +6163,11 @@ class TestDistribucionLinea(unittest.TestCase):
     def _id(self, i):
         return next(_buscar(self.linea, lambda n: n["attrs"].get("id") == i), None)
 
+    def test_guardar_fotograma(self):
+        self.assertEqual(self.r["fotograma"], {
+            "peticiones": [["/api/fotograma_guardar", 12.4]], "durante": [True, "Guardando el fotograma…"],
+            "despues": [False, "Guardado: /m/T/Fotogramas/T 0m12s10.jpg"], "fallo": [False, "no encuentro el vídeo", True]})
+
     def test_barra_de_estado_oculta_sin_mensaje(self):
         r = self.r
         barra = self._id("lin-barra")
@@ -6174,7 +6190,7 @@ class TestDistribucionLinea(unittest.TestCase):
         self.assertEqual(len(hijos), 3)                                # tiempo · botones · segmento y ayuda
         ids = [i["attrs"].get("id") for h in hijos for i in _buscar(h, lambda n: "id" in n["attrs"])]
         self.assertEqual(ids, ["lin-tiempo", "lin-inicio", "lin-anterior", "lin-play", "lin-siguiente", "lin-fin", "lin-repetir",
-                               "lin-aviso", "lin-actual", "lin-ayuda-btn"])
+                               "lin-aviso", "lin-actual", "lin-fotograma", "lin-ayuda-btn"])
         self.assertRegex(self.css, r"\.lin-controles\s*\{[^}]*height:\s*36px")
 
     def test_pantalla_sin_formula_de_alto(self):
@@ -7306,6 +7322,15 @@ const res = {};
   });
   res.fichas = fs1.map(info);
 
+  // buscar: en todo lo que se sabe del vídeo, sin acentos, y se abre en el momento encontrado
+  run(`(() => { const f = CJ.cache.get("d1").fichas; f[0].hitos = [{ s: 15, texto: "0:15 – hórreo" }]; f[1].descripcion = "Pueblo de piedra";
+    f[1].hitos = [{ s: null, texto: "nadie sabe cuándo" }, { s: 12, texto: "0:12 – hórreo con montaña" }, { s: 39, texto: "Mira la cabra" }]; f[2].etiquetas = ["río"]; })()`);
+  const buscar = t => { ctx.__t = t; run(`buscarEnCajon(__t)`); return fichasEn().map(f => f.dataset.archivo); };
+  const B = `fichaDe("B.mp4")`, A = `fichaDe("A.mp4")`;
+  res.busca = { horreo: buscar(" HORREO "), estado: els["#cajon-estado"].textContent, desde: run(`inicioDePrevia(${B})`), usado: run(`rangoDeFicha(${A}).entrada_s`),
+                nuevo: run(`rangoDeFicha(${B})`), dos: buscar("horreo montana"), titulo: fichasEn()[0].title, rio: buscar("rio"), nombre: buscar("e.mp4"), nada: buscar("zzz"),
+                cabra: (buscar("cabra"), run(`inicioDePrevia(${B})`)), pueblo: (buscar("pueblo"), run(`inicioDePrevia(${B})`)), todas: buscar("") };
+
   // cruzar a d2 pide d2; volver a d1 no repite
   els["#cajon-lista"].scrollLeft = 77;
   run(`buscarLinea(10)`);
@@ -7542,6 +7567,10 @@ const res = {};
   res.alt_dos = alts(); res.probar_dos = fichasEn().filter(f => probar(f)).length;
   run(`limpiarSeleccion()`);
   res.alt_limpio = alts();
+  const elegidas = () => run(`[...L.seleccion]`), orden = () => run(`ejecutar("elegir_segmento")`);
+  orden(); res.todo_el_segmento = elegidas(); orden(); res.toda_la_linea = elegidas(); orden(); res.otra_vez = elegidas();
+  run(`seleccionarSegmento("d2"); seleccionarSegmento("d2")`); res.por_nombre = elegidas();
+  run(`limpiarSeleccion()`);
 
   // --- probar: el candidato en bucle con la música; nada se edita hasta «Usar aquí» ---
   run(`seleccionar("d1#0")`);
@@ -7615,6 +7644,12 @@ class TestCajonGestos(unittest.TestCase):
         cls.r = _cajon_gestos()
         with open(os.path.join(WEB, "estudio.css"), encoding="utf-8") as f:
             cls.css = f.read()
+
+    def test_elegir_todo_el_segmento(self):
+        self.assertEqual(self.r["todo_el_segmento"], ["d1#0", "d1#1"])
+        self.assertEqual((self.r["toda_la_linea"][:2], len(self.r["toda_la_linea"]) > 2), (["d1#0", "d1#1"], True))
+        self.assertEqual(self.r["otra_vez"], ["d1#0", "d1#1"])
+        self.assertTrue(self.r["por_nombre"] and all(x.startswith("d2#") for x in self.r["por_nombre"]))
 
     def test_destinos_hueco_clip_o_nada(self):
         r = self.r
@@ -8217,6 +8252,13 @@ console.log(JSON.stringify([vm.runInContext('rutaAOp("GET", "/api/material?sid=d
             h = f.read()
         for trozo in ('id="cajon"', 'id="cajon-lista"', 'id="tl-cajon"', 'id="lin-vm"', 'src="cajon.js"'):
             self.assertIn(trozo, h)
+
+    def test_buscar(self):
+        self.assertEqual(self.r["busca"], {
+            "horreo": ["A.mp4", "B.mp4"], "estado": "2 de 4 vídeos", "desde": 12, "nuevo": {"ref": None, "entrada_s": 12},
+            "usado": 0,                                                       # el momento ya está en el montaje: se ofrece lo libre
+            "dos": ["B.mp4"], "titulo": "B.mp4 · 0:12 – hórreo con montaña", "rio": ["C.mp4"], "nombre": ["E.mp4"], "nada": [],
+            "cabra": 36, "pueblo": 0, "todas": ["A.mp4", "B.mp4", "C.mp4", "E.mp4"]})
 
     def test_cerrado_no_pide_nada(self):
         self.assertEqual(self.r["cerrado_pide"], 0)
