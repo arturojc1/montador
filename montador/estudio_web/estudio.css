@@ -463,7 +463,8 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .lin-encuadre:active { cursor: grabbing; }
 .lin-pantalla { container-type: size; }
 /* el recuadro 16:9 de la imagen dentro del visor; el subtítulo, con las medidas del estilo «subtitulo» de titulos.py (54 de 1080 de alto) */
-.lin-cuadro { --alto: min(100cqh, 56.25cqw); position: absolute; left: 50%; top: 50%; width: calc(var(--alto) * 16 / 9); height: var(--alto); transform: translate(-50%, -50%); z-index: 2; pointer-events: none; }
+.lin-cuadro { --alto: min(100cqh, 56.25cqw); position: absolute; left: 50%; top: 50%; width: calc(var(--alto) * 16 / 9); height: var(--alto); transform: translate(-50%, -50%); z-index: 2; pointer-events: none;
+  box-shadow: 0 0 0 100vmax var(--video); }        /* lo que se sale del cuadro al ampliar la imagen no saldrá en el montaje: se tapa */
 .lin-rotulo { position: absolute; left: 10.4%; right: 10.4%; bottom: 5.35%; margin: 0; text-align: center; white-space: pre-line; color: #fff; --trazo: calc(var(--alto) * .0028);
   font: 400 calc(var(--alto) * .0364) / calc(var(--alto) * .05) "Nimbus Sans", sans-serif;
   text-shadow: var(--trazo) 0 #000c, calc(-1 * var(--trazo)) 0 #000c, 0 var(--trazo) #000c, 0 calc(-1 * var(--trazo)) #000c,

@@ -574,6 +574,7 @@ function pintarInspector() {
   else if (xs.length > 1) cont.append(insPanelVarios(xs));
   else cont.append(xs[0].tipo === "foto" ? insPanelFoto(xs) : insPanelClip(xs[0]));
   dejar();
+  if (typeof encPintar === "function") encPintar(L.jugando || !COR.visto ? null : COR.visto.x);       // la rejilla depende de lo elegido
 }
 
 /** Por dónde iba el inspector (desplazamiento y control con el foco): la función que lo devuelve ahí tras repintar. Cada
