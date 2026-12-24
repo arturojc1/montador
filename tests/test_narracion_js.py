@@ -40,8 +40,8 @@ const res = {};
   res.suena = run(`(() => { const a = { dataset: {}, paused: true, readyState: 4, seeking: false, currentTime: 0, volume: 1, muted: false, play() { this.paused = false; return Promise.resolve(); }, pause() { this.paused = true; } };
     const viejo = document.querySelector; document.querySelector = s => s === "#lin-narracion" ? a : viejo(s);
     const r = [], x0 = L.items[0].ini, ver = s => { const v = narAlPintar(x0 + s); r.push([v, a.paused, Math.round(a.currentTime * 100) / 100, Math.round(a.volume * 100) / 100]); };
-    L.jugando = true; L.arranque = null; ver(0.1); ver(1.5); a.currentTime = 1.1; ver(1.6); a.currentTime = 2; ver(1.7); ver(3.6);
-    L.pistas.a1.silencio = true; ver(2); L.pistas.a1.silencio = false; L.jugando = false; ver(2); document.querySelector = viejo; return r; })()`);
+    L.jugando = true; L.arranque = null; ver(0.1); ver(1.5); a.currentTime = 1.5; ver(1.6); a.currentTime = 2; ver(1.7); ver(3.9);
+    L.pistas.a1.silencio = true; ver(2); L.pistas.a1.silencio = false; L.jugando = false; ver(2); L.jugando = true; a.pause(); ver(-0.2); ver(3.6); a.ended = true; a.duration = 3; a.paused = true; ver(3.4); ver(1); document.querySelector = viejo; return r; })()`);
   sel("f1#0"); res.enFotos = !!seccion("Voz en off"); sel("d1#0", "d1#1"); res.enVarios = !!seccion("Voz en off");
   res.desdeCabezal = run(`(() => { const x = L.items[0]; return [narDesde(x, x.ini + 1.2342), narDesde(x, x.fin + 1)]; })()`);
   console.log(JSON.stringify(res)); process.exit(0);
@@ -70,15 +70,19 @@ class Narracion(unittest.TestCase):
         self.assertAlmostEqual(r["ondas"][0][1] - r["ondas"][0][0], b - a, places=6)
 
     def test_reproducir(self):
-        """Antes de su sitio espera callada; luego suena, corrige la deriva grande y no la pequeña, y se calla al acabar."""
+        """Arranca medio segundo antes, en silencio; luego suena, corrige la deriva grande y no la pequeña, y se calla al acabar."""
         s = self.r["suena"]
-        self.assertEqual(s[0][:3], [0, True, 0])
-        self.assertEqual(s[1], [1, False, 1.0, 1])
-        self.assertEqual(s[2][2], 1.1)
-        self.assertEqual(s[3][2], 1.2)
+        self.assertEqual(s[0], [0, False, 0, 0])          # a 0,4 s de sonar: ya en marcha, sin oírse
+        self.assertEqual(s[1], [1, False, 1.5, 1])
+        self.assertEqual(s[2][2], 1.5)
+        self.assertEqual(s[3][2], 1.7)
         self.assertEqual(s[4][:2], [0, True])
         self.assertEqual(s[5][0], 0)
         self.assertTrue(s[6][1])
+        self.assertEqual(s[7][:3], [0, True, 0])            # aún no toca: preparada en su entrada
+        self.assertEqual((s[8][0], s[8][1]), (0, False))    # recién acabada: sigue un momento, callada
+        self.assertTrue(s[9][1])                            # la grabación se ha acabado: no se reinicia
+        self.assertEqual(s[10][1:3], [False, 1.0])          # se vuelve atrás: suena otra vez
 
     def test_ajustes(self):
         r = self.r

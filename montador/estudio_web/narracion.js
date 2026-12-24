@@ -10,7 +10,7 @@ const NAR = {
   grabando: null,                 // {fase: "preparando" | "cuenta" | "grabando" | "guardando", ref, x, t0, entrada_s, ...}
   oir: false,                     // al grabar, oír el montaje (con auriculares)
   bucle: 0, voz: null,
-  DURA_MIN: 0.3, FUNDIDO_S: 0.05, ANTES_S: 4, DERIVA: 0.2, MAX_FICHERO: 45 * 1024 * 1024,
+  DURA_MIN: 0.3, FUNDIDO_S: 0.05, ANTES_S: 4, SILENCIO_S: 0.5, COLA_S: 0.25, DERIVA: 0.2, MAX_FICHERO: 45 * 1024 * 1024,
 };
 
 // --- cómo suena --------------------------------------------------------------------------------------------------------------
@@ -51,25 +51,31 @@ function narBajada(t) {
 function narAlPintar(t) {
   const a = $("#lin-narracion"), lista = narLista();
   if (!a || (!lista.length && a.paused)) return 0;
-  const v = NAR.grabando ? null : narEn(t);
+  const suena = NAR.grabando ? null : narEn(t);
+  // en marcha un poco antes y un poco después, en silencio: encender o parar un audio justo en un corte retrasa la imagen que entra
+  const v = suena || NAR.grabando || !L.jugando ? suena : lista.find(y => t >= y.a - NAR.SILENCIO_S && t < y.a) || lista.find(y => t >= y.b && t < y.b + NAR.COLA_S);
   if (!v || !v.src) {
     if (!a.paused) a.pause();
     // la siguiente, preparada en su entrada
     const sig = L.jugando && lista.find(y => y.a > t && y.a - t < NAR.ANTES_S && y.src);
-    if (sig) narCargar(a, sig, sig.n.entrada_s || 0);
+    if (sig) narCargar(a, sig, Math.max(0, narPunto(sig, sig.a - NAR.SILENCIO_S)));
     return 0;
   }
-  const desde = (v.n.entrada_s || 0) + t - v.a;
+  const desde = narPunto(v, t);
   narCargar(a, v, desde);
-  if (a.readyState >= 1 && !a.seeking && Math.abs(a.currentTime - desde) > (L.jugando ? NAR.DERIVA : 0.05)) a.currentTime = desde;
+  const acabado = a.ended && desde > a.duration - 0.05;        // ya no queda grabación (si se vuelve atrás, sí)
+  if (!acabado && a.readyState >= 1 && !a.seeking && Math.abs(a.currentTime - desde) > (L.jugando ? NAR.DERIVA : 0.05)) a.currentTime = desde;
   const sil = L.pistas.a1.silencio;
   if (a.muted !== sil) a.muted = sil;
   const f = Math.min(1, (t - v.a) / NAR.FUNDIDO_S, (v.b - t) / NAR.FUNDIDO_S), vol = limitar(gananciaDb(v.n.volumen_db || 0) * Math.max(f, 0), 0, 1);
   if (Math.abs(a.volume - vol) > 0.004) a.volume = vol;
-  if (L.jugando && a.paused && !L.arranque) a.play().catch(() => {});
+  if (L.jugando && a.paused && !acabado && !L.arranque) a.play().catch(() => {});
   if (!L.jugando && !a.paused) a.pause();
   return sil ? 0 : vol;
 }
+
+/** El segundo de la copia que toca en `t`: lleva delante SILENCIO_S (narracion.py). */
+function narPunto(v, t) { return NAR.SILENCIO_S + (v.n.entrada_s || 0) + t - v.a; }
 
 function narCargar(a, v, desde) {
   if (a.dataset.src === v.src) { if (a.paused && a.readyState >= 1 && !a.seeking && Math.abs(a.currentTime - desde) > 0.05) a.currentTime = desde; return; }

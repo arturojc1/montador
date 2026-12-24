@@ -102,6 +102,10 @@ class Edicion(tc.Base):
         a = toma()["narracion_audio"]
         ruta = os.path.join(self.d, a)
         self.assertAlmostEqual(render.sonoridad_lufs(ruta, 0, 6), render.OBJETIVO_VOZ_LUFS, delta=1)
+        with open(os.path.join(os.path.dirname(narracion.__file__), "estudio_web", "narracion.js"), encoding="utf-8") as f:
+            self.assertIn(f"SILENCIO_S: {narracion.SILENCIO_S},", f.read())
+        silencio = subprocess.run(["ffmpeg", "-i", ruta, "-t", "0.45", "-af", "volumedetect", "-f", "null", "-"], capture_output=True, text=True).stderr
+        self.assertLess(float(silencio.split("max_volume: ")[1].split()[0]), -40)
         antes = os.stat(ruta).st_mtime_ns
         self.assertEqual((toma()["narracion_audio"], os.stat(ruta).st_mtime_ns), (a, antes))
         edicion.narracion(self.d, A, {"limpiar": True})

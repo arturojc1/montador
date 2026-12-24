@@ -142,11 +142,15 @@ def filtros(r, limpiar):
 _CERROJO = threading.Lock()
 
 
+SILENCIO_S = 0.5                   # lo que lleva delante la copia de la vista previa; narracion.js usa el mismo
+
+
 def copia(d, n):
-    """La copia que suena en la vista previa, hecha si falta: su ruta en el proyecto («audio/voz-….mp3»)."""
+    """La copia que suena en la vista previa, hecha si falta: su ruta en el proyecto («audio/voz-….mp3»). Empieza con SILENCIO_S de silencio:
+    la página la pone en marcha ese rato antes, para que no arranque a la vez que un corte de la imagen (lo retrasaba)."""
     r = ruta(d, n["archivo"])
     st = os.stat(r)
-    clave = hashlib.sha256(repr((n["archivo"], st.st_size, st.st_mtime_ns, bool(n.get("limpiar")), 1)).encode()).hexdigest()[:16]
+    clave = hashlib.sha256(repr((n["archivo"], st.st_size, st.st_mtime_ns, bool(n.get("limpiar")), 2)).encode()).hexdigest()[:16]
     rel = f"audio/voz-{clave}.mp3"
     destino = os.path.join(d, rel)
     with _CERROJO:
@@ -154,7 +158,7 @@ def copia(d, n):
             os.makedirs(os.path.dirname(destino), exist_ok=True)
             tmp = f"{destino}.{os.getpid()}.tmp"
             p = subprocess.run(["ffmpeg", "-v", "error", "-y", "-nostdin", "-i", r, "-vn", "-af",
-                                ",".join([*filtros(r, n.get("limpiar")), "alimiter=limit=0.95:level=0"]), "-c:a", "libmp3lame", "-b:a", "160k", "-f", "mp3", tmp],
+                                ",".join([*filtros(r, n.get("limpiar")), "alimiter=limit=0.95:level=0", f"adelay={round(SILENCIO_S * 1000)}:all=1"]), "-c:a", "libmp3lame", "-b:a", "160k", "-f", "mp3", tmp],
                                capture_output=True, text=True, stdin=subprocess.DEVNULL)
             if p.returncode:
                 if os.path.exists(tmp):
