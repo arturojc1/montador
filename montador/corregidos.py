@@ -120,7 +120,7 @@ def _transicion(toma, llena=1.0):
 
 def _encuadre(toma, e):
     """Lo que define el encuadre cuando va dentro de la copia: él y el rato en que se mueve."""
-    return {"e": e, "entrada_s": toma["entrada_s"], "salida_s": toma["salida_s"]}
+    return {"e": e, "entrada_s": toma["entrada_s"], "salida_s": toma["salida_s"], "recorte": 2}      # 2: en posición par (ver encuadre.filtros)
 
 
 _CATALOGO = {}

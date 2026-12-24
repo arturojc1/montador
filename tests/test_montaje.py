@@ -1306,6 +1306,19 @@ class TestMontaje(unittest.TestCase):
         hechas, video = renderiza(tomas)
         self.assertEqual((hechas, len(video)), (n - 1, 1))
         self.assertEqual({os.path.splitext(f)[1] for f in os.listdir(render.carpeta_piezas(d))}, {".mp4"})     # ni el texto ni nada a medias
+        # si a una le falta memoria, se repite en dos pasos y sale lo mismo
+        tomas[0]["color"], real = {"exposicion": 0.4}, render.Pieza.escribir
+        intentos = []
+
+        def escribir(pieza, *a):
+            intentos.append(a)
+            if len(intentos) == 1:
+                raise render.SinMemoria("sin memoria")
+            real(pieza, *a)
+        with mock.patch.object(render.Pieza, "escribir", escribir):
+            hechas, video = renderiza(tomas)
+        self.assertEqual((hechas, len(video), len(intentos)), (n - 1, 2, 2))
+        self.assertEqual(renderiza(tomas), (n, []))
         # si se corta a medias, sigue donde iba
         shutil.rmtree(render.carpeta_piezas(d))
         real, vistas = render._toma_intermedia, []
@@ -1822,8 +1835,8 @@ class TestFinalPerfil(unittest.TestCase):
         a = self._ffmpeg_recorte()
         self.assertEqual(a[a.index("-ss") + 1], "5.000")
         self.assertEqual(a[a.index("-t") + 1], "10.000")
-        self.assertLess(a.index("-i"), a.index("-ss"))          # -ss como opción de salida: exacto al fotograma
-        self.assertIn("afade=t=in:st=5.000:d=0.3,afade=t=out:st=14.700:d=0.3", a[a.index("-af") + 1])
+        self.assertLess(a.index("-ss"), a.index("-i"))          # salta directo; ffmpeg descarta hasta el fotograma justo
+        self.assertIn("afade=t=in:st=0:d=0.3,afade=t=out:st=9.700:d=0.3", a[a.index("-af") + 1])
         self.assertIn("bt709", a)
         self.assertEqual(r["alcance"], "tramo")
         self.assertAlmostEqual(r["dur_s"], 10.0)
@@ -2105,23 +2118,36 @@ class TestAlto2160(unittest.TestCase):
             fotos.segmento_fotos(self.tmp, {"id": "f"}, pl, {"inicio_s": 0, "fin_s": 2}, "x.mp4", 2160)
         self.assertIn("3840:2160", cap[0])
 
+    def test_lo_que_da_la_grafica_se_recorta_igual_que_lo_del_procesador(self):
+        """Sin pasarlo a planos, un recorte en una posición impar cambiaba el azul por el rojo (el cielo salía naranja)."""
+        ruta = os.path.join(self.tmp, "color.mp4")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=0x2060ff:s=320x240:r=25:d=0.2", "-pix_fmt", "yuv420p", ruta], check=True)
+        self.assertEqual(render.planos(ruta), "format=pix_fmts=yuv420p")
+
+        def suma(antes):
+            return subprocess.run(["ffmpeg", "-v", "error", "-i", ruta, "-vf", f"{antes}crop=101:101:51:53:exact=1,scale=64:64,format=yuv420p", "-frames:v", "1",
+                                   "-f", "md5", "-"], check=True, capture_output=True, text=True).stdout
+        self.assertEqual(suma(f"format=nv12,{render.planos(ruta)},"), suma(""))
+
     def test_hilos_acotados_solo_en_4k(self):
         """En 4K se limitan los hilos de decodificación y de codificación (memoria acotada), en las piezas y en las colas."""
         cap = []
         c = {"ruta": "o.mp4", "entrada_s": 0.0, "archivo": "o.mp4"}
         with mock.patch.object(render, "ffmpeg", lambda args, *a, **k: cap.append(list(args))), mock.patch.object(render, "en_grafica", lambda r: ["-hwaccel", "vaapi"]), \
-                mock.patch.object(render, "dimensiones", lambda r: (5120, 3840)):
+                mock.patch.object(render, "planos", lambda r: "format=pix_fmts=yuv420p"), mock.patch.object(render, "dimensiones", lambda r: (5120, 3840)):
             for pieza in (None, render.Pieza(cola="c.mp4")):
                 render._toma_intermedia(0, c, 100, 3840, 2160, 2160, "i.mp4", "t", 5, None, pieza)
                 render._toma_intermedia(0, c, 100, 1920, 1080, 1080, "i.mp4", "t", 5, None, pieza)
         cola4k, cola1080, pieza4k, pieza1080 = cap
         for cmd, hilos in ((cola4k, ["2", "3"]), (pieza4k, ["2", "6", "2"])):
             self.assertEqual(cmd[:4], ["-hwaccel", "vaapi", "-threads", "2"])
+            self.assertTrue(cmd[cmd.index("-filter_complex") + 1].startswith("[0:v]format=pix_fmts=yuv420p,"))
             self.assertEqual([cmd[k + 1] for k, x in enumerate(cmd) if x == "-threads"], hilos)
         self.assertNotIn("-threads", cola1080)
         self.assertEqual([pieza1080[k + 1] for k, x in enumerate(pieza1080) if x == "-threads"], ["2"])      # solo la cola
         for cmd in (cola1080, pieza1080):
             self.assertNotIn("-hwaccel", cmd)
+            self.assertFalse(cmd[cmd.index("-filter_complex") + 1].startswith("[0:v]format="))
         self.assertEqual([pieza4k[k + 1] for k, x in enumerate(pieza4k) if x == "-frames:v"], ["100", "5"])
 
     def test_comprobar_espacio_rechaza_con_gb(self):

@@ -6422,7 +6422,7 @@ class TestOrdenes(unittest.TestCase):
                                                          "inicio_segmento", "fin_segmento", "deshacer", "rehacer", "herramienta_seleccion", "herramienta_recorte",
                                                          "herramienta_cuchilla", "marcar_entrada", "marcar_salida", "elegir_segmento", "quitar_marcas", "guardar_fotograma", "alternar_bucle",
                                                          "plegar_izq", "plegar_linea", "plegar_claude", "solo_visor"])
-        self.assertEqual([o[2][0] for o in r["ordenes"] if o[2]], ["Espacio", "←", "→", "↑", "↓", "Inicio", "Fin", "Ctrl+Z", "Ctrl+Mayús+Z", "V", "T", "C", "I", "O", "Alt+X",
+        self.assertEqual([o[2][0] for o in r["ordenes"] if o[2]], ["Espacio", "←", "→", "↑", "↓", "Inicio", "Fin", "Ctrl+Z", "Ctrl+Mayús+Z", "V", "T", "C", "I", "O", "Ctrl+A", "Alt+X", "Ctrl+Alt+F",
                                                                       "Ctrl+Alt+I", "Ctrl+Alt+L", "Ctrl+Alt+C", "Ctrl+Alt+V"])
         self.assertIn("ya es de reproducir", r["dup_tecla"])
         self.assertIn("repetida", r["dup_id"])

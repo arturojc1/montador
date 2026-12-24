@@ -401,6 +401,14 @@ def en_grafica(ruta):
     return ["-hwaccel", "vaapi", "-hwaccel_device", d] if d else []
 
 
+def planos(ruta):
+    """El filtro que deja la imagen que da la gráfica (con los dos canales de color intercalados) en planos sueltos, como la da el procesador:
+    no todos los filtros se llevan bien con lo otro. Se escribe con `pix_fmts=` para que `grafo` lo deje como es también en 10 bits."""
+    pixel_origen = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=pix_fmt", "-of", "csv=p=0", ruta],
+                                  capture_output=True, text=True).stdout.strip().strip(",")
+    return f"format=pix_fmts={pixel_origen.replace('yuvj', 'yuv') or 'yuv420p'}"
+
+
 _CAMPOS_FIRMA = ("codec_type,codec_name,profile,level,width,height,pix_fmt,r_frame_rate,time_base,sample_rate,"
                  "channels,channel_layout,sample_fmt,color_space,color_primaries,color_transfer,color_range,field_order")
 
@@ -804,6 +812,8 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
         rec, efectos = c.get("recuadro"), ([zoom] if zoom else []) + ([] if n_enc else resto)
         cad = _cadena_video(0, w, h, leidos, W, H, c.get("corregir_luz"), c.get("realce_cara"), [] if rec else efectos, etalonaje, optica.filtros_lente(o),
                             optica.filtro_mover(o, trf, ancho, FPS) if trf else None, desde, ritmo, revela, encuadra, velocidad.parada(rampa, frames))
+        if grafica:
+            cad = cad.replace("[0:v]", f"[0:v]{planos(ruta)},", 1)
         if n_enc:
             entrada = [*entrada, *entrada_cola(previa)]
         if rec:
@@ -970,7 +980,17 @@ def video_por_piezas(d, xs, frames_xs, hacer, tomas_dir, alto, hueco_f=0, nombre
                     hacer(i - 1, previa[0], prestan[i - 1], None, None)
             a_medias = [temporal_junto(f"{f[:-4]}.{os.getpid()}.mp4") for f in (ruta, cola)]
             try:
-                hacer(i, a_medias[0], prestan[i], previa, Pieza(filtros, extra, a_medias[1], (lambda h, ya=en_f[i] / FPS: prog(ya + h)) if prog else None))
+                pieza = Pieza(filtros, extra, a_medias[1], (lambda h, ya=en_f[i] / FPS: prog(ya + h)) if prog else None)
+                try:
+                    hacer(i, a_medias[0], prestan[i], previa, pieza)
+                except SinMemoria:                        # en dos pasos: primero la imagen, casi sin pérdida, y después la codificación
+                    if not presta:                        # las fotos ya gastan poco
+                        raise
+                    mensaje(f"{nombre} {i + 1} de {n}: falta memoria, se repite en dos pasos")
+                    imagen = os.path.join(tomas_dir, f"{i:03d}_imagen.mp4")
+                    hacer(i, imagen, prestan[i], previa, None)
+                    pieza.escribir(["-i", imagen], "[0:v]null[v0]", frames_xs[i], prestan[i], alto, a_medias[0], f"{nombre} {i + 1}")
+                    os.unlink(imagen)
                 for f, buena in reversed([*zip(a_medias, (ruta, cola))]):
                     if os.path.exists(f):
                         os.replace(f, buena)
