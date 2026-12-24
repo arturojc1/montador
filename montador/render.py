@@ -51,12 +51,13 @@ AUDIO = ["-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
 TECHO = {540: ["-profile:v", "high", "-level", "3.1"],
          1080: ["-maxrate", "20M", "-bufsize", "40M", "-profile:v", "high", "-level", "4.1"],
          2160: ["-maxrate", "40M", "-bufsize", "80M", "-profile:v", "high", "-level", "5.1"]}
-# Lo mismo con 10 bits por color: HEVC Main10, que es lo que leen las teles (H.264 de 10 bits no lo leen). Tarda unas 2-3 veces más que H.264.
+# Lo mismo con 10 bits por color: HEVC Main10, que es lo que leen las teles (H.264 de 10 bits no lo leen). Tarda más que H.264.
 # Las cabeceras se repiten y el nivel se fija para juntar los fragmentos sin recodificar; los hilos se limitan por la memoria.
 _X265 = "log-level=error:repeat-headers=1:open-gop=0:pools=6:frame-threads=2:level-idc="
 CODIFICACION_10 = {540: ["-c:v", "libx265", "-preset", "veryfast", "-crf", "24", "-x265-params", _X265 + "3.1"],
                    1080: ["-c:v", "libx265", "-preset", "fast", "-crf", "18", "-x265-params", _X265 + "4.1"],
-                   2160: ["-c:v", "libx265", "-preset", "fast", "-crf", "19", "-x265-params", _X265 + "5.1"]}
+                   2160: ["-c:v", "libx265", "-preset", "fast", "-crf", "19", "-x265-params",
+                          _X265.replace("pools=6:frame-threads=2", "pools=4:frame-threads=1:rc-lookahead=5:bframes=3") + "5.1"]}      # 2 GB en vez de 2,8, y ocupa lo mismo
 TECHO_10 = {540: ["-profile:v", "main10", "-tag:v", "hvc1"],
             1080: ["-maxrate", "20M", "-bufsize", "40M", "-profile:v", "main10", "-tag:v", "hvc1"],
             2160: ["-maxrate", "40M", "-bufsize", "80M", "-profile:v", "main10", "-tag:v", "hvc1"]}
@@ -71,6 +72,7 @@ HILOS_TANDA = {2160: {"entrada": 1, "salida": 4}}
 # Tomas que como mucho junta una orden de ffmpeg al componer un segmento (valor por medida: ver el informe; el pico
 # crece unos 0,23 GB por entrada en 4K sobre una base de 1,9 GB del codificador).
 TANDA_TOMAS = 4
+TANDA_TOMAS_10 = 3         # en 4K con 10 bits, cada entrada son unos 0,37 GB
 # Tomas con sonido ambiente que como mucho abre a la vez el paso de audio del segmento: si hay más, cada grupo se mezcla
 # antes en un fichero aparte (solo audio) y el paso final abre ese.
 TANDA_AMBIENTE = 8
@@ -871,7 +873,7 @@ def video_por_tandas(frames_tomas, preparar, tomas_dir, W, H, alto, que, hueco_f
     """El vídeo del segmento por tandas de pocas tomas (TANDA_TOMAS): cada tanda se codifica aparte en un fragmento y
     el fragmento de la última lleva la transición horneada. `nombre`: cómo se llaman las piezas en el registro
     («Tomas», «Fotos»). -> lista de rutas de los fragmentos, en orden."""
-    reparto = tandas(frames_tomas, hueco_f)
+    reparto = tandas(frames_tomas, hueco_f, TANDA_TOMAS_10 if bits() == 10 and alto == 2160 else None)
     fragmentos, hecho_f = [], 0
     for k, tanda in enumerate(reparto):
         mensaje(f"{nombre} {tanda[0] + 1}–{tanda[-1] + 1} de {len(frames_tomas)} (tanda {k + 1} de {len(reparto)})")

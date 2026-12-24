@@ -18,3 +18,17 @@ diferencias están dentro de lo que baila cada versión de una ronda a otra (p99
 
 El revelado, el ritmo (congelar, marcha atrás) y las zonas que siguen van hechos en la copia del clip, así que al reproducir es un vídeo
 como cualquier otro: no se han medido aparte.
+
+## Memoria al exportar en 4K
+
+Montaje de prueba con cuatro clips que juntan lo nuevo (zonas que siguen, encuadre girado y en movimiento, fondo borroso, recuadro, ritmo) y
+otro con cuatro fotos. El máximo es la memoria propia de los procesos; la app para la exportación al llegar al 60 % de la RAM.
+
+| Exportación | Máximo | Tiempo |
+|---|---|---|
+| Clips, vertical, 8 bits (8,2 s) | 3,0 GB | 205 s |
+| Clips, horizontal, 10 bits (8,2 s) | 3,6 GB | 240 s |
+| Fotos, horizontal, 10 bits (12,1 s) | 3,1 GB | 153 s |
+
+En 10 bits pasaba de 4 GB: el codificador guardaba demasiadas imágenes en espera. Con `rc-lookahead=5`, tres imágenes B y un solo fotograma a
+la vez ocupa 2 GB en vez de 2,8, y el fichero sale del mismo tamaño; además se juntan tres tomas por tanda en vez de cuatro.

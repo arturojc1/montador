@@ -883,7 +883,7 @@ def construir_parser():
     p.add_argument("--formato", choices=montaje.FORMATOS, default="horizontal",
                    help="vertical (9:16) o cuadrado (1:1), para el móvil: cada toma se vuelve a encuadrar desde el original (por defecto, horizontal)")
     p.add_argument("--bits", type=int, default=8, choices=montaje.BITS,
-                   help="bits por color: 8 (H.264, por defecto) o 10 (HEVC: degradados más limpios, tarda el doble o más)")
+                   help="bits por color: 8 (H.264, por defecto) o 10 (HEVC: degradados más limpios, tarda más)")
     p.add_argument("--progreso", action="store_true", help="una línea JSON por evento en stdout y, al final, el resultado")
     p.set_defaults(func=cmd_final)
 

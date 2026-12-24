@@ -111,8 +111,8 @@ la misma altura de imagen que en horizontal y se cortan los lados, por el centro
 grabados en vertical llenan el cuadro y las fotos van enteras sobre un fondo borroso. El fichero se llama «<Título> vN – vertical.mp4» y no
 hay proyecto de Shotcut.
 
-**Color de 10 bits.** Los cielos y los degradados salen sin escalones; se nota sobre todo si grabas en logarítmico o en HDR. Tarda el doble
-o más. Lo leen las teles y los móviles de los últimos años y YouTube; si algún aparato no lo abre, usa 8 bits. La copia de 1080p, la del
+**Color de 10 bits.** Los cielos y los degradados salen sin escalones; se nota sobre todo si grabas en logarítmico o en HDR. Tarda más
+que en 8. Lo leen las teles y los móviles de los últimos años y YouTube; si algún aparato no lo abre, usa 8 bits. La copia de 1080p, la del
 móvil y la previa van siempre en 8 bits, y los clips con viñeta, grano, cámara lenta suavizada, zoom o encuadre en movimiento
 pasan por 8 bits en ese paso.
 
