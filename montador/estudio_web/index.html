@@ -38,7 +38,7 @@ try {
         <div id="registro-lineas" class="registro-lineas"></div>
         <div id="registro-cola" class="registro-cola" hidden></div>
       </div>
-      <button id="compilar-cancelar" type="button" hidden>Cancelar</button>
+      <button id="compilar-cancelar" type="button" class="ico-btn" title="Cancelar" aria-label="Cancelar" hidden><span class="ico cerrar"></span></button>
       <span id="compilar-cancelar-confirma" class="compilar-confirma" role="alertdialog" aria-labelledby="compilar-cancelar-texto" hidden>
         <span id="compilar-cancelar-texto" class="rotulo"></span>
         <button id="compilar-cancelar-si" type="button">Sí, cancelar</button>
@@ -47,7 +47,7 @@ try {
       <div class="compilar-selector">
         <button id="compilar-boton" type="button" aria-haspopup="true">Exportar ▾</button>
         <div id="compilar-menu" class="compilar-menu" hidden>
-          <button id="compilar-previa" type="button"title="Un vídeo pequeño y rápido para ver cómo va quedando">Previa 540p</button>
+          <button id="compilar-previa" type="button" title="Un vídeo pequeño y rápido para ver cómo va quedando">Previa 540p</button>
           <button id="compilar-exportar" type="button">Exportar…</button>
         </div>
       </div>
@@ -62,9 +62,9 @@ try {
   </div>
   <div id="compilar-fin" class="compilar-fin" role="status" hidden>
     <span id="compilar-fin-texto"></span>
-    <button id="compilar-carpeta" type="button" hidden>Abrir carpeta</button>
+    <button id="compilar-carpeta" type="button" class="ico-btn" title="Abrir carpeta" aria-label="Abrir carpeta" hidden><span class="ico carpeta"></span></button>
     <button id="compilar-ver-registro" type="button" hidden>Ver registro</button>
-    <button id="compilar-fin-cerrar" type="button" aria-label="Cerrar">×</button>
+    <button id="compilar-fin-cerrar" type="button" class="ico-btn" title="Cerrar" aria-label="Cerrar"><span class="ico cerrar"></span></button>
     <pre id="compilar-fin-detalle" class="compilar-fin-detalle" hidden></pre>
     <pre id="compilar-registro-ver" class="compilar-fin-detalle" hidden></pre>
   </div>
@@ -77,11 +77,10 @@ try {
 <!-- ============================================================ Inicio (app sin proyecto) -->
 <section id="inicio" class="inicio" hidden>
   <h2>Abrir un proyecto</h2>
-  <p class="nota">La carpeta del viaje (con montaje/proyecto.json) o su carpeta montaje.</p>
-  <button id="inicio-abrir" type="button">Abrir proyecto…</button>
+  <button id="inicio-abrir" type="button" title="La carpeta del viaje o su carpeta «montaje»">Abrir proyecto…</button>
   <h3>Recientes</h3>
   <ul id="inicio-recientes" class="inicio-recientes"></ul>
-  <p id="inicio-sin-recientes" class="nota" hidden>Todavía no has abierto ningún proyecto.</p>
+  <p id="inicio-sin-recientes" class="nota" hidden>Ninguno</p>
 </section>
 
 <!-- ============================================================ Línea de tiempo -->
@@ -96,7 +95,7 @@ try {
         <div class="frag-titulo"><b id="frag-archivo" class="ins-archivo"></b><span id="frag-ficha" class="ins-desc"></span></div>
         <h3 class="ins-titulo">Fragmentos</h3>
         <div id="frag-trozo" class="frag-lista" role="listbox" aria-label="Fragmentos de este vídeo"></div>
-        <button id="frag-nuevo" type="button" title="Marca otro trozo de este mismo vídeo, sin tocar los que ya hay">Nuevo fragmento</button>
+        <button id="frag-nuevo" type="button" title="Marca otro trozo de este mismo vídeo, sin tocar los que ya hay"aria-label="Nuevo fragmento" class="ico-btn"><span class="ico mas"></span></button>
         <h3 class="ins-titulo">Fragmento elegido</h3>
         <div class="ins-fila"><span class="ins-etq">Estado</span>
           <span id="frag-estado" class="segmentado estado" role="group" aria-label="Estado">
@@ -147,7 +146,7 @@ try {
           <b id="frag-nombre" class="frag-nombre"></b>
           <span id="frag-tiempos" class="frag-tiempos"></span>
           <button id="frag-anadir" type="button" class="primario">Añadir al montaje</button>
-          <button id="frag-cerrar" type="button" title="Deja de ver este vídeo y vuelve a la línea de tiempo">Cerrar</button>
+          <button id="frag-cerrar" type="button" class="ico-btn" title="Cerrar: vuelve a la línea de tiempo" aria-label="Cerrar"><span class="ico cerrar"></span></button>
         </div>
         <div id="frag-barra" class="frag-barra" title="El vídeo entero. Arrastra las asas para cambiar el inicio y el fin; clic: ir a ese punto; clic en otro fragmento: editarlo">
           <div id="frag-rango" class="frag-rango"></div>
@@ -158,12 +157,12 @@ try {
       <div id="prueba" class="frag-cab prueba" hidden>
         <b id="prueba-texto" class="frag-nombre"></b>
         <button id="cajon-usar" type="button" class="primario" hidden title="Cambia el clip elegido por este vídeo">Usar en su lugar</button>
-        <button id="cajon-parar" type="button" hidden title="Deja de probar (Esc o mover el cabezal)">Dejar de probar</button>
+        <button id="cajon-parar" type="button" class="ico-btn" hidden title="Dejar de probar (Esc)" aria-label="Dejar de probar"><span class="ico cerrar"></span></button>
       </div>
       <audio id="lin-audio" preload="auto"></audio>
       <audio id="lin-narracion" preload="auto"></audio>
       <div id="lin-ayuda" class="lin-ayuda" role="dialog" aria-label="Atajos de teclado" hidden>
-        <div class="lin-ayuda-cab"><b>Atajos</b><button id="lin-ayuda-cerrar" type="button" title="Cierra la lista (Esc)">Cerrar</button></div>
+        <div class="lin-ayuda-cab"><b>Atajos</b><button id="lin-ayuda-cerrar" type="button" class="ico-btn" title="Cerrar (Esc)" aria-label="Cerrar"><span class="ico cerrar"></span></button></div>
         <ul id="lin-ayuda-lista"></ul>
       </div>
       <div class="lin-controles">
@@ -191,13 +190,13 @@ try {
           <span class="claude-vera">Claude verá:</span>
           <span id="claude-fichas" class="claude-fichas-lista"></span>
           <span id="claude-vacio" class="claude-vacio"></span>
-          <button id="claude-quitar-todos" type="button" class="claude-quitar-todos" hidden title="Quita todos los fragmentos de la selección">Quitar todos</button>
+          <button id="claude-quitar-todos" type="button" class="claude-quitar-todos ico-btn" hidden title="Quitar todos" aria-label="Quitar todos"><span class="ico cerrar"></span></button>
         </div>
         <div id="claude-rapidas" class="claude-rapidas"></div>
-        <textarea id="claude-texto" rows="2" placeholder="Pídele algo sobre los fragmentos elegidos… (Ctrl+Intro envía)"></textarea>
+        <textarea id="claude-texto" rows="2" placeholder="Pídele algo…"></textarea>
         <div class="claude-acciones">
-          <button id="claude-enviar" type="button" class="primario">Enviar</button>
-          <button id="claude-parar" type="button" disabled>Parar</button>
+          <button id="claude-enviar" type="button" class="primario ico-btn" title="Enviar (Ctrl+Intro)" aria-label="Enviar"><span class="ico enviar"></span></button>
+          <button id="claude-parar" type="button" class="ico-btn" title="Parar" aria-label="Parar" disabled><span class="ico parar"></span></button>
           <span class="claude-mas-caja">
             <button id="claude-mas" type="button" class="claude-mas" title="Más" aria-haspopup="true">⋯</button>
             <div id="claude-menu" class="claude-menu" hidden>
@@ -239,7 +238,7 @@ try {
           <button id="tl-menos" class="ico-btn" type="button" title="Alejar (Ctrl + rueda)" aria-label="Alejar"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9"/></svg></button>
           <span id="tl-zoom" class="tl-zoom">Todo</span>
           <button id="tl-mas" class="ico-btn" type="button" title="Acercar (Ctrl + rueda)" aria-label="Acercar"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9M8 3.5v9"/></svg></button>
-          <button id="tl-ajustar" type="button" title="Ver todo el montaje">Ver todo</button>
+          <button id="tl-ajustar" type="button" class="ico-btn" title="Ver todo el montaje" aria-label="Ver todo el montaje"><span class="ico ajustar"></span></button>
         </div>
       </div>
       <div id="cajon" class="cajon" hidden>
@@ -288,7 +287,7 @@ try {
       <div id="esc-info" class="info-bloque"></div>
       <div class="acciones">
         <label class="casilla"><input type="checkbox" id="ocultar-descartados"> <span class="rotulo">Ocultar descartados</span></label>
-        <button id="anadir" type="button">Añadir trozo</button>
+        <button id="anadir" type="button" class="con-ico" title="Añadir un trozo de otro vídeo"><span class="ico mas"></span><span class="rotulo">Trozo</span></button>
       </div>
     </div>
     <div class="fila contador">
@@ -318,10 +317,9 @@ try {
         <label><span class="rotulo">Posición (s del clip)</span>
           <input id="anadir-pos" type="number" step="0.1" min="0" value="0">
         </label>
-        <p class="nota">Crea un trozo de 2 compases que empieza en la posición actual del vídeo.</p>
         <div class="botones">
-          <button id="anadir-ok" type="button" class="primario">Añadir aquí</button>
-          <button id="anadir-cerrar" type="button">Cerrar</button>
+          <button id="anadir-ok" type="button" class="primario" title="Crea un trozo de 2 compases que empieza en la posición actual del vídeo">Añadir aquí</button>
+          <button id="anadir-cerrar" type="button" class="ico-btn" title="Cerrar" aria-label="Cerrar"><span class="ico cerrar"></span></button>
         </div>
       </div>
     </div>
@@ -368,9 +366,9 @@ try {
     <ul id="fot-errores" class="mensajes errores"></ul>
   </div>
   <main class="lista">
-    <h2 class="titulo-rejilla">Elegidas <span class="nota">— arrastra para cambiar el orden; la «de cierre» va siempre la última</span></h2>
+    <h2 class="titulo-rejilla">Elegidas</h2>
     <div id="fot-elegidas" class="rejilla"></div>
-    <h2 class="titulo-rejilla">Sin elegir <span class="nota">— clic para añadirla (justo antes de la de cierre)</span></h2>
+    <h2 class="titulo-rejilla">Sin elegir</h2>
     <div id="fot-libres" class="rejilla"></div>
   </main>
 </section>
@@ -384,9 +382,9 @@ try {
       </label>
       <div id="mus-info" class="info-bloque"></div>
       <div class="acciones">
-        <button id="mus-escuchar" type="button" class="con-ico"><span class="ico play"></span><span class="rotulo">Escuchar el tramo</span></button>
-        <button id="mus-metronomo" type="button" class="con-ico"><span class="ico play"></span><span class="rotulo">Con metrónomo</span></button>
-        <button id="mus-parar" type="button" class="con-ico"><span class="ico parar"></span><span class="rotulo">Parar</span></button>
+        <button id="mus-escuchar" type="button" class="ico-btn" title="Escuchar el tramo" aria-label="Escuchar el tramo"><span class="ico play"></span></button>
+        <button id="mus-metronomo" type="button" class="con-ico"><span class="ico play"></span><span class="rotulo">Metrónomo</span></button>
+        <button id="mus-parar" type="button" class="ico-btn" title="Parar" aria-label="Parar"><span class="ico parar"></span></button>
       </div>
     </div>
     <div class="fila contador">
@@ -403,9 +401,8 @@ try {
       <canvas id="mus-onda" class="onda" height="200"></canvas>
       <div class="linea-leyenda"><span id="mus-l-ini"></span><span id="mus-l-pos"></span><span id="mus-l-fin"></span></div>
     </div>
-    <p class="nota">Arrastra sobre la onda para elegir el tramo (se ajusta al compás; arrastra un borde para moverlo).
-      Mayúsculas + clic marca ahí el estribillo de la canción (vale para todos los segmentos que la usan).
-      <button id="mus-sin-estribillo" type="button">Quitar el estribillo</button></p>
+    <p class="nota">Arrastra: tramo · Mayús + clic: estribillo
+      <button id="mus-sin-estribillo" type="button" class="ico-btn" title="Quitar el estribillo" aria-label="Quitar el estribillo"><span class="ico papelera"></span></button></p>
     <ul class="leyenda-onda">
       <li><span class="muestra m-energia"></span>energía</li>
       <li><span class="muestra m-compas"></span>compases</li>
@@ -419,14 +416,14 @@ try {
 <div id="zoom-foto" class="zoom-foto" hidden role="dialog" aria-modal="true" aria-labelledby="zoom-titulo">
   <div class="zoom-barra">
     <span id="zoom-titulo" class="zoom-titulo"></span>
-    <button id="zoom-izq" type="button" title="Girar 90° a la izquierda">⟲</button>
-    <button id="zoom-der" type="button" title="Girar 90° a la derecha">⟳</button>
-    <button id="zoom-cerrar" type="button" title="Cerrar (Esc)">✕</button>
+    <button id="zoom-izq" type="button" class="ico-btn" title="Girar 90° a la izquierda" aria-label="Girar a la izquierda"><span class="ico girar-izq"></span></button>
+    <button id="zoom-der" type="button" class="ico-btn" title="Girar 90° a la derecha" aria-label="Girar a la derecha"><span class="ico girar-der"></span></button>
+    <button id="zoom-cerrar" type="button" class="ico-btn" title="Cerrar (Esc)" aria-label="Cerrar"><span class="ico cerrar"></span></button>
   </div>
   <div class="zoom-cuerpo">
-    <button id="zoom-ant" type="button" class="zoom-paso" title="Anterior (←)">◀</button>
+    <button id="zoom-ant" type="button" class="zoom-paso" title="Anterior (←)" aria-label="Anterior"><span class="ico izquierda"></span></button>
     <div class="zoom-marco"><img id="zoom-img" alt=""></div>
-    <button id="zoom-sig" type="button" class="zoom-paso" title="Siguiente (→)">▶</button>
+    <button id="zoom-sig" type="button" class="zoom-paso" title="Siguiente (→)" aria-label="Siguiente"><span class="ico derecha"></span></button>
   </div>
   <p id="zoom-desc" class="zoom-desc"></p>
 </div>
@@ -435,9 +432,9 @@ try {
   <h2 id="exp-titulo" class="exp-titulo">Exportar</h2>
   <fieldset class="exp-grupo">
     <legend>Perfil</legend>
-    <label class="casilla exp-op"><input type="radio" name="exp-perfil" id="exp-perfil-4k" checked><span>4K, para la tele y YouTube</span></label>
+    <label class="casilla exp-op"><input type="radio" name="exp-perfil" id="exp-perfil-4k" checked><span>4K</span></label>
     <label class="casilla exp-op"><input type="radio" name="exp-perfil" id="exp-perfil-1080"><span>1080p</span></label>
-    <label class="casilla exp-op"><input type="radio" name="exp-perfil" id="exp-perfil-sonido"><span>Solo el sonido (.m4a)</span></label>
+    <label class="casilla exp-op"><input type="radio" name="exp-perfil" id="exp-perfil-sonido"><span>Solo sonido</span></label>
   </fieldset>
   <fieldset class="exp-grupo">
     <legend>Qué exportar</legend>
@@ -446,36 +443,36 @@ try {
       <label class="casilla exp-op"><input type="radio" name="exp-alcance" id="exp-alcance-segmento"><span>Un segmento</span></label>
       <select id="exp-segmento" aria-label="Segmento a exportar" disabled></select>
     </div>
-    <label class="casilla exp-op"><input type="radio" name="exp-alcance" id="exp-alcance-tramo" disabled><span id="exp-tramo-texto">Entre las marcas</span></label>
+    <label class="casilla exp-op" title="Pon antes una entrada (I) y una salida (O) en la línea"><input type="radio" name="exp-alcance" id="exp-alcance-tramo" disabled><span id="exp-tramo-texto">Entre las marcas</span></label>
   </fieldset>
   <fieldset class="exp-grupo">
     <legend>Extras</legend>
-    <label class="casilla exp-op"><input type="checkbox" id="exp-extra-copia1080"><span>Copia 1080p (solo con 4K)</span></label>
-    <label class="casilla exp-op"><input type="checkbox" id="exp-extra-capitulos"><span>Capítulos de YouTube (solo con todo el montaje)</span></label>
-    <label class="casilla exp-op"><input type="checkbox" id="exp-extra-miniaturas"><span>Miniaturas (4 imágenes)</span></label>
+    <label class="casilla exp-op" title="Solo con 4K"><input type="checkbox" id="exp-extra-copia1080"><span>Copia 1080p</span></label>
+    <label class="casilla exp-op" title="Solo con todo el montaje"><input type="checkbox" id="exp-extra-capitulos"><span>Capítulos de YouTube</span></label>
+    <label class="casilla exp-op"><input type="checkbox" id="exp-extra-miniaturas"><span>Miniaturas</span></label>
     <label class="casilla exp-op"><input type="checkbox" id="exp-extra-movil"><span>Versión para móvil</span></label>
     <label class="casilla exp-op"><input type="checkbox" id="exp-extra-previa"><span>Previa 540p</span></label>
     <label class="casilla exp-op"><input type="checkbox" id="exp-extra-mlt"><span>Proyecto de Shotcut</span></label>
-    <label class="casilla exp-op"><input type="checkbox" id="exp-extra-subtitulos"><span>Subtítulos en un fichero aparte (.srt)</span></label>
+    <label class="casilla exp-op"><input type="checkbox" id="exp-extra-subtitulos"><span>Subtítulos (.srt)</span></label>
   </fieldset>
   <label class="exp-fila exp-volumen"><span class="etq">Formato</span>
     <select id="exp-formato" title="En vertical y en cuadrado cada toma se vuelve a encuadrar desde el original. Por dónde se corta se elige en «Encuadre», con «Ver el corte vertical»">
-      <option value="horizontal">Horizontal, 16:9 (tele y YouTube)</option>
-      <option value="vertical">Vertical, 9:16 (móvil, historias)</option>
-      <option value="cuadrado">Cuadrado, 1:1</option>
+      <option value="horizontal">Horizontal 16:9</option>
+      <option value="vertical">Vertical 9:16</option>
+      <option value="cuadrado">Cuadrado 1:1</option>
     </select>
   </label>
   <label class="exp-fila exp-volumen"><span class="etq">Color</span>
     <select id="exp-bits" title="Con 10 bits los cielos y los degradados salen sin escalones, sobre todo en vídeo logarítmico o HDR. Lo leen las teles y los móviles de los últimos años y YouTube">
-      <option value="8">8 bits, H.264 (lo lee todo)</option>
-      <option value="10">10 bits, HEVC (degradados más limpios)</option>
+      <option value="8">8 bits (H.264)</option>
+      <option value="10">10 bits (HEVC)</option>
     </select>
   </label>
   <label class="exp-fila exp-volumen"><span class="etq">Volumen</span>
     <select id="exp-volumen" title="YouTube baja lo que suena más fuerte que −14 LUFS y no sube lo que suena más flojo; las televisiones europeas emiten a −23">
-      <option value="normal">Como sale de la mezcla</option>
-      <option value="youtube">Para YouTube (−14 LUFS)</option>
-      <option value="tv">Para televisión (−23 LUFS)</option>
+      <option value="normal">El de la mezcla</option>
+      <option value="youtube">YouTube (−14 LUFS)</option>
+      <option value="tv">Televisión (−23 LUFS)</option>
     </select>
   </label>
   <p id="exp-estimacion" class="exp-estimacion"></p>
@@ -539,14 +536,14 @@ try {
           <button type="button" data-ancla="">Ninguna</button>
           <button type="button" data-ancla="estribillo">Estribillo</button>
           <button type="button" data-ancla="final">Final</button>
-          <button type="button" data-ancla="apertura" title="Abre el segmento antes de la música, entero y con su sonido; la canción empieza al acabar">Apertura (sin música)</button>
+          <button type="button" data-ancla="apertura" title="Abre el segmento antes de la música, entero y con su sonido; la canción empieza al acabar">Apertura</button>
         </div>
         <label class="casilla"><input type="checkbox" class="voz"> <span class="rotulo">Con voz</span></label>
         <label class="orden"><span class="etq">Sitio</span> <select></select></label>
         <span class="largo"></span>
       </div>
       <label class="comentario"><span class="etq">Nota</span>
-        <textarea rows="1" maxlength="2000" placeholder="Nota sobre este fragmento (no cambia el montaje)"></textarea>
+        <textarea rows="1" maxlength="2000" title="No cambia el montaje"></textarea>
       </label>
       <p class="resultado"></p>
       <ul class="mensajes errores trozo-errores"></ul>
@@ -574,14 +571,12 @@ try {
         <span class="insignias"></span>
       </div>
       <p class="texto-frase"></p>
-      <p class="motivos"></p>
       <div class="fila-acciones">
         <div class="grupo estado" role="group" aria-label="Estado de la frase">
           <button type="button" data-estado="elegida">Elegida</button>
           <button type="button" data-estado="propuesta">Propuesta</button>
           <button type="button" data-estado="descartada">Descartada</button>
         </div>
-        <button type="button" class="escuchar con-ico"><span class="ico play"></span><span class="rotulo">Escuchar</span></button>
         <button type="button" class="llevar">Llevar a escena</button>
       </div>
       <div class="tiempos">

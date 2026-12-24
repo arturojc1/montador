@@ -630,15 +630,13 @@ function pintarInfoEscenas() {
   const d = E.datos, info = $("#esc-info");
   info.textContent = "";
   const fuerte = document.createElement("b");
-  fuerte.textContent = d.guardado ? "Guardado" : "Sin guardar: aún no hay elecciones";
-  const partes = [d.titulo || E.sid];
+  fuerte.textContent = d.guardado ? "Guardado" : "Sin guardar";
+  const partes = [];
   if (hayTramo()) {
-    partes.push(`«${d.cancion}»`);
-    partes.push(`tramo ${mmss(d.inicio_s)}–${mmss(d.fin_s)} (${seg(d.fin_s - d.inicio_s)}, ${plural(compases(), "compás", "compases")})`);
-    partes.push(d.estribillo_s == null ? "sin estribillo" : `estribillo en ${mmss(d.estribillo_s)} de la canción`);
-    if (d.revisar) partes.push("la rejilla de la canción está por revisar");
+    partes.push(`«${d.cancion}»`, `${mmss(d.inicio_s)}–${mmss(d.fin_s)}`, plural(compases(), "compás", "compases"));
+    if (d.revisar) partes.push("ritmo por revisar");
   } else {
-    partes.push(`sin tramo de música (${d.tramo_error || "no hay"}): elígelo en la pestaña Música`);
+    partes.push(`sin tramo de música (${d.tramo_error || "no hay"})`);
   }
   info.append(fuerte, " · " + partes.join(" · "));
 }
@@ -648,7 +646,7 @@ async function cargarEscenas(sid, nav) {
   if (sid === null) {
     E.sid = null; E.datos = null; E.trozos = []; E.sucio = false;
     $("#esc-info").textContent = ""; $("#suma").textContent = "—"; $("#balance").textContent = "";
-    vacioPanel($("#lista"), "El proyecto no tiene segmentos de clips.");
+    vacioPanel($("#lista"), "No hay segmentos de clips.");
     return;
   }
   const r = await pedirSeguro("GET", `/api/segmento/${encodeURIComponent(sid)}`);
@@ -669,7 +667,7 @@ async function cargarEscenas(sid, nav) {
   ordenar();
   pintarInfoEscenas();
   pintarListaEscenas();
-  marcarGuardado(d.guardado ? "Cargado lo guardado" : "Sin guardar", false);
+  marcarGuardado(d.guardado ? "" : "Sin guardar", false);
   pedirVista();
 }
 
@@ -683,7 +681,7 @@ function pintarListaEscenas() {
   if (st.activo && st.activo.tz) desactivar();
   const cont = $("#lista");
   cont.textContent = "";
-  if (!E.trozos.length) vacioPanel(cont, "No hay trozos en este segmento. Usa «Añadir trozo» o lleva una frase a escena.");
+  if (!E.trozos.length) vacioPanel(cont, "No hay trozos.");
   E.trozos.forEach((tz, i) => {
     tz._el = crearTarjeta(tz);
     cont.append(tz._el);
@@ -886,7 +884,7 @@ function pintarReposo(tz, cont) {
   cont.classList.toggle("sin-proxy", !tz.proxy);
   if (!tz.proxy) { cont.textContent = "sin proxy"; return; }
   const b = document.createElement("button");
-  b.type = "button"; b.className = "ver con-ico"; b.append(icono("play"), rotulo("Ver en bucle"));
+  b.type = "button"; b.className = "ver"; soloIcono(b, "play", "Ver en bucle");
   b.addEventListener("click", () => activarTrozo(tz));
   cont.append(b);
 }
@@ -995,26 +993,26 @@ function pintarContador(v) {
   const suma = $("#suma"), bal = $("#balance");
   bal.className = "balance";
   if (!hayTramo()) {
-    suma.textContent = "Elegidos: — / sin tramo de música";
-    bal.textContent = "Elige el tramo en la pestaña Música"; bal.classList.add("mal");
+    suma.textContent = "Sin tramo de música";
+    bal.textContent = "Elige el tramo en Música"; bal.classList.add("mal");
     pintarTomas([]);
     return;
   }
   const tramo = E.datos.fin_s - E.datos.inicio_s;
   if (!v || (v.errores && v.errores.length)) {
-    suma.textContent = `Elegidos: — / tramo ${seg(tramo)}`;
-    bal.textContent = "No se puede montar: corrige los errores"; bal.classList.add("mal");
+    suma.textContent = `— de ${seg(tramo)}`;
+    bal.textContent = "No se puede montar"; bal.classList.add("mal");
     pintarTomas([]);
     return;
   }
   const conMusica = v.tomas.filter(t => t.ancla !== "apertura");
   const total = conMusica.reduce((s, t) => s + largoDe(t), 0);
   const n = E.trozos.filter(t => t.estado === "elegido").length;
-  suma.textContent = `Elegidos (${n}), cuadrados: ${seg(total)} / tramo ${seg(tramo)}`
-    + (v.apertura_s ? ` · antes, apertura sin música de ${seg(v.apertura_s)}` : "");
+  suma.textContent = `${plural(n, "elegido", "elegidos")} · ${seg(total)} de ${seg(tramo)}`
+    + (v.apertura_s ? ` · apertura de ${seg(v.apertura_s)}` : "");
   if (v.falta_s > 0) { bal.textContent = `Faltan ${seg(v.falta_s)}`; bal.classList.add("falta"); }
   else if (v.sobra_s > 0) { bal.textContent = `Sobran ${seg(v.sobra_s)}`; bal.classList.add("sobra"); }
-  else { bal.textContent = "Cuadra con el tramo"; bal.classList.add("ok"); }
+  else { bal.textContent = "Cuadra"; bal.classList.add("ok"); }
 }
 
 /** Indica en cada trozo elegido qué toma sale de él (la que cae dentro de su rango). */
@@ -1023,17 +1021,16 @@ function pintarTomas(tomas) {
   for (const tz of E.trozos) {
     if (!tz._el) continue;
     const res = $(".resultado", tz._el);
-    res.textContent = ""; tz._toma = null;
+    res.textContent = ""; res.title = ""; tz._toma = null;
     const j = tz.estado !== "elegido" ? -1 : libres.findIndex(t => t.archivo === tz.archivo
       && t.entrada_s >= tz.entrada_s - EPS && t.salida_s <= tz.salida_s + EPS);
     if (j < 0) { dibujarBarra(tz); continue; }
     const t = libres.splice(j, 1)[0];
     tz._toma = t;
     res.textContent = t.ancla === "apertura"
-      ? `Abre el segmento antes de la música: ${seg(largoDe(t), 2)} con su sonido; la canción empieza al acabar`
-      : `Entra: ${plural(t.compases, "compás", "compases")} (${seg(largoDe(t), 2)}), `
-      + `usa ${num(t.entrada_s, 2)}–${num(t.salida_s, 2)} s del clip, a los ${seg(t.t_segmento_s)} del segmento`
-      + (t.ancla && t.ancla !== "apertura" ? ` · ancla ${t.ancla}` : "");
+      ? `Antes de la música · ${seg(largoDe(t), 2)}`
+      : `${plural(t.compases, "compás", "compases")} · ${seg(largoDe(t), 2)}`;
+    res.title = `Usa ${num(t.entrada_s, 2)}–${num(t.salida_s, 2)} s del clip, a los ${seg(t.t_segmento_s)} del segmento`;
     dibujarBarra(tz);
   }
 }
@@ -1230,7 +1227,7 @@ async function cargarFrases(sid, nav) {
   lista($("#fra-errores"), []); lista($("#fra-avisos"), []);
   if (sid === null) {
     F.sid = null; F.frases = []; $("#fra-info").textContent = "";
-    vacioPanel(cont, "El proyecto no tiene segmentos de clips.");
+    vacioPanel(cont, "No hay segmentos de clips.");
     return;
   }
   const r = await pedirSeguro("GET", `/api/frases?segmento=${encodeURIComponent(sid)}`);
@@ -1251,15 +1248,11 @@ async function cargarFrases(sid, nav) {
 }
 
 function pintarInfoFrases() {
-  const s = st.proyecto.segmentos.find(x => x.id === F.sid);
   const n = F.frases.length, el = F.frases.filter(f => f.estado === "elegida").length;
   const esc = F.frases.filter(f => f.en_escena).length, desc = F.frases.filter(f => f.estado === "descartada").length;
   const info = $("#fra-info");
   info.textContent = "";
-  const b = document.createElement("b");
-  b.textContent = (s && s.titulo) || F.sid;
-  info.append(b, ` · ${plural(n, "frase", "frases")} · ${el} elegida${el === 1 ? "" : "s"} · ${desc} descartada${desc === 1 ? "" : "s"}`
-    + ` · ${esc} en escena`);
+  info.append([plural(n, "frase", "frases"), plural(el, "elegida", "elegidas"), plural(desc, "descartada", "descartadas"), `${esc} en escena`].join(" · "));
 }
 
 function pintarListaFrases() {
@@ -1267,7 +1260,7 @@ function pintarListaFrases() {
   const cont = $("#fra-lista");
   cont.textContent = "";
   if (!F.frases.length) {
-    vacioPanel(cont, "No hay frases destacadas en los clips de este segmento (catalogar sin --sin-voces las propone).");
+    vacioPanel(cont, "No hay frases.");
     return;
   }
   F.frases.forEach((f, i) => {
@@ -1297,7 +1290,7 @@ function crearTarjetaFrase(f, i) {
   if (f.puntuacion != null) motivos.push(`puntuación ${num(f.puntuacion, 2)}`);
   if (f.confianza != null) motivos.push(`confianza ${num(f.confianza, 2)}`);
   if (f.motivos && f.motivos.length) motivos.push(f.motivos.join(", "));
-  $(".motivos", el).textContent = motivos.join(" · ");
+  $(".texto-frase", el).title = motivos.join(" · ");
   reposoFrase(f, $(".reproductor", el));
   const linea = $(".linea", el);
   linea.addEventListener("click", ev => {
@@ -1307,7 +1300,6 @@ function crearTarjetaFrase(f, i) {
     if (st.activo && st.activo.frase === f) st.activo.video.currentTime = t;
     else escucharFrase(f, t);
   });
-  $(".escuchar", el).addEventListener("click", () => escucharFrase(f));
   for (const b of $$("[data-estado]", el)) b.addEventListener("click", () => estadoFrase(f, b.dataset.estado));
   for (const b of $$("[data-paso]", el)) {
     b.addEventListener("click", () => limiteFrase(f, b.dataset.lado, (b.dataset.lado === "inicio_s" ? f._ini : f._fin) + Number(b.dataset.paso), true));
@@ -1330,7 +1322,7 @@ function reposoFrase(f, cont) {
   cont.classList.toggle("sin-proxy", !f.proxy);
   if (!f.proxy) { cont.textContent = "sin proxy"; return; }
   const b = document.createElement("button");
-  b.type = "button"; b.className = "ver con-ico"; b.append(icono("play"), rotulo("Escuchar"));
+  b.type = "button"; b.className = "ver"; soloIcono(b, "play", "Escuchar");
   b.addEventListener("click", () => escucharFrase(f));
   cont.append(b);
 }
@@ -1353,10 +1345,10 @@ function pintarFrase(f) {
     ins.append(s);
   };
   if (f.sugerida) insignia("sugerida", "fuerte", "La puntuación la propone para la escena");
-  if (f.en_trozo_elegido) insignia("en un trozo elegido", "fuerte");
+  if (f.en_trozo_elegido) insignia("en el montaje", "fuerte");
   else if (f.en_escena) insignia("en escena (sin elegir)", "aviso");
   if (f.ajustada) insignia("límites ajustados", "aviso", `Automáticos: ${num(f.inicio_auto_s, 2)}–${num(f.fin_auto_s, 2)} s`);
-  $(".largo", el).textContent = `Frase ${num(f._ini, 2)}–${num(f._fin, 2)} s (${seg(f._fin - f._ini)})`;
+  $(".largo", el).textContent = seg(f._fin - f._ini);
   const auto = f._ini !== f.inicio_auto_s || f._fin !== f.fin_auto_s;
   $(".automaticos", el).disabled = !auto;
   $(".automaticos", el).title = `Vuelve a ${num(f.inicio_auto_s, 2)}–${num(f.fin_auto_s, 2)} s`;
@@ -1605,7 +1597,7 @@ async function cargarFotos(sid, nav) {
   if (sid === null) {
     P.sid = null; P.datos = null; P.fotos = []; P.final = null;
     $("#fot-info").textContent = ""; $("#fot-suma").textContent = "—"; $("#fot-balance").textContent = "";
-    vacioPanel($("#fot-elegidas"), "El proyecto no tiene segmentos de fotos."); $("#fot-libres").textContent = "";
+    vacioPanel($("#fot-elegidas"), "No hay segmentos de fotos."); $("#fot-libres").textContent = "";
     return;
   }
   const r = await pedirSeguro("GET", `/api/fotos/${encodeURIComponent(sid)}`);
@@ -1625,7 +1617,7 @@ async function cargarFotos(sid, nav) {
   fijarFinal();
   $("#fot-cpf").value = P.cpf;
   lista($("#fot-avisos"), d.avisos || []);
-  marcarFotos(d.guardado ? "Cargado lo guardado" : "Sin guardar", false);
+  marcarFotos(d.guardado ? "" : "Sin guardar", false);
   pintarFotos();
 }
 
@@ -1657,14 +1649,11 @@ function cabenFotos(compasesTramo, cpf) { return compasesTramo >= 1 ? Math.floor
 function pintarInfoFotos() {
   const d = P.datos, info = $("#fot-info");
   info.textContent = "";
-  const b = document.createElement("b");
-  b.textContent = d.titulo || P.sid;
   const partes = [];
-  if (d.tramo_error) partes.push(`sin tramo de música (${d.tramo_error}): elígelo en la pestaña Música`);
-  else partes.push(`«${d.cancion}»`, `tramo ${mmss(d.inicio_s)}–${mmss(d.fin_s)} (${seg(d.fin_s - d.inicio_s)}, `
-    + `${plural(d.compases_tramo, "compás", "compases")} de ${seg(d.compas_s, 2)})`);
+  if (d.tramo_error) partes.push(`sin tramo de música (${d.tramo_error})`);
+  else partes.push(`«${d.cancion}»`, `${mmss(d.inicio_s)}–${mmss(d.fin_s)}`, plural(d.compases_tramo, "compás", "compases"));
   partes.push(`${plural(d.candidatas.length, "candidata", "candidatas")}`);
-  info.append(b, " · " + partes.join(" · "));
+  info.append(partes.join(" · "));
 }
 
 function pintarContadorFotos() {
@@ -1672,19 +1661,19 @@ function pintarContadorFotos() {
   bal.className = "balance";
   if (d.tramo_error) {
     suma.textContent = `${plural(n, "foto elegida", "fotos elegidas")} · sin tramo de música`;
-    bal.textContent = "Elige el tramo en la pestaña Música"; bal.classList.add("mal");
+    bal.textContent = "Elige el tramo en Música"; bal.classList.add("mal");
     return Infinity;
   }
   const caben = cabenFotos(d.compases_tramo, P.cpf);
   const necesarios = n ? (n - 1) * P.cpf + 1 : 0;
-  suma.textContent = `${plural(n, "foto elegida", "fotos elegidas")} a ${plural(P.cpf, "compás", "compases")}: `
-    + `necesitan ${plural(necesarios, "compás", "compases")} de ${d.compases_tramo} · caben ${plural(caben, "foto", "fotos")}`;
+  suma.textContent = `${n} de ${plural(caben, "foto", "fotos")}`;
+  suma.title = `Ocupan ${plural(necesarios, "compás", "compases")} de ${d.compases_tramo}`;
   if (!n) { bal.textContent = "Elige alguna foto"; bal.classList.add("falta"); }
   else if (n > caben) { bal.textContent = `Sobran ${plural(n - caben, "foto", "fotos")}`; bal.classList.add("sobra"); }
   else {
     // la de cierre dura desde su compás hasta el final del tramo
     const durFinal = (d.compases_tramo - (n - 1) * P.cpf) * d.compas_s;
-    bal.textContent = `Caben · la de cierre dura unos ${seg(durFinal)}`; bal.classList.add("ok");
+    bal.textContent = "Caben"; bal.title = `La de cierre dura unos ${seg(durFinal)}`; bal.classList.add("ok");
   }
   return caben;
 }
@@ -1730,6 +1719,15 @@ function icono(nombre) {
   const i = document.createElement("span");
   i.className = `ico ${nombre}`;
   return i;
+}
+
+/** Deja un botón en su símbolo. La palabra se queda dentro, invisible, y en el globo de ayuda. */
+function soloIcono(boton, dibujo, texto, titulo) {
+  boton.className = `${boton.className || ""} solo-ico`.trim();
+  boton.textContent = texto; boton.append(icono(dibujo));
+  boton.setAttribute("aria-label", texto);
+  boton.title = titulo ? `${texto}. ${titulo}` : texto;
+  return boton;
 }
 
 /** El texto que acompaña a un icono: suelto dentro de un botón flex no se podría centrar (véase `.rotulo` en estudio.css). */
@@ -3612,7 +3610,7 @@ function resaltar(clave) {
   toca(antes, false); toca(L.resalta, true);
 }
 
-/** Reescribe la franja «Claude verá:»: una ficha por fragmento, o «Ningún fragmento…» si no hay selección. */
+/** Reescribe la franja «Claude verá:»: una ficha por fragmento, o «todo el montaje» si no hay selección. */
 function pintarFichas() {
   const caja = $("#claude-fichas"), vacio = $("#claude-vacio"), todos = $("#claude-quitar-todos");
   const fs = fichasSeleccion();
@@ -3629,9 +3627,9 @@ function pintarFichas() {
     caja.append(el);
   }
   pintarRapidasClaude();
-  vacio.textContent = "Ningún fragmento: Claude verá todo el montaje";
+  vacio.textContent = "todo el montaje";
   vacio.hidden = fs.length > 0;
-  todos.hidden = !fs.length;
+  todos.hidden = fs.length < 2;
   if (L.resalta != null) {              // las fichas son nuevas: se marca la que sigue resaltada (o se olvida)
     const k = L.resalta; L.resalta = null;
     if (fs.some(f => f.clave === k)) resaltar(k);
@@ -4146,7 +4144,7 @@ async function cargarMusica(sid, nav) {
   M.ini = tr ? tr.inicio_s : null; M.fin = tr ? tr.fin_s : null;
   M.auto = elegido ? elegido.auto : null;
   pintarSelectorCanciones();
-  marcarMusica(sid === null ? "" : tr ? (M.auto === false ? "Tramo elegido a mano" : "Tramo de la propuesta automática")
+  marcarMusica(sid === null ? "" : tr ? (M.auto === false ? "Tramo a mano" : "Tramo automático")
     : "Sin tramo: arrastra sobre la onda para elegirlo", false);
   pintarMusica();
 }
@@ -4182,25 +4180,16 @@ function marcarMusica(texto, sucio) {
 function pintarMusica() {
   const c = cancionActual(), info = $("#mus-info");
   info.textContent = "";
-  const s = st.proyecto && st.proyecto.segmentos.find(x => x.id === M.sid);
-  if (s) {
-    const b = document.createElement("b");
-    b.textContent = s.titulo || s.id;
-    info.append(b, ` · segmento de ${s.tipo === "fotos" ? "fotos" : "clips"}`);
-  }
   if (c) {
-    info.append(` · ${c.duracion_s != null ? mmss(c.duracion_s) : "?"} · ${c.bpm ? num(c.bpm, 1) + " bpm" : "sin bpm"}`
-      + ` · compás de ${c.tiempos_compas} pulsos (${c.compas_s ? seg(c.compas_s, 2) : "?"})`
+    info.append(`${c.bpm ? num(c.bpm, 1) + " bpm" : "sin bpm"} · ${c.tiempos_compas} pulsos por compás`
       + ` · ${c.estribillo_s == null ? "sin estribillo" : "estribillo en " + mmss(c.estribillo_s)}`);
   }
   const revisar = [];
   if (c && c.revisar) {
-    revisar.push(`Revisar: la rejilla de «${c.cancion}» es dudosa (confianza ${c.confianza != null ? num(c.confianza, 2) : "?"}`
-      + `${c.bpm_alternativo ? `; quizá ${num(c.bpm_alternativo, 1)} bpm` : ""}). Escúchala con el metrónomo; se corrige con `
-      + "«montador musica ajustar».");
+    revisar.push(`Ritmo dudoso${c.bpm_alternativo ? ` (quizá ${num(c.bpm_alternativo, 1)} bpm)` : ""}: compruébalo con el metrónomo`);
   }
-  if (c && c.ausente) revisar.push(`«${c.cancion}» no está en su carpeta de música (disco desenchufado o movida).`);
-  if (c && !c.audio) revisar.push(`No hay copia ligera de «${c.cancion}» en audio/: no se puede escuchar.`);
+  if (c && c.ausente) revisar.push(`«${c.cancion}» no está en su carpeta de música`);
+  if (c && !c.audio) revisar.push(`«${c.cancion}» no se puede escuchar: falta su copia en audio/`);
   if (c && !barras(c).length) revisar.push(`«${c.cancion}» no tiene compases: no se puede elegir tramo.`);
   lista($("#mus-revisar"), revisar);
   const hayTr = c && M.ini != null && M.fin != null && M.fin > M.ini;

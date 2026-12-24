@@ -65,10 +65,17 @@ function insPlegable(clave, titulo, plegada, hijos) {
   return d;
 }
 
+/** Los botones que se entienden con su símbolo. El mismo en toda la app: quien pone «Quitar» obtiene la papelera. */
+const INS_ICONOS = { "Quitar": "papelera", "Quitar el encuadre": "papelera", "Quitar el recuadro": "papelera", "Quitar el texto": "papelera", "Quitar curva": "papelera",
+  "Quitar del montaje": "papelera", "Borrar": "papelera", "Copiar": "copiar", "Pegar": "pegar", "Colocar": "mover", "Colocar en el visor": "mover", "Ver qué entra": "ojo",
+  "Grabar": "grabar", "Grabar otra": "grabar", "Terminar": "parar", "Cancelar": "cerrar", "Cerrar la lista": "cerrar", "Girar a la izquierda": "girar-izq", "Girar a la derecha": "girar-der",
+  "Elegir en la imagen": "gotero", "Elegir otro color en la imagen": "gotero", "Guardar": "guardar", "Guardar como…": "guardar", "Automático": "varita",
+  "Añadir un audio…": "carpeta", "Poner otro audio…": "carpeta", "Círculo": "circulo", "Rectángulo": "rectangulo", "Degradado": "degradado" };
+
 function insBoton(texto, clic, { titulo, activo = false, desactivado = false } = {}) {
   const b = ins("button", activo ? "activo" : "", texto);
   b.type = "button"; b.disabled = desactivado;
-  if (titulo) b.title = titulo;
+  if (INS_ICONOS[texto]) soloIcono(b, INS_ICONOS[texto], texto, titulo); else if (titulo) b.title = titulo;
   b.addEventListener("click", clic);
   return b;
 }
@@ -220,7 +227,7 @@ function insDe(x) { return x.tipo === "foto" ? x.foto : x.toma; }
 // --- los paneles ---------------------------------------------------------------------------------------------------
 
 function insAyuda() {
-  return ins("p", "ins-ayuda", "Elige un clip o una foto en la línea de tiempo para ver y editar sus datos. Con Ctrl o Mayús eliges varios a la vez.");
+  return ins("p", "ins-ayuda", "Elige un clip o una foto.");
 }
 
 /** Volumen, música bajo el clip y (con un solo clip) fundidos: son de la voz (y de la apertura). Un clip sin voz no tiene
@@ -230,10 +237,6 @@ function insSonido(xs, refs, unico) {
   const caja = ins("div", "ins-grupo");
   const conVoz = xs.filter(x => x.toma.voz || x.toma.ancla === "apertura");
   if (!conVoz.length) {
-    const ambiente = xs.every(x => insSonidoDe(x) === "ambiente");
-    caja.append(ins("p", "ins-ayuda", ambiente
-      ? "En ambiente solo cuenta su nivel (en Efectos): el volumen, la música bajo el clip y los fundidos de sonido son de la voz."
-      : xs.length > 1 ? "Estos clips no llevan voz" : "Este clip no lleva sonido"));
     return caja;
   }
   const t0 = conVoz[0].toma, localVol = insLocal(conVoz, "volumen_db"), refsVoz = conVoz.map(refDe);
@@ -337,7 +340,7 @@ function insEfectos(xs, refs) {
   // la apertura suena siempre entera: el sonido por toma no le hace nada
   const sonoros = clips.filter(x => x.toma.ancla !== "apertura");
   if (sonoros.length < clips.length) caja.append(ins("p", "ins-ayuda", sonoros.length
-    ? "La apertura suena siempre entera: el sonido se cambia solo en los demás." : "La apertura suena siempre entera."));
+    ? "La apertura no cambia: suena entera." : "La apertura suena entera."));
   if (sonoros.length) {
     const comun = insComun(sonoros, insSonidoDe);
     const sel = insSelectComun(INS_SONIDOS, comun, modo => insAplicarSelect(
@@ -474,7 +477,7 @@ function insPanelClip(x) {
   const pos = ins("span", "ins-valor", insPosicion(x.toma));
   pos.title = pos.textContent;
   const com = ins("textarea", "ins-comentario"); com.rows = 2; com.value = tm.comentario || "";
-  com.placeholder = "Nota (no cambia el montaje)";
+  com.placeholder = "";
   com.addEventListener("change", () => insEditar({ accion: "comentario", refs, texto: com.value }, refs));
   caja.append(insSeccion("montaje", "Montaje",
     insFila("Estado", insSelect([["elegido", "Elegido"], ["descartado", "Descartado"]], "elegido",
@@ -538,7 +541,7 @@ function insPanelVarios(xs) {
   if (xs.every(x => x.tipo === "foto")) return insPanelFoto(xs);
   if (xs.some(x => x.tipo === "foto")) {
     caja.append(ins("div", "ins-cuenta", `${xs.length} elegidos`),
-      ins("p", "ins-ayuda", "Hay clips y fotos mezclados: aquí solo se pueden cambiar los efectos; lo demás, eligiendo solo clips o solo fotos."),
+      ins("p", "ins-ayuda", "Clips y fotos: solo efectos."),
       insSeccion("efectos", "Efectos", insEfectos(xs, xs.map(refDe))), ...insCorrecciones(xs, xs.map(refDe)));
     return caja;
   }

@@ -16,6 +16,9 @@ Lo que hace cada parte y cómo se usa está en [README.md](README.md), la [guía
 ## Estilo de la interfaz
 - **Nada de bordes ni contornos del color de acento**, en ningún sitio (incluido el foco). El acento solo como
   texto o relleno puntual (cabezal, botón principal).
+- **Minimalismo**: sin frases que expliquen lo que ya se ve; lo que haga falta contar va en el globo de ayuda (`title`). Un botón
+  lleva solo su símbolo si lo entiende cualquiera (cerrar, quitar, copiar, girar…), con la palabra en `aria-label` y en el globo
+  (`soloIcono`, `INS_ICONOS`); si no hay un símbolo claro, la palabra, corta.
 - Paleta «Alpina» (D1), con tema claro y oscuro: usar los tokens de `estudio.css` (`--toma`, `--elegido`,
   `--estribillo`, `--hilo`, `--hilo-f`, `--suave`…), no colores sueltos.
 - `estudio_web/` sirve a la vez el estudio web y la app (`EN_APP`): lo que solo tiene sentido en la app

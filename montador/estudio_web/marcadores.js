@@ -80,7 +80,7 @@ function mcdFila(e) {
   c.addEventListener("click", () => mcdEditar(e.x, { s: e.m.s, color: nombres[(nombres.indexOf(color) + 1) % nombres.length] }));
   const t = document.createElement("button"); t.type = "button"; t.className = "mcd-tiempo"; t.textContent = mmss(e.t); t.title = "Ir a este punto";
   t.addEventListener("click", () => buscarLinea(e.t));
-  const i = document.createElement("input"); i.type = "text"; i.maxLength = 300; i.value = e.m.texto || ""; i.placeholder = "Escribe una nota";
+  const i = document.createElement("input"); i.type = "text"; i.maxLength = 300; i.value = e.m.texto || ""; i.placeholder = "Nota";
   i.setAttribute("aria-label", `Nota del marcador de ${mmss(e.t)}`);
   i.addEventListener("change", () => { if (i.value.trim() !== (e.m.texto || "")) mcdEditar(e.x, { s: e.m.s, texto: i.value }); });
   i.addEventListener("keydown", ev => { if (ev.key === "Enter") i.blur(); });
@@ -110,11 +110,11 @@ function mcdCrear() {
   caja.setAttribute("role", "dialog"); caja.setAttribute("aria-label", "Marcadores");
   const cab = document.createElement("div"); cab.className = "mcd-cab";
   const tit = document.createElement("b"); tit.textContent = "Marcadores";
-  const poner = document.createElement("button"); poner.type = "button"; poner.textContent = "Poner aquí"; poner.title = tituloDe("poner_marcador");
+  const poner = document.createElement("button"); poner.type = "button"; soloIcono(poner, "mas", "Poner aquí"); poner.title = tituloDe("poner_marcador");
   poner.addEventListener("click", () => mcdPoner());
-  const cerrar = document.createElement("button"); cerrar.type = "button"; cerrar.textContent = "Cerrar"; cerrar.addEventListener("click", () => mcdAbrir(false));
+  const cerrar = document.createElement("button"); cerrar.type = "button"; soloIcono(cerrar, "cerrar", "Cerrar"); cerrar.addEventListener("click", () => mcdAbrir(false));
   cab.append(tit, poner, cerrar);
-  const vacia = document.createElement("p"); vacia.className = "nota"; vacia.textContent = "Todavía no hay ninguno. Con la tecla M pones uno donde esté el cabezal, también mientras se reproduce.";
+  const vacia = document.createElement("p"); vacia.className = "nota"; vacia.textContent = "Tecla M";
   const lista = document.createElement("ul"); lista.className = "mcd-lista";
   caja.append(cab, vacia, lista);
   caja.addEventListener("keydown", ev => { if (ev.key === "Escape") { ev.stopPropagation(); mcdAbrir(false); } });
@@ -127,6 +127,7 @@ function ponerSobreBoton(caja, boton) {
   const r = boton.getBoundingClientRect(), c = caja.getBoundingClientRect();
   caja.style.left = `${Math.max(4, Math.min(r.left, window.innerWidth - c.width - 4))}px`;
   caja.style.bottom = `${window.innerHeight - r.top + 4}px`;
+  caja.style.maxHeight = `${Math.max(120, r.top - 12)}px`;      // con la lista larga se desplaza la lista: la cabecera no se sale por arriba
 }
 
 function mcdAbrir(si) {

@@ -1329,7 +1329,7 @@ class TestContextoVisible(unittest.TestCase):
 
     def test_sin_seleccion_dice_todo_el_montaje(self):
         v = self.r["vacio"]
-        self.assertEqual(v["texto"], "Ningún fragmento: Claude verá todo el montaje")
+        self.assertEqual(v["texto"], "todo el montaje")       # tras «Claude verá:»
         self.assertIs(v["oculto"], False)
         self.assertEqual(v["fichas"], 0)
         self.assertIs(v["quitar_oculto"], True)
@@ -2270,6 +2270,23 @@ class TestBordesDeClipYTextoCentrado(unittest.TestCase):
             self.assertNotIn("--acento", trozo)
             self.assertNotIn("--cabezal", trozo)
             self.assertNotIn("--hilo-f", trozo)
+
+    def test_un_boton_de_simbolo_dice_su_nombre_y_su_dibujo_existe(self):
+        raiz = os.path.join(RAIZ, "montador", "estudio_web")
+        html = open(os.path.join(raiz, "index.html"), encoding="utf-8").read()
+        botones = re.findall(r"<button\b([^>]*)>(.*?)</button>", html, re.S)
+        for atr, dentro in botones:
+            if not re.sub(r"<[^>]*>", "", dentro).strip():             # sin palabras a la vista
+                self.assertRegex(atr, r'aria-label="[^"]+"|class="plegador"|id="compilar-texto"|data-(pista|herramienta)=', atr)
+            self.assertEqual(atr.count("class="), min(1, atr.count("class=")), atr)
+        js = "".join(open(os.path.join(raiz, f), encoding="utf-8").read() for f in sorted(os.listdir(raiz)) if f.endswith(".js"))
+        tabla = js[js.index("const INS_ICONOS = {"):]; tabla = tabla[:tabla.index("};")]
+        usados = set(re.findall(r': "([a-z-]+)"', tabla)) | set(re.findall(r'class="ico ([a-z-]+)"', html)) | set(re.findall(r'icono\("([a-z-]+)"\)', js)) \
+            | set(re.findall(r'soloIcono\([^;]*?, "([a-z-]+)",', js))
+        self.assertGreater(len(usados), 15)
+        self.assertIn(".ico-btn[hidden], .solo-ico[hidden] { display: none; }", self.css)      # su `display` pisaba al atributo
+        for u in usados:
+            self.assertIn(f".ico.{u} {{", self.css)
 
     def test_rotulos_sueltos_en_su_propio_elemento(self):
         html = open(os.path.join(RAIZ, "montador", "estudio_web", "index.html"), encoding="utf-8").read()
@@ -3943,7 +3960,7 @@ const prog = (tipo, evento) => oyentes["tarea-progreso"]({ payload: { tipo, even
   await clase("registro-quitar").slice(-1)[0].alClic(); await pausa();
   await clase("registro-quitar-si").slice(-1)[0].alClic(); await pausa();
   res.quitar = llamadas("quitar_de_cola");
-  res.cola_nota = creados.filter(e => e.className === "registro-cola-nota").slice(-1)[0].textContent;
+  res.cola_nota = creados.filter(e => e.className === "registro-cola-titulo").slice(-1)[0].title;
   // con tarea en curso: botón activo, diálogo «Añadir a la cola» e invoca compilar
   res.boton_activo = els["#compilar-boton"].disabled === false;
   const antes = llamadas("compilar").length;
@@ -4027,7 +4044,7 @@ class TestRegistroYCola(unittest.TestCase):
     def test_cola_pinta_filas_y_quitar_llama(self):
         a = self.a
         self.assertEqual(a["cola_filas"], 2)
-        self.assertEqual(a["cola_hijos"], 4)          # título, dos filas y la nota
+        self.assertEqual(a["cola_hijos"], 3)          # título y dos filas
         self.assertEqual(a["quitar"], [{"id": "8"}])
         self.assertEqual(a["pregunta_quitar"], {"quitado": 0, "si": 1, "no": 1, "espera": 4000, "si_texto": "Sí"})
         self.assertEqual(a["sobrevive"], {"sigue": "8", "repintada": a["sobrevive"]["repintada"], "limpiado": False})   # repintar la cola no cierra la pregunta
@@ -4036,7 +4053,7 @@ class TestRegistroYCola(unittest.TestCase):
         self.assertEqual(a["vuelve"]["quitado"], 0)                         # la × se rehace a los 4 s
         self.assertGreater(a["vuelve"]["cruces"], 0)
         self.assertEqual(a["no_quita"]["quitado"], 0)
-        self.assertEqual(a["cola_nota"], "Cada una se compila tal como esté el montaje cuando le toque.")
+        self.assertEqual(a["cola_nota"], "Cada una se compila tal como esté el montaje cuando le toque")
 
     def test_en_curso_el_boton_sigue_activo_y_el_dialogo_encola(self):
         a = self.a
@@ -5181,7 +5198,7 @@ class TestInspector(unittest.TestCase):
                                     "Sonido del clip", "Velocidad", "Ritmo", "Zoom", "Entra desde negro", "Sale a negro", "Estado", "Ancla", "Posición", "Nota"])
         # Sonido del clip, Zoom, Estado y Ancla; y los dos fundidos de imagen: ni volumen, fundidos de sonido ni música
         self.assertEqual((s["rangos"], s["selects"]), (2, 6))
-        self.assertEqual(s["nota"], ["Este clip no lleva sonido"])
+        self.assertEqual(s["nota"], [])
         self.assertEqual(self.r["apertura_suena"], [True, True])       # la apertura suena aunque no sea «voz»
         self.assertEqual(self.r["con_sonido"], [True, True, True, 0])
 
@@ -5255,7 +5272,6 @@ class TestInspector(unittest.TestCase):
         for e in ("Volumen", "Música bajo el clip", "Fundido al entrar", "Fundido al salir"):
             self.assertNotIn(e, r["ef_amb"]["etq"])
         self.assertIn("Nivel del ambiente", r["ef_amb"]["etq"])
-        self.assertTrue(any("En ambiente solo cuenta su nivel" in n for n in r["ef_amb"]["nota"]))
 
     def test_voz_y_ambiente_elegidos_el_volumen_solo_va_a_la_voz(self):
         r = self.r
@@ -5266,7 +5282,7 @@ class TestInspector(unittest.TestCase):
         r = self.r
         self.assertNotIn("Sonido del clip", r["ef_apertura"]["etq"])
         self.assertIn("Volumen", r["ef_apertura"]["etq"])
-        self.assertIn("La apertura suena siempre entera.", r["ef_apertura"]["nota"])
+        self.assertIn("La apertura suena entera.", r["ef_apertura"]["nota"])
         self.assertEqual(r["ef_apertura_varios"], [{"accion": "sonido", "refs": ["d1/C.mp4@20.0"], "modo": "mudo"}])
 
     def test_deslizadores_con_valores_distintos_dicen_varios(self):

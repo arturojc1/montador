@@ -120,7 +120,7 @@ function narSecciones(xs, refs) {
     const fichero = ins("input"); fichero.type = "file"; fichero.accept = "audio/*,.wav,.mp3,.m4a,.ogg,.opus,.flac"; fichero.hidden = true;
     fichero.addEventListener("change", () => { const f = fichero.files && fichero.files[0]; if (f) narFichero(x, f); });
     const botones = ins("div", "ins-botones");
-    botones.append(insBoton(n ? "Grabar otra" : "Grabar", () => narGrabar(x), { titulo: "Graba el micrófono mientras se reproduce la línea desde el cabezal" }),
+    botones.append(insBoton(n ? "Grabar otra" : "Grabar", () => narGrabar(x), { titulo: "Graba el micrófono desde el cabezal, con una cuenta atrás de tres segundos" }),
       insBoton(n ? "Poner otro audio…" : "Añadir un audio…", () => fichero.click(), { titulo: "Pone un audio que ya tengas. Se copia en la carpeta del proyecto" }));
     if (n) botones.append(insBoton("Quitar", () => insEditarGrupos(narCuerpos(x, { quitar: true }), refs), { titulo: "La quita del montaje. La grabación se queda en la carpeta del proyecto" }));
     const oir = ins("input"); oir.type = "checkbox"; oir.checked = NAR.oir;
@@ -129,7 +129,6 @@ function narSecciones(xs, refs) {
     const f = insFila("Oír el montaje", l);
     f.title = "Mientras se graba. Solo con auriculares: si no, la música se cuela en la grabación";
     hijos.push(botones, fichero, f);
-    if (!n) hijos.push(ins("p", "ins-ayuda", "Pon el cabezal donde quieras empezar a hablar y pulsa Grabar: hay una cuenta atrás de tres segundos. La voz va con este clip y puede seguir sobre los siguientes."));
   }
   return [insSubseccion("narracion", "Voz en off", ...hijos)];
 }
@@ -138,7 +137,7 @@ function narAjustes(x, n, refs) {
   const filas = [], nombre = ins("span", "ins-valor", nombreSinExt(n.archivo)), v = narLista().find(y => y.x === x), d = insDe(x);
   nombre.title = n.archivo;
   filas.push(insFila("Suena", nombre));
-  if (d.narracion_audio === null) filas.push(ins("p", "ins-ayuda", "No se encuentra la grabación en la carpeta «narraciones» del proyecto."));
+  if (d.narracion_audio === null) filas.push(ins("p", "ins-ayuda", "Falta la grabación en «narraciones»."));
   const rango = (etq, campo, op) => {
     const cambios = op.hacer || (w => ({ [campo]: op.valorDe ? op.valorDe(w) : w }));
     const [i, t] = insRango(`narracion_${campo}`, { ...op, refs, cuerpo: w => narCuerpos(x, { cambios: cambios(w) }), local: w => { const r = narLocal(x, cambios(w)); if (!L.jugando) pintarPista(); return r; } });
@@ -161,7 +160,7 @@ function narAjustes(x, n, refs) {
   const l = ins("label", "casilla"); l.append(lim);
   const f = insFila("Limpiar la voz", l); f.title = "Quita ruido de fondo y golpes, suaviza las eses e iguala lo flojo y lo fuerte";
   filas.push(f);
-  if (v && v.b - v.a < n.dura_s - 0.05) filas.push(ins("p", "ins-ayuda", `Se corta ${txtSegundos(Math.round((n.dura_s - (v.b - v.a)) * 10) / 10)} antes de acabar, porque ahí termina el segmento.`));
+  if (v && v.b - v.a < n.dura_s - 0.05) filas.push(ins("p", "ins-ayuda", `Se corta ${txtSegundos(Math.round((n.dura_s - (v.b - v.a)) * 10) / 10)} antes: acaba el segmento.`));
   return filas;
 }
 

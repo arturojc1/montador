@@ -286,7 +286,6 @@ function zonPanel(xs, refs) {
     }, { titulo: { circulo: "Una elipse: para una cara o un objeto", rectangulo: "Un rectángulo, que se puede girar", degradado: "De un lado al otro: para el cielo o el suelo" }[forma] }));
     caja.append(insFila(lista.length ? "Añadir otra" : "Añadir", b));
   }
-  if (!lista.length) caja.append(ins("p", "ins-ayuda", "Ajusta solo una parte de la imagen: oscurecer el cielo, aclarar una cara o apagar el fondo. En un vídeo, la zona puede ir detrás de lo que tiene dentro."));
   return caja;
 }
 

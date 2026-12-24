@@ -173,7 +173,7 @@ function encSecciones(xs, refs) {
     caja.append(insFila("Fondo", s));
   }
   const quieto = xs.every(x => { const v = encVista(de(x), ...encImagen(x.tipo === "foto" ? encAspectoFoto(x.foto) : x.toma.aspecto, x.tipo === "foto"), fin ? 1 : 0); return v.hx < 1e-6 && v.hy < 1e-6; });
-  if (quieto) caja.append(ins("p", "ins-ayuda", "Amplía la imagen para poder moverla."));
+  if (quieto) caja.append(ins("p", "ins-ayuda", "Para moverla, amplía."));
   const corte = insBoton("Ver el corte vertical", () => { ENC.corte = !ENC.corte; pintarInspector(); pintarLinea(); },
     { titulo: "Oscurece en el visor lo que se queda fuera al exportar en vertical, para elegir hacia qué lado se corta", activo: ENC.corte });
   corte.setAttribute("aria-pressed", String(ENC.corte));
@@ -182,7 +182,7 @@ function encSecciones(xs, refs) {
   if (ENC.corte) {
     if (xs.some(x => encCorte(x, 0))) caja.append(corRango("encuadre", xs, refs, "vertical", "Hacia dónde", { min: -100, max: 100, paso: 1, neutro: 0, texto: textoSigno,
       ayuda: "Hacia qué lado de lo que se ve se corta al exportar en vertical o en cuadrado", leer: x => de(x).vertical || 0, cambiar: v => cambiar({ vertical: v || null }) }));
-    else caja.append(ins("p", "ins-ayuda", "Aquí no hay nada que elegir: en vertical, las fotos van enteras sobre un fondo borroso o, con «Sin huecos», cortadas por el centro."));
+    else caja.append(ins("p", "ins-ayuda", "Las fotos no se cortan."));
   }
   return [insSubseccion("encuadre", "Encuadre", caja)];
 }

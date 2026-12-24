@@ -47,7 +47,7 @@ const res = {};
   mover("Se ve", 3); res.seVe = run(`L.items[0].toma.titulo`); await disparar(); res.dura = editar(); fetches.length = 0;
   await recargar(); sel("d1#0"); fetches.length = 0; timers.length = 0;
   mover("Se ve", 4); await disparar(); res.entero = editar(); fetches.length = 0;
-  const f = seccion("Subtítulos").children[1].children[1];
+  const f = seccion("Subtítulos").children[1].children[0];
   f.value = "Hola a todos"; f.oy.change(); await pausa(); res.frase = editar(); fetches.length = 0;
   sel("d1#0", "f1#0"); res.varios = [areas().length, !!fila("Estilo"), !!fila("Se ve")];
   elegir("Color del texto", "#ffd34d"); await pausa(); await pausa(); res.mezcla = editar();

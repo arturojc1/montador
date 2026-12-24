@@ -169,10 +169,8 @@ function pintarCola() {
   const tit = document.createElement("div");
   tit.className = "registro-cola-titulo";
   tit.textContent = "En cola";
-  const nota = document.createElement("div");
-  nota.className = "registro-cola-nota";
-  nota.textContent = "Cada una se compila tal como esté el montaje cuando le toque.";
-  cola.replaceChildren(tit, ...COMP.cola.map(filaCola), nota);
+  tit.title = "Cada una se compila tal como esté el montaje cuando le toque";
+  cola.replaceChildren(tit, ...COMP.cola.map(filaCola));
 }
 
 /** Pinta el panel (solo si está abierto: cerrado no cuesta nada) y mantiene el desplazamiento al final si ya estaba ahí. */
@@ -463,7 +461,7 @@ function pintarExportar() {
   $("#exp-alcance-tramo").checked = alcance === "tramo";
   $("#exp-alcance-tramo").disabled = !d.tramo;
   $("#exp-segmento").disabled = alcance !== "segmento";
-  $("#exp-tramo-texto").textContent = m ? `Entre las marcas (${minutosSegundos(m.a)}–${minutosSegundos(m.b)})` : "Entre las marcas (pon una entrada y una salida)";
+  $("#exp-tramo-texto").textContent = m ? `Entre las marcas (${minutosSegundos(m.a)}–${minutosSegundos(m.b)})` : "Entre las marcas";
   for (const x of EXTRAS_EXPORTAR) { const c = $("#exp-extra-" + x); c.checked = EXP.extras.has(x); c.disabled = !extraDisponible(x, d); }
   $("#exp-formato").value = EXP.formato;
   $("#exp-formato").disabled = EXP.perfil === "sonido";

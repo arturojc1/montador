@@ -203,7 +203,7 @@ function txtSecciones(xs, refs) {
     const cuadro = txtCuadro((insDe(x).titulo || {}).texto || "", 2, "Texto sobre la imagen",
       v => txtGuardar(xs, refs, { texto: v }),
       v => txtLocal(xs, { texto: v }));
-    cuadro.placeholder = "Escribe algo sobre la imagen";
+    cuadro.placeholder = "Texto";
     cuadro.title = "La primera línea va más grande que las demás. Se guarda al salir del cuadro o con Ctrl+Intro; vacío, se quita";
     cuadro.maxLength = 200;
     hijos.push(cuadro);
@@ -212,8 +212,7 @@ function txtSecciones(xs, refs) {
   const res = [insSeccion("texto", "Texto", ...hijos)];
   const frases = uno && x.tipo !== "foto" ? x.toma.voz_frases || [] : [];
   if (frases.length) {
-    const nota = ins("p", "ins-ayuda", "Lo que se dice en el clip. Corrígelo aquí si la transcripción se equivoca; vacío, vuelve la suya.");
-    res.push(insSeccion("subtitulos", "Subtítulos", nota, ...frases.map(([, , texto, id], i) =>
+    res.push(insSeccion("subtitulos", "Subtítulos", ...frases.map(([, , texto, id], i) =>
       txtCuadro(texto, limitar(Math.ceil(texto.length / 32), 1, 6), `Frase ${i + 1}`, v => insEditar({ accion: "frase", refs, id, texto: v }, refs).then(ok => { if (!ok) pintarInspector(); })))));
   }
   return res;

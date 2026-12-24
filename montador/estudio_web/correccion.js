@@ -446,7 +446,7 @@ function corNombrarAspecto(x) {
     if (ev.key === "Escape") { ev.preventDefault(); COR.guardando = null; pintarInspector(); }
   });
   b.append(insBoton(g.existe ? "Sustituir" : "Guardar", guardar), insBoton("Cancelar", () => { COR.guardando = null; pintarInspector(); }));
-  return [insFila("Nombre", i), ...(g.existe ? [ins("p", "ins-ayuda", `Ya hay uno que se llama «${g.existe}».`)] : []), b];
+  return [insFila("Nombre", i), ...(g.existe ? [ins("p", "ins-ayuda", `«${g.existe}» ya existe.`)] : []), b];
 }
 
 /** El aspecto guardado que lleva puesto un clip, o "" (sin contar por dónde se mueven las zonas). */
@@ -704,7 +704,6 @@ function corUnColor(xs, refs) {
     b.append(elegir);
     caja.append(b);
   }
-  if (!lista.length) caja.append(ins("p", "ins-ayuda", "Cambia un color sin tocar los demás: un cielo más azul, una hierba menos chillona o una prenda de otro color."));
   return caja;
 }
 
@@ -821,7 +820,6 @@ function corPanelSonido(xs, refs) {
   caja.append(insFila("Zumbido eléctrico", insSelectComun([["0", "No quitar"], ["50", "50 Hz (Europa)"], ["60", "60 Hz (América)"]],
     insComun(xs, x => String((x.toma.audio || {}).zumbido || 0)), v => { corCambiar("audio", xs, refs, { zumbido: Number(v) || null }); insVolcar(); })));
   for (const [k, etq, min, max, paso] of COR_SONIDO) caja.append(corRango("audio", xs, refs, k, etq, { min, max, paso, texto: min < 0 ? v => `${textoSigno(v)} dB` : String }));
-  caja.append(ins("p", "ins-ayuda", "Se oye al reproducir, en cuanto acaba de prepararse."));
   return caja;
 }
 

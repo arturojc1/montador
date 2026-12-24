@@ -157,7 +157,7 @@ function recSecciones(xs, refs) {
 /** La lista de lo que se puede poner, con un cuadro para buscar por nombre, día o descripción. */
 function recBuscador(x) {
   const caja = ins("div", "rec-buscador"), q = ins("input"), lista = ins("div", "rec-lista");
-  q.type = "search"; q.placeholder = "Buscar por nombre, día o descripción"; q.setAttribute("aria-label", "Buscar un vídeo o una foto");
+  q.type = "search"; q.placeholder = "Buscar"; q.setAttribute("aria-label", "Buscar un vídeo o una foto");
   const pintar = () => {
     const todos = (REC.archivos || []).filter(a => a.tipo === "foto" || a.proxy), palabras = q.value.toLowerCase().split(/\s+/).filter(Boolean);
     const valen = todos.filter(a => { const s = `${a.archivo} ${a.dia || ""} ${a.descripcion}`.toLowerCase(); return palabras.every(p => s.includes(p)); });
@@ -168,8 +168,8 @@ function recBuscador(x) {
       b.addEventListener("click", () => recPoner(x, a.archivo));
       lista.append(b);
     }
-    if (valen.length > REC.MAX_LISTA) lista.append(ins("p", "ins-ayuda", `Y ${valen.length - REC.MAX_LISTA} más: escribe algo para acortar la lista.`));
-    else if (!valen.length) lista.append(ins("p", "ins-ayuda", !REC.archivos ? "Cargando…" : "Nada coincide."));
+    if (valen.length > REC.MAX_LISTA) lista.append(ins("p", "ins-ayuda", `Y ${valen.length - REC.MAX_LISTA} más.`));
+    else if (!valen.length) lista.append(ins("p", "ins-ayuda", !REC.archivos ? "Cargando…" : "Nada."));
   };
   q.addEventListener("input", pintar);
   caja.append(q, lista);

@@ -47,14 +47,14 @@ function verFila(v) {
   const n = document.createElement("input"); n.type = "text"; n.maxLength = 80; n.value = v.nombre; n.title = "Nombre de la versión: se puede cambiar"; n.setAttribute("aria-label", n.title);
   n.addEventListener("change", () => { const nombre = n.value.trim(); if (nombre && nombre !== v.nombre) verPedir({ accion: "renombrar", id: v.id, nombre }); else n.value = v.nombre; });
   n.addEventListener("keydown", ev => { if (ev.key === "Enter") n.blur(); });
-  const b = document.createElement("button"); b.type = "button"; b.textContent = v.actual ? "Es la de ahora" : "Volver"; b.disabled = v.actual;
+  const b = document.createElement("button"); b.type = "button"; b.textContent = v.actual ? "Actual" : "Volver"; b.disabled = v.actual;
   b.title = v.actual ? "El montaje está como en esta versión" : "Deja el montaje como en esta versión. Se puede deshacer";
   b.addEventListener("click", () => verVolver(v));
-  const q = document.createElement("button"); q.type = "button"; q.className = "ico-btn"; q.title = "Borrar la versión"; q.setAttribute("aria-label", q.title); q.append(icono("cerrar"));
+  const q = document.createElement("button"); q.type = "button"; q.className = "ico-btn"; q.title = "Borrar la versión"; q.setAttribute("aria-label", q.title); q.append(icono("papelera"));
   q.addEventListener("click", () => { VER.borrar = v.id; verPintar(); });
   const pregunta = document.createElement("span"); pregunta.className = "ver-pregunta";
   if (VER.borrar === v.id) {
-    const t = document.createElement("span"); t.textContent = "¿Borrarla? No se puede deshacer.";
+    const t = document.createElement("span"); t.textContent = "¿Borrar para siempre?";
     const no = document.createElement("button"); no.type = "button"; no.textContent = "No"; no.addEventListener("click", () => { VER.borrar = null; verPintar(); });
     const si = document.createElement("button"); si.type = "button"; si.textContent = "Borrar";
     si.addEventListener("click", () => { VER.borrar = null; verPedir({ accion: "borrar", id: v.id }); });
@@ -73,15 +73,15 @@ function verCrear() {
   const el = (tag, clase, texto) => { const e = document.createElement(tag); if (clase) e.className = clase; if (texto) e.textContent = texto; return e; };
   const caja = el("div", "tl-menu mcd-caja ver-caja"); caja.hidden = true;
   caja.setAttribute("role", "dialog"); caja.setAttribute("aria-label", "Versiones del montaje");
-  const cab = el("div", "mcd-cab"), cerrar = el("button", "", "Cerrar"); cerrar.type = "button"; cerrar.addEventListener("click", () => verAbrir(false));
+  const cab = el("div", "mcd-cab"), cerrar = soloIcono(el("button"), "cerrar", "Cerrar"); cerrar.type = "button"; cerrar.addEventListener("click", () => verAbrir(false));
   cab.append(el("b", "", "Versiones del montaje"), cerrar);
-  const alta = el("form", "ver-alta"), nombre = el("input"), guardar = el("button", "", "Guardar esta");
-  nombre.type = "text"; nombre.maxLength = 80; nombre.placeholder = "Nombre: «Con más fotos»…"; nombre.setAttribute("aria-label", "Nombre de la versión nueva");
+  const alta = el("form", "ver-alta"), nombre = el("input"), guardar = soloIcono(el("button"), "guardar", "Guardar");
+  nombre.type = "text"; nombre.maxLength = 80; nombre.placeholder = "Nombre"; nombre.setAttribute("aria-label", "Nombre de la versión nueva");
   guardar.type = "submit"; guardar.title = "Guarda el montaje como está ahora";
   alta.append(nombre, guardar);
   alta.addEventListener("submit", ev => { ev.preventDefault(); verGuardar(); });
   const aviso = el("p", "nota"); aviso.hidden = true; aviso.setAttribute("role", "status");
-  const vacia = el("p", "nota", "Guarda el montaje con un nombre antes de probar algo distinto: después podrás volver a él cuando quieras."), lista = el("ul", "mcd-lista");
+  const vacia = el("p", "nota", "Ninguna guardada"), lista = el("ul", "mcd-lista");
   caja.append(cab, alta, aviso, vacia, lista);
   caja.addEventListener("keydown", ev => { if (ev.key === "Escape") { ev.stopPropagation(); verAbrir(false); } });
   document.body.append(caja);

@@ -144,6 +144,9 @@ desde una terminal, dentro de la carpeta `montaje/`, la orden completa es
 En la Línea puedes **plegar** el inspector, la línea de tiempo y el chat con las flechas que hay en sus bordes, o con Ctrl+Alt+I,
 Ctrl+Alt+L y Ctrl+Alt+C, para dejar más sitio al vídeo. Ctrl+Alt+V deja solo el visor, y otra vez lo devuelve todo.
 
+Los botones que se entienden solos llevan solo su símbolo (papelera: quitar; ×: cerrar; ojo: ver qué entra; cuatro flechas: colocar en
+el visor; varita: automático; cuentagotas: elegir un color de la imagen). Al pasar el ratón por encima sale su nombre y qué hace.
+
 Arriba están las pestañas y un selector con el segmento que estás editando.
 
 ### Escenas
@@ -154,13 +157,13 @@ La lista de trozos de vídeo del segmento. Cada trozo tiene una barra para elegi
   los descartados se pueden ocultar.
 - **Anclas:** marca un trozo como el del *estribillo* (empezará justo cuando entra el estribillo) o como el *final*
   (cerrará el segmento).
-- **Añadir trozo:** para meter un vídeo del segmento que no estaba en la propuesta.
+- **+ Trozo:** para meter un vídeo del segmento que no estaba en la propuesta.
 - **El contador** de arriba suma lo elegido y lo compara con el tramo de música: «Faltan X s» (hay que elegir más),
   «Sobran X s» (se recortarán los trozos más largos, o hay que quitar alguno) o «Cuadra con el tramo». Los trozos se
   ajustan solos a compases enteros.
 
 ### Frases
-Las frases dichas en los vídeos, con su puntuación. Puedes escucharlas, **elegirlas** o **descartarlas**, ajustar
+Las frases dichas en los vídeos. Puedes escucharlas, **elegirlas** o **descartarlas**, ajustar
 dónde empiezan y acaban, y con **«Llevar a escena»** añadir el trozo de vídeo con esa frase a
 Escenas. En el montaje, la música baja mientras suena la frase para que se entienda.
 
@@ -188,8 +191,8 @@ Un clic en una ficha pone el vídeo en el visor, con una **barra debajo** que lo
   al soltar; Esc cancela.
 - **«Añadir al montaje»** lo mete en la Línea.
 - A la izquierda, el inspector lista los **fragmentos** de ese vídeo. Elige uno para cambiarle el estado (*Elegido*, *Propuesto* o
-  *Descartado*), **Con voz**, su **Sitio** (en su hora o detrás de otro) y una **Nota**. **«Nuevo fragmento»** marca otro trozo del mismo vídeo.
-- **«Cerrar»** vuelve a la línea de tiempo.
+  *Descartado*), **Con voz**, su **Sitio** (en su hora o detrás de otro) y una **Nota**. El **+** marca otro trozo del mismo vídeo.
+- La **×** vuelve a la línea de tiempo.
 
 También se puede arrastrar:
 
@@ -197,7 +200,7 @@ También se puede arrastrar:
   propuesto, se elige y se mueve ahí; si no, se crea uno nuevo de 2 compases desde el principio de su primera parte sin usar.
 - **Sustituir:** suelta la ficha sobre un clip. El clip viejo pasa a propuesto y lo nuevo hereda su sitio y su duración.
 - **Alternativas:** con un clip elegido, **«Probar en su lugar»** reproduce el vídeo en bucle, lo que dura el clip y con su música.
-  Nada cambia hasta pulsar **«Usar en su lugar»**; **«Dejar de probar»**, Esc o mover el cabezal lo dejan.
+  Nada cambia hasta pulsar **«Usar en su lugar»**; la **×**, Esc o mover el cabezal lo dejan.
 - Insertar hace sobrar material y el motor acorta otros clips: el aviso sale en la barra de estado. Todo se deshace con ↶.
 
 ### El sonido, el zoom y los fundidos
