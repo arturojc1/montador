@@ -1443,7 +1443,7 @@ def _medida_de(d, idx, ref):
     return m
 
 
-SIN_BALANCE = ("look", "look_pct", "lut", "lut_pct") + mod_color.FUERA_DE_LUT
+SIN_BALANCE = ("tonos", "colores", "look", "look_pct", "lut", "lut_pct") + mod_color.FUERA_DE_LUT
 
 
 def _color_nuevo(d, cambios, quitar, auto, igualar):

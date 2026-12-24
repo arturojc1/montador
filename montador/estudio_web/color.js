@@ -10,6 +10,12 @@ const COLOR = {
   CANALES: ["rojo", "verde", "azul"],
   FUERA_DE_LUT: ["nitidez", "ruido", "vineta", "grano"],
   MAX_PUNTOS: 8,
+  CURVAS_TONO: ["tono", "saturacion", "luz"],
+  GIRO_CURVA: 60,
+  MAX_COLORES: 3,
+  COLOR_CAMPOS: { tono: [0, 360, null], ancho: [5, 90, 25], sat_min: [0, 100, 5], luz_min: [0, 100, 0], luz_max: [0, 100, 100],
+    giro: [-180, 180, 0], saturacion: [-100, 100, 0], luz: [-100, 100, 0], resto: [0, 100, 0] },
+  COLOR_EFECTOS: ["giro", "saturacion", "luz", "resto"],
   LOOK_PCT_DEFECTO: 100,
   LOOKS: {
     cine: { nombre: "Cine", color: { contraste: 14, saturacion: -8, luces: -12, ruedas: { sombras: [0.18, -0.16, 0], luces: [-0.14, 0.12, 0] } } },
@@ -54,8 +60,74 @@ function valorCurva(p, m, x) {
 /** El desplazamiento de cada canal del punto de una rueda: rojo arriba, verde abajo a la izquierda, azul abajo a la derecha. */
 function rgbRueda(v) { return [v[1], -0.8660254 * v[0] - 0.5 * v[1], 0.8660254 * v[0] - 0.5 * v[1]]; }
 
-/** La función [r, g, b] -> [r, g, b], de 0 a 1, de la corrección `c` (sin nitidez ni ruido). Como color.funcion. */
-function funcionColor(c) {
+/** Los puntos de una curva por tonos repetidos a los dos lados, para que dé la vuelta sin escalón, y sus pendientes. */
+function curvaCiclica(p) {
+  const q = [...p.map(([x, y]) => [x - 1, y]), ...p, ...p.map(([x, y]) => [x + 1, y])];
+  return [q, pendientesCurva(q)];
+}
+
+function suaveColor(a, b, x) { const t = Math.min(Math.max((x - a) / (b - a), 0), 1); return t * t * (3 - 2 * t); }
+
+/** [tono de 0 a 1, croma] de un color. */
+function tonoDe(r, g, b) {
+  const mx = Math.max(r, g, b), c = mx - Math.min(r, g, b);
+  if (c <= 0) return [0, 0];
+  const h = mx === r ? (g - b) / c : mx === g ? (b - r) / c + 2 : (r - g) / c + 4;
+  return [(h < 0 ? h + 6 : h) / 6, c];
+}
+
+/** El color puro (máximo 1, mínimo 0) del tono `h`. */
+function delTono(h) {
+  const x = ((h * 6) % 6 + 6) % 6, tope = v => v < 0 ? 0 : v > 1 ? 1 : v;
+  return [tope(Math.abs(x - 3) - 1), tope(2 - Math.abs(x - 2)), tope(2 - Math.abs(x - 4))];
+}
+
+/** Cuánto entra (0 a 1) en la selección `q` un color de tono `h`, croma `c` y luma `y`. Como color._peso_color. */
+function pesoColor(q, h, c, y) {
+  const v = k => q[k] == null ? COLOR.COLOR_CAMPOS[k][2] : q[k];
+  const d = Math.abs((((h * 360 - q.tono + 180) % 360) + 360) % 360 - 180);
+  const ancho = v("ancho"), s0 = v("sat_min") / 100, a = v("luz_min") / 100, b = v("luz_max") / 100;
+  let w = (1 - suaveColor(ancho, 1.5 * ancho + 10, d)) * suaveColor(s0, s0 + 0.12, c);
+  if (a > 0) w *= suaveColor(a - 0.1, a + 0.05, y);
+  if (b < 1) w *= 1 - suaveColor(b - 0.05, b + 0.1, y);
+  return w;
+}
+
+/** Las curvas por tonos y los colores elegidos, o null si no hay. Como color._por_tonos. Con `ver` (una selección), en vez de
+ *  corregir enseña qué entra en ella: lo demás queda gris y oscuro. */
+function porTonos(c, ver) {
+  const [LR, LG, LB] = COLOR.LUMA, tope = x => x < 0 ? 0 : x > 1 ? 1 : x;
+  if (ver) return (r, g, b) => {
+    const [h, cr] = tonoDe(r, g, b), y = LR * r + LG * g + LB * b, w = pesoColor(ver, h, cr, y), o = 0.25 * y * (1 - w);
+    return [r * w + o, g * w + o, b * w + o];
+  };
+  const curvas = COLOR.CURVAS_TONO.map(k => { const q = c.tonos && c.tonos[k]; return q ? curvaCiclica(q) : null; }), colores = c.colores || [];
+  if (!curvas.some(Boolean) && !colores.length) return null;
+  const resto = Math.max(0, ...colores.map(q => q.resto || 0)) / 100;
+  return (r, g, b) => {
+    const [h, cr] = tonoDe(r, g, b), y = LR * r + LG * g + LB * b, w = suaveColor(0, 0.12, cr);
+    const de = q => q ? valorCurva(q[0], q[1], h) * w : 0;
+    let giro = de(curvas[0]) * COLOR.GIRO_CURVA / 360, sat = 1 + de(curvas[1]), luz = de(curvas[2]), dentro = 0;
+    for (const q of colores) {
+      const p = pesoColor(q, h, cr, y);
+      giro += p * (q.giro || 0) / 360;
+      sat *= 1 + p * (q.saturacion || 0) / 100;
+      luz += p * (q.luz || 0) / 100;
+      if (q.resto) dentro = Math.max(dentro, p);
+    }
+    sat *= 1 - resto * (1 - dentro);
+    if (giro) {
+      const p = delTono(h + giro), y0 = LR * p[0] + LG * p[1] + LB * p[2];
+      r = y + (p[0] - y0) * cr; g = y + (p[1] - y0) * cr; b = y + (p[2] - y0) * cr;
+    }
+    const k = 2 ** luz;
+    return [tope((y + (r - y) * sat) * k), tope((y + (g - y) * sat) * k), tope((y + (b - y) * sat) * k)];
+  };
+}
+
+/** La función [r, g, b] -> [r, g, b], de 0 a 1, de la corrección `c` (sin nitidez ni ruido). Como color.funcion.
+ *  Con `ver` (una selección de `colores`), enseña lo que entra en ella en lugar de lo que va después. */
+function funcionColor(c, ver) {
   const [LR, LG, LB] = COLOR.LUMA, P = COLOR.PIVOTE, de = k => c[k] || 0;
   const te = de("temperatura") / 100, ti = de("tinte") / 100;
   const g0 = [2 ** (0.35 * te), 2 ** (-0.25 * ti), 2 ** (-0.35 * te)];
@@ -68,10 +140,11 @@ function funcionColor(c) {
   const con = 2 ** (de("contraste") / 100), hl = 0.9 * de("luces") / 100, sh = 0.9 * de("sombras") / 100;
   const puntos = c.curva || null, pend = puntos ? pendientesCurva(puntos) : null;
   const sat = 1 + de("saturacion") / 100, viva = de("intensidad") / 100;
-  const look = c.look && COLOR.LOOKS[c.look] ? funcionColor(COLOR.LOOKS[c.look].color) : null;
+  const tonos = porTonos(c, ver);
+  const look = !ver && c.look && COLOR.LOOKS[c.look] ? funcionColor(COLOR.LOOKS[c.look].color) : null;
   const mezcla = (c.look_pct == null ? COLOR.LOOK_PCT_DEFECTO : c.look_pct) / 100;
   const canales = COLOR.CANALES.map(n => { const q = c.curvas && c.curvas[n]; return q ? [q, pendientesCurva(q)] : null; }), [qr, qg, qb] = canales;
-  const lut = (c.lut && COLOR.LUTS[c.lut]) || null, mezclaLut = (c.lut_pct == null ? COLOR.LOOK_PCT_DEFECTO : c.lut_pct) / 100;
+  const lut = (!ver && c.lut && COLOR.LUTS[c.lut]) || null, mezclaLut = (c.lut_pct == null ? COLOR.LOOK_PCT_DEFECTO : c.lut_pct) / 100;
   const canal = (v, i) => {
     let x = v * mul[i];
     x = x * gain[i] + lift[i] * (1 - x);
@@ -92,6 +165,7 @@ function funcionColor(c) {
     const y = LR * r + LG * g + LB * b;
     const s = viva ? sat * (1 + viva * (1 - tope(Math.max(r, g, b) - Math.min(r, g, b)))) : sat;
     r = tope(y + (r - y) * s); g = tope(y + (g - y) * s); b = tope(y + (b - y) * s);
+    if (tonos) [r, g, b] = tonos(r, g, b);
     if (look) { const l = look(r, g, b); r += (l[0] - r) * mezcla; g += (l[1] - g) * mezcla; b += (l[2] - b) * mezcla; }
     if (lut) { const l = enTabla(COLOR.TAMANO_LUT, lut, r, g, b); r += (l[0] - r) * mezclaLut; g += (l[1] - g) * mezclaLut; b += (l[2] - b) * mezclaLut; }
     return [r, g, b];
@@ -117,8 +191,8 @@ function enTabla(n, t, r, g, b) {
 function tieneColor(c) { return !!c && Object.keys(c).some(k => !COLOR.FUERA_DE_LUT.includes(k)); }
 
 /** La tabla 3D de la corrección (33³ × rgb, de 0 a 255): corregir un fotograma entero cuesta unos milisegundos. */
-function tablaColor(c) {
-  const N = COLOR.TAMANO_LUT, f = funcionColor(c), t = new Float32Array(N * N * N * 3);
+function tablaColor(c, ver) {
+  const N = COLOR.TAMANO_LUT, f = funcionColor(c, ver), t = new Float32Array(N * N * N * 3);
   let i = 0;
   for (let b = 0; b < N; b++) for (let g = 0; g < N; g++) for (let r = 0; r < N; r++) {
     const v = f(r / (N - 1), g / (N - 1), b / (N - 1));
@@ -151,6 +225,9 @@ function aplicarTabla(t, ent, sal) {
   return sal;
 }
 
+/** Si una selección de `colores` cambia algo. */
+function colorHace(q) { return COLOR.COLOR_EFECTOS.some(k => q[k]); }
+
 /** La corrección sin lo neutro (como color.limpio), para saber si queda algo. */
 function limpiarColor(c) {
   const res = {};
@@ -163,6 +240,11 @@ function limpiarColor(c) {
   const curvas = {};
   for (const k of COLOR.CANALES) if (c.curvas && c.curvas[k] && !recta(c.curvas[k])) curvas[k] = c.curvas[k];
   if (Object.keys(curvas).length) res.curvas = curvas;
+  const tonos = {};
+  for (const k of COLOR.CURVAS_TONO) if (c.tonos && c.tonos[k] && c.tonos[k].some(q => q[1])) tonos[k] = c.tonos[k];
+  if (Object.keys(tonos).length) res.tonos = tonos;
+  const colores = (c.colores || []).filter(colorHace);
+  if (colores.length) res.colores = colores;
   for (const k of ["look", "lut"]) {
     const pct = c[k + "_pct"];
     if (c[k] && pct !== 0) { res[k] = c[k]; if (pct != null && pct !== COLOR.LOOK_PCT_DEFECTO) res[k + "_pct"] = pct; }

@@ -10,6 +10,10 @@ El campo `color` de un trozo o de una foto es un dict con solo lo que no es neut
   ruedas               {sombras | medios | luces: [x, y, nivel]} de −1 a 1 (x, y: el punto dentro de la rueda)
   curva                [[x, y], ...] de 2 a 8 puntos de 0 a 1, con x creciente (curva maestra)
   curvas               {rojo | verde | azul: puntos como los de `curva`}: una curva para cada canal, después de la maestra
+  tonos                {tono | saturacion | luz: [[x, v], ...]} de 1 a 8 puntos: cuánto cambia cada tono. x es el tono (0 a 1: rojo 0,
+                       verde 0,33, azul 0,67) y v el cambio, de −1 a 1. La curva da la vuelta: el final enlaza con el principio
+  colores              hasta 3 selecciones de un color y lo que se le hace (ver COLOR_CAMPOS): {tono, ancho, sat_min, luz_min, luz_max}
+                       dicen qué se toca; {giro, saturacion, luz, resto}, cómo. `resto` quita color a todo lo que no está elegido
   look, look_pct       un aspecto de LOOKS y su intensidad (0 a 100; sin campo, 100)
   lut, lut_pct         el nombre de una LUT del proyecto (luts/<nombre>.cube) y su intensidad; va la última
   vineta               0 a 100: oscurece los bordes (no va en la LUT: depende del sitio)
@@ -34,6 +38,16 @@ RANGOS = {"exposicion": (-2.0, 2.0), "contraste": (-100.0, 100.0), "luces": (-10
 RUEDAS = ("sombras", "medios", "luces")
 CANALES = ("rojo", "verde", "azul")
 MAX_PUNTOS = 8
+CURVAS_TONO = ("tono", "saturacion", "luz")
+GIRO_CURVA = 60.0         # los grados que gira el tono con la curva de tono arriba del todo
+MAX_COLORES = 3
+NOMBRES_TONO = {"rojo": 0, "naranja": 28, "amarillo": 55, "verde": 110, "cian": 180, "azul": 213, "morado": 275, "rosa": 330}
+# (mínimo, máximo, lo que vale si no se dice; None: hay que decirlo)
+COLOR_CAMPOS = {"tono": (0.0, 360.0, None), "ancho": (5.0, 90.0, 25.0), "sat_min": (0.0, 100.0, 5.0),
+                "luz_min": (0.0, 100.0, 0.0), "luz_max": (0.0, 100.0, 100.0),
+                "giro": (-180.0, 180.0, 0.0), "saturacion": (-100.0, 100.0, 0.0), "luz": (-100.0, 100.0, 0.0),
+                "resto": (0.0, 100.0, 0.0)}
+COLOR_EFECTOS = ("giro", "saturacion", "luz", "resto")
 LOOK_PCT_DEFECTO = 100
 # los aspectos son correcciones ya hechas, con los mismos parámetros
 LOOKS = {
@@ -48,7 +62,7 @@ LOOKS = {
     "noche": {"nombre": "Noche", "color": {"exposicion": -0.35, "temperatura": -40, "saturacion": -20, "contraste": 12}},
     "bn": {"nombre": "Blanco y negro", "color": {"saturacion": -100, "contraste": 18}},
 }
-CAMPOS = tuple(RANGOS) + ("ruedas", "curva", "curvas", "look", "look_pct", "lut", "lut_pct")
+CAMPOS = tuple(RANGOS) + ("ruedas", "curva", "curvas", "tonos", "colores", "look", "look_pct", "lut", "lut_pct")
 FUERA_DE_LUT = ("nitidez", "ruido", "vineta", "grano")
 CARPETA_LUTS = "luts"
 MAX_LUT = 65              # el lado de la tabla más grande que se admite
@@ -67,6 +81,30 @@ def _puntos_validos(p):
     return (isinstance(p, (list, tuple)) and 2 <= len(p) <= MAX_PUNTOS
             and all(isinstance(q, (list, tuple)) and len(q) == 2 and all(_num(x) and 0 <= x <= 1 for x in q) for q in p)
             and all(b[0] - a[0] >= 0.01 - 1e-9 for a, b in zip(p, p[1:])))
+
+
+def _tonos_validos(p):
+    return (isinstance(p, (list, tuple)) and 1 <= len(p) <= MAX_PUNTOS
+            and all(isinstance(q, (list, tuple)) and len(q) == 2 and all(map(_num, q)) and 0 <= q[0] < 1 and -1 <= q[1] <= 1 for q in p)
+            and all(b[0] - a[0] >= 0.01 - 1e-9 for a, b in zip(p, p[1:])) and (len(p) == 1 or p[0][0] + 1 - p[-1][0] >= 0.01 - 1e-9))
+
+
+def _colores_invalidos(v):
+    if not isinstance(v, (list, tuple)) or len(v) > MAX_COLORES or not all(isinstance(q, dict) for q in v):
+        return f"color: colores debe ser una lista de hasta {MAX_COLORES} selecciones"
+    for q in v:
+        raros = sorted(set(map(str, q)) - set(COLOR_CAMPOS))
+        if raros:
+            return f"color: en colores no existe {', '.join(raros)} (hay {', '.join(COLOR_CAMPOS)})"
+        if "tono" not in q:
+            return "color: a una selección de colores le falta el tono (de 0 a 360)"
+        for k, x in q.items():
+            a, b, _ = COLOR_CAMPOS[k]
+            if not (_num(x) and a <= x <= b):
+                return f"color: en colores, {k} debe ser un número entre {a:g} y {b:g}"
+        if q.get("luz_min", 0) >= q.get("luz_max", 100):
+            return "color: en colores, luz_min debe ser menor que luz_max"
+    return None
 
 
 def nombre_lut_valido(n):
@@ -100,6 +138,16 @@ def invalido(c):
         for k, v in r.items():
             if not _puntos_validos(v):
                 return PUNTOS_MAL.format(f"la curva del {k}")
+    if "tonos" in c:
+        r = c["tonos"]
+        if not isinstance(r, dict) or set(r) - set(CURVAS_TONO):
+            return f"color: tonos debe ser un objeto con {', '.join(CURVAS_TONO)}"
+        for k, v in r.items():
+            if not _tonos_validos(v):
+                return (f"color: la curva de {k} por tonos son de 1 a {MAX_PUNTOS} puntos [x, v], con x de 0 a 1 creciente (al menos "
+                        "0,01 entre puntos, también del último al primero) y v de −1 a 1")
+    if "colores" in c and (error := _colores_invalidos(c["colores"])):
+        return error
     if "look" in c and not (isinstance(c["look"], str) and c["look"] in LOOKS):
         return f"color: el aspecto debe ser uno de {', '.join(LOOKS)}"
     if "look_pct" in c and not (_num(c["look_pct"]) and 0 <= c["look_pct"] <= 100):
@@ -140,6 +188,15 @@ def limpio(c):
     curvas = {k: p for k in CANALES if (c.get("curvas") or {}).get(k) and (p := _curva_limpia(c["curvas"][k]))}
     if curvas:
         res["curvas"] = curvas
+    tonos = {k: [[_corto(x), _corto(y)] for x, y in q] for k in CURVAS_TONO if (q := (c.get("tonos") or {}).get(k))}
+    tonos = {k: q for k, q in tonos.items() if any(y for _, y in q)}
+    if tonos:
+        res["tonos"] = tonos
+    colores = [{k: _corto(q[k]) for k, (_, _, neutro) in COLOR_CAMPOS.items() if k in q and _corto(q[k]) != neutro}
+               for q in c.get("colores") or ()]
+    colores = [q for q in colores if any(k in q for k in COLOR_EFECTOS)]
+    if colores:
+        res["colores"] = colores
     for k in ("look", "lut"):
         pct = c.get(k + "_pct", LOOK_PCT_DEFECTO)
         if c.get(k) and pct != 0:
@@ -150,14 +207,14 @@ def limpio(c):
 
 
 def fundir(actual, cambios):
-    """`actual` con `cambios` encima (None quita el campo; en `ruedas` y `curvas`, una a una), limpio."""
+    """`actual` con `cambios` encima (None quita el campo; en `ruedas`, `curvas` y `tonos`, una a una), limpio."""
     res = dict(actual or {})
     for k, v in cambios.items():
         if v is None:
             res.pop(k, None)
             if k in ("look", "lut"):
                 res.pop(k + "_pct", None)
-        elif k in ("ruedas", "curvas") and isinstance(v, dict):
+        elif k in ("ruedas", "curvas", "tonos") and isinstance(v, dict):
             r = dict(res.get(k) or {})
             for kk, vv in v.items():
                 if vv is None:
@@ -207,6 +264,79 @@ def _curva(p, m, x):
             + (-2 * t3 + 3 * t2) * p[i + 1][1] + (t3 - t2) * h * m[i + 1])
 
 
+def _curva_ciclica(p):
+    """Los puntos de una curva por tonos repetidos a los dos lados, para que dé la vuelta sin escalón, y sus pendientes."""
+    q = [[x - 1, y] for x, y in p] + [list(z) for z in p] + [[x + 1, y] for x, y in p]
+    return q, _pendientes(q)
+
+
+def _suave(a, b, x):
+    t = min(max((x - a) / (b - a), 0.0), 1.0)
+    return t * t * (3 - 2 * t)
+
+
+def tono_de(r, g, b):
+    """(tono de 0 a 1, croma) de un color."""
+    mx, mn = max(r, g, b), min(r, g, b)
+    c = mx - mn
+    if c <= 0:
+        return 0.0, 0.0
+    h = (g - b) / c % 6 if mx == r else (b - r) / c + 2 if mx == g else (r - g) / c + 4
+    return h / 6, c
+
+
+def _del_tono(h):
+    """El color puro (máximo 1, mínimo 0) del tono `h`."""
+    return tuple(min(max(x, 0.0), 1.0) for x in (abs(h * 6 % 6 - 3) - 1, 2 - abs(h * 6 % 6 - 2), 2 - abs(h * 6 % 6 - 4)))
+
+
+def _peso_color(q, h, c, y):
+    """Cuánto entra (0 a 1) en la selección `q` un color de tono `h`, croma `c` y luma `y`. Los bordes son siempre suaves."""
+    v = lambda k: q.get(k, COLOR_CAMPOS[k][2])
+    d = abs((h * 360 - q["tono"] + 180) % 360 - 180)
+    ancho, s0, a, b = v("ancho"), v("sat_min") / 100, v("luz_min") / 100, v("luz_max") / 100
+    w = (1 - _suave(ancho, 1.5 * ancho + 10, d)) * _suave(s0, s0 + 0.12, c)
+    if a > 0:
+        w *= _suave(a - 0.1, a + 0.05, y)
+    if b < 1:
+        w *= 1 - _suave(b - 0.05, b + 0.1, y)
+    return w
+
+
+def _por_tonos(c):
+    """La función de las curvas por tonos y de los colores elegidos, o None si no hay. Cambia el tono, el color y la luz de cada color
+    según su tono; los grises no se tocan (no tienen tono)."""
+    curvas = [_curva_ciclica(q) if (q := (c.get("tonos") or {}).get(k)) else None for k in CURVAS_TONO]
+    colores = c.get("colores") or ()
+    if not any(curvas) and not colores:
+        return None
+    resto = max((q.get("resto", 0) for q in colores), default=0) / 100
+
+    def f(r, g, b):
+        h, cr = tono_de(r, g, b)
+        y = LR * r + LG * g + LB * b
+        w = _suave(0.0, 0.12, cr)
+        giro, sat, luz = ((_curva(*q, h) * w if q else 0.0) for q in curvas)
+        giro *= GIRO_CURVA / 360
+        sat += 1
+        dentro = 0.0
+        for q in colores:
+            p = _peso_color(q, h, cr, y)
+            giro += p * q.get("giro", 0) / 360
+            sat *= 1 + p * q.get("saturacion", 0) / 100
+            luz += p * q.get("luz", 0) / 100
+            if q.get("resto"):
+                dentro = max(dentro, p)
+        sat *= 1 - resto * (1 - dentro)
+        if giro:
+            puro = _del_tono(h + giro)
+            y0 = LR * puro[0] + LG * puro[1] + LB * puro[2]
+            r, g, b = (y + (x - y0) * cr for x in puro)
+        k = 2 ** luz
+        return tuple(min(max((y + (x - y) * sat) * k, 0.0), 1.0) for x in (r, g, b))
+    return f
+
+
 def _rgb_rueda(v):
     """El desplazamiento de cada canal del punto de una rueda: rojo arriba, verde abajo a la izquierda, azul abajo a la
     derecha (suman 0: la rueda tiñe, el nivel aclara)."""
@@ -233,6 +363,7 @@ def funcion(c):
     pend = _pendientes(puntos) if puntos else None
     sat, viva = 1 + c.get("saturacion", 0) / 100, c.get("intensidad", 0) / 100
     canales = [(q, _pendientes(q)) if (q := (c.get("curvas") or {}).get(n)) else None for n in CANALES]
+    tonos = _por_tonos(c)
     look = funcion(LOOKS[c["look"]]["color"]) if c.get("look") else None
     mezcla = c.get("look_pct", LOOK_PCT_DEFECTO) / 100
     if c.get("lut") and not c.get("lut_ruta"):
@@ -261,6 +392,8 @@ def funcion(c):
             s *= 1 + viva * (1 - min(max(max(r, g, b) - min(r, g, b), 0.0), 1.0))
         r, g, b = y + (r - y) * s, y + (g - y) * s, y + (b - y) * s
         r, g, b = min(max(r, 0.0), 1.0), min(max(g, 0.0), 1.0), min(max(b, 0.0), 1.0)
+        if tonos:
+            r, g, b = tonos(r, g, b)
         if look:
             lr, lg, lb = look(r, g, b)
             r, g, b = r + (lr - r) * mezcla, g + (lg - g) * mezcla, b + (lb - b) * mezcla

@@ -14,6 +14,10 @@ const COR = {
   recta: { id: null, px: null },                     // el fotograma de `foto` con el gran angular ya enderezado
   luts: null, pidiendoLut: new Set(),                // los nombres de las LUT del proyecto (null: sin pedir) · las que están en camino
   canal: "todos",                                    // la curva que se está tocando: todos, rojo, verde o azul
+  porTono: "saturacion",                             // la curva por tonos que se está tocando
+  gotas: null,                                       // {xs, refs, hacer} mientras se elige un color con el cuentagotas en el visor
+  ver: null,                                         // {refs, q}: se está viendo qué entra en esa selección de color
+  borrador: null,                                    // {refs, lista}: las selecciones de color, también las que aún no cambian nada
   raf: 0, sinCorregir: false, portapapeles: null,
   ESPERA_COPIA_MS: 300, ESPERA_FOTOGRAMA_MS: 120,
 };
@@ -82,7 +86,7 @@ function corLienzo() { return $("#lin-color"); }
 function corAlPintar(x, t) {
   const c = corLienzo();
   if (!c) return;
-  if (L.jugando) { if (!c.hidden) c.hidden = true; COR.visto = null; return; }
+  if (L.jugando) { if (!c.hidden) c.hidden = true; COR.visto = null; if (COR.gotas) corSoltarGotas(); return; }
   const d = x && insDe(x), hay = x && (x.tipo === "foto" ? d.id : d.proxy);
   const seg_ = hay && x.tipo !== "foto" ? Math.round(segundoDe(x, t) * 1000) / 1000 : null;
   COR.visto = hay ? { x, t: seg_, id: `${d.archivo}@${seg_}` } : null;
@@ -103,7 +107,7 @@ function corAlDia(x) {
 
 /** Si lo que se ve no vale y hay que taparlo con el fotograma corregido aquí. */
 function corHaceFalta(x) {
-  if (COR.sinCorregir) return true;
+  if (COR.sinCorregir || corVerDe(x)) return true;
   if (corAlDia(x)) return false;
   const e = corDelante(x);
   const d = insDe(x);
@@ -124,7 +128,7 @@ function corPintar() {
   if (!v || L.jugando) { c.hidden = true; return; }
   const tapar = corHaceFalta(v.x);
   if (!tapar) c.hidden = true;
-  if (!tapar && !corScopeVisible()) return;
+  if (!tapar && !corScopeVisible() && !COR.gotas) return;
   if (!COR.foto || COR.foto.id !== v.id) { c.hidden = true; corPedirFotograma(v); return; }
   const ent = COR.foto.px, sal = COR.sinCorregir ? ent : corCorregido(ent, v);
   if (tapar) {
@@ -139,8 +143,8 @@ function corPintar() {
 
 /** El fotograma `ent` con la corrección del elemento a la vista: gran angular, color y viñeta, solo donde hay imagen. */
 function corCorregido(ent, v) {
-  const d = insDe(v.x), col = d.color || {}, lente = (d.optica && d.optica.lente) || 0;
-  if (!tieneColor(col) && !lente && !col.vineta) return ent;
+  const d = insDe(v.x), col = d.color || {}, lente = (d.optica && d.optica.lente) || 0, ver = corVerDe(v.x);
+  if (!tieneColor(col) && !lente && !col.vineta && !ver) return ent;
   const w = ent.width, m = marcoImagen(w, ent.height, v.x.tipo === "foto" ? null : d.aspecto);
   if (v.x.tipo === "foto") m.esquina = 1;
   let px = ent.data;
@@ -150,10 +154,10 @@ function corCorregido(ent, v) {
     px = COR.recta.px;
   }
   const sal = new ImageData(new Uint8ClampedArray(px), w, ent.height);
-  if (tieneColor(col)) {
+  if (tieneColor(col) || ver) {
     if (col.lut && !COLOR.LUTS[col.lut]) corLeerLut(col.lut);
-    const clave = JSON.stringify(col) + !!(col.lut && COLOR.LUTS[col.lut]);
-    if (COR.tabla.clave !== clave) COR.tabla = { clave, t: tablaColor(col) };
+    const clave = JSON.stringify([col, ver]) + !!(col.lut && COLOR.LUTS[col.lut]);
+    if (COR.tabla.clave !== clave) COR.tabla = { clave, t: tablaColor(col, ver) };
     // por filas de la imagen: las bandas negras se quedan negras
     for (let y = m.y; y < m.y + m.h; y++) {
       const a = (y * w + m.x) * 4, b = a + m.w * 4;
@@ -208,12 +212,12 @@ function corPixeles(uri) {
 
 // --- cambiar la corrección ---------------------------------------------------------------------------------------------
 
-/** `c` con `cambios` encima, como color.fundir (null quita el campo; en `ruedas` y `curvas`, una a una). */
+/** `c` con `cambios` encima, como color.fundir (null quita el campo; en `ruedas`, `curvas` y `tonos`, una a una). */
 function fundirColor(c, cambios) {
   const res = { ...(c || {}) };
   for (const [k, v] of Object.entries(cambios)) {
     if (v === null) { delete res[k]; if (k === "look" || k === "lut") delete res[k + "_pct"]; }
-    else if (k === "ruedas" || k === "curvas") {
+    else if (k === "ruedas" || k === "curvas" || k === "tonos") {
       res[k] = { ...(res[k] || {}) };
       for (const [n, w] of Object.entries(v)) if (w === null) delete res[k][n]; else res[k][n] = w;
     } else res[k] = v;
@@ -252,7 +256,7 @@ function corLocal(campo, refs, cambios) {
 function corCambiar(campo, xs, refs, cambios) {
   const f = INS.campos[campo], sigue = f && f.sucio && f.refs.join("|") === refs.join("|");
   const todo = sigue ? { ...f.valor, ...cambios } : { ...cambios };
-  for (const k of ["ruedas", "curvas"]) if (sigue && f.valor[k] && cambios[k]) todo[k] = { ...f.valor[k], ...cambios[k] };
+  for (const k of ["ruedas", "curvas", "tonos"]) if (sigue && f.valor[k] && cambios[k]) todo[k] = { ...f.valor[k], ...cambios[k] };
   const restaurar = corLocal(campo, refs, cambios);
   if (campo !== "audio") corVer(xs);
   insProgramar(campo, todo, refs, v => corCuerpos(campo, xs, { cambios: v }), restaurar);
@@ -354,6 +358,7 @@ function corPanelColor(xs, refs) {
   const ruedas = ins("div", "cor-ruedas");
   for (const [k, etq] of [["sombras", "Sombras"], ["medios", "Medios"], ["luces", "Luces"]]) ruedas.append(corRueda(xs, refs, k, etq));
   caja.append(insSubseccion("color_ruedas", "Ruedas de color", ruedas), insSubseccion("color_curva", "Curva", corCurva(xs, refs)),
+    insSubseccion("color_uno", "Un solo color", corUnColor(xs, refs)), insSubseccion("color_tonos", "Curvas por tonos", corCurvaTonos(xs, refs)),
     insSubseccion("color_detalle", "Detalle y película", ...[["nitidez", "Nitidez"], ["ruido", "Reducir ruido"], ["vineta", "Viñeta"],
       ...(xs.some(x => x.tipo !== "foto") ? [["grano", "Grano"]] : [])].map(([k, etq]) =>
       corRango("color", xs, refs, k, etq, { min: 0, max: 100, paso: 1, texto: String, ayuda: COR_AYUDAS[k] }))));
@@ -401,11 +406,12 @@ async function corPedirLuts() {
 
 /** La corrección copiada como cambios que sustituyen todo lo que hubiera. */
 function corCompleta(c) {
-  const res = { curva: null, look: null, lut: null, ruedas: {}, curvas: {} };
+  const res = { curva: null, look: null, lut: null, colores: null, ruedas: {}, curvas: {}, tonos: {} };
+  for (const k of COLOR.CURVAS_TONO) res.tonos[k] = (c.tonos && c.tonos[k]) || null;
   for (const k of COLOR.CANALES) res.curvas[k] = (c.curvas && c.curvas[k]) || null;
   for (const k of Object.keys(COLOR.RANGOS)) res[k] = null;
   for (const k of COLOR.RUEDAS) res.ruedas[k] = (c.ruedas && c.ruedas[k]) || null;
-  return { ...res, ...c, ruedas: res.ruedas, curvas: res.curvas };
+  return { ...res, ...c, ruedas: res.ruedas, curvas: res.curvas, tonos: res.tonos };
 }
 
 /** Con qué se puede igualar: el de antes, el de después y, si hay varios, el primero de los elegidos. */
@@ -517,6 +523,193 @@ function corCurva(xs, refs) {
   return caja;
 }
 
+// --- un solo color -----------------------------------------------------------------------------------------------------------
+
+/** Una selección sin lo que vale lo de siempre, para compararla con la que guarda el motor. */
+function corNormal(q) {
+  const res = {};
+  for (const [k, [, , neutro]] of Object.entries(COLOR.COLOR_CAMPOS)) if (q[k] != null && q[k] !== neutro) res[k] = q[k];
+  return res;
+}
+function corIguales(a, b) { return JSON.stringify(a.map(corNormal)) === JSON.stringify(b.map(corNormal)); }
+
+/** Las selecciones de color del primero de los elegidos. Las que aún no cambian nada no se guardan en el proyecto: viven en
+ *  `COR.borrador` mientras lo demás siga como está guardado. */
+function corColoresDe(xs, refs) {
+  const c = (insDe(xs[0]).color || {}).colores || [], b = COR.borrador;
+  return (b && b.refs.join("|") === refs.join("|") && corIguales(b.lista.filter(colorHace), c) ? b.lista : c).map(q => ({ ...q }));
+}
+
+/** La selección que se está viendo, si es la de este elemento. */
+function corVerDe(x) { return COR.ver && COR.ver.refs.includes(refDe(x)) ? COR.ver.q : null; }
+
+function corTonoCss(h) { return `hsl(${Math.round(h)} 75% 50%)`; }
+
+const COR_UNO = [["giro", "Girar tono", -180, 180, 1, v => `${textoSigno(v)}°`, "Cambia ese color por otro"], ["saturacion", "Saturación", -100, 100, 1, textoSigno, ""],
+  ["luz", "Luz", -100, 100, 1, textoSigno, "Aclara u oscurece solo ese color"], ["resto", "Apagar el resto", 0, 100, 1, String, "Quita el color a todo lo demás: a 100, solo queda el elegido"]];
+const COR_UNO_AFINAR = [["tono", "Tono", 0, 360, 1, v => `${v}°`, "El centro del color elegido"], ["ancho", "Amplitud", 5, 90, 1, v => `${v}°`, "Cuántos tonos vecinos entran"],
+  ["sat_min", "Viveza mínima", 0, 100, 1, String, "Deja fuera lo más apagado"], ["luz_min", "Desde la luz", 0, 95, 1, String, "Deja fuera lo más oscuro"],
+  ["luz_max", "Hasta la luz", 5, 100, 1, String, "Deja fuera lo más claro"]];
+
+function corUnColor(xs, refs) {
+  const caja = ins("div", "ins-grupo cor-uno"), lista = corColoresDe(xs, refs), ids = refs.join("|");
+  if (COR.ver && (COR.ver.refs.join("|") !== ids || !lista.some(q => corIguales([q], [COR.ver.q])))) COR.ver = null;
+  const guardar = () => {
+    COR.borrador = { refs: [...refs], lista: lista.map(q => ({ ...q })) };
+    const hacen = lista.filter(colorHace);
+    if (!corIguales(hacen, (insDe(xs[0]).color || {}).colores || [])) corCambiar("color", xs, refs, { colores: hacen.length ? hacen.map(q => ({ ...q })) : null });
+    else corPedirPintado();
+  };
+  lista.forEach((q, i) => {
+    const muestra = ins("span", "cor-muestra"), cab = ins("div", "ins-fila cor-uno-cab");
+    muestra.style.background = corTonoCss(q.tono);
+    const viendo = () => !!COR.ver && corIguales([COR.ver.q], [q]);
+    const ver = insBoton("Ver qué entra", () => { COR.ver = viendo() ? null : { refs: [...refs], q: { ...q } }; corVer(xs); corPedirPintado(); pintarInspector(); },
+      { titulo: "Enseña en el visor lo que se va a tocar; lo demás, en gris oscuro. Otro clic vuelve", activo: viendo() });
+    ver.setAttribute("aria-pressed", String(viendo()));
+    cab.append(muestra, ins("span", "ins-valor", lista.length > 1 ? `Color ${i + 1}` : "Color elegido"), ver,
+      insBoton("Quitar", () => { if (viendo()) COR.ver = null; lista.splice(i, 1); guardar(); insVolcar(); pintarInspector(); }, { titulo: "Quita esta selección y lo que hacía" }));
+    const fila = ([k, etq, min, max, paso, texto, ayuda]) => {
+      const neutro = COLOR.COLOR_CAMPOS[k][2], r = ins("input", "ins-rango"), t = ins("span", "ins-valor"), de = () => q[k] == null ? neutro : q[k];
+      r.type = "range"; r.min = String(min); r.max = String(max); r.step = String(paso); r.value = String(de()); t.textContent = texto(de());
+      r.setAttribute("aria-label", etq);
+      const poner = v => {
+        const antes = viendo();
+        if (k === "luz_min") v = Math.min(v, (q.luz_max == null ? 100 : q.luz_max) - 5);
+        if (k === "luz_max") v = Math.max(v, (q.luz_min || 0) + 5);
+        q[k] = v;
+        // al afinar se sigue viendo qué entra; al cambiar el color, el resultado
+        if (antes) COR.ver = COLOR.COLOR_EFECTOS.includes(k) ? null : { refs: [...refs], q: { ...q } };
+        if (antes && !COR.ver) { ver.classList.remove("activo"); ver.setAttribute("aria-pressed", "false"); }
+        r.value = String(v); t.textContent = texto(v);
+        if (k === "tono") muestra.style.background = corTonoCss(v);
+        guardar();
+      };
+      r.addEventListener("input", () => poner(Number(r.value)));
+      const f = insFila(etq, r, t);
+      f.title = (ayuda ? `${ayuda}. ` : "") + (neutro === null ? "" : "Doble clic: valor de partida");
+      if (neutro !== null) f.addEventListener("dblclick", () => poner(neutro));
+      return f;
+    };
+    caja.append(cab, ...COR_UNO.map(fila), insSubseccion("color_uno_afinar", "Afinar qué entra", ...COR_UNO_AFINAR.map(fila)));
+  });
+  if (lista.length < COLOR.MAX_COLORES) {
+    const eligiendo = !!COR.gotas && COR.gotas.refs.join("|") === ids;
+    const elegir = insBoton(lista.length ? "Elegir otro color en la imagen" : "Elegir en la imagen", () => {
+      if (COR.gotas) { corSoltarGotas(); return; }
+      corVer(xs);
+      COR.gotas = { xs, refs: [...refs], hacer: q => { lista.push(q); COR.borrador = { refs: [...refs], lista: lista.map(z => ({ ...z })) }; } };
+      $(".lin-pantalla").classList.add("gotas");
+      estadoLinea("Haz clic en la imagen, sobre el color que quieras cambiar. Esc: cancelar.");
+      corPedirPintado(); pintarInspector();
+    }, { titulo: "Haz clic en la imagen del visor sobre el color que quieras cambiar", activo: eligiendo });
+    elegir.setAttribute("aria-pressed", String(eligiendo));
+    const b = ins("div", "ins-botones");
+    b.append(elegir);
+    caja.append(b);
+  }
+  if (!lista.length) caja.append(ins("p", "ins-ayuda", "Cambia un color sin tocar los demás: un cielo más azul, una hierba menos chillona o una prenda de otro color."));
+  return caja;
+}
+
+function corSoltarGotas() {
+  COR.gotas = null;
+  $(".lin-pantalla").classList.remove("gotas");
+  estadoLinea("");
+  pintarInspector();
+}
+
+/** El punto (x, y) de la ventana en píxeles del fotograma de w×h que enseña `e` (con su zoom o su giro), o null si cae fuera. */
+function corPuntoEn(e, x, y, w, h) {
+  const r = $(".lin-pantalla").getBoundingClientRect(), tr = getComputedStyle(e).transform;
+  let p = { x: x - r.left - r.width / 2, y: y - r.top - r.height / 2 };
+  if (tr && tr !== "none") p = new DOMMatrix(tr).inverse().transformPoint(p);
+  const k = Math.min(r.width / w, r.height / h), ix = Math.floor(p.x / k + w / 2), iy = Math.floor(p.y / k + h / 2);
+  return ix >= 0 && iy >= 0 && ix < w && iy < h ? [ix, iy] : null;
+}
+
+/** La selección que sale de tocar el píxel (ix, iy): el tono de lo que hay ahí (la media de 5×5) con los ajustes de antes ya puestos. */
+function corColorEn(px, w, h, ix, iy, col) {
+  const m = [0, 0, 0];
+  let n = 0;
+  for (let y = Math.max(0, iy - 2); y <= Math.min(h - 1, iy + 2); y++) for (let x = Math.max(0, ix - 2); x <= Math.min(w - 1, ix + 2); x++, n++) {
+    for (let q = 0; q < 3; q++) m[q] += px[(y * w + x) * 4 + q];
+  }
+  const antes = { ...col };
+  for (const k of ["tonos", "colores", "look", "lut"]) delete antes[k];
+  const [t, c] = tonoDe(...funcionColor(antes)(m[0] / n / 255, m[1] / n / 255, m[2] / n / 255));
+  if (c < 0.04) return null;
+  const q = { tono: Math.round(t * 360) % 360 };
+  if (c < 0.17) q.sat_min = 0;                          // un color apagado: que entre
+  return q;
+}
+
+function corClicGotas(ev) {
+  const g = COR.gotas, v = COR.visto;
+  if (!g) return;
+  ev.preventDefault(); ev.stopPropagation();
+  if (!v || !COR.foto || COR.foto.id !== v.id) { estadoLinea("El fotograma se está preparando: prueba otra vez en un momento."); corPedirPintado(); return; }
+  if (!g.refs.includes(refDe(v.x))) { estadoLinea("Pon el cabezal en el clip elegido para tomar su color.", true); return; }
+  const f = COR.foto.px, d = insDe(v.x), p = corPuntoEn(corDelante(v.x), ev.clientX, ev.clientY, f.width, f.height);
+  const px = d.optica && d.optica.lente && COR.recta.px ? COR.recta.px : f.data, q = p && corColorEn(px, f.width, f.height, ...p, d.color || {});
+  if (!q) { estadoLinea(p ? "Ahí casi no hay color: prueba en una zona más viva." : "Haz clic dentro de la imagen."); return; }
+  g.hacer(q);
+  COR.ver = { refs: g.refs, q: { ...q } };               // se ve lo que entra hasta que se cambia algo
+  corSoltarGotas();
+  corPedirPintado();
+}
+
+/** Las curvas por tonos: cuánto cambia el tono, la saturación o la luz de cada color. Clic: punto nuevo; doble clic: quitarlo. */
+function corCurvaTonos(xs, refs) {
+  const caja = ins("div", "cor-curva cor-tonos"), svg = corSvg("svg", { viewBox: "-4 -4 208 108", tabindex: "0", role: "group", "aria-label": "Curva por tonos" });
+  const leer = () => ((((insDe(xs[0]).color || {}).tonos || {})[COR.porTono]) || []).map(q => [...q]);
+  let p = leer();
+  for (const g of [25, 75]) svg.append(corSvg("path", { d: `M0 ${g}H200`, class: "cor-rejilla" }));
+  svg.append(corSvg("path", { d: "M0 50H200", class: "cor-rejilla medio" }));
+  const linea = corSvg("path", { class: "cor-linea" }), puntos = corSvg("g", {});
+  svg.append(linea, puntos);
+  const pintar = () => {
+    const c = p.length ? curvaCiclica(p) : null;
+    let d = "";
+    for (let i = 0; i <= 100; i++) d += `${i ? "L" : "M"}${i * 2} ${(50 - 50 * (c ? limitar(valorCurva(c[0], c[1], i / 100), -1, 1) : 0)).toFixed(2)}`;
+    linea.setAttribute("d", d);
+    puntos.textContent = "";
+    p.forEach(q => puntos.append(corSvg("circle", { cx: q[0] * 200, cy: 50 - q[1] * 50, r: 3 })));
+  };
+  const guardar = () => {
+    pintar();
+    const v = p.map(q => q.map(z => Math.round(z * 1000) / 1000));
+    corCambiar("color", xs, refs, { tonos: { [COR.porTono]: v.length ? v : null } });
+  };
+  const en = ev => { const r = svg.getBoundingClientRect(); return [limitar(((ev.clientX - r.left) / r.width * 208 - 4) / 200, 0, 0.999), limitar(1 - ((ev.clientY - r.top) / r.height * 108 - 4) / 50, -1, 1)]; };
+  const cerca = q => p.findIndex(z => Math.hypot((z[0] - q[0]) * 200, (z[1] - q[1]) * 50) < 7);
+  const libre = x => p.every(z => { const d = Math.abs(z[0] - x); return Math.min(d, 1 - d) >= 0.02; });
+  corArrastrar(svg, ev => {
+    const q = en(ev), i = cerca(q);
+    let punto = p[i];
+    if (!punto) {
+      if (p.length >= COLOR.MAX_PUNTOS || !libre(q[0])) return null;
+      // el primero lleva dos a cero a los lados: se toca ese color y no toda la rueda
+      if (!p.length) for (const d of [-0.12, 0.12]) p.push([(q[0] + d + 1) % 1, 0]);
+      punto = q; p.push(q); p.sort((a, b) => a[0] - b[0]);
+      guardar();
+    }
+    return (dx, dy, e) => {
+      const k = p.indexOf(punto), z = en(e), n = p.length;
+      if (k < 0) return;
+      const min = k > 0 ? p[k - 1][0] + 0.02 : n > 1 ? Math.max(0, p[n - 1][0] - 0.98) : 0, max = k + 1 < n ? p[k + 1][0] - 0.02 : n > 1 ? Math.min(0.999, p[0][0] + 0.98) : 0.999;
+      punto[0] = limitar(z[0], min, max); punto[1] = z[1];
+      guardar();
+    };
+  });
+  svg.addEventListener("dblclick", ev => { const i = cerca(en(ev)); if (i >= 0) { p.splice(i, 1); if (!p.some(q => q[1])) p = []; guardar(); } });
+  const que = insSelect([["tono", "El tono"], ["saturacion", "La saturación"], ["luz", "La luz"]], COR.porTono, v => { COR.porTono = v; p = leer(); pintar(); });
+  caja.append(insFila("Qué cambia", que), svg, insBoton("Quitar curva", () => { p = []; guardar(); }, { titulo: "Quita la curva que se ve" }));
+  caja.title = "Clic sobre un color: punto nuevo. Arriba, más; abajo, menos. Doble clic en un punto: quitarlo";
+  pintar();
+  return caja;
+}
+
 const COR_SONIDO = [["ruido", "Reducir ruido", 0, 100, 1], ["eq_graves", "Graves", -12, 12, 0.5], ["eq_medios", "Medios", -12, 12, 0.5],
   ["eq_agudos", "Agudos", -12, 12, 0.5], ["sibilancia", "Suavizar las eses", 0, 100, 1], ["compresor", "Igualar volumen", 0, 100, 1]];
 const COR_PRESETS = [["voz", "Voz clara"], ["viento", "Quitar viento"], ["ambiente", "Ambiente limpio"]];
@@ -582,6 +775,9 @@ function corPintarScope(lienzo, im) {
   else if (tipo === "histograma") for (const q of [0.25, 0.5, 0.75]) g.fillRect(Math.round(w * q), 0, 1, h);
   else for (const q of [0.25, 0.5, 0.75]) g.fillRect(0, Math.round(h * q), w, 1);
 }
+
+$(".lin-pantalla").addEventListener("click", corClicGotas, true);
+document.addEventListener("keydown", ev => { if (ev.key === "Escape" && COR.gotas) { ev.preventDefault(); ev.stopPropagation(); corSoltarGotas(); } }, true);
 
 // al plegar o desplegar la sección, el medidor se pinta si hace falta
 document.addEventListener("toggle", ev => { if (ev.target && ev.target.closest && ev.target.closest("#inspector")) corPedirPintado(); }, true);

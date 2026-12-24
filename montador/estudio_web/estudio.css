@@ -505,6 +505,13 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .cor-curva svg[data-canal="rojo"] .cor-linea { stroke: #ff7a70; }
 .cor-curva svg[data-canal="verde"] .cor-linea { stroke: #6fd67a; }
 .cor-curva svg[data-canal="azul"] .cor-linea { stroke: #7fa6ff; }
+/* las curvas por tonos: detrás, el color de cada sitio, muy oscuro para que la línea se lea */
+.cor-tonos svg { max-width: none; aspect-ratio: 208 / 108; background: linear-gradient(rgba(12, 12, 13, .62), rgba(12, 12, 13, .62)),
+  linear-gradient(90deg, #e33 2%, #ee3 18%, #3e3 34%, #3ee 50%, #33e 66%, #e3e 82%, #e33 98%); }
+.cor-rejilla.medio { stroke: rgba(255, 255, 255, .4); }
+.cor-muestra { flex: 0 0 18px; height: 18px; border-radius: var(--radio); }
+.cor-uno-cab { margin-top: 4px; }
+.lin-pantalla.gotas { cursor: crosshair; }
 .cor-curva circle { fill: #fff; stroke: #000; stroke-width: 1; vector-effect: non-scaling-stroke; cursor: move; }
 .lin-actual { color: var(--suave); font-family: var(--dato); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lin-pie { padding: 8px 16px; box-sizing: border-box; min-height: 0; overflow: auto;
