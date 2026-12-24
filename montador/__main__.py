@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 
-from . import (audio, banco, catalogo, color, edicion, elecciones, estudio, montaje, musica, narracion, optica, propuesta, proxies, proyecto, recuadro, render, revelado, rpc,
+from . import (audio, banco, catalogo, color, edicion, elecciones, encuadre, estudio, montaje, musica, narracion, optica, propuesta, proxies, proyecto, recuadro, render, revelado, rpc,
                voces, titulos, velocidad)
 
 
@@ -532,6 +532,39 @@ def cmd_trozo_optica(args):
     _editar(args, lambda d: edicion.optica(d, args.refs, cambios=cambios or None, quitar=args.quitar))
 
 
+def _args_encuadre(args):
+    cambios = {k: v for k in (*encuadre.RANGOS, "fondo") if (v := getattr(args, k)) is not None}
+    hasta = {k: v for k in encuadre.VISTA if (v := getattr(args, "hasta_" + k)) is not None}
+    if args.quieto and hasta:
+        raise edicion.ErrorEdicion("--quieto quita el movimiento: no va con --hasta-…")
+    if hasta or args.quieto:
+        cambios["hasta"] = hasta or None
+    if bool(cambios) == args.quitar:
+        raise edicion.ErrorEdicion("di qué cambiar (--escala, --x, --y, --giro, --fondo, --hasta-escala…, --quieto) o --quitar")
+    return {"cambios": cambios or None, "quitar": args.quitar}
+
+
+def _opciones_encuadre(q):
+    q.add_argument("refs", nargs="+", metavar="REF")
+    for k, ayuda in (("escala", "cuánto se amplía, de 100 a 400 %%"), ("x", "hacia los lados, de -100 (izquierda) a 100 (derecha)"),
+                     ("y", "en vertical, de -100 (arriba) a 100 (abajo)"), ("giro", "de -15 a 15 grados, como las agujas del reloj")):
+        q.add_argument("--" + k, type=float, metavar="N", help=ayuda)
+        if k in encuadre.VISTA:
+            q.add_argument("--hasta-" + k, type=float, metavar="N", help="lo mismo, al final: la imagen va despacio de un encuadre a otro")
+    q.add_argument("--fondo", choices=encuadre.FONDOS, help="lo que se ve donde no llega la imagen")
+    q.add_argument("--quieto", action="store_true", help="quita el movimiento")
+    q.add_argument("--quitar", action="store_true")
+
+
+def cmd_trozo_encuadre(args):
+    _editar(args, lambda d: edicion.encuadre(d, args.refs, **_args_encuadre(args)))
+
+
+def cmd_foto_encuadre(args):
+    sid, archivos = _fotos_de_refs(args.refs)
+    _editar(args, lambda d: edicion.foto_encuadre(d, sid, archivos, **_args_encuadre(args)))
+
+
 def _args_titulo(args):
     cambios = {k: v for k, v in (("texto", args.texto and args.texto.replace("\\n", "\n")), ("estilo", args.estilo), ("posicion", args.posicion),
                                  ("tam", args.tam), ("color", args.color and "#" + args.color.lstrip("#")), ("desde_s", args.desde), ("dura_s", args.dura)) if v is not None}
@@ -970,6 +1003,9 @@ def construir_parser():
     q.add_argument("--lente", type=float, metavar="N", help="de 0 a 100 (0 lo quita): endereza la curvatura del gran angular")
     q.add_argument("--quitar", action="store_true", help="quita las dos cosas")
     q.set_defaults(func=cmd_trozo_optica)
+    q = comun(st.add_parser("encuadre", help="ampliar, mover y girar la imagen, y pasar despacio de un encuadre a otro"))
+    _opciones_encuadre(q)
+    q.set_defaults(func=cmd_trozo_encuadre)
     q = comun(st.add_parser("titulo", help="un texto sobre la imagen del clip"))
     _opciones_titulo(q)
     q.set_defaults(func=cmd_trozo_titulo)
@@ -1049,6 +1085,9 @@ def construir_parser():
     q.add_argument("refs", nargs="+", metavar="REF")
     _opciones_color(q)
     q.set_defaults(func=cmd_foto_color)
+    q = comun(st.add_parser("encuadre", help="ampliar y mover la foto, y pasar despacio de un encuadre a otro"))
+    _opciones_encuadre(q)
+    q.set_defaults(func=cmd_foto_encuadre)
     q = comun(st.add_parser("titulo", help="un texto sobre la foto"))
     _opciones_titulo(q)
     q.set_defaults(func=cmd_foto_titulo)

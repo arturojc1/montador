@@ -62,14 +62,22 @@ function zonViendo(x) { return ZON.viendo && !!zonActivaDe(x); }
 
 // --- el dibujo en el visor -------------------------------------------------------------------------------------------------
 
+/** La matriz de una imagen encuadrada, con su zoom, en un visor como `caja`. */
+function zonEncuadre(x, caja) {
+  const t = COR.visto ? COR.visto.linea : x.ini, ef = efectoImagen(x, t), foto = x.tipo === "foto", o = insDe(x);
+  const lento = foto && !o.zoom && !(o.encuadre && o.encuadre.hasta) ? 1 + EFECTOS_CONST.ZOOM_POR_S * limitar(t - x.ini, 0, x.fin - x.ini) : 1;
+  return encMatriz(x, (ef && ef.u) || 0, ef && ef.z != null ? ef.z : lento, caja.width, caja.height);
+}
+
 /** Cómo pasar de la imagen que se ve (de 0 a 1) al visor, en px, con el zoom o el giro que tenga: {a, de, alto}. */
 function zonMarco(x) {
   const e = corDelante(x), caja = $(".lin-pantalla").getBoundingClientRect(), foto = x.tipo === "foto";
-  const w = (e && (e.videoWidth || e.naturalWidth)) || 768, h = (e && (e.videoHeight || e.naturalHeight)) || 432;
+  const enc = typeof encMatriz === "function" && (!!insDe(x).encuadre || yaEncuadrado(e)), af = foto && yaEncuadrado(e) ? encAspectoFoto(x.foto) || 4 / 3 : 0;
+  const w = af ? af * 1000 : (e && (e.videoWidth || e.naturalWidth)) || 768, h = af ? 1000 : (e && (e.videoHeight || e.naturalHeight)) || 432;
   const m = marcoImagen(w, h, foto ? null : insDe(x).aspecto);
   if (foto) m.esquina = 1;
-  const [fx, fy] = vistoDe(m), k = Math.min(caja.width / w, caja.height / h), tr = e ? getComputedStyle(e).transform : "";
-  const M = tr && tr !== "none" ? new DOMMatrix(tr) : new DOMMatrix(), inv = M.inverse();
+  const [fx, fy] = vistoDe(m), k = Math.min(caja.width / w, caja.height / h), tr = e && !enc ? getComputedStyle(e).transform : "";
+  const M = enc ? zonEncuadre(x, caja) : tr && tr !== "none" ? new DOMMatrix(tr) : new DOMMatrix(), inv = M.inverse();
   return {
     a: (u, v) => { const p = M.transformPoint({ x: (m.x + m.w * (0.5 + (u - 0.5) * fx) - w / 2) * k, y: (m.y + m.h * (0.5 + (v - 0.5) * fy) - h / 2) * k }); return [p.x + caja.width / 2, p.y + caja.height / 2]; },
     de: (cx, cy) => {

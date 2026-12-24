@@ -30,7 +30,7 @@ import tempfile
 import time
 
 from . import catalogo as cat
-from . import audio as mod_audio, color as mod_color, corregidos, elecciones, narracion as mod_narracion, optica as mod_optica, recuadro as mod_recuadro, titulos as mod_titulos, velocidad as mod_velocidad, propuesta, proyecto, voces
+from . import audio as mod_audio, color as mod_color, corregidos, elecciones, encuadre as mod_encuadre, narracion as mod_narracion, optica as mod_optica, recuadro as mod_recuadro, titulos as mod_titulos, velocidad as mod_velocidad, propuesta, proyecto, voces
 from .api import Api, ErrorApi
 from .revision import con_cerrojo
 
@@ -957,6 +957,8 @@ def dividir(d, ref, en_s):
         if original.get("rampa"):
             cambio["rampa"] = None
             avisos.append(f"{nombre}: la rampa era del clip entero; las dos mitades van a velocidad constante")
+        if original.get("encuadre"):
+            cambio["encuadre"] = encuadres()[0] or None
         if original.get("recuadro"):
             cambio["recuadro"] = mitades()[0] or None
         if narracion_detras():
@@ -967,6 +969,9 @@ def dividir(d, ref, en_s):
         """La voz en off que empieza pasado el corte, para la segunda mitad; None si se queda en la primera (y sigue sonando)."""
         n, corte = original.get("narracion"), (en_s - original["entrada_s"]) / mod_velocidad.de(original)
         return mod_narracion.limpio({**n, "desde_s": n["desde_s"] - corte}) if n and n.get("desde_s", 0) >= corte else None
+
+    def encuadres():
+        return mod_encuadre.partir(original["encuadre"], (en_s - original["entrada_s"]) / (original["salida_s"] - original["entrada_s"]))
 
     def mitades():
         v = mod_velocidad.de(original)
@@ -982,6 +987,8 @@ def dividir(d, ref, en_s):
                   "fundido_img_salida_s", "color", "audio", "optica", "velocidad"):
             if c in original:
                 nuevo[c] = original[c]
+        if original.get("encuadre") and (e := encuadres()[1]):
+            nuevo["encuadre"] = e
         if original.get("recuadro") and (r := mitades()[1]):
             nuevo["recuadro"] = r
         if (n := narracion_detras()):
@@ -1742,6 +1749,36 @@ def optica(d, refs, cambios=None, quitar=False):
     return _editar(d, refs, mutar)
 
 
+def _encuadre_nuevo(actual, cambios, quitar):
+    if (cambios is None) == (not quitar):
+        raise ErrorEdicion("encuadre: da una sola cosa: cambios o quitar")
+    if cambios is not None and not (isinstance(cambios, dict) and cambios):
+        raise ErrorEdicion("encuadre: los cambios deben ser un objeto {campo: valor}, no vacío")
+    try:
+        return {} if quitar else mod_encuadre.fundir(actual, cambios)
+    except ValueError as x:
+        raise ErrorEdicion(str(x)) from None
+
+
+def encuadre(d, refs, cambios=None, quitar=False):
+    """Ampliar, mover y girar la imagen de uno o varios clips, su fondo y el movimiento de un encuadre a otro (ver encuadre.py).
+    `cambios`: {campo: valor, o None para quitarlo}; `hasta` admite solo lo que cambia del encuadre final."""
+    def mutar(k, t, ctx, avisos):
+        e = _encuadre_nuevo(t.get("encuadre"), cambios, quitar)
+        return {"encuadre": e or None} if e or "encuadre" in t else None
+    return _editar(d, refs, mutar)
+
+
+def foto_encuadre(d, sid, archivos, cambios=None, quitar=False):
+    """Como `encuadre`, para una o varias fotos del segmento."""
+    def mutar(datos, idx):
+        for a in _fotos_de(d, sid, archivos, idx):
+            actual = dict(datos["efectos"].get(a) or {})
+            e = _encuadre_nuevo(actual.pop("encuadre", None), cambios, quitar)
+            datos["efectos"][a] = {**actual, "encuadre": e} if e else actual
+    return _editar_fotos(d, sid, mutar)
+
+
 def audio(d, refs, cambios=None, quitar=False, preset=None):
     """Corrección del sonido propio de uno o varios clips (ver audio.py). `cambios`: {campo: valor, o None para quitarlo};
     `preset`: uno de audio.PRESETS (sustituye lo que hubiera); `quitar`: todo fuera."""
@@ -1789,7 +1826,7 @@ def _efectos_visibles(x, foto=False):
             res["zoom_pct"] = x.get("zoom_pct", elecciones.ZOOM_PCT_DEFECTO)
     if x.get("sonido") == "ambiente":
         res["nivel_db"] = x.get("nivel_db", elecciones.NIVEL_DEFECTO_DB)
-    for k in ("fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "color", "audio", "optica", "velocidad", "rampa", "recuadro", "titulo", "narracion"):
+    for k in ("fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "color", "encuadre", "audio", "optica", "velocidad", "rampa", "recuadro", "titulo", "narracion"):
         if x.get(k):
             res[k] = x[k]
     if x.get("voz_frases"):

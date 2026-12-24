@@ -51,18 +51,23 @@ function recDibujar(c, x, t) {
   if (!REC.foto || REC.foto.id !== id) recPedir(id, m);
   // al mover el cabezal se queda el de antes hasta que llega el suyo; el de otro archivo, no
   if (!REC.foto || REC.foto.archivo !== m.archivo) return;
-  const { im, marco } = REC.foto, r = recDe(x), tm = x.toma, g = c.getContext("2d"), llena = escalaToma(tm);
+  const { im, marco } = REC.foto, r = recDe(x), tm = x.toma, g = c.getContext("2d"), enc = tm.encuadre && typeof encDeshacer === "function", llena = enc ? 1 : escalaToma(tm);
   const zoom = tm.zoom === "acercar" || tm.zoom === "alejar" ? 1 + (tm.zoom_pct || 8) / 100 : 1;
   const W = c.width / llena, H = c.height / llena, [x0, y0, w0, h0] = recSitio(r, marco.w / marco.h, zoom);
   const w = w0 * W, h = h0 * H, px = (c.width - W) / 2 + x0 * W, py = (c.height - H) / 2 + y0 * H;
   const radio = r.forma === "circulo" ? w / 2 : REC.RADIO * H, borde = r.borde === false ? 0 : REC.BORDE * H;
   const camino = d => { g.beginPath(); g.roundRect(px + d, py + d, w - 2 * d, h - 2 * d, Math.max(radio - d, 0)); };
   g.save();
+  if (enc) encDeshacer(g, x, limitar((t - x.ini) / (x.fin - x.ini), 0, 1), c.width, c.height);       // no se mueve con la imagen
   camino(0); g.clip();
   const k = Math.max(w / marco.w, h / marco.h), sw = w / k, sh = h / k;          // llena la forma, recortando lo que sobre
   g.drawImage(im, marco.x + (marco.w - sw) / 2, marco.y + (marco.h - sh) / 2, sw, sh, px, py, w, h);
   g.restore();
-  if (borde) { camino(borde / 2); g.lineWidth = borde; g.strokeStyle = "#fff"; g.stroke(); }
+  if (!borde) return;
+  g.save();
+  if (enc) encDeshacer(g, x, limitar((t - x.ini) / (x.fin - x.ini), 0, 1), c.width, c.height);
+  camino(borde / 2); g.lineWidth = borde; g.strokeStyle = "#fff"; g.stroke();
+  g.restore();
 }
 
 function recPedir(id, m) {

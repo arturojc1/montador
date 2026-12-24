@@ -9,7 +9,7 @@ Operaciones (op: args):
   linea: {}                    vista_foto: {fid} -> {"ruta": "vistas/<fid>.jpg"} (relativa al proyecto)
   picos: {audio: "audio/<f>.mp3"} -> {"picos": "audio/<f>.picos"} (los genera si faltan; ver picos.py)
   fotograma: {archivo, t_s?} -> {imagen: "data:image/jpeg;base64,…"}   (sin corregir; de un vídeo, en t_s del clip)
-  corregir: {archivo, entrada_s, salida_s, color?, audio?, optica?, velocidad?, rampa?, recuadro?, ligero?} -> {ruta, desde_s}   (la copia corregida; ver corregidos.py)
+  corregir: {archivo, entrada_s, salida_s, color?, audio?, optica?, velocidad?, rampa?, recuadro?, encuadre?, ligero?} -> {ruta, desde_s}   (la copia corregida; ver corregidos.py)
   titulo: {titulo} -> {imagen: "data:image/png;base64,…"}   (el texto sobre la imagen, transparente; ver titulos.py)
   luts: {} -> {luts: [nombre]}; lut: {nombre} -> {nombre, tabla}; lut_anadir: {nombre, texto} -> {nombre, luts}   (LUT .cube del proyecto)
             {archivo, color} -> {ruta}   (de una foto)
@@ -31,7 +31,7 @@ import re
 import subprocess
 import threading
 
-from . import catalogo, corregidos, elecciones, encadenado, subtitulos, titulos, fotos as mod_fotos, musica, picos as mod_picos, propuesta, proxies, proyecto, revision, voces
+from . import catalogo, corregidos, elecciones, encadenado, encuadre, subtitulos, titulos, fotos as mod_fotos, musica, picos as mod_picos, propuesta, proxies, proyecto, revision, voces
 
 MAX_PUNTOS_ENERGIA = 400
 _REVELANDO = threading.Lock()
@@ -45,7 +45,7 @@ REV_FRASES = ["frases.json"]
 OPS_CON_REV = ("guardar", "guardar_fotos", "frase", "tramo", "ajustar")   # aceptan rev_base y forzar
 
 ACCIONES_FOTOS = ("fotos_orden", "foto_estado", "foto_giro", "foto_final", "fotos_compases", "foto_zoom",
-                  "foto_fundido_imagen", "foto_color", "foto_titulo", "foto_narracion")
+                  "foto_fundido_imagen", "foto_color", "foto_encuadre", "foto_titulo", "foto_narracion")
 
 
 class ErrorApi(Exception):
@@ -604,7 +604,7 @@ class Api:
                                            "proxy_ligero": proxies.ruta_ligero(self.d, c) if c else None,
                                            **({"previo": antes} if antes else {}),
                                            **({"corregido": corregidos.estado(self.d, c, tm, antes and (idx.get(antes["archivo"]), antes))}
-                                              if c and (antes or tm.get("color") or tm.get("audio") or tm.get("optica") or tm.get("velocidad") or tm.get("rampa") or tm.get("recuadro")) else {}),
+                                              if c and (antes or tm.get("color") or tm.get("audio") or tm.get("optica") or tm.get("velocidad") or tm.get("rampa") or tm.get("recuadro") or tm.get("encuadre")) else {}),
                                            **({"revelado": c["revelado"]} if c.get("revelado") else {}),
                                            "aspecto": proxies.aspecto(c), "hoja": self._hoja(c),
                                            "duracion_clip_s": c.get("duracion_s"),
@@ -626,8 +626,9 @@ class Api:
                                            "dur_s": f["dur_s"], "giro": f.get("giro", 0),
                                            **EFECTOS_FOTO_POR_DEFECTO, **{k: f[k] for k in elecciones.IMAGEN if k in f},
                                            "final": f["archivo"] == datos.get("final"),
-                                           **({"corregida": corregidos.estado_foto(self.d, c["id"], f["color"])}
-                                              if f.get("color") and c.get("id") else {}),
+                                           **({"aspecto": mod_fotos.aspecto(c["ruta"])} if (f.get("encuadre") or f.get("giro")) and c.get("ruta") else {}),
+                                           **({"corregida": corregidos.estado_foto(self.d, c["id"], f.get("color"), corregidos.fondo_foto(f))}
+                                              if c.get("id") and (f.get("color") or corregidos.fondo_foto(f) is not None) else {}),
                                            **self._voz_en_off(f),
                                            "descripcion": c.get("descripcion", ""),
                                            "hoja": cel["hoja"] if cel else None,
@@ -691,11 +692,13 @@ class Api:
         try:
             if e.get("tipo") == "foto":
                 self.vista_foto(e["id"])
-                r = corregidos.hacer_foto(self.d, e["id"], t.get("color"))
+                if malo := encuadre.invalido(a.get("encuadre") or {}):
+                    raise ErrorApi(malo)
+                r = corregidos.hacer_foto(self.d, e["id"], t.get("color"), corregidos.fondo_foto(a))
             else:
                 if not (_num(a.get("entrada_s")) and _num(a.get("salida_s")) and 0 <= a["entrada_s"] < a["salida_s"]):
                     raise ErrorApi("entrada_s y salida_s deben ser el rango de la toma")
-                t.update({k: a[k] for k in ("encadenado_s", "zoom", "zoom_pct", "recuadro") if a.get(k)})
+                t.update({k: a[k] for k in ("encadenado_s", "zoom", "zoom_pct", "recuadro", "encuadre") if a.get(k)})
                 previo = self._previo(a["previo"]) if a.get("previo") and encadenado.de(t) else None
                 if malo := elecciones._sonido_invalido(t):
                     raise ErrorApi(malo)
@@ -1087,6 +1090,8 @@ class Api:
             r = edicion.subtitulos(self.d, a.get("on"))
         elif accion == "optica":
             r = edicion.optica(self.d, refs, cambios=a.get("cambios"), quitar=bool(a.get("quitar")))
+        elif accion == "encuadre":
+            r = edicion.encuadre(self.d, refs, cambios=a.get("cambios"), quitar=bool(a.get("quitar")))
         elif accion == "velocidad":
             r = edicion.velocidad(self.d, refs, a.get("v"), rango=bool(a.get("rango")))
         elif accion == "rampa":
@@ -1133,7 +1138,7 @@ class Api:
             return edicion.foto_estado(self.d, sid, archivo, a["elegida"])
         if accion == "foto_giro":
             return edicion.foto_girar(self.d, sid, archivo, a.get("grados"))
-        if accion in ("foto_zoom", "foto_fundido_imagen", "foto_color", "foto_titulo", "foto_narracion"):
+        if accion in ("foto_zoom", "foto_fundido_imagen", "foto_color", "foto_encuadre", "foto_titulo", "foto_narracion"):
             # varias fotos del mismo segmento en un solo cambio: `archivos`, o todas las refs <sid>/<archivo>
             archivos = a.get("archivos")
             if archivos is None and len(refs) > 1:
@@ -1149,6 +1154,8 @@ class Api:
                 return edicion.foto_narracion(self.d, sid, archivos, cambios=a.get("cambios"), quitar=bool(a.get("quitar")))
             if accion == "foto_titulo":
                 return edicion.foto_titulo(self.d, sid, archivos, cambios=a.get("cambios"), quitar=bool(a.get("quitar")))
+            if accion == "foto_encuadre":
+                return edicion.foto_encuadre(self.d, sid, archivos, cambios=a.get("cambios"), quitar=bool(a.get("quitar")))
             if accion == "foto_color":
                 return edicion.foto_color(self.d, sid, archivos, **self._args_color(a))
             return edicion.foto_fundido_imagen(self.d, sid, archivos, entrada_s=a.get("entrada_s"),

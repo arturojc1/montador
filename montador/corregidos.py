@@ -14,7 +14,7 @@ import tempfile
 import threading
 import time
 
-from . import audio, catalogo, color, elecciones, encadenado, optica, proxies, recuadro, render, velocidad
+from . import audio, catalogo, color, elecciones, encadenado, encuadre, optica, proxies, recuadro, render, velocidad
 
 VERSION = 3
 MAX_CAUDAL = "4M"         # tope de las copias: el grano no se comprime, y sin tope cuesta el quíntuple de reproducir
@@ -22,12 +22,16 @@ CARPETA = os.path.join(".cache", "corregidos")
 TOPE_BYTES = 2 * 1024 ** 3
 FOTOGRAMA_LADO = 768
 PROXY_W, PROXY_H = 768, 432
+ENCUADRADA, CON_FONDO = "-encuadrada", "-fondo"      # en el nombre de las copias que ya llevan puesto el encuadre, o el fondo de una foto
 _CERROJO = threading.Lock()
 
 
 def _correccion(t):
     """{color, audio, optica, velocidad, rampa} de la toma o foto que cambian algo, o {}."""
     res = {k: c for k, mod in (("color", color), ("audio", audio), ("optica", optica)) if t.get(k) and (c := mod.limpio(t[k]))}
+    e = encuadre.limpio(t.get("encuadre"))
+    if e.get("fondo") == "difuminado":
+        res["fondo"] = "difuminado"
     # la rampa depende de dónde empieza y acaba la toma
     return {**res, **({"velocidad": v} if (v := velocidad.de(t)) != 1 else {}),
             **({"rampa": {**t["rampa"], "entrada_s": t["entrada_s"], "salida_s": t["salida_s"]}} if t.get("rampa") else {})}
@@ -69,6 +73,11 @@ def _visto(pw, ph, esquina):
     return (1.0, 1.0) if esquina == 1 else (min(1.0, ph * 16 / 9 / pw), min(1.0, pw * 9 / 16 / ph))
 
 
+def _aspecto(e):
+    w, h = proxies.dimensiones(e)
+    return w / h if w and h else 16 / 9
+
+
 def _origen(d, e, ligero):
     return (proxies.ruta_ligero(d, e) if ligero else None) or elecciones._proxy(d, e)
 
@@ -77,7 +86,7 @@ def _llena(e):
     """Cuánto amplía la página el proxy del clip para llenar el cuadro (como `escalaToma`)."""
     w, h = proxies.dimensiones(e)
     a = w / h if w and h else 16 / 9
-    return (16 / 9) / a if render.HORIZONTAL_MIN <= a < 16 / 9 - 0.02 else 1.0
+    return max((16 / 9) / a, a / (16 / 9)) if a >= render.HORIZONTAL_MIN and abs(a - 16 / 9) >= 0.02 else 1.0
 
 
 def _encadenado(d, e, toma, previo, ligero):
@@ -91,9 +100,21 @@ def _encadenado(d, e, toma, previo, ligero):
     if not origen:
         return {}
     copia = plan(d, ep, p, ligero)
+    en, sale = encuadre.limpio(toma.get("encuadre")), encuadre.limpio(p.get("encuadre"))
+    if en or sale:
+        # cada una con su encuadre: las dos van ya encuadradas en la copia
+        z = encadenado.escala(p, toma)
+        return {"encuadre": _encuadre(toma, en), "encadenado": {
+            "s": s, "entrada_s": toma["entrada_s"], "salida_s": p["salida_s"], "negro": bool(p.get("fundido_img_salida_s")), "escala": round(z, 4),
+            "encuadre": None if copia and copia["correccion"].get("encuadre") else encuadre.final(sale), "cola": copia["rel"] if copia else _huella(d, origen, None)}}
     return {"encadenado": {"s": s, "entrada_s": toma["entrada_s"], "salida_s": p["salida_s"], "negro": bool(p.get("fundido_img_salida_s")),
                            "escala": round(encadenado.escala(p, toma, _llena(ep), _llena(e)), 4),
                            "cola": copia["rel"] if copia else _huella(d, origen, None)}}
+
+
+def _encuadre(toma, e):
+    """Lo que define el encuadre cuando va dentro de la copia: él y el rato en que se mueve."""
+    return {"e": e, "entrada_s": toma["entrada_s"], "salida_s": toma["salida_s"]}
 
 
 _CATALOGO = {}
@@ -129,7 +150,8 @@ def _recuadro(d, toma, ligero):
         if not origen:
             return {}
         h = _huella(d, origen, None)
-    return {"recuadro": {"r": r, "origen": origen, "huella": h, "entrada_s": toma["entrada_s"], "salida_s": toma["salida_s"],
+    en = encuadre.limpio(toma.get("encuadre"))         # el recuadro no se mueve con la imagen: el encuadre va ya en la copia
+    return {**({"encuadre": _encuadre(toma, en)} if en else {}), "recuadro": {"r": r, "origen": origen, "huella": h, "entrada_s": toma["entrada_s"], "salida_s": toma["salida_s"],
                          "zoom": round(recuadro.zoom_maximo(toma), 4)}}
 
 
@@ -143,7 +165,8 @@ def plan(d, e, toma, ligero=False, previo=None):
     a, b = optica.ventana(toma["entrada_s"], toma["salida_s"], e.get("duracion_s"), velocidad.de(toma))
     lut = _huella_lut(d, cor.get("color"))
     h = _huella(d, origen, [a, b, cor, *([lut] if lut else [])])
-    return {"rel": os.path.join(CARPETA, h + ".mp4"), "desde_s": a, "hasta_s": b, "origen": origen, "correccion": cor}
+    # la página lo ve en el nombre: lo que ya va encuadrado no se vuelve a encuadrar
+    return {"rel": os.path.join(CARPETA, h + (ENCUADRADA if cor.get("encuadre") else "") + ".mp4"), "desde_s": a, "hasta_s": b, "origen": origen, "correccion": cor}
 
 
 def _usar(ruta):
@@ -221,10 +244,10 @@ def hacer(d, e, toma, ligero=False, previo=None):
                 if cola or cor.get("recuadro"):
                     v, grafo, mas = cor.get("velocidad", 1), [f"[0:v:0]{','.join([*vf, f'fps={render.FPS}'])},setsar=1[p]"], []
                     if cor.get("recuadro"):
-                        mas, g = _con_recuadro(d, e, cor["recuadro"], 2 if cola else 1, p["desde_s"], v, es_ligero, trf)
+                        mas, g = _con_recuadro(d, e, cor["recuadro"], 2 if cola else 1, p["desde_s"], v, es_ligero, trf, bool(cor.get("encuadre")))
                         grafo.append(g)
                     if cola:
-                        grafo.append(_con_cola("q" if mas else "p", enc, (enc["entrada_s"] - p["desde_s"]) / v, cola[1], es_ligero))
+                        grafo.append(_con_cola("q" if mas else "p", enc, (enc["entrada_s"] - p["desde_s"]) / v, cola[1], es_ligero, previo[0]))
                     imagen = [*(cola[0] if cola else []), *mas, "-filter_complex", ";".join(grafo), "-map", "[v]" if cola else "[q]"]
                 else:
                     imagen = ["-map", "0:v:0", *(["-vf", ",".join(vf)] if vf else [])]
@@ -250,11 +273,12 @@ def _entrada_cola(d, enc, ep, p, ligero):
              "-i", os.path.join(d, copia["ruta"] if copia else _origen(d, ep, ligero))], antes)
 
 
-def _con_recuadro(d, e, rec, k, desde_s, v, ligero, borrar):
+def _con_recuadro(d, e, rec, k, desde_s, v, ligero, borrar, encuadrada=False):
     """(argumentos de entrada, grafo de [p] a [q]) del recuadro de una copia que empieza en el segundo `desde_s` del clip `e`."""
     r = rec["r"]
     W, H = (proxies.LIGERO_W, proxies.LIGERO_H) if ligero else (PROXY_W, PROXY_H)
-    w, h = W / _llena(e), H / _llena(e)              # lo que se verá del proxy cuando la página llene el cuadro con él
+    llena = 1.0 if encuadrada else _llena(e)
+    w, h = W / llena, H / llena              # lo que se verá del proxy cuando la página llene el cuadro con él
     er = _del_catalogo(d, r["archivo"])
     ruta, recorte, queda = os.path.join(d, rec["origen"]), "", None
     if er.get("tipo") == "foto":
@@ -269,13 +293,17 @@ def _con_recuadro(d, e, rec, k, desde_s, v, ligero, borrar):
                           "" if er.get("tipo") == "foto" else None, recorte)
 
 
-def _con_cola(base, enc, desde_s, antes, ligero):
+def _con_cola(base, enc, desde_s, antes, ligero, ep=None):
     """El grafo de la copia de una toma que se funde con la anterior: la cola encima de [base] desde su entrada, en [v]."""
     W, H = (proxies.LIGERO_W, proxies.LIGERO_H) if ligero else (PROXY_W, PROXY_H)
     n = max(1, int(enc["s"] * render.FPS + 0.5))
     w, h = (round(x * enc["escala"] / 2) * 2 for x in (W, H))
+    coloca = ""
+    if enc.get("encuadre") is not None:              # la anterior, encuadrada como acaba
+        e, (pw, ph, _) = enc["encuadre"], _marco(ep, W, H)
+        coloca = ",".join([*([f"crop={pw}:{ph}"] if (pw, ph) != (W, H) else []), *encuadre.filtros(e, _aspecto(ep), pw, ph, W, H, i=1)]) + ","
     return (f"[1:v:0]fps={render.FPS},tpad=stop_mode=clone:stop_duration=2,trim=start_frame={antes}:end_frame={antes + n},setpts=PTS-STARTPTS,"
-            f"scale={w}:{h},crop={min(w, W)}:{min(h, H)},pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
+            f"{coloca}scale={w}:{h},crop={min(w, W)}:{min(h, H)},pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
             f"{',lutyuv=y=16:u=128:v=128' if enc['negro'] else ''}[c];" + encadenado.mezcla(base, "c", n, desde_s) + "[v]")
 
 
@@ -290,7 +318,8 @@ def _filtros_video(d, e, cor, desde_s, entrada, ligero, borrar):
     r = cor.get("rampa")
     rampa = ({k: r[k] for k in ("forma", "cantidad") if k in r}, r["entrada_s"] - desde_s, (r["salida_s"] - r["entrada_s"]) / v) if r else None
     ritmo = [x for y in velocidad.filtros_video(v, render.FPS, render.FPS, rampa) for x in y] if v != 1 or r else []
-    if color.mira_delante(cor.get("color")) and not ritmo:
+    en = cor.get("encuadre")
+    if (color.mira_delante(cor.get("color")) or en) and not ritmo:
         ritmo = [f"fps={render.FPS}"]
     antes = recorte + ritmo + optica.filtros_lente(o)
     vf = list(antes)
@@ -298,36 +327,59 @@ def _filtros_video(d, e, cor, desde_s, entrada, ligero, borrar):
         borrar.append(optica.medir(entrada, antes, tempfile.gettempdir(), ("-threads", "2")))
         vf.append(optica.filtro_mover(o, borrar[-1], pw, render.FPS))
     vf += color.filtros(color.con_lut(d, cor.get("color")), ph, esquina, _visto(pw, ph, esquina))
+    if en:
+        dura = (en["salida_s"] - en["entrada_s"]) / v
+        avance = f"((in-1)/{render.FPS}-{(en['entrada_s'] - desde_s) / v:.4f})/{dura:.4f}"
+        return vf + encuadre.filtros(en["e"], _aspecto(e), pw, ph, W, H, avance)
+    if cor.get("fondo") and recorte:
+        return vf + [encuadre.difuminado(pw, ph, W, H)]
     return (vf + [f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black"] if recorte else vf) if vf else []
 
 
 # --- fotos ----------------------------------------------------------------------------------------------------------------
 
-def plan_foto(d, fid, c):
-    """Ruta relativa de la vista corregida de la foto `fid` (su vista tiene que existir); None sin corrección."""
+def fondo_foto(f):
+    """El giro (grados) con el que hay que poner el fondo difuminado a la foto `f`; None si no lo lleva."""
+    return f.get("giro") or 0 if encuadre.limpio(f.get("encuadre")).get("fondo") == "difuminado" else None
+
+
+def plan_foto(d, fid, c, fondo=None):
+    """Ruta relativa de la vista corregida de la foto `fid` (su vista tiene que existir); None sin corrección. Con `fondo` (ver fondo_foto) es
+    un cuadro entero, con la foto ya girada."""
     c = color.limpio(c) if c else {}
     vista = os.path.join("vistas", fid + ".jpg")
-    if not c or not os.path.isfile(os.path.join(d, vista)):
+    if not (c or fondo is not None) or not os.path.isfile(os.path.join(d, vista)):
         return None
     lut = _huella_lut(d, c)
-    return os.path.join(CARPETA, _huella(d, vista, [c, *([lut] if lut else [])]) + ".jpg")
+    return os.path.join(CARPETA, _huella(d, vista, [c, *([lut] if lut else []), *([["fondo", fondo]] if fondo is not None else [])])
+                        + (CON_FONDO if fondo is not None else "") + ".jpg")
 
 
-def estado_foto(d, fid, c):
-    rel = plan_foto(d, fid, c)
+def estado_foto(d, fid, c, fondo=None):
+    rel = plan_foto(d, fid, c, fondo)
     return rel if rel and _usar(os.path.join(d, rel)) else None
 
 
-def hacer_foto(d, fid, c):
+def hacer_foto(d, fid, c, fondo=None):
     """La vista corregida de la foto, hecha si falta: {ruta} o None sin corrección."""
-    rel = plan_foto(d, fid, c)
+    from . import fotos
+    rel = plan_foto(d, fid, c, fondo)
     if rel is None:
         return None
     destino = os.path.join(d, rel)
     with _CERROJO:
         if not _usar(destino):
-            _ffmpeg(destino, ["-i", os.path.join(d, "vistas", fid + ".jpg"), "-frames:v", "1", "-vf",
-                              ",".join(color.filtros_foto(color.con_lut(d, color.limpio(c)), 900) + ["format=yuvj420p"]), "-q:v", "3", "-update", "1"])
+            vista = os.path.join(d, "vistas", fid + ".jpg")
+            detras = []
+            if fondo is not None:
+                w, h = render.dimensiones(vista)
+                w, h = (h, w) if fondo % 180 else (w, h)
+                k = min(1920 / w, 1080 / h)
+                pw, ph = (round(x * k / 2) * 2 for x in (w, h))
+                detras = [*([fotos.GIRO[fondo].rstrip(",")] if fondo else []), f"scale={pw}:{ph}:flags=lanczos,setsar=1,format=gbrp",
+                          *([encuadre.difuminado(pw, ph, 1920, 1080, rgb=True)] if (pw, ph) != (1920, 1080) else [])]
+            _ffmpeg(destino, ["-i", vista, "-frames:v", "1", "-vf",
+                              ",".join((color.filtros_foto(color.con_lut(d, color.limpio(c)), 900) if c else []) + detras + ["format=yuvj420p"]), "-q:v", "3", "-update", "1"])
             _podar(os.path.dirname(destino), destino)
     return {"ruta": rel}
 

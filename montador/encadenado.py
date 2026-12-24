@@ -11,7 +11,7 @@ from . import velocidad
 
 MAX_S = 1.0          # cabe en el margen con el que se miran los clips estabilizados (optica.MARGEN_S)
 ZOOM_PCT = 8.0       # elecciones.ZOOM_PCT_DEFECTO
-DEL_ANTERIOR = ("archivo", "entrada_s", "salida_s", "color", "audio", "optica", "velocidad", "rampa", "zoom", "zoom_pct", "fundido_img_salida_s",
+DEL_ANTERIOR = ("archivo", "entrada_s", "salida_s", "color", "audio", "optica", "velocidad", "rampa", "zoom", "zoom_pct", "encuadre", "fundido_img_salida_s",
                 "recuadro")
 
 

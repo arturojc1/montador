@@ -454,6 +454,13 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .lin-zona circle { fill: #fff; stroke: rgba(0, 0, 0, .6); stroke-width: 1.5; pointer-events: all; cursor: move; touch-action: none; }
 .lin-zona circle[data-asa=ancho], .lin-zona circle[data-asa=alto] { cursor: grab; }
 .lin-zona .giro { fill: #3a3a3a; stroke: #fff; cursor: grab; }
+/* la imagen que se coloca arrastrando: una rejilla de tercios, del tamaño del cuadro */
+.lin-encuadre { position: absolute; left: 50%; top: 50%; height: min(100cqh, 56.25cqw); aspect-ratio: 16 / 9; transform: translate(-50%, -50%); z-index: 4; cursor: grab; touch-action: none;
+  --hilo: rgba(255, 255, 255, .55); --sombra: rgba(0, 0, 0, .35);
+  background: linear-gradient(90deg, transparent calc(100% / 3 - 1px), var(--sombra) 0 calc(100% / 3), var(--hilo) 0 calc(100% / 3 + 1px), transparent 0 calc(200% / 3 - 1px), var(--sombra) 0 calc(200% / 3), var(--hilo) 0 calc(200% / 3 + 1px), transparent 0),
+    linear-gradient(transparent calc(100% / 3 - 1px), var(--sombra) 0 calc(100% / 3), var(--hilo) 0 calc(100% / 3 + 1px), transparent 0 calc(200% / 3 - 1px), var(--sombra) 0 calc(200% / 3), var(--hilo) 0 calc(200% / 3 + 1px), transparent 0); }
+.lin-encuadre[hidden] { display: none; }
+.lin-encuadre:active { cursor: grabbing; }
 .lin-pantalla { container-type: size; }
 /* el recuadro 16:9 de la imagen dentro del visor; el subtítulo, con las medidas del estilo «subtitulo» de titulos.py (54 de 1080 de alto) */
 .lin-cuadro { --alto: min(100cqh, 56.25cqw); position: absolute; left: 50%; top: 50%; width: calc(var(--alto) * 16 / 9); height: var(--alto); transform: translate(-50%, -50%); z-index: 2; pointer-events: none; }

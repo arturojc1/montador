@@ -27,7 +27,10 @@ const COR = {
 /** La petición de la copia que le falta a un elemento, o null si no le falta ninguna. */
 function corPeticion(x) {
   const d = insDe(x);
-  if (x.tipo === "foto") return d.id && d.color && !d.corregida && !d.local ? { archivo: d.archivo, color: d.color } : null;
+  if (x.tipo === "foto") {
+    const fondo = d.encuadre && d.encuadre.fondo === "difuminado";
+    return d.id && (d.color || fondo) && !d.corregida && !d.local ? { archivo: d.archivo, ...(d.color ? { color: d.color } : {}), ...(fondo ? { encuadre: { fondo: "difuminado" }, giro: d.giro || 0 } : {}) } : null;
+  }
   const c = d.corregido, ligero = CAL.actual === "ligera";
   if (!c || c.local || !d.proxy || c[ligero ? "ligera" : "normal"]) return null;
   const p = { archivo: d.archivo, entrada_s: d.entrada_s, salida_s: d.salida_s, ligero };
@@ -37,6 +40,7 @@ function corPeticion(x) {
   if (d.velocidad) p.velocidad = d.velocidad;
   if (d.rampa) p.rampa = d.rampa;
   if (d.recuadro) p.recuadro = d.recuadro;
+  if (d.encuadre) p.encuadre = d.encuadre;
   if (d.previo) Object.assign(p, { previo: d.previo, encadenado_s: d.encadenado_s });
   if (d.previo || d.recuadro) Object.assign(p, { zoom: d.zoom, zoom_pct: d.zoom_pct });
   return p;
@@ -91,6 +95,7 @@ function corAlPintar(x, t) {
   const c = corLienzo();
   if (!c) return;
   if (typeof zonPintar === "function") zonPintar(L.jugando ? null : x);
+  if (typeof encPintar === "function") encPintar(L.jugando ? null : x);
   if (L.jugando) { if (!c.hidden) c.hidden = true; COR.visto = null; if (COR.gotas) corSoltarGotas(); return; }
   const d = x && insDe(x), hay = x && (x.tipo === "foto" ? d.id : d.proxy);
   const seg_ = hay && x.tipo !== "foto" ? Math.round(segundoVisto(x, t) * 1000) / 1000 : null;
@@ -105,7 +110,7 @@ function corDelante(x) { return x.tipo === "foto" ? $("#lin-foto") : L.delante; 
 function corAlDia(x) {
   const e = corDelante(x), d = insDe(x);
   if (!e) return false;
-  if (x.tipo === "foto") return !(d.color && !d.corregida) && e.complete !== false;
+  if (x.tipo === "foto") return !((d.color || (d.encuadre && d.encuadre.fondo === "difuminado")) && !d.corregida) && e.complete !== false;
   const m = medioDe(d);
   return !m.falta && !L.cambio && !e.seeking && e.dataset.src === url(rutaMedio(m.ruta));
 }
@@ -141,10 +146,17 @@ function corPintar() {
     c.getContext("2d").putImageData(sal, 0, 0);
     if (!COR.sinCorregir && !corVerDe(v.x) && typeof recDibujar === "function") recDibujar(c, v.x, v.linea);
     const e = corDelante(v.x);
-    c.style.transform = e ? e.style.transform : "";
+    // el fotograma viene sin encuadrar, aunque lo de debajo ya lo esté
+    c.style.transform = insDe(v.x).encuadre || yaEncuadrado(e) ? corTransforma(v.x, v.linea) : e ? e.style.transform : "";
     c.hidden = false;
   }
   if (corScopeVisible()) corPintarScope(corScope(), sal);
+}
+
+/** Cómo se coloca la imagen sin corregir de `x` en el segundo `t` de la Línea. */
+function corTransforma(x, t) {
+  const ef = efectoImagen(x, t);
+  return x.tipo === "foto" ? transformFoto(x, t, ef, true) : transformVideo(x, ef);
 }
 
 /** El fotograma `ent` con la corrección del elemento a la vista: gran angular, color y viñeta, solo donde hay imagen. */
@@ -242,16 +254,17 @@ function fundirSonido(a, cambios) {
 
 /** Aplica el cambio a lo que hay en memoria (el fotograma cambia al momento) y devuelve cómo deshacerlo. */
 function corLocal(campo, refs, cambios) {
-  const fundir = campo === "color" ? fundirColor : fundirSonido, antes = [];
+  const fundir = campo === "color" ? fundirColor : campo === "encuadre" ? encFundir : fundirSonido, antes = [];
   for (const x of L.items) {
     if (!refs.includes(refDe(x))) continue;
     const d = insDe(x);
-    antes.push([d, { color: d.color, audio: d.audio, optica: d.optica, corregido: d.corregido, corregida: d.corregida, local: d.local }]);
+    antes.push([d, { color: d.color, audio: d.audio, optica: d.optica, encuadre: d.encuadre, corregido: d.corregido, corregida: d.corregida, local: d.local }]);
     const c = fundir(d[campo], cambios);
     if (Object.keys(c).length) d[campo] = c; else delete d[campo];
     // la copia que hubiera ya no vale; la nueva se pide cuando esté guardado
+    if (campo === "encuadre" && !encRehace(x, antes[antes.length - 1][1].encuadre)) continue;          // solo se mueve: vale la misma
     if (x.tipo === "foto") { delete d.corregida; d.local = true; }
-    else if (d.color || d.audio || d.optica || d.velocidad || d.rampa || d.recuadro || d.previo) d.corregido = { normal: null, ligera: null, desde_s: 0, local: true };
+    else if (d.color || d.audio || d.optica || d.velocidad || d.rampa || d.recuadro || d.previo || d.encuadre) d.corregido = { normal: null, ligera: null, desde_s: 0, local: true };
     else delete d.corregido;
   }
   if (!L.jugando) pintarLinea();
@@ -265,13 +278,14 @@ function corLocal(campo, refs, cambios) {
 function corCambiar(campo, xs, refs, cambios) {
   const f = INS.campos[campo], sigue = f && f.sucio && f.refs.join("|") === refs.join("|");
   const todo = sigue ? { ...f.valor, ...cambios } : { ...cambios };
-  for (const k of ["ruedas", "curvas", "tonos"]) if (sigue && f.valor[k] && cambios[k]) todo[k] = { ...f.valor[k], ...cambios[k] };
+  for (const k of ["ruedas", "curvas", "tonos", "hasta"]) if (sigue && f.valor[k] && cambios[k]) todo[k] = { ...f.valor[k], ...cambios[k] };
   const restaurar = corLocal(campo, refs, cambios);
   if (campo !== "audio") corVer(xs);
   insProgramar(campo, todo, refs, v => corCuerpos(campo, xs, { cambios: v }), restaurar);
 }
 
 function corCuerpos(campo, xs, resto) {
+  if (campo === "encuadre") return insCuerpos(xs, r => ({ accion: "encuadre", refs: r, ...resto }), (sid, archivos) => ({ accion: "foto_encuadre", sid, archivos, ...resto }));
   return campo !== "color" ? [{ accion: campo, refs: xs.map(refDe), ...resto }]
     : insCuerpos(xs, r => ({ accion: "color", refs: r, ...resto }), (sid, archivos) => ({ accion: "foto_color", sid, archivos, ...resto }));
 }
@@ -301,13 +315,13 @@ const COR_AYUDAS = {
 };
 
 /** Un deslizador que parte de cero (doble clic: vuelve a él). */
-function corRango(campo, xs, refs, clave, etiqueta, { min, max, paso, texto = textoSigno, neutro = 0, ayuda, hacer }) {
-  const r = ins("input", "ins-rango"), t = ins("span", "ins-valor"), de = x => (insDe(x)[campo] || {})[clave] ?? neutro;
+function corRango(campo, xs, refs, clave, etiqueta, { min, max, paso, texto = textoSigno, neutro = 0, ayuda, hacer, leer, cambiar }) {
+  const r = ins("input", "ins-rango"), t = ins("span", "ins-valor"), de = leer || (x => (insDe(x)[campo] || {})[clave] ?? neutro);
   const comun = insComun(xs, de);
   r.type = "range"; r.min = String(min); r.max = String(max); r.step = String(paso);
   r.value = String(de(xs[0])); t.textContent = comun === undefined ? "Varios" : texto(comun);
   r.setAttribute("aria-label", etiqueta);
-  const poner = v => { r.value = String(v); t.textContent = texto(v); corCambiar(campo, xs, refs, hacer ? hacer(v) : { [clave]: v || null }); };
+  const poner = v => { r.value = String(v); t.textContent = texto(v); if (cambiar) cambiar(v); else corCambiar(campo, xs, refs, hacer ? hacer(v) : { [clave]: v || null }); };
   r.addEventListener("input", () => poner(Number(r.value)));
   const f = insFila(etiqueta, r, t);
   f.title = (ayuda ? `${ayuda}. ` : "") + "Doble clic: valor de partida";

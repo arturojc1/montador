@@ -18,7 +18,7 @@ import subprocess
 import sys
 import tempfile
 
-from . import audio, color, elecciones, encadenado, narracion, optica, recuadro, revelado, titulos, velocidad
+from . import audio, color, elecciones, encadenado, encuadre, narracion, optica, recuadro, revelado, titulos, velocidad
 
 FPS = 25
 DUCK_DB = -14.0
@@ -498,11 +498,12 @@ def colas(tomas, frames_tomas):
     return [encadenado.fotogramas(tomas[i + 1], frames_tomas[i + 1], FPS) if i + 1 < len(tomas) else 0 for i in range(len(tomas))]
 
 
-def _cadena_video(i, w, h, frames, W, H, luz=False, realce=None, efectos=(), correccion=None, lente=(), mover=None, desde=0, ritmo=None, revela=()):
+def _cadena_video(i, w, h, frames, W, H, luz=False, realce=None, efectos=(), correccion=None, lente=(), mover=None, desde=0, ritmo=None, revela=(), encuadra=None):
     """[i:v] -> [v{i}]: la toma encajada en W×H a 25 fps, con su óptica, su luz, su corrección de color, su realce y sus efectos.
     `lente`: los filtros que la enderezan; `mover`: el que la estabiliza, con `desde` fotogramas de más por delante (los que
     necesita para suavizar), que se quitan. `ritmo`: los filtros de su velocidad, (antes, después) de darle tamaño. `revela`: los que
-    la pasan a color normal (revelado.py), que van lo primero después de darle tamaño."""
+    la pasan a color normal (revelado.py), que van lo primero después de darle tamaño. `encuadra`: (su encuadre, los px a los que se prepara la
+    imagen entera, cuánto es eso respecto a como sale sin encuadrar, la expresión de lo que se lleva del clip), o None (ver encuadre.py)."""
     etalonaje = "".join("," + x for x in color.filtros(correccion, H))
     antes, mezcla = ritmo or ([f"fps={FPS}"], [])
     corte = ["tpad=stop_mode=clone:stop_duration=2", f"trim=end_frame={frames}", "setpts=PTS-STARTPTS"]
@@ -511,7 +512,13 @@ def _cadena_video(i, w, h, frames, W, H, luz=False, realce=None, efectos=(), cor
     op = "".join("," + x for x in [*revela, *mezcla, *(corte if mezcla and not mover else ()), *lente, *([mover, "tpad=stop_mode=clone:stop_duration=2", f"trim=start_frame={desde}:end_frame={desde + frames}",
                                               "setpts=PTS-STARTPTS"] if mover else [])])
     fin = f"r{i}" if realce else f"v{i}"
-    if abs(w / h - 16 / 9) < 0.02:
+    if encuadra:
+        e, (pw, ph), k, avance = encuadra
+        visto, esquina = encuadre.visto(w / h)
+        cadena = [f"scale={pw}:{ph}:flags=lanczos:out_range=tv{op}", "setsar=1", *([LUZ] if luz else []), *color.filtros(correccion, round(H * k), esquina, visto),
+                  *encuadre.filtros(e, w / h, pw, ph, W, H, avance)]
+        cad = f"[{i}:v]{f},{','.join(cadena)},format=yuv420p[{fin}]"
+    elif abs(w / h - 16 / 9) < 0.02:
         f += f",scale={W}:{H}:flags=lanczos:out_range=tv{op},setsar=1"
         if luz:
             f += "," + LUZ
@@ -703,6 +710,10 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
     o = optica.limpio(c.get("optica") or {})
     trf, desde, borrar = None, 0, []
     revela = revelado.filtros(ruta, c.get("revelado"), "tv")
+    enc, encuadra, (mw, mh, ma) = encuadre.limpio(c.get("encuadre")), None, (W, H, alto)
+    if enc or W < H:
+        px, k = encuadre.tamano(enc, w / h, W, H, w)
+        encuadra, (mw, mh, ma) = (enc, px, k, f"(in-1)/{frames}"), (*px, max(round(H * k), 1))
     if o.get("estabilizar"):
         # el mismo rango que mira la copia de la vista previa (optica.ventana), empezando a un número entero de fotogramas
         a, b = optica.ventana(c["entrada_s"], c["entrada_s"] + frames / FPS * v, v=v)
@@ -710,13 +721,13 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
         a = c["entrada_s"] - desde / FPS * v
         ritmo = ritmo_desde(c["entrada_s"] - a)
         entrada = [*entrada[:-6], "-ss", f"{a:.3f}", "-t", f"{b - a + 0.5 * v:.3f}", "-i", ruta]
-        trf = _medir_movimiento(entrada, o, w, h, W, H, alto, ritmo, revela)
+        trf = _medir_movimiento(entrada, o, w, h, mw, mh, ma, ritmo, revela)
     try:
-        ancho = W if w / h >= HORIZONTAL_MIN else round(H * w / h)
+        ancho = mw if encuadra else W if w / h >= HORIZONTAL_MIN else round(H * w / h)
         zoom, resto = zoom_de(c, frames, cola), sobre_imagen(c, frames, destino + ".ass")
         rec, efectos = c.get("recuadro"), ([zoom] if zoom else []) + ([] if n_enc else resto)
         cad = _cadena_video(0, w, h, leidos, W, H, c.get("corregir_luz"), c.get("realce_cara"), [] if rec else efectos, c.get("color"), optica.filtros_lente(o),
-                            optica.filtro_mover(o, trf, ancho, FPS) if trf else None, desde, ritmo, revela)
+                            optica.filtro_mover(o, trf, ancho, FPS) if trf else None, desde, ritmo, revela, encuadra)
         if n_enc:
             entrada = [*entrada, *entrada_cola(previa)]
         if rec:

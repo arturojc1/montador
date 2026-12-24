@@ -9,7 +9,7 @@
 
 const CAMPOS = ["archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen", "comentario", "tras",
   "volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s",
-  "sonido", "nivel_db", "zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "color", "audio", "optica", "velocidad", "rampa", "recuadro", "titulo", "narracion"];     // lo que guarda el autoguardado de Escenas: lo que no esté aquí se borraría
+  "sonido", "nivel_db", "zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "color", "encuadre", "audio", "optica", "velocidad", "rampa", "recuadro", "titulo", "narracion"];     // lo que guarda el autoguardado de Escenas: lo que no esté aquí se borraría
 const RETARDO_VISTA = 350;   // ms tras el último cambio antes de pedir /vista
 const EPS = 0.005;
 const MARGEN_2C = 0.05;      // s de holgura al dimensionar n compases (como elecciones.MARGEN_2C)
@@ -2007,17 +2007,31 @@ function efectoImagen(x, t) {
   const modo = o.zoom || null;
   const conZoom = modo === "acercar" || modo === "alejar" || (modo === "ninguno" && x.tipo === "foto");
   const fe = o.fundido_img_entrada_s > 0 ? o.fundido_img_entrada_s : 0, fs = o.fundido_img_salida_s > 0 ? o.fundido_img_salida_s : 0;
-  if (!conZoom && !fe && !fs) return null;
+  const mueve = !!(o.encuadre && o.encuadre.hasta);
+  if (!conZoom && !fe && !fs && !mueve) return null;
   const d = x.fin - x.ini, tt = limitar(t - x.ini, 0, d);
-  return { z: conZoom ? factorZoom(modo, o.zoom_pct, tt, d) : null, op: opacidadFundido(tt, d, fe, fs) };
+  return { z: conZoom ? factorZoom(modo, o.zoom_pct, tt, d) : null, op: opacidadFundido(tt, d, fe, fs), ...(mueve ? { u: d > 0 ? tt / d : 0 } : {}) };
 }
 
-function transformVideo(x, ef) { return `scale(${ef && ef.z != null ? escalaToma(x.toma) * ef.z : escalaToma(x.toma)})`; }
+/** Si lo que tiene cargado `e` ya lleva puesto el encuadre (la copia de un clip) o el fondo y el giro (la vista de una foto): ver corregidos.py. */
+function yaEncuadrado(e) { return !!e && !!e.dataset && /-(encuadrada|fondo)\./.test(e.dataset.src || ""); }
 
-function transformFoto(x, t, ef) {
-  const g = x.foto.giro || 0;
-  // sin zoom propio, el lento de siempre (fotos.ZOOM_POR_S)
-  const zoom = x.foto.zoom ? (ef && ef.z != null ? ef.z : 1) : 1 + EFECTOS_CONST.ZOOM_POR_S * limitar(t - x.ini, 0, x.fin - x.ini);
+/** `v`: el vídeo al que se le va a poner; sin él, para una imagen sin encuadrar. */
+function transformVideo(x, ef, v) {
+  if (yaEncuadrado(v)) return `scale(${ef && ef.z != null ? ef.z : 1})`;
+  if (x.toma.encuadre && typeof encTransforma === "function") return encTransforma(x, (ef && ef.u) || 0, ef && ef.z != null ? ef.z : 1);
+  return `scale(${ef && ef.z != null ? escalaToma(x.toma) * ef.z : escalaToma(x.toma)})`;
+}
+
+/** `cruda`: para la foto sin el fondo puesto, aunque su vista ya lo lleve. */
+function transformFoto(x, t, ef, cruda = false) {
+  const f = x.foto, g = f.giro || 0, enc = f.encuadre, fondo = !cruda && /-fondo\./.test(f.corregida || "");
+  // sin zoom propio, el lento de siempre (fotos.ZOOM_POR_S), salvo que ya vaya de un encuadre a otro
+  const zoom = f.zoom ? (ef && ef.z != null ? ef.z : 1) : enc && enc.hasta ? 1 : 1 + EFECTOS_CONST.ZOOM_POR_S * limitar(t - x.ini, 0, x.fin - x.ini);
+  if ((enc || (g % 180 && f.aspecto)) && typeof encTransforma === "function") {
+    const u = (ef && ef.u) || 0;
+    return encTransforma(fondo ? { tipo: "foto", foto: { encuadre: enc, aspecto: 16 / 9 } } : x, u, zoom);
+  }
   return `rotate(${g}deg) scale(${(g % 180 ? 9 / 16 : 1) * zoom})`;
 }
 
@@ -3067,7 +3081,7 @@ function videoPara(x) {
 
 function escalaToma(tm) {
   const a = tm.aspecto;
-  return a && a >= 1.2 && a < 16 / 9 - 0.02 ? (16 / 9) / a : 1;   // 4:3 y 3:2 llenan el cuadro (como el render)
+  return a && a >= 1.2 && Math.abs(a - 16 / 9) >= 0.02 ? Math.max((16 / 9) / a, a / (16 / 9)) : 1;   // 4:3, 3:2 y los panorámicos llenan el cuadro (como el render)
 }
 
 /** `v` pasa al primer plano (z-index); el otro queda detrás, también pintado, con su último fotograma. */
@@ -3172,7 +3186,7 @@ function pintarLinea() {
         // los efectos que se ven son los del vídeo de delante: el saliente se queda con los de su final hasta que se cambie
         if (natural && antes.tipo !== "foto") {
           const fin = efectoImagen(antes, antes.fin);
-          if (fin) L.delante.style.transform = transformVideo(antes, fin);
+          if (fin) L.delante.style.transform = transformVideo(antes, fin, L.delante);
           ponerVelo(negroDe(fin), !!fin);
         }
         const listo = L.adelanto && L.adelanto.v === v ? L.adelanto : null;
@@ -3212,7 +3226,7 @@ function pintarLinea() {
       if (!L.espera || L.espera.v !== v || (forzar && ahora - L.espera.desde >= CAMBIO_MAX_MS)) L.espera = { v, desde: ahora };
       retener = ahora - L.espera.desde < CAMBIO_MAX_MS;
     } else L.espera = null;
-    if (!retener) v.style.transform = transformVideo(x, ef);      // durante un cambio, `v` está detrás: se prepara sin verse
+    if (!retener) v.style.transform = transformVideo(x, ef, v);      // durante un cambio, `v` está detrás: se prepara sin verse
     vozActiva = x.toma.ancla === "apertura"
       || (x.toma.voz && x.toma.voz_inicio_s != null && desde >= x.toma.voz_inicio_s && desde <= x.toma.voz_fin_s);
     const silenciada = L.pistas.a1.silencio;
@@ -3276,7 +3290,7 @@ function pintarLinea() {
       const src = fuenteFoto(x);
       if (img.dataset.src !== src) {
         img.dataset.src = src; img.src = src;
-        img.onload = img.onerror = () => { if (!L.jugando) pintarLinea(); };
+        img.onload = img.onerror = () => { if (typeof ENC !== "undefined" && img.naturalWidth && !yaEncuadrado(img)) ENC.aspectos.set(x.foto.id, img.naturalWidth / img.naturalHeight); if (!L.jugando) pintarLinea(); };
       }
       const r = L.relevo && L.relevo.clave === x.clave && img.complete === false ? L.relevo : null;
       if (!r) L.relevo = null;
