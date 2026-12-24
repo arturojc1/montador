@@ -175,7 +175,7 @@ class Camara(tc.Base):
         self.assertEqual(r["perdido"], [None, None])
         self.assertIsNone(encuadre.invalido({"sigue": r["sigue"]}))
         self.assertLess(len(r["sigue"]), 60)
-        for s in (2, 3, 4, 5, 6):
+        for s in (1.05, 2, 3, 4, 5, 6, 6.95):
             a, b = color.movida(r["sigue"], s)
             self.assertAlmostEqual(a, self.sitio(s)[0] / 6.4, delta=0.8)
             self.assertAlmostEqual(b, self.sitio(s)[1] / 3.6, delta=1.6)

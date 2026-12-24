@@ -36,7 +36,12 @@ def camara(d, e, toma, z, t_s):
     x0, y0 = (z.get(k, color.ZONA_CAMPOS[k][2]) for k in ("x", "y"))
     puntos, n = [color.movida(xs, s) for s in tiempos], math.ceil(CAMARA * FPS * 2.5)
     pesos = [math.exp(-0.5 * (i / (CAMARA * FPS)) ** 2) for i in range(-n, n + 1)]
-    suave = lambda i, j: sum(p * puntos[min(max(i + q, 0), len(puntos) - 1)][j] for q, p in zip(range(-n, n + 1), pesos)) / sum(pesos)
+    ultimo = len(puntos) - 1
+
+    def punto(i, j):            # más allá de las puntas sigue como iba: repetir la primera adelantaría la cámara al empezar, y la última la retrasaría al acabar
+        borde = 0 if i < 0 else ultimo
+        return puntos[i][j] if 0 <= i <= ultimo else 2 * puntos[borde][j] - puntos[min(max(2 * borde - i, 0), ultimo)][j]
+    suave = lambda i, j: sum(p * punto(i + q, j) for q, p in zip(range(-n, n + 1), pesos)) / sum(pesos)
     lim = lambda v: round(float(min(max(v, encuadre.SIGUE[0]), encuadre.SIGUE[1])), 2)
     return {"sigue": _pocos([(s, x0 + suave(i, 0), y0 + suave(i, 1)) for i, s in enumerate(tiempos)], 0.05, encuadre.MAX_SIGUE, lim), "perdido": perdido}
 

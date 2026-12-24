@@ -1908,7 +1908,7 @@ def _encuadre_nuevo(actual, cambios, quitar):
 def encuadre(d, refs, cambios=None, quitar=False):
     """Ampliar, mover y girar la imagen de uno o varios clips, su fondo y el movimiento de un encuadre a otro (ver encuadre.py).
     `cambios`: {campo: valor, o None para quitarlo}; `hasta` admite solo lo que cambia del encuadre final."""
-    if (cambios or {}).get("sigue") and len(refs) != 1:
+    if isinstance(cambios, dict) and cambios.get("sigue") and len(refs) != 1:
         raise ErrorEdicion("encuadre: lo que se sigue es de un solo clip")
 
     def mutar(k, t, ctx, avisos):
@@ -1948,7 +1948,7 @@ ESCALA_SEGUIR = 140
 
 def foto_encuadre(d, sid, archivos, cambios=None, quitar=False):
     """Como `encuadre`, para una o varias fotos del segmento."""
-    if (cambios or {}).get("sigue"):
+    if isinstance(cambios, dict) and cambios.get("sigue"):
         raise ErrorEdicion("en una foto no hay nada que seguir")
     def mutar(datos, idx):
         for a in _fotos_de(d, sid, archivos, idx):
