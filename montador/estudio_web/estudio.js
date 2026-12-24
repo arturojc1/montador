@@ -9,7 +9,7 @@
 
 const CAMPOS = ["archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen", "comentario", "tras",
   "volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s",
-  "sonido", "nivel_db", "zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "color", "audio", "optica", "velocidad", "titulo"];     // lo que guarda el autoguardado de Escenas: lo que no esté aquí se borraría
+  "sonido", "nivel_db", "zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "color", "audio", "optica", "velocidad", "rampa", "recuadro", "titulo", "narracion"];     // lo que guarda el autoguardado de Escenas: lo que no esté aquí se borraría
 const RETARDO_VISTA = 350;   // ms tras el último cambio antes de pedir /vista
 const EPS = 0.005;
 const MARGEN_2C = 0.05;      // s de holgura al dimensionar n compases (como elecciones.MARGEN_2C)
@@ -120,11 +120,12 @@ function rutaAOp(metodo, ruta, cuerpo) {
     if (get && area === "previa") return { op: "previa_al_dia", args: {} };
     if (get && area === "tiempos_render") return { op: "tiempos_render", args: {} };
     if (get && area === "estado") return { op: "estado", args: {} };
+    if (get && area === "archivos") return { op: "archivos", args: {} };
     if (get && area === "luts") return { op: "luts", args: {} };
     if (post && area === "editar") return { op: "editar", args: c };
     if (post && area === "deshacer") return { op: "deshacer", args: c };
     if (post && area === "rehacer") return { op: "rehacer", args: c };
-    if (post && ["fotograma", "corregir", "lut", "lut_anadir", "titulo"].includes(area)) return { op: area, args: c };
+    if (post && ["fotograma", "corregir", "lut", "lut_anadir", "titulo", "grabar", "narracion_anadir"].includes(area)) return { op: area, args: c };
     if (get && area === "picos") {
       const audio = new URLSearchParams(consulta).get("audio");
       return audio == null ? null : { op: "picos", args: { audio } };
@@ -697,6 +698,19 @@ function vocesDe(archivo) { return (E.datos.voces || []).filter(v => v.archivo =
 function velDe(o) { return o.velocidad || 1; }
 function largoDe(o) { return (o.salida_s - o.entrada_s) / velDe(o); }
 function segundoDe(x, t) { return x.toma.entrada_s + (t - x.ini) * velDe(x.toma); }
+/** Cómo cambia la velocidad en cada forma de rampa: [signo, vueltas, nombre]. Con FUERZA_RAMPA y `recorrido`, como velocidad.py. */
+const RAMPAS = { acelera: [-1, 1, "Acelera"], frena: [1, 1, "Frena"], lento_en_medio: [1, 2, "Lento en medio"], rapido_en_medio: [-1, 2, "Rápido en medio"] };
+const FUERZA_RAMPA = 0.85, CANTIDAD_RAMPA = 60;
+function recorrido(r, u) {
+  if (!r || !(u > 0 && u < 1)) return u;
+  const [signo, n] = RAMPAS[r.forma], k = FUERZA_RAMPA * (r.cantidad == null ? CANTIDAD_RAMPA : r.cantidad) / 100;
+  return u + signo * k * Math.sin(n * Math.PI * u) / (n * Math.PI);
+}
+/** El segundo del original que de verdad se ve en `t`, con la rampa. `segundoDe` es el de reproducir: la copia ya lleva la rampa puesta. */
+function segundoVisto(x, t) {
+  const tm = x.toma, dur = x.fin - x.ini;
+  return tm.rampa && dur > 0 ? tm.entrada_s + recorrido(tm.rampa, (t - x.ini) / dur) * dur * velDe(tm) : segundoDe(x, t);
+}
 function textoVelocidad(v) { return `${String(v).replace(".", ",")}×`; }
 
 function duracionClip(tz) { return tz.duracion_clip_s || Math.max(tz.salida_s + 5, 10); }
@@ -2622,6 +2636,7 @@ function pintarPista() {
       const b = bloque("tl-clip" + (ap ? " apertura" : "") + (tm.voz ? " con-voz" : ""), x.ini, x.fin,
         `${tm.archivo} · ${num(tm.entrada_s, 2)}–${num(tm.salida_s, 2)} s del clip · ${seg(x.fin - x.ini, 2)}`
         + (tm.velocidad ? ` a ${textoVelocidad(tm.velocidad)}` : "")
+        + (tm.recuadro ? `\nEncima: ${tm.recuadro.archivo}` : "")
         + (tm.titulo ? `\nTexto: ${tm.titulo.texto.replace(/\n/g, " · ")}` : "")
         + (ap ? "\nApertura: antes de la música, con su sonido" : "") + (tm.ancla === "final" ? "\nAncla: final" : "")
         + (tm.descripcion ? `\n${tm.descripcion}` : ""));
@@ -2631,7 +2646,7 @@ function pintarPista() {
       if (asas) b.classList.add(asas);                           // estrecho: asas de 4 px; mínimo: sin asas (queda zona para mover)
       b.dataset.clave = x.clave;
       marcarSel(b, nums);
-      const marcas = (ap ? "♪̸ " : "") + (tm.ancla === "final" ? "⚑ " : "") + (tm.titulo ? "T " : "");
+      const marcas = (ap ? "♪̸ " : "") + (tm.ancla === "final" ? "⚑ " : "") + (tm.titulo ? "T " : "") + (tm.recuadro ? "◳ " : "");
       etiqueta(b, marcas + (tm.velocidad ? `${textoVelocidad(tm.velocidad)} ` : "") + tm.archivo.replace(/\.[^.]+$/, ""), seg(x.fin - x.ini, 1));
       b.dataset.clave = x.clave;
       if (!ap && anchoAsa(ancho) > 0) for (const lado of ["izq", "der"]) {            // asas de recorte (cursor ↔; 10 px, 4 si es estrecho)
@@ -2664,6 +2679,7 @@ function pintarPista() {
       pVid.append(b);
     }
   }
+  if (typeof narPista === "function") narPista(pVoz);                      // narracion.js carga después
   const activo = document.createElement("div"); activo.id = "tl-activo"; activo.className = "tl-activo";
   lienzo.append(activo);
   L.clipActivo = undefined;                          // lámina nueva (y quizá otro zoom): se vuelve a colocar
@@ -2836,8 +2852,9 @@ function dibujarOndaLinea(cv, s) {
     const a = x.ini - s.inicio_s - s.apertura_s + (x.toma.voz_inicio_s - x.toma.entrada_s) / velDe(x.toma);
     voces.push([a, a + (x.toma.voz_fin_s - x.toma.voz_inicio_s) / velDe(x.toma), Math.min(1, duckToma(x.toma) * 2.2)]);
   }
+  if (typeof narOndas === "function") voces.push(...narOndas(s));
   const env = t => Math.max(0, Math.min(1, t / FUNDIDO_ENTRADA, (m.duracion_s - t) / FUNDIDO_SALIDA))
-    * (voces.find(([a, b]) => t >= a && t <= b) || [0, 0, 1])[2];
+    * voces.reduce((k, [a, b, g]) => t >= a && t <= b ? Math.min(k, g) : k, 1);
   const mid = h / 2, alto = h / 2 - 3, pk = m.audio ? PICOS.get(m.audio) : null;
   g.fillStyle = colorVar("--onda-tramo");
   g.globalAlpha = 0.75;
@@ -3270,7 +3287,8 @@ function pintarLinea() {
   }
   pintarEncadenado(x, t);
   const nivelMusica = pintarMusicaLinea(t, x, vozActiva);
-  pintarMedidorLinea(nivelMusica, nivelVoz);
+  const nivelOff = typeof narAlPintar === "function" ? narAlPintar(t) : 0;         // narracion.js carga después
+  pintarMedidorLinea(nivelMusica, Math.max(nivelVoz, nivelOff));
   pintarMarcoLinea(t, x);
   pintarActualLinea(x);
   moverCabezalLinea(t);
@@ -3301,7 +3319,7 @@ function pintarMusicaLinea(t, x, voz) {
     if (colocar) L.arranque.colocada = true;
   }
   const fundido = Math.min(1, tm / FUNDIDO_ENTRADA, (m.duracion_s - tm) / FUNDIDO_SALIDA);
-  const nivel = limitar(Math.min(1, Math.pow(10, (m.ganancia_db || 0) / 20)) * Math.max(fundido, 0) * (voz && x && x.toma ? duckToma(x.toma) : voz ? DUCK : 1), 0, 1);
+  const nivel = limitar(Math.min(1, Math.pow(10, (m.ganancia_db || 0) / 20)) * Math.max(fundido, 0) * Math.min(voz && x && x.toma ? duckToma(x.toma) : voz ? DUCK : 1, typeof narBajada === "function" ? narBajada(t) : 1), 0, 1);
   a.volume = nivel;
   if (L.jugando && a.paused) a.play().catch(() => {});
   if (!L.jugando && !a.paused) a.pause();
@@ -3339,6 +3357,7 @@ function pausarLinea() {
   quitarCapas();
   if (L.cambio) reiniciarCambio(L.cambio);
   $("#lin-audio").pause();
+  if ($("#lin-narracion")) $("#lin-narracion").pause();
   pintarLinea();
   if (typeof corLanzar === "function") corLanzar();
   if (typeof txtLanzar === "function") txtLanzar();
@@ -3531,12 +3550,12 @@ function contextoSeleccion() {
   const fragmentos = itemsSeleccionados().map((x, i) => {
     const base = { sid: x.seg.id, duracion_linea_s: r3(x.fin - x.ini), inicio_linea_s: r3(x.ini), fin_linea_s: r3(x.fin) };
     if (x.tipo === "foto") {
-      return { n: i + 1, ref: refDe(x), sid: base.sid, archivo: x.foto.archivo, ...base, descripcion: x.foto.descripcion || "", ...(x.foto.titulo ? { titulo: x.foto.titulo } : {}), tipo: "foto" };
+      return { n: i + 1, ref: refDe(x), sid: base.sid, archivo: x.foto.archivo, ...base, descripcion: x.foto.descripcion || "", ...(x.foto.titulo ? { titulo: x.foto.titulo } : {}), ...(x.foto.narracion ? { narracion: x.foto.narracion } : {}), tipo: "foto" };
     }
     const tm = x.toma;
     return { n: i + 1, ref: refDe(x), sid: base.sid, archivo: tm.archivo,
-             entrada_s: tm.entrada_s, salida_s: tm.salida_s, ...(tm.velocidad ? { velocidad: tm.velocidad } : {}), ...base, voz: !!tm.voz, ancla: tm.ancla || null,
-             tras: tm.tras || null, descripcion: tm.descripcion || "", ...(tm.titulo ? { titulo: tm.titulo } : {}),
+             entrada_s: tm.entrada_s, salida_s: tm.salida_s, ...(tm.velocidad ? { velocidad: tm.velocidad } : {}), ...(tm.rampa ? { rampa: tm.rampa } : {}), ...(tm.recuadro ? { recuadro: tm.recuadro } : {}), ...base, voz: !!tm.voz, ancla: tm.ancla || null,
+             tras: tm.tras || null, descripcion: tm.descripcion || "", ...(tm.titulo ? { titulo: tm.titulo } : {}), ...(tm.narracion ? { narracion: tm.narracion } : {}),
              ...(tm.voz_frases && tm.voz_frases.length ? { frases: tm.voz_frases.map(([, , texto, id]) => ({ id, texto })) } : {}), tipo: "video" };
   });
   const ctx = { proyecto: { titulo: st.proyecto ? st.proyecto.titulo : null }, cabezal_s: r3(tiempoLinea()),

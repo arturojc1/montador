@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 
-from . import audio, color, elecciones, encadenado, optica, titulos, velocidad
+from . import audio, color, elecciones, encadenado, narracion, optica, recuadro, titulos, velocidad
 
 FPS = 25
 DUCK_DB = -14.0
@@ -643,27 +643,36 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
     ruta = c["ruta"]
     w, h = dimensiones(ruta)
     hilos = HILOS_TOMA.get(alto, {})
-    v = velocidad.de(c)
-    ritmo = velocidad.filtros_video(v, _fps(ruta) if v < 1 else None, FPS)
+    v, rampa = velocidad.de(c), c.get("rampa")
+    fps_origen = _fps(ruta) if v < 1 or rampa else None
+    # `ini`: el segundo de lo leído en que empieza la toma
+    ritmo_desde = lambda ini: velocidad.filtros_video(v, fps_origen, FPS, (rampa, ini, frames / FPS) if rampa else None)
+    ritmo = ritmo_desde(0)
     entrada = [*(["-threads", str(hilos["entrada"])] if hilos else []),
                "-ss", f"{c['entrada_s']:.3f}", "-t", f"{(leidos / FPS + 0.5) * v:.3f}", "-i", ruta]
     o = optica.limpio(c.get("optica") or {})
-    trf, desde = None, 0
+    trf, desde, borrar = None, 0, []
     if o.get("estabilizar"):
         # el mismo rango que mira la copia de la vista previa (optica.ventana), empezando a un número entero de fotogramas
         a, b = optica.ventana(c["entrada_s"], c["entrada_s"] + frames / FPS * v, v=v)
         desde = math.floor((c["entrada_s"] - a) / v * FPS + 1e-6)
         a = c["entrada_s"] - desde / FPS * v
+        ritmo = ritmo_desde(c["entrada_s"] - a)
         entrada = [*entrada[:-6], "-ss", f"{a:.3f}", "-t", f"{b - a + 0.5 * v:.3f}", "-i", ruta]
         trf = _medir_movimiento(entrada, o, w, h, W, H, alto, ritmo)
     try:
         ancho = W if w / h >= HORIZONTAL_MIN else round(H * w / h)
         zoom, resto = zoom_de(c, frames, cola), sobre_imagen(c, frames, destino + ".ass")
-        cad = _cadena_video(0, w, h, leidos, W, H, c.get("corregir_luz"), c.get("realce_cara"),
-                            ([zoom] if zoom else []) + ([] if n_enc else resto), c.get("color"), optica.filtros_lente(o),
+        rec, efectos = c.get("recuadro"), ([zoom] if zoom else []) + ([] if n_enc else resto)
+        cad = _cadena_video(0, w, h, leidos, W, H, c.get("corregir_luz"), c.get("realce_cara"), [] if rec else efectos, c.get("color"), optica.filtros_lente(o),
                             optica.filtro_mover(o, trf, ancho, FPS) if trf else None, desde, ritmo)
         if n_enc:
             entrada = [*entrada, *entrada_cola(previa)]
+        if rec:
+            mas, grafo = _con_recuadro(c, 2 if n_enc else 1, frames, W, H, borrar)
+            entrada += mas
+            cad = f"{cad.removesuffix('[v0]')}[sin];{grafo};[con]{','.join(efectos or ['null'])}[v0]"
+        if n_enc:
             cad = con_cola(cad, 0, "1:v", n_enc, resto)
         ffmpeg([*entrada,
             "-filter_complex", cad, "-map", "[v0]", "-an", "-r", str(FPS),
@@ -671,8 +680,22 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
             *(["-threads", str(hilos["salida"])] if hilos else []),
             "-frames:v", str(todos), destino], f"{que}, toma {i + 1} ({c.get('archivo')})")
     finally:
-        if trf:
-            os.unlink(trf)
+        for f in [*borrar, *([trf] if trf else [])]:
+            os.unlink(f)
+
+
+def _con_recuadro(c, k, frames, W, H, borrar):
+    """(argumentos de entrada, grafo de [sin] a [con]) del recuadro de la toma `c`, con sus entradas desde la `k`."""
+    from . import fotos
+    r = c["recuadro"]
+    es_foto = r.get("tipo") == "foto"
+    w, h = dimensiones(r["ruta"])
+    o = fotos.orientacion_exif(r["ruta"]) if es_foto else 1
+    if o >= 5:
+        w, h = h, w
+    queda = None if es_foto or not r.get("duracion_s") else r["duracion_s"] - (r.get("entrada_s") or 0)
+    return recuadro.poner("sin", "con", k, r, r["ruta"], w / h, (0, 0, W, H), (0, frames / FPS, queda), borrar, FPS, recuadro.zoom_maximo(c),
+                          fotos.ROTACION.get(o, "") if es_foto else None)
 
 
 def _medir_movimiento(entrada, o, w, h, W, H, alto, ritmo):
@@ -888,8 +911,12 @@ def _segmento_clips(seg, edl, tramo, salida, alto, que, W, H, total, n_total, in
     partes = []
     cmd += entrada_musica(tramo, total_mus, que)
     rangos = rangos_voz(edl)
+    off = narracion.tramos(edl, total)
     # el ducking va en tiempo de la canción (que empieza tras la apertura, si la hay)
-    partes.append(cadena_musica(1, total_mus, [(a - ap_s, b - ap_s, c.get("duck_db", DUCK_DB)) for a, b, c in rangos],
+    bajadas = [(a, b, c.get("duck_db", DUCK_DB)) for a, b, c in rangos]
+    if off:
+        bajadas = narracion.unir(bajadas + [narracion.rango_duck(x) for x in off])
+    partes.append(cadena_musica(1, total_mus, [(a - ap_s, b - ap_s, db) for a, b, db in bajadas],
                                 ganancia_musica(tramo, total_mus)))
     mezcla = ["[mus]"]
     extra = 0
@@ -917,7 +944,8 @@ def _segmento_clips(seg, edl, tramo, salida, alto, que, W, H, total, n_total, in
                       f"adelay={ms}|{ms}[voz{k}]")
         mezcla.append(f"[voz{k}]")
     # el sonido ambiente de las tomas que lo piden (todo su rango, sin tocar la música)
-    _audio_ambiente(_tomas_ambiente(edl, inicios, 1 if ap_s else 0), 2 + extra + len(rangos), cmd, partes, mezcla,
+    narracion.poner(cmd, partes, mezcla, off, 2 + extra + len(rangos))
+    _audio_ambiente(_tomas_ambiente(edl, inicios, 1 if ap_s else 0), 2 + extra + len(rangos) + len(off), cmd, partes, mezcla,
                     tomas_dir, que)
     partes.append("".join(mezcla) + f"amix=inputs={len(mezcla)}:normalize=0:duration=first," + limitador(total))
     audio_sobre_video(cmd, partes, salida, n_total, que, hueco_f)

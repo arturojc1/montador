@@ -1,6 +1,7 @@
 """Velocidad del clip, deslizar su contenido y mover el corte entre dos: composición, edición, copia de la vista previa y montaje."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -55,6 +56,22 @@ class Composicion(unittest.TestCase):
         self.assertTrue(velocidad.filtros_video(0.5, 25, 25)[1])                      # no da: se mezclan fotogramas
 
 
+class Pagina(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "sin node")
+    def test_la_pagina_calcula_el_mismo_recorrido(self):
+        with open(os.path.join(os.path.dirname(velocidad.__file__), "estudio_web", "estudio.js"), encoding="utf-8") as f:
+            js = f.read()
+        js = js[js.index("const RAMPAS = "):js.index("/** El segundo del original que de verdad")]
+        casos = [({"forma": f, **c}, u / 10) for f in velocidad.FORMAS for c in ({}, {"cantidad": 100}, {"cantidad": 15}) for u in range(11)]
+        out = subprocess.run(["node", "-e", js + f"console.log(JSON.stringify({json.dumps(casos)}.map(([r, u]) => recorrido(r, u))))"],
+                             capture_output=True, text=True, check=True).stdout
+        for (r, u), x in zip(casos, json.loads(out)):
+            self.assertAlmostEqual(velocidad.recorrido(r, u), x, places=9, msg=f"{r} {u}")
+        for r in (r for r, _ in casos):                           # siempre hacia delante
+            xs = [velocidad.recorrido(r, i / 50) for i in range(51)]
+            self.assertTrue(xs[0] == 0 and xs[-1] == 1 and all(b > a for a, b in zip(xs, xs[1:])), r)
+
+
 class Edicion(tc.Base):
     def t(self, i=0):
         return self.trozos()[i]
@@ -77,6 +94,27 @@ class Edicion(tc.Base):
         for v in (0, 9, "x", None):
             with self.assertRaises(ErrorEdicion):
                 edicion.velocidad(self.d, [A], v)
+
+    def test_rampa(self):
+        r = edicion.rampa(self.d, [A], "frena")
+        self.assertEqual(self.t()["rampa"], {"forma": "frena", "cantidad": 60})
+        self.assertEqual((self.t()["entrada_s"], self.t()["salida_s"]), (10.0, 18.0))
+        edicion.rampa(self.d, [A], "frena", 90)
+        edicion.rampa(self.d, [A], "lento_en_medio")
+        self.assertEqual(self.t()["rampa"], {"forma": "lento_en_medio", "cantidad": 90})
+        self.assertIn("rampa", next(t for t in edicion.comprobar(self.d, "s1")["tomas"] if t["archivo"] == "A.MP4"))
+        r = edicion.dividir(self.d, A, 14.0)
+        self.assertTrue(any("rampa" in x for x in r["avisos"]))
+        self.assertFalse([t for t in self.trozos() if t.get("rampa")])
+        for forma, n in (("a saltos", None), ("frena", 0), ("frena", 101), ("frena", "x")):
+            with self.assertRaises(ErrorEdicion):
+                edicion.rampa(self.d, [A], forma, n)
+        with self.assertRaisesRegex(ErrorEdicion, "voz"):
+            edicion.rampa(self.d, [B], "frena")
+        # si se le da voz después, la rampa se queda guardada pero no cuenta
+        t = dict(tel.trozo("A.MP4", 1.0, 9.0), rampa={"forma": "frena"})
+        self.assertIn("rampa", elecciones.efectos_de(t))
+        self.assertNotIn("rampa", elecciones.efectos_de(dict(t, voz=True)))
 
     def test_ajustar_y_dividir_van_en_tiempo_de_montaje(self):
         edicion.velocidad(self.d, [A], 2, rango=True)                                 # 8 s de vídeo en 4 s
@@ -194,6 +232,22 @@ class PreviaYMontaje(unittest.TestCase):
             self.assertAlmostEqual(a, (5 - r["desde_s"]) / v, delta=0.12, msg=f"sonido a {v}")
             self.assertAlmostEqual(b - a, 1 / v, delta=0.15, msg=f"sonido a {v}")
 
+    def test_con_rampa_ensena_el_mismo_trozo_a_otro_ritmo(self):
+        """El montaje y la copia enseñan en cada instante lo que dice `recorrido`, empiezan y acaban donde sin rampa, y duran lo mismo."""
+        for v, forma, optica in ((1, "frena", None), (2, "acelera", None), (0.5, "lento_en_medio", None), (1.5, "rapido_en_medio", {"estabilizar": 40})):
+            dur, r = 2.0, {"forma": forma, "cantidad": 80}
+            toma = {"archivo": "o.mp4", "ruta": self.orig, "entrada_s": 3.4, "salida_s": 3.4 + dur * v, "rampa": r,
+                    **({"velocidad": v} if v != 1 else {}), **({"optica": optica} if optica else {})}
+            salida = os.path.join(self.d, "e.mp4")
+            render._toma_intermedia(0, toma, 50, 960, 540, 540, salida, "p")
+            c = corregidos.hacer(self.d, self.e, toma)
+            copia = os.path.join(self.d, c["ruta"])
+            for t in (0.0, 0.4, 1.0, 1.6, 1.92):
+                visto = 3.4 + velocidad.recorrido(r, t / dur) * dur * v
+                self.assertAlmostEqual(segundo(salida, t), visto, delta=0.1 + 0.08 * v, msg=f"montaje {forma} a {v}, {t}")
+                self.assertAlmostEqual(segundo(copia, (3.4 - c["desde_s"]) / v + t), visto, delta=0.16 + 0.08 * v, msg=f"previa {forma} a {v}, {t}")
+            self.assertAlmostEqual(render.duracion(salida), dur, delta=0.05)
+
     def test_con_estabilizado(self):
         for v in (0.5, 2):
             toma = {"archivo": "o.mp4", "ruta": self.orig, "entrada_s": 3.4, "salida_s": 3.4 + 2 * v, "velocidad": v, "optica": {"estabilizar": 40}}
@@ -220,6 +274,10 @@ class Ordenes(tc.Cli):
         self.cli("trozo", "velocidad", A, "--a", "2")
         self.assertEqual((self.trozos()[0]["velocidad"], self.trozos()[0]["salida_s"]), (2, 26.0))
         self.cli("trozo", "velocidad", A, "--a", "1", "--rango")
+        self.cli("trozo", "rampa", A, "frena", "--cantidad", "80")
+        self.assertEqual(self.trozos()[0]["rampa"], {"forma": "frena", "cantidad": 80})
+        self.cli("trozo", "rampa", A, "ninguna")
+        self.assertNotIn("rampa", self.trozos()[0])
         self.cli("trozo", "deslizar", A, "--s", "-1.5")
         self.assertEqual(self.trozos()[0]["entrada_s"], 8.5)
         refs = [t["ref"] for t in json.loads(self.cli("linea").stdout)["segmentos"][0]["tomas"]][:2]

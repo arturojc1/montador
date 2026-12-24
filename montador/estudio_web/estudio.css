@@ -419,6 +419,15 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .lin-pantalla canvas.lin-color[hidden] { display: none; }
 /* el título (una imagen transparente) y el subtítulo: encima de la imagen y debajo del velo. En reposo, opacidad 0: nunca se esconden de otra forma */
 .lin-pantalla img.lin-titulo { z-index: 2; opacity: 0; pointer-events: none; }
+/* la zona del color que se está colocando: blanco con sombra, para que se vea sobre cualquier imagen */
+.lin-zona { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 4; pointer-events: none; overflow: hidden; }
+.lin-zona path { fill: none; stroke: #fff; stroke-width: 1.5; }
+.lin-zona .borde { fill: transparent; pointer-events: all; cursor: move; }
+.lin-zona .sombra, .lin-zona .sombra2 { stroke: rgba(0, 0, 0, .55); stroke-width: 3.5; }
+.lin-zona .dentro { stroke-dasharray: 5 5; opacity: .8; }
+.lin-zona circle { fill: #fff; stroke: rgba(0, 0, 0, .6); stroke-width: 1.5; pointer-events: all; cursor: move; touch-action: none; }
+.lin-zona circle[data-asa=ancho], .lin-zona circle[data-asa=alto] { cursor: grab; }
+.lin-zona .giro { fill: #3a3a3a; stroke: #fff; cursor: grab; }
 .lin-pantalla { container-type: size; }
 /* el recuadro 16:9 de la imagen dentro del visor; el subtítulo, con las medidas del estilo «subtitulo» de titulos.py (54 de 1080 de alto) */
 .lin-cuadro { --alto: min(100cqh, 56.25cqw); position: absolute; left: 50%; top: 50%; width: calc(var(--alto) * 16 / 9); height: var(--alto); transform: translate(-50%, -50%); z-index: 2; pointer-events: none; }
@@ -484,6 +493,14 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .ins-comentario { flex: 1; min-width: 0; width: 100%; resize: vertical; font: inherit; color: inherit; }
 .ins-grupo { display: flex; flex-direction: column; gap: 4px; }
 .ins-botones { display: flex; gap: 6px; flex-wrap: wrap; }
+/* elegir lo que va en el recuadro */
+.rec-buscador { display: flex; flex-direction: column; gap: 6px; }
+.rec-buscador input { font: inherit; color: inherit; background: var(--tarjeta); border: 1px solid var(--borde); border-radius: var(--radio); padding: 4px 6px; min-width: 0; }
+.rec-lista { display: flex; flex-direction: column; gap: 2px; max-height: 220px; overflow-y: auto; }
+.rec-ficha { display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 1px; min-height: 38px; padding: 4px 8px; text-align: left; flex: none; min-width: 0; }
+.rec-nombre, .rec-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rec-desc { color: var(--suave); font-size: 11.5px; }
+.rec-desc:empty { display: none; }
 .ins-cuenta { font-weight: 700; }
 .ins-sec .ins-sec { border-top: 0; padding: 0; }
 .ins-sec .ins-sec > summary { font-weight: 400; color: var(--suave); min-height: 28px; padding: 0; }
@@ -622,6 +639,12 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .tl-etq-sub { opacity: .8; font-variant-numeric: tabular-nums; }
 .tl-seg .tl-etq, .tl-mus .tl-etq { color: var(--texto); }
 .tl-voz { top: 4px; bottom: 4px; border-radius: var(--radio); background: color-mix(in srgb, var(--frase-borde) 75%, var(--tarjeta)); }
+/* la voz en off: en la misma pista, en otro color, y por encima si se pisa con otra voz */
+.tl-voz.tl-narracion { background: color-mix(in srgb, var(--estribillo) 55%, var(--tarjeta)); cursor: pointer; z-index: 1; }
+.nar-estado { gap: 8px; }
+.nar-punto { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--error); }
+.nar-medidor { flex: 1 1 0; height: 8px; border-radius: 4px; background: var(--boton); overflow: hidden; }
+.nar-nivel { height: 100%; background: var(--texto); transform: scaleX(0); transform-origin: left; }
 .tl-voz.apertura { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--frase-borde) 75%, var(--tarjeta)) 0 6px,
   color-mix(in srgb, var(--frase-borde) 50%, var(--tarjeta)) 6px 12px); }
 .tl-voz .tl-etq { color: var(--texto); font-style: italic; }

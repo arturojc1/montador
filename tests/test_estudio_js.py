@@ -5129,16 +5129,16 @@ class TestInspector(unittest.TestCase):
     def test_sin_sonido_oculta_controles(self):
         s = self.r["sinsonido"]
         self.assertEqual(s["etq"], ["Entrada", "Salida", "Duración", "En el montaje", "Con voz",
-                                    "Sonido del clip", "Velocidad", "Zoom", "Entra desde negro", "Sale a negro", "Estado", "Ancla", "Posición", "Comentario"])
+                                    "Sonido del clip", "Velocidad", "Ritmo", "Zoom", "Entra desde negro", "Sale a negro", "Estado", "Ancla", "Posición", "Comentario"])
         # Sonido del clip, Zoom, Estado y Ancla; y los dos fundidos de imagen: ni volumen, fundidos de sonido ni música
-        self.assertEqual((s["rangos"], s["selects"]), (2, 5))
+        self.assertEqual((s["rangos"], s["selects"]), (2, 6))
         self.assertEqual(s["nota"], ["Este clip no lleva sonido"])
         self.assertEqual(self.r["apertura_suena"], [True, True])       # la apertura suena aunque no sea «voz»
         self.assertEqual(self.r["con_sonido"], [True, True, True, 0])
 
     def test_efectos_valores_y_controles(self):
         r = self.r
-        self.assertEqual(r["ef_etq"], ["Sonido del clip", "Nivel del ambiente", "Velocidad", "Zoom", "Cantidad de zoom", "Entra desde negro", "Sale a negro"])
+        self.assertEqual(r["ef_etq"], ["Sonido del clip", "Nivel del ambiente", "Velocidad", "Ritmo", "Zoom", "Cantidad de zoom", "Entra desde negro", "Sale a negro"])
         v = r["ef_valores"]
         self.assertEqual((v["sonido"], v["zoom"]), ("ambiente", "acercar"))
         self.assertEqual((v["nivel"], v["pct"], v["entra"], v["sale"]), ("−6 dB", "12 %", "0,5 s", "Sin fundido"))

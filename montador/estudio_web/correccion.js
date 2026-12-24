@@ -35,7 +35,10 @@ function corPeticion(x) {
   if (d.audio) p.audio = d.audio;
   if (d.optica) p.optica = d.optica;
   if (d.velocidad) p.velocidad = d.velocidad;
-  if (d.previo) Object.assign(p, { previo: d.previo, encadenado_s: d.encadenado_s, zoom: d.zoom, zoom_pct: d.zoom_pct });
+  if (d.rampa) p.rampa = d.rampa;
+  if (d.recuadro) p.recuadro = d.recuadro;
+  if (d.previo) Object.assign(p, { previo: d.previo, encadenado_s: d.encadenado_s });
+  if (d.previo || d.recuadro) Object.assign(p, { zoom: d.zoom, zoom_pct: d.zoom_pct });
   return p;
 }
 
@@ -87,10 +90,11 @@ function corLienzo() { return $("#lin-color"); }
 function corAlPintar(x, t) {
   const c = corLienzo();
   if (!c) return;
+  if (typeof zonPintar === "function") zonPintar(L.jugando ? null : x);
   if (L.jugando) { if (!c.hidden) c.hidden = true; COR.visto = null; if (COR.gotas) corSoltarGotas(); return; }
   const d = x && insDe(x), hay = x && (x.tipo === "foto" ? d.id : d.proxy);
-  const seg_ = hay && x.tipo !== "foto" ? Math.round(segundoDe(x, t) * 1000) / 1000 : null;
-  COR.visto = hay ? { x, t: seg_, id: `${d.archivo}@${seg_}` } : null;
+  const seg_ = hay && x.tipo !== "foto" ? Math.round(segundoVisto(x, t) * 1000) / 1000 : null;
+  COR.visto = hay ? { x, t: seg_, linea: t, id: `${d.archivo}@${seg_}` } : null;
   corPedirPintado();
 }
 
@@ -108,11 +112,11 @@ function corAlDia(x) {
 
 /** Si lo que se ve no vale y hay que taparlo con el fotograma corregido aquí. */
 function corHaceFalta(x) {
-  if (COR.sinCorregir || corVerDe(x)) return true;
+  if (COR.sinCorregir || corVerDe(x) || (typeof zonViendo === "function" && zonViendo(x))) return true;
   if (corAlDia(x)) return false;
   const e = corDelante(x);
   const d = insDe(x);
-  return tieneColor(d.color) || !!(d.color && d.color.vineta) || !!(d.optica && d.optica.lente) || !!(e && (e.dataset.src || "").includes("corregidos/"));
+  return !!d.recuadro || tieneColor(d.color) || !!(d.color && (d.color.vineta || d.color.zonas)) || !!(d.optica && d.optica.lente) || !!(e && (e.dataset.src || "").includes("corregidos/"));
 }
 
 function corScope() { return document.getElementById("cor-scope"); }
@@ -135,6 +139,7 @@ function corPintar() {
   if (tapar) {
     if (c.width !== ent.width || c.height !== ent.height) { c.width = ent.width; c.height = ent.height; }
     c.getContext("2d").putImageData(sal, 0, 0);
+    if (!COR.sinCorregir && !corVerDe(v.x) && typeof recDibujar === "function") recDibujar(c, v.x, v.linea);
     const e = corDelante(v.x);
     c.style.transform = e ? e.style.transform : "";
     c.hidden = false;
@@ -145,7 +150,8 @@ function corPintar() {
 /** El fotograma `ent` con la corrección del elemento a la vista: gran angular, color y viñeta, solo donde hay imagen. */
 function corCorregido(ent, v) {
   const d = insDe(v.x), col = d.color || {}, lente = (d.optica && d.optica.lente) || 0, ver = corVerDe(v.x);
-  if (!tieneColor(col) && !lente && !col.vineta && !ver) return ent;
+  const zonas = typeof zonAplicar === "function" && !ver && (!!col.zonas || zonViendo(v.x));
+  if (!tieneColor(col) && !lente && !col.vineta && !ver && !zonas) return ent;
   const w = ent.width, m = marcoImagen(w, ent.height, v.x.tipo === "foto" ? null : d.aspecto);
   if (v.x.tipo === "foto") m.esquina = 1;
   let px = ent.data;
@@ -157,7 +163,8 @@ function corCorregido(ent, v) {
   const sal = new ImageData(new Uint8ClampedArray(px), w, ent.height);
   if (tieneColor(col) || ver) {
     if (col.lut && !COLOR.LUTS[col.lut]) corLeerLut(col.lut);
-    const clave = JSON.stringify([col, ver]) + !!(col.lut && COLOR.LUTS[col.lut]);
+    // sin lo que va aparte: arrastrar una zona no rehace la tabla
+    const clave = JSON.stringify([Object.entries(col).filter(([k]) => !COLOR.FUERA_DE_LUT.includes(k)), ver]) + !!(col.lut && COLOR.LUTS[col.lut]);
     if (COR.tabla.clave !== clave) COR.tabla = { clave, t: tablaColor(col, ver) };
     // por filas de la imagen: las bandas negras se quedan negras
     for (let y = m.y; y < m.y + m.h; y++) {
@@ -165,6 +172,7 @@ function corCorregido(ent, v) {
       aplicarTabla(COR.tabla.t, px.subarray(a, b), sal.data.subarray(a, b));
     }
   }
+  if (zonas) zonAplicar(sal.data, w, m, v.x);
   if (col.vineta) oscurecerBordes(sal.data, w, m, col.vineta);
   return sal;
 }
@@ -243,7 +251,7 @@ function corLocal(campo, refs, cambios) {
     if (Object.keys(c).length) d[campo] = c; else delete d[campo];
     // la copia que hubiera ya no vale; la nueva se pide cuando esté guardado
     if (x.tipo === "foto") { delete d.corregida; d.local = true; }
-    else if (d.color || d.audio || d.optica || d.velocidad || d.previo) d.corregido = { normal: null, ligera: null, desde_s: 0, local: true };
+    else if (d.color || d.audio || d.optica || d.velocidad || d.rampa || d.recuadro || d.previo) d.corregido = { normal: null, ligera: null, desde_s: 0, local: true };
     else delete d.corregido;
   }
   if (!L.jugando) pintarLinea();
@@ -360,7 +368,7 @@ function corPanelColor(xs, refs) {
   const ruedas = ins("div", "cor-ruedas");
   for (const [k, etq] of [["sombras", "Sombras"], ["medios", "Medios"], ["luces", "Luces"]]) ruedas.append(corRueda(xs, refs, k, etq));
   caja.append(insSubseccion("color_ruedas", "Ruedas de color", ruedas), insSubseccion("color_curva", "Curva", corCurva(xs, refs)),
-    insSubseccion("color_uno", "Un solo color", corUnColor(xs, refs)), insSubseccion("color_tonos", "Curvas por tonos", corCurvaTonos(xs, refs)),
+    insSubseccion("color_uno", "Un solo color", corUnColor(xs, refs)), ...(typeof zonPanel === "function" ? [insSubseccion("color_zonas", "Zonas", zonPanel(xs, refs))] : []), insSubseccion("color_tonos", "Curvas por tonos", corCurvaTonos(xs, refs)),
     insSubseccion("color_detalle", "Detalle y película", ...[["nitidez", "Nitidez"], ["ruido", "Reducir ruido"], ["vineta", "Viñeta"],
       ...(xs.some(x => x.tipo !== "foto") ? [["grano", "Grano"], ["parpadeo", "Quitar parpadeo"]] : [])].map(([k, etq]) =>
       corRango("color", xs, refs, k, etq, { min: 0, max: 100, paso: 1, texto: String, ayuda: COR_AYUDAS[k] }))));
@@ -408,7 +416,7 @@ async function corPedirLuts() {
 
 /** La corrección copiada como cambios que sustituyen todo lo que hubiera. */
 function corCompleta(c) {
-  const res = { curva: null, look: null, lut: null, colores: null, ruedas: {}, curvas: {}, tonos: {} };
+  const res = { curva: null, look: null, lut: null, colores: null, zonas: null, ruedas: {}, curvas: {}, tonos: {} };
   for (const k of COLOR.CURVAS_TONO) res.tonos[k] = (c.tonos && c.tonos[k]) || null;
   for (const k of COLOR.CANALES) res.curvas[k] = (c.curvas && c.curvas[k]) || null;
   for (const k of Object.keys(COLOR.RANGOS)) res[k] = null;
@@ -779,7 +787,7 @@ function corPintarScope(lienzo, im) {
 }
 
 $(".lin-pantalla").addEventListener("click", corClicGotas, true);
-document.addEventListener("keydown", ev => { if (ev.key === "Escape" && COR.gotas) { ev.preventDefault(); ev.stopPropagation(); corSoltarGotas(); } }, true);
+window.addEventListener("keydown", ev => { if (ev.key === "Escape" && COR.gotas) { ev.preventDefault(); ev.stopPropagation(); corSoltarGotas(); } }, true);
 
 // al plegar o desplegar la sección, el medidor se pinta si hace falta
 document.addEventListener("toggle", ev => { if (ev.target && ev.target.closest && ev.target.closest("#inspector")) corPedirPintado(); }, true);

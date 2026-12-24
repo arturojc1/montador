@@ -42,7 +42,8 @@ Estado: ✅ ya estaba · 🟢 hecho en esta fase · 🔜 siguiente · ⏳ despu�
 | Curvas Hue/Sat/Lum | «Curvas por tonos» | ninguno | 🟢 |
 | Viñeta y grano | «Detalle y película» | ninguno | 🟢 |
 | Cualificadores HSL (tocar solo un color) | «Un solo color», con cuentagotas y «Ver qué entra» | ninguno | 🟢 |
-| Power Windows y seguimiento | Máscaras; exige seguimiento | ninguno | ⏳ |
+| Power Windows (ventanas) | «Zonas»: círculo, rectángulo y degradado, hasta tres | ninguno | 🟢 |
+| Seguimiento de las ventanas | Que la zona siga a algo que se mueve | ninguno | ⏳ |
 | Nodos, HDR, Color Warper, ACES, RAW | Para etalonaje de cine; el material es de GoPro y móvil | — | ✖ |
 
 ### Reparación de imagen
@@ -68,7 +69,7 @@ Estado: ✅ ya estaba · 🟢 hecho en esta fase · 🔜 siguiente · ⏳ despu�
 | Compresor | «Igualar volumen» | ninguno | 🟢 |
 | De-Esser | «Suavizar eses» | ninguno | 🟢 |
 | Medidor de sonoridad del montaje | LUFS y pico al exportar, y ajuste a −14 (YouTube) o −23 (televisión) | ninguno | 🟢 |
-| Grabar voz en off | Pide micrófono y otra pista | ninguno | ⏳ |
+| Grabar voz en off | «Voz en off»: el micrófono o un audio, y la música baja debajo | un audio más | 🟢 |
 | Voice Isolation, Music Remixer [Studio] | Piden un modelo de IA que habría que descargar | — | ⏳ |
 
 ### Edición
@@ -79,10 +80,11 @@ Estado: ✅ ya estaba · 🟢 hecho en esta fase · 🔜 siguiente · ⏳ despu�
 | Dynamic Zoom | Zoom lento | ninguno | ✅ |
 | Roll y slip | Herramienta «Recorte»: el corte entre dos clips y el centro de un clip | ninguno | 🟢 |
 | Velocidad del clip | «Velocidad», de 0,25× a 8× (en la copia corregida) | ninguno | 🟢 |
-| Rampas de velocidad | Velocidad que cambia dentro del clip | ninguno | ⏳ |
+| Rampas de velocidad | «Ritmo»: acelera, frena, lento o rápido en medio (en la copia corregida) | ninguno | 🟢 |
 | Títulos | Textos sobre la imagen de clips y fotos, en cuatro estilos (los capítulos con rótulo, en la rama `rotulos`) | una imagen ya dibujada; solo cambia su opacidad | 🟢 |
 | Transiciones | Fundido a negro y encadenado, entre clips (en la copia) y entre fotos | ninguno | 🟢 |
-| Imagen dentro de imagen, multicámara | Exige otra pista de vídeo | alto | ⏳ |
+| Imagen dentro de imagen | Un vídeo o una foto en pequeño sobre el clip (en la copia corregida) | ninguno | 🟢 |
+| Multicámara | Exige otra pista de vídeo | alto | ⏳ |
 
 ### Entrega
 

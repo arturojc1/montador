@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 
-from . import (audio, banco, catalogo, color, edicion, elecciones, estudio, montaje, musica, optica, propuesta, proxies, proyecto, render, rpc,
+from . import (audio, banco, catalogo, color, edicion, elecciones, estudio, montaje, musica, narracion, optica, propuesta, proxies, proyecto, recuadro, render, rpc,
                voces, titulos, velocidad)
 
 
@@ -438,6 +438,10 @@ def _opciones_color(q):
                    help=f"corrige un solo color: su tono en grados (0 a 360) o su nombre ({', '.join(color.NOMBRES_TONO)}) y qué se le hace: "
                         "giro=N (grados), saturacion=N, luz=N, resto=N (quita color a todo lo demás); para afinar qué entra: ancho=N, "
                         "sat_min=N, luz_min=N, luz_max=N. Hasta 3 veces; sustituye a los que hubiera («ninguno» los quita)")
+    q.add_argument("--zona", action="append", nargs="+", metavar=("FORMA", "CAMPO=N"),
+                   help=f"ajusta solo una parte de la imagen: {', '.join(color.FORMAS_ZONA)}. Dónde, en %% de lo que se ve: x=N, y=N (el centro; 50), ancho=N, "
+                        "alto=N, giro=N (grados), borde=N (suavidad); «invertir» la cambia por lo de fuera. Un degradado va de arriba (entra) abajo "
+                        f"en `alto`. Qué se le hace: {', '.join(k + '=N' for k in color.ZONA_AJUSTES)}. Hasta 3 veces; sustituye a las que hubiera («ninguna» las quita)")
     q.add_argument("--por-tonos", action="append", nargs=2, metavar=("QUÉ", "PUNTOS"),
                    help='cambia el tono, la saturacion o la luz de cada color según su tono: puntos «x,v» con x de 0 a 1 (rojo 0, verde '
                         '0.33, azul 0.67) y v de -1 a 1: saturacion "0.33,0 0.6,0.5 0.8,0" (o «ninguna»)')
@@ -449,6 +453,20 @@ def _opciones_color(q):
     g.add_argument("--auto", action="store_true", help="balance automático: mide la imagen")
     g.add_argument("--igualar", metavar="REF", help="acerca el color al de este otro clip o foto")
     g.add_argument("--quitar", action="store_true", help="quita toda la corrección")
+
+
+def _una_zona(forma, *campos):
+    """Una zona de `--zona FORMA CAMPO=N…`."""
+    if forma not in color.FORMAS_ZONA:
+        raise edicion.ErrorEdicion(f"--zona: la forma debe ser {', '.join(color.FORMAS_ZONA)}")
+    z = {"forma": forma}
+    for c in campos:
+        k, _, v = c.partition("=")
+        if c == "invertir":
+            z["invertir"] = True
+        else:
+            z[k] = float(v)
+    return z
 
 
 def _un_color(tono, *campos):
@@ -480,8 +498,10 @@ def _args_color(args):
             cambios["tonos"] = {k: puntos(v) for k, v in args.por_tonos}
         if args.un_color:
             cambios["colores"] = None if args.un_color == [["ninguno"]] else [_un_color(*x) for x in args.un_color]
+        if args.zona:
+            cambios["zonas"] = None if args.zona == [["ninguna"]] else [_una_zona(*x) for x in args.zona]
     except ValueError:
-        raise edicion.ErrorEdicion("--rueda, --curva, --por-tonos y --un-color llevan números (con punto decimal)") from None
+        raise edicion.ErrorEdicion("--rueda, --curva, --por-tonos, --un-color y --zona llevan números (con punto decimal)") from None
     if args.look is not None:
         cambios["look"] = None if args.look == "ninguno" else args.look
     if args.look_pct is not None:
@@ -492,7 +512,7 @@ def _args_color(args):
         cambios["lut_pct"] = args.lut_pct
     r = {"cambios": cambios or None, "quitar": args.quitar, "auto": args.auto, "igualar": args.igualar}
     if not any(r.values()):
-        raise edicion.ErrorEdicion("di qué cambiar: un control, --un-color, --look, --lut, --auto, --igualar o --quitar")
+        raise edicion.ErrorEdicion("di qué cambiar: un control, --un-color, --zona, --look, --lut, --auto, --igualar o --quitar")
     return r
 
 
@@ -536,6 +556,53 @@ def cmd_trozo_titulo(args):
     _editar(args, lambda d: edicion.titulo(d, args.refs, **_args_titulo(args)))
 
 
+def cmd_trozo_recuadro(args):
+    cambios = {k: v for k, v in (("archivo", args.archivo), ("entrada_s", args.entrada), ("posicion", args.posicion), ("tam", args.tam), ("forma", args.forma),
+                                 ("borde", args.borde and args.borde == "on"), ("desde_s", args.desde), ("dura_s", args.dura)) if v is not None}
+    if bool(cambios) == args.quitar:
+        raise edicion.ErrorEdicion("di qué poner (--archivo) o qué cambiarle, o --quitar")
+    _editar(args, lambda d: edicion.recuadro(d, args.refs, cambios=cambios or None, quitar=args.quitar))
+
+
+def _opciones_narracion(q):
+    """Las opciones de `trozo narracion` y `foto narracion`."""
+    q.add_argument("ref", metavar="REF")
+    q.add_argument("--archivo", metavar="A", help=f"un audio de la carpeta {narracion.CARPETA}/ del proyecto, o la ruta de otro (se copia ahí)")
+    q.add_argument("--desde", type=float, metavar="S", help="segundos desde que empieza el clip (0)")
+    q.add_argument("--entrada", type=float, metavar="S", help="desde qué segundo del audio (0)")
+    q.add_argument("--dura", type=float, metavar="S", help="cuánto suena (sin esto, hasta el final del audio)")
+    q.add_argument("--volumen", type=float, metavar="DB", help="de -30 a 0 dB (0)")
+    q.add_argument("--musica", type=int, choices=narracion.DUCKS_DB, help="cuánto baja la música debajo, en dB (-14)")
+    q.add_argument("--limpiar", choices=("on", "off"), help="quita ruido de fondo y golpes, y la iguala")
+    q.add_argument("--quitar", action="store_true", help="la quita del montaje; el audio se queda en su carpeta")
+
+
+def _narracion(args, editar):
+    cambios = {k: v for k, v in (("archivo", args.archivo), ("desde_s", args.desde), ("entrada_s", args.entrada), ("dura_s", args.dura), ("volumen_db", args.volumen),
+                                 ("duck_db", args.musica), ("limpiar", args.limpiar and args.limpiar == "on")) if v is not None}
+    if bool(cambios) == args.quitar:
+        raise edicion.ErrorEdicion("di qué audio poner (--archivo) o qué cambiarle, o --quitar")
+
+    def hacer(d):
+        a = cambios.get("archivo")
+        if a and (os.sep in a or not os.path.isfile(os.path.join(d, narracion.CARPETA, a))) and os.path.isfile(a):
+            try:
+                cambios["archivo"] = narracion.anadir(d, a)
+            except (ValueError, OSError) as x:
+                raise edicion.ErrorEdicion(str(x)) from None
+        return editar(d, cambios or None)
+    _editar(args, hacer)
+
+
+def cmd_trozo_narracion(args):
+    _narracion(args, lambda d, c: edicion.narracion(d, args.ref, cambios=c, quitar=args.quitar))
+
+
+def cmd_foto_narracion(args):
+    sid, archivos = _fotos_de_refs([args.ref])
+    _narracion(args, lambda d, c: edicion.foto_narracion(d, sid, archivos, cambios=c, quitar=args.quitar))
+
+
 def cmd_foto_titulo(args):
     sid, archivos = _fotos_de_refs(args.refs)
     _editar(args, lambda d: edicion.foto_titulo(d, sid, archivos, **_args_titulo(args)))
@@ -547,6 +614,11 @@ def cmd_trozo_frase(args):
 
 def cmd_trozo_velocidad(args):
     _editar(args, lambda d: edicion.velocidad(d, args.refs, args.a, rango=args.rango))
+
+
+def cmd_trozo_rampa(args):
+    refs, forma = _refs_y_valor(args, (*velocidad.FORMAS, "ninguna"))
+    _editar(args, lambda d: edicion.rampa(d, refs, forma, args.cantidad))
 
 
 def cmd_trozo_deslizar(args):
@@ -869,6 +941,21 @@ def construir_parser():
     q = comun(st.add_parser("titulo", help="un texto sobre la imagen del clip"))
     _opciones_titulo(q)
     q.set_defaults(func=cmd_trozo_titulo)
+    q = comun(st.add_parser("recuadro", help="otro vídeo o una foto en pequeño sobre la imagen del clip"))
+    q.add_argument("refs", nargs="+", metavar="REF")
+    q.add_argument("--archivo", metavar="A", help="el vídeo o la foto, como sale en el catálogo")
+    q.add_argument("--entrada", type=float, metavar="S", help="desde qué segundo se enseña, si es un vídeo (0)")
+    q.add_argument("--posicion", choices=tuple(titulos.POSICIONES), help=f"({recuadro.POSICION})")
+    q.add_argument("--tam", type=float, metavar="PCT", help=f"de {recuadro.TAM_MIN} a {recuadro.TAM_MAX} %% del cuadro ({recuadro.TAM})")
+    q.add_argument("--forma", choices=recuadro.FORMAS)
+    q.add_argument("--borde", choices=("on", "off"), help="el borde blanco (on)")
+    q.add_argument("--desde", type=float, metavar="S", help="segundos desde que empieza el clip (0)")
+    q.add_argument("--dura", type=float, metavar="S", help="segundos que se ve (sin esto, hasta el final del clip)")
+    q.add_argument("--quitar", action="store_true", help="quita el recuadro")
+    q.set_defaults(func=cmd_trozo_recuadro)
+    q = comun(st.add_parser("narracion", help="una voz en off que empieza en el clip y puede seguir sobre los siguientes"))
+    _opciones_narracion(q)
+    q.set_defaults(func=cmd_trozo_narracion)
     q = comun(st.add_parser("frase", help="corregir lo que se dice en una frase (lo que sale en los subtítulos)"))
     q.add_argument("id", metavar="ID", help="el de la frase (`linea --json`, en `frases`)")
     q.add_argument("--texto", required=True, metavar="T", help="lo que se dice («»: el de la transcripción)")
@@ -878,6 +965,10 @@ def construir_parser():
     q.add_argument("--a", type=float, required=True, metavar="N", help="de 0.25 a 8: 2 es el doble de rápido, 0.5 cámara lenta, 1 lo normal")
     q.add_argument("--rango", action="store_true", help="conserva el trozo de vídeo y cambia lo que dura el clip (sin esto, dura lo mismo)")
     q.set_defaults(func=cmd_trozo_velocidad)
+    q = comun(st.add_parser("rampa", help="que la velocidad cambie dentro del clip (dura lo mismo)"))
+    q.add_argument("refs_y_valor", nargs="+", metavar="REF… FORMA", help=f"los clips y, al final, la forma: {', '.join(velocidad.FORMAS)} o ninguna")
+    q.add_argument("--cantidad", type=float, metavar="N", help=f"de 1 a 100 (por defecto {velocidad.CANTIDAD})")
+    q.set_defaults(func=cmd_trozo_rampa)
     q = comun(st.add_parser("deslizar", help="enseñar otra parte del vídeo sin cambiar la duración ni el sitio del clip"))
     q.add_argument("refs", nargs="+", metavar="REF")
     q.add_argument("--s", type=float, required=True, metavar="S", help="segundos del original: positivo, más adelante")
@@ -929,6 +1020,9 @@ def construir_parser():
     q = comun(st.add_parser("titulo", help="un texto sobre la foto"))
     _opciones_titulo(q)
     q.set_defaults(func=cmd_foto_titulo)
+    q = comun(st.add_parser("narracion", help="una voz en off que empieza en la foto y puede seguir sobre las siguientes"))
+    _opciones_narracion(q)
+    q.set_defaults(func=cmd_foto_narracion)
     q = comun(st.add_parser("final", help="la foto del cierre"))
     q.add_argument("ref", metavar="REF")
     q.set_defaults(func=cmd_foto_final)

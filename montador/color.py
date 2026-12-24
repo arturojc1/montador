@@ -25,6 +25,7 @@ que nunca se guarda.
 """
 import atexit
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -50,6 +51,12 @@ COLOR_CAMPOS = {"tono": (0.0, 360.0, None), "ancho": (5.0, 90.0, 25.0), "sat_min
                 "resto": (0.0, 100.0, 0.0)}
 COLOR_EFECTOS = ("giro", "saturacion", "luz", "resto")
 LOOK_PCT_DEFECTO = 100
+# las zonas (máscaras): una forma sobre la imagen que se ve y los ajustes que se aplican solo dentro. En % de su ancho y de su alto.
+MAX_ZONAS = 3
+FORMAS_ZONA = ("circulo", "rectangulo", "degradado")
+ZONA_CAMPOS = {"x": (-20.0, 120.0, 50.0), "y": (-20.0, 120.0, 50.0), "ancho": (2.0, 200.0, 40.0), "alto": (2.0, 200.0, 60.0),
+               "giro": (-180.0, 180.0, 0.0), "borde": (0.0, 100.0, 50.0)}
+ZONA_AJUSTES = ("exposicion", "contraste", "luces", "sombras", "temperatura", "tinte", "saturacion", "intensidad")
 # los aspectos son correcciones ya hechas, con los mismos parámetros
 LOOKS = {
     "cine": {"nombre": "Cine", "color": {"contraste": 14, "saturacion": -8, "luces": -12, "ruedas": {
@@ -63,8 +70,8 @@ LOOKS = {
     "noche": {"nombre": "Noche", "color": {"exposicion": -0.35, "temperatura": -40, "saturacion": -20, "contraste": 12}},
     "bn": {"nombre": "Blanco y negro", "color": {"saturacion": -100, "contraste": 18}},
 }
-CAMPOS = tuple(RANGOS) + ("ruedas", "curva", "curvas", "tonos", "colores", "look", "look_pct", "lut", "lut_pct")
-FUERA_DE_LUT = ("nitidez", "ruido", "vineta", "grano", "parpadeo")
+CAMPOS = tuple(RANGOS) + ("ruedas", "curva", "curvas", "tonos", "colores", "zonas", "look", "look_pct", "lut", "lut_pct")
+FUERA_DE_LUT = ("nitidez", "ruido", "vineta", "grano", "parpadeo", "zonas")
 CARPETA_LUTS = "luts"
 MAX_LUT = 65              # el lado de la tabla más grande que se admite
 TAMANO_LUT = 33
@@ -108,6 +115,24 @@ def _colores_invalidos(v):
     return None
 
 
+def _zonas_invalidas(v):
+    if not isinstance(v, (list, tuple)) or len(v) > MAX_ZONAS or not all(isinstance(z, dict) for z in v):
+        return f"color: zonas debe ser una lista de hasta {MAX_ZONAS} zonas"
+    for z in v:
+        raros = sorted(set(map(str, z)) - {"forma", "invertir", *ZONA_CAMPOS, *ZONA_AJUSTES})
+        if raros:
+            return f"color: en zonas no existe {', '.join(raros)} (hay forma, invertir, {', '.join((*ZONA_CAMPOS, *ZONA_AJUSTES))})"
+        if z.get("forma") not in FORMAS_ZONA:
+            return f"color: la forma de una zona debe ser {', '.join(FORMAS_ZONA)}"
+        if not isinstance(z.get("invertir", False), bool):
+            return "color: en zonas, invertir debe ser true o false"
+        for k in (*ZONA_CAMPOS, *ZONA_AJUSTES):
+            a, b = (ZONA_CAMPOS.get(k) or RANGOS[k])[:2]
+            if k in z and not (_num(z[k]) and a <= z[k] <= b):
+                return f"color: en zonas, {k} debe ser un número entre {a:g} y {b:g}"
+    return None
+
+
 def nombre_lut_valido(n):
     return isinstance(n, str) and 0 < len(n) <= 80 and n == n.strip() and not n.startswith(".") and not re.search(r"[/\\\x00-\x1f]", n)
 
@@ -148,6 +173,8 @@ def invalido(c):
                 return (f"color: la curva de {k} por tonos son de 1 a {MAX_PUNTOS} puntos [x, v], con x de 0 a 1 creciente (al menos "
                         "0,01 entre puntos, también del último al primero) y v de −1 a 1")
     if "colores" in c and (error := _colores_invalidos(c["colores"])):
+        return error
+    if "zonas" in c and (error := _zonas_invalidas(c["zonas"])):
         return error
     if "look" in c and not (isinstance(c["look"], str) and c["look"] in LOOKS):
         return f"color: el aspecto debe ser uno de {', '.join(LOOKS)}"
@@ -198,6 +225,12 @@ def limpio(c):
     colores = [q for q in colores if any(k in q for k in COLOR_EFECTOS)]
     if colores:
         res["colores"] = colores
+    zonas = [{"forma": z["forma"], **({"invertir": True} if z.get("invertir") else {}),
+              **{k: _corto(z[k]) for k, (_, _, n) in ZONA_CAMPOS.items() if k in z and _corto(z[k]) != n},
+              **{k: _corto(z[k]) for k in ZONA_AJUSTES if _corto(z.get(k, 0)) != 0}} for z in c.get("zonas") or ()]
+    zonas = [z for z in zonas if any(k in z for k in ZONA_AJUSTES)]
+    if zonas:
+        res["zonas"] = zonas
     for k in ("look", "lut"):
         pct = c.get(k + "_pct", LOOK_PCT_DEFECTO)
         if c.get(k) and pct != 0:
@@ -591,6 +624,38 @@ def _grano(c, alto):
             f"{g}{r}scale=w=rw:h=rh:flags=bicubic{h};{a}{h}blend=c0_mode=grainmerge:c1_mode=normal:c2_mode=normal"]
 
 
+_ZONAS = itertools.count()
+
+
+def peso_zona(z, visto=(1.0, 1.0), tope=255):
+    """La expresión de geq que da cuánto entra cada punto en la zona `z`, de 0 a `tope`. `visto`: la parte del ancho y del alto de esta imagen
+    que se acabará viendo, centrada (un 4:3 se ve recortado a 16:9). Como `pesosZona` en color.js."""
+    x, y, ancho, alto, giro, borde = (z.get(k, n) for k, (_, _, n) in ZONA_CAMPOS.items())
+    cos, sen = math.cos(math.radians(giro)), math.sin(math.radians(giro))
+    # en altos de lo que se ve, desde el centro de la zona y girado con ella: 0 y 1
+    e = (f"st(4,W*{visto[0]:.6f}/(H*{visto[1]:.6f}));st(2,(((X+0.5)/W-0.5)/{visto[0]:.6f}+{0.5 - x / 100:.6f})*ld(4));"
+         f"st(3,((Y+0.5)/H-0.5)/{visto[1]:.6f}+{0.5 - y / 100:.6f});"
+         f"st(0,ld(2)*{cos:.7f}+ld(3)*{sen:.7f});st(1,ld(3)*{cos:.7f}-ld(2)*{sen:.7f});")
+    if z["forma"] == "degradado":
+        t = f"0.5-ld(1)/{alto / 100:.6f}"
+    else:
+        a, b = f"ld(0)/({ancho / 200:.6f}*ld(4))", f"ld(1)/{alto / 200:.6f}"
+        r = f"hypot({a},{b})" if z["forma"] == "circulo" else f"max(abs({a}),abs({b}))"
+        t = f"(1-{r})/{max(borde, 1) / 100:.4f}"
+    w = "ld(5)*ld(5)*(3-2*ld(5))"
+    return f"{e}st(5,clip({t},0,1));{tope}*({'1-' if z.get('invertir') else ''}{w})"
+
+
+def _zona(z, visto, fmt):
+    """El filtro de una zona sobre una imagen en `fmt` (gbrp o gbrp10le): la mezcla de la imagen con ella misma corregida. La máscara se
+    calcula una vez, con el primer fotograma."""
+    a, b, r, m, c = (f"[z{next(_ZONAS)}]" for _ in range(5))
+    gris, tope = ("gray10le", 1023) if fmt == "gbrp10le" else ("gray", 255)
+    tabla = lut({k: z[k] for k in ZONA_AJUSTES if k in z})
+    return (f"split=3{a}{b}{r};{r}trim=end_frame=1,format={gris},geq=lum='{peso_zona(z, visto, tope)}',mergeplanes=0x000000:{fmt}{m};"
+            f"{b}lut3d=file='{tabla}':interp=tetrahedral{c};{a}{c}{m}maskedmerge")
+
+
 def mira_delante(c):
     """Los fotogramas que mira por delante de cada uno el antiparpadeo de la corrección (0 sin él). Hacen falta también después del
     último que se va a ver, o la imagen volvería a parpadear al final del clip."""
@@ -598,19 +663,20 @@ def mira_delante(c):
     return round(3 + 22 * k / 100) if k else 0
 
 
-def filtros(c, alto, esquina=1.0):
+def filtros(c, alto, esquina=1.0, visto=(1.0, 1.0)):
     """Los filtros de ffmpeg de la corrección para un cuadro yuv bt709 de rango limitado de `alto` líneas, en orden:
-    parpadeo (cuenta con 25 fotogramas por segundo), ruido, color, viñeta, nitidez y grano. [] sin corrección. El paso por RGB va a 10 bits (a 8 se pierden un par de niveles).
+    parpadeo (cuenta con 25 fotogramas por segundo), ruido, color, zonas, viñeta, nitidez y grano. [] sin corrección. El paso por RGB va a 10 bits (a 8 se pierden un par de niveles).
     `esquina`: la diagonal de esta imagen partida por la de lo que se acabará viendo de ella (la viñeta es del cuadro que se ve).
-    El grano a más de ALTO_GRANO lleva etiquetas propias: cabe una sola corrección por grafo."""
+    `visto`: ver peso_zona. El grano a más de ALTO_GRANO lleva etiquetas propias: cabe una sola corrección por grafo."""
     c = c or {}
     res = [f"deflicker=size={mira_delante(c)}"] if c.get("parpadeo") else []
     if c.get("ruido"):
         k = c["ruido"] / 100
         res.append(f"hqdn3d={6 * k:.2f}:{4.5 * k:.2f}:{8 * k:.2f}:{6 * k:.2f}")
-    if solo_lut(c) or c.get("vineta"):
+    if solo_lut(c) or c.get("vineta") or c.get("zonas"):
         res += ["scale=in_color_matrix=bt709:in_range=tv:out_range=pc", "format=gbrp10le",
                 *([f"lut3d=file='{lut(c)}':interp=tetrahedral"] if solo_lut(c) else []),
+                *(_zona(z, visto, "gbrp10le") for z in c.get("zonas") or ()),
                 *(["format=rgb24", _vineta(c, esquina)] if c.get("vineta") else []),
                 "scale=out_color_matrix=bt709:out_range=tv", "format=yuv420p"]
     if c.get("nitidez"):
@@ -631,6 +697,8 @@ def filtros_foto(c, alto):
         res += [f"hqdn3d={6 * k:.2f}:{4.5 * k:.2f}:0:0"]
     if solo_lut(c):
         res += ["format=gbrp", f"lut3d=file='{lut(c)}':interp=tetrahedral"]
+    if c.get("zonas"):
+        res += ["format=gbrp", *(_zona(z, (1.0, 1.0), "gbrp") for z in c["zonas"])]
     if c.get("vineta"):
         res += ["format=rgb24", _vineta(c, 1.0)]
     if c.get("nitidez"):

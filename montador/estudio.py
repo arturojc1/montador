@@ -20,6 +20,7 @@ API (todo JSON, UTF-8; los errores son {"errores": [mensaje, ...]}):
   POST /api/segmento/<id>             {trozos} -> 200 {avisos} | 400 {errores}
   GET  /api/catalogo/<id>             el material del segmento (vídeos o fotos)
   GET  /api/picos?audio=audio/<f>.mp3 {picos: "audio/<f>.picos"} (los genera si faltan; luego GET /audio/<f>.picos)
+  GET  /api/archivos                 todos los vídeos y fotos del proyecto (para el recuadro)
   GET  /api/material?sid=<id>        el material del segmento (cajón de la Línea): vídeos con sus rangos usados
   GET  /api/frases?segmento=<id>      las frases del segmento con su estado y si están elegidas
   GET  /api/fotos/<id>                {fotos, final, compases_por_foto, candidatas, tramo...}
@@ -58,6 +59,7 @@ PUERTO = 8766
 PAGINA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "estudio_web")
 MAX_BODY = 4 * 1024 * 1024
 MAX_BODY_LUT = 16 * 1024 * 1024          # una LUT .cube de 65 de lado ocupa unos 8 MB
+MAX_BODY_AUDIO = 64 * 1024 * 1024        # una voz en off (en base64 ocupa un tercio más)
 TROZO_FICHERO = 65536
 TIPOS = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
          ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml",
@@ -197,6 +199,8 @@ class Manejador(BaseHTTPRequestHandler):
         if p == ["picos"]:
             q = parse_qs(urlsplit(self.path).query)
             return self._json(*llamar("picos", {"audio": (q.get("audio") or [None])[0]}))
+        if p == ["archivos"]:
+            return self._json(*llamar("archivos", {}))
         if p == ["material"]:
             q = parse_qs(urlsplit(self.path).query)
             return self._json(*llamar("material", {"sid": (q.get("sid") or [None])[0]}))
@@ -218,7 +222,7 @@ class Manejador(BaseHTTPRequestHandler):
             return "fotos", q[1]
         if len(q) == 2 and q[0] == "frases":
             return "frase", q[1]
-        if q in (["editar"], ["deshacer"], ["rehacer"], ["fotograma"], ["corregir"], ["lut"], ["lut_anadir"], ["titulo"]):
+        if q in (["editar"], ["deshacer"], ["rehacer"], ["fotograma"], ["corregir"], ["lut"], ["lut_anadir"], ["titulo"], ["grabar"], ["narracion_anadir"]):
             return q[0], None
         if q == ["banco", "guardar"]:
             return "banco_guardar", None
@@ -248,7 +252,7 @@ class Manejador(BaseHTTPRequestHandler):
                 n = int(self.headers.get("Content-Length", ""))
             except ValueError:
                 return self._rechazar(411, "falta Content-Length")
-            if n < 0 or n > (MAX_BODY_LUT if accion == "lut_anadir" else MAX_BODY):
+            if n < 0 or n > {"lut_anadir": MAX_BODY_LUT, "narracion_anadir": MAX_BODY_AUDIO}.get(accion, MAX_BODY):
                 return self._rechazar(413, "cuerpo demasiado grande")
             crudo = self.rfile.read(n)
             try:
@@ -257,7 +261,7 @@ class Manejador(BaseHTTPRequestHandler):
                 d = None
             if not isinstance(d, dict):
                 return self._error(400, "el cuerpo debe ser un objeto JSON")
-            if accion in ("editar", "deshacer", "rehacer", "banco_guardar", "fotograma", "corregir", "lut", "lut_anadir", "titulo"):
+            if accion in ("editar", "deshacer", "rehacer", "banco_guardar", "fotograma", "corregir", "lut", "lut_anadir", "titulo", "grabar", "narracion_anadir"):
                 args = d
             elif accion in ("guardar", "vista"):
                 args = {"sid": sid, "trozos": d["trozos"]} if "trozos" in d else {"sid": sid}

@@ -29,6 +29,8 @@ y, opcionales (OPCIONALES):
   color                corrección de color: {exposicion, contraste, ruedas, curva, look...} (ver color.py)
   audio                corrección del sonido propio: {graves_hz, ruido, compresor...} (ver audio.py)
   optica               estabilizar y enderezar el gran angular: {estabilizar, lente} (ver optica.py)
+  velocidad, rampa     cámara rápida o lenta, y cómo cambia a lo largo del clip (ver velocidad.py)
+  recuadro             otro vídeo o una foto en pequeño sobre la imagen: {archivo, entrada_s, posicion...} (ver recuadro.py)
   tras                 dónde va, fuera del orden cronológico: "inicio" (abre el segmento) o {archivo, entrada_s} (justo
                        después de ese trozo elegido; se busca el del mismo archivo con la entrada más cercana). Sin él,
                        o si ese trozo ya no está elegido, va en su hora. No se aplica a los anclados.
@@ -47,7 +49,7 @@ import os
 import re
 import tempfile
 
-from . import audio as mod_audio, color as mod_color, encadenado as mod_encadenado, optica as mod_optica, titulos as mod_titulos, velocidad as mod_velocidad
+from . import audio as mod_audio, color as mod_color, encadenado as mod_encadenado, narracion as mod_narracion, optica as mod_optica, recuadro as mod_recuadro, titulos as mod_titulos, velocidad as mod_velocidad
 
 LEAD_VOZ = 0.25          # s de imagen antes de que empiece la frase en la toma de voz
 COLA_VOZ = 0.25          # s mínimos de imagen tras el final de la frase (caben la rampa del ducking y el fundido)
@@ -57,8 +59,8 @@ TIEMPOS_COMPAS = 4       # pulsos por compás si el tramo no lo dice
 Trozo = dict
 CAMPOS = ("archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen")
 SONIDO = ("volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s", "sonido", "nivel_db", "audio")   # el sonido propio del clip
-IMAGEN = ("zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "color", "titulo")   # zoom, fundidos, color y texto
-EFECTOS = SONIDO + IMAGEN + ("optica", "velocidad")      # la óptica (estabilizar, gran angular) y la velocidad son solo de los clips
+IMAGEN = ("zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "color", "titulo", "narracion")   # zoom, fundidos, color, texto y voz en off
+EFECTOS = SONIDO + IMAGEN + ("optica", "velocidad", "rampa", "recuadro")      # solo de los clips: la óptica (estabilizar, gran angular), la velocidad y su rampa, y otra imagen encima
 OPCIONALES = ("comentario", "tras") + EFECTOS
 SONIDOS = ("mudo", "ambiente", "voz")   # qué se oye del clip
 NIVEL_DEFECTO_DB = -12.0   # nivel del sonido «ambiente» (respecto a la música) si el trozo no dice otro
@@ -276,10 +278,11 @@ def sonido_de(t):
 
 def efectos_de(t, voz=None):
     """Los campos de efectos de un trozo que valen para el montaje: los de `EFECTOS` que tiene, salvo `sonido` y
-    `nivel_db` si su sonido efectivo no es «ambiente» (`voz` true manda, y sin ambiente el nivel no cuenta) y `audio` si va mudo.
+    `nivel_db` si su sonido efectivo no es «ambiente» (`voz` true manda, y sin ambiente el nivel no cuenta) y `audio` si va mudo. La rampa de velocidad
+    descuadraría la voz de la imagen: tampoco cuenta.
     `voz`: para forzar el valor de `voz` (la apertura suena siempre entera, con su sonido)."""
     sonido = sonido_de(t if voz is None else dict(t, voz=voz))
-    fuera = () if sonido == "ambiente" else ("sonido", "nivel_db") if sonido == "voz" else ("sonido", "nivel_db", "audio")
+    fuera = () if sonido == "ambiente" else ("sonido", "nivel_db", "rampa") if sonido == "voz" else ("sonido", "nivel_db", "audio")
     return {k: t[k] for k in EFECTOS if k in t and k not in fuera}
 
 
@@ -308,6 +311,8 @@ def _imagen_invalida(t):
         return f"encadenado_s: el fundido encadenado debe ser un número entre 0 y {mod_encadenado.MAX_S:g} s"
     if "titulo" in t and (error := mod_titulos.invalido(t["titulo"])):
         return error
+    if "narracion" in t and (error := mod_narracion.invalido(t["narracion"])):
+        return error
     return mod_color.invalido(t["color"]) if "color" in t else None
 
 
@@ -324,7 +329,8 @@ def _sonido_invalido(t):
     for k in ("fundido_entrada_s", "fundido_salida_s"):
         if k in t and not (_num_finito(t[k]) and 0 <= t[k] <= FUNDIDO_MAX_S):
             return f"{k}: el fundido debe ser un número entre 0 y {FUNDIDO_MAX_S:g} s"
-    return ((mod_velocidad.invalida(t["velocidad"]) if "velocidad" in t else None) or (mod_audio.invalido(t["audio"]) if "audio" in t else None) or (mod_optica.invalido(t["optica"]) if "optica" in t else None)
+    return ((mod_velocidad.invalida(t["velocidad"]) if "velocidad" in t else None) or (mod_velocidad.rampa_invalida(t["rampa"]) if "rampa" in t else None) or (mod_audio.invalido(t["audio"]) if "audio" in t else None) or (mod_optica.invalido(t["optica"]) if "optica" in t else None)
+            or (mod_recuadro.invalido(t["recuadro"]) if "recuadro" in t else None)
             or _imagen_invalida(t))
 
 
@@ -493,7 +499,7 @@ def limpiar(trozos):
         for k in EFECTOS:
             if k in t:
                 x[k] = t[k]
-        for k, mod in (("color", mod_color), ("audio", mod_audio), ("optica", mod_optica), ("titulo", mod_titulos)):
+        for k, mod in (("color", mod_color), ("audio", mod_audio), ("optica", mod_optica), ("titulo", mod_titulos), ("narracion", mod_narracion), ("recuadro", mod_recuadro)):
             if k in x:
                 x[k] = mod.limpio(x[k])
                 if not x[k]:
@@ -604,7 +610,7 @@ def efectos_limpios(datos):
                 continue
             if (k.startswith("fundido_img") or k == "encadenado_s") and not v[k]:
                 continue
-            limpio = {"color": mod_color.limpio, "titulo": mod_titulos.limpio}.get(k)
+            limpio = {"color": mod_color.limpio, "titulo": mod_titulos.limpio, "narracion": mod_narracion.limpio}.get(k)
             x[k] = limpio(v[k]) if limpio else v[k]
             if limpio and not x[k]:
                 del x[k]

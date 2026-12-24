@@ -9,7 +9,7 @@ Operaciones (op: args):
   linea: {}                    vista_foto: {fid} -> {"ruta": "vistas/<fid>.jpg"} (relativa al proyecto)
   picos: {audio: "audio/<f>.mp3"} -> {"picos": "audio/<f>.picos"} (los genera si faltan; ver picos.py)
   fotograma: {archivo, t_s?} -> {imagen: "data:image/jpeg;base64,…"}   (sin corregir; de un vídeo, en t_s del clip)
-  corregir: {archivo, entrada_s, salida_s, color?, audio?, optica?, velocidad?, ligero?} -> {ruta, desde_s}   (la copia corregida; ver corregidos.py)
+  corregir: {archivo, entrada_s, salida_s, color?, audio?, optica?, velocidad?, rampa?, recuadro?, ligero?} -> {ruta, desde_s}   (la copia corregida; ver corregidos.py)
   titulo: {titulo} -> {imagen: "data:image/png;base64,…"}   (el texto sobre la imagen, transparente; ver titulos.py)
   luts: {} -> {luts: [nombre]}; lut: {nombre} -> {nombre, tabla}; lut_anadir: {nombre, texto} -> {nombre, luts}   (LUT .cube del proyecto)
             {archivo, color} -> {ruta}   (de una foto)
@@ -42,7 +42,7 @@ REV_FRASES = ["frases.json"]
 OPS_CON_REV = ("guardar", "guardar_fotos", "frase", "tramo", "ajustar")   # aceptan rev_base y forzar
 
 ACCIONES_FOTOS = ("fotos_orden", "foto_estado", "foto_giro", "foto_final", "fotos_compases", "foto_zoom",
-                  "foto_fundido_imagen", "foto_color", "foto_titulo")
+                  "foto_fundido_imagen", "foto_color", "foto_titulo", "foto_narracion")
 
 
 class ErrorApi(Exception):
@@ -411,6 +411,15 @@ class Api:
         celdas = self._celdas() if tipo == "foto" else {}
         return [self._ficha(e, idx, celdas) for e in propuesta.material(seg, entradas, tipo)]
 
+    def api_archivos(self):
+        """Todos los vídeos y fotos del proyecto, por fecha, para elegir qué se pone en un recuadro. Un vídeo sin proxy no se puede enseñar."""
+        entradas = catalogo.cargar(self.d)
+        idx = elecciones.indice(entradas)
+        return {"archivos": [{"archivo": elecciones.clave(e, idx), "id": e.get("id"), "tipo": e["tipo"], "dia": e.get("dia"), "duracion_s": e.get("duracion_s"),
+                              "descripcion": e.get("descripcion", ""), "proxy": elecciones._proxy(self.d, e) if e["tipo"] == "video" else None,
+                              "aspecto": proxies.aspecto(e)}
+                             for e in sorted(entradas, key=lambda e: e.get("fecha") or "") if e.get("tipo") in ("video", "foto")]}
+
     def api_material(self, sid):
         """El cajón de material: los vídeos del segmento por orden de grabación, cada uno con sus trozos del estudio
         como `rangos` [{ref, entrada_s, salida_s, estado, voz, tras (None, "inicio" o {archivo, entrada_s}), comentario}] (vacío si no tiene ninguno). Barato: no compone nada.
@@ -587,16 +596,16 @@ class Api:
                     for i_, tm in enumerate(r["tomas"]):
                         c = idx.get(tm["archivo"]) or {}
                         antes = encadenado.anterior(r["tomas"][i_ - 1]) if i_ and encadenado.de(tm) else None
-                        w, h = proxies.dimensiones(c)
                         x["tomas"].append({**SONIDO_POR_DEFECTO, **EFECTOS_POR_DEFECTO, **tm,
                                            "sonido": elecciones.sonido_de(tm), "proxy": elecciones._proxy(self.d, c),
                                            "proxy_ligero": proxies.ruta_ligero(self.d, c) if c else None,
                                            **({"previo": antes} if antes else {}),
                                            **({"corregido": corregidos.estado(self.d, c, tm, antes and (idx.get(antes["archivo"]), antes))}
-                                              if c and (antes or tm.get("color") or tm.get("audio") or tm.get("optica") or tm.get("velocidad")) else {}),
-                                           "aspecto": (w / h if w and h else None), "hoja": self._hoja(c),
+                                              if c and (antes or tm.get("color") or tm.get("audio") or tm.get("optica") or tm.get("velocidad") or tm.get("rampa") or tm.get("recuadro")) else {}),
+                                           "aspecto": proxies.aspecto(c), "hoja": self._hoja(c),
                                            "duracion_clip_s": c.get("duracion_s"),
                                            **({"rotulos": subs} if (subs := subtitulos.de_toma(tm)) else {}),
+                                           **self._voz_en_off(tm),
                                            "descripcion": c.get("descripcion", "")})
                     if r["falta_s"] or r["sobra_s"]:
                         x["errores"].append(("falta" if r["falta_s"] else "sobra") +
@@ -615,6 +624,7 @@ class Api:
                                            "final": f["archivo"] == datos.get("final"),
                                            **({"corregida": corregidos.estado_foto(self.d, c["id"], f["color"])}
                                               if f.get("color") and c.get("id") else {}),
+                                           **self._voz_en_off(f),
                                            "descripcion": c.get("descripcion", ""),
                                            "hoja": cel["hoja"] if cel else None,
                                            "celda": ({k: cel[k] for k in ("col", "fila", "cols", "filas")} if cel else None)})
@@ -669,6 +679,9 @@ class Api:
         if not malo and a.get("velocidad") is not None:
             malo = mod_velocidad.invalida(a["velocidad"])
             t["velocidad"] = a["velocidad"]
+        if not malo and a.get("rampa") is not None:
+            malo = mod_velocidad.rampa_invalida(a["rampa"])
+            t["rampa"] = a["rampa"]
         if malo:
             raise ErrorApi(malo)
         try:
@@ -678,10 +691,13 @@ class Api:
             else:
                 if not (_num(a.get("entrada_s")) and _num(a.get("salida_s")) and 0 <= a["entrada_s"] < a["salida_s"]):
                     raise ErrorApi("entrada_s y salida_s deben ser el rango de la toma")
-                t.update({k: a[k] for k in ("encadenado_s", "zoom", "zoom_pct") if a.get(k)})
+                t.update({k: a[k] for k in ("encadenado_s", "zoom", "zoom_pct", "recuadro") if a.get(k)})
                 previo = self._previo(a["previo"]) if a.get("previo") and encadenado.de(t) else None
-                if malo := elecciones._imagen_invalida(t):
+                if malo := elecciones._sonido_invalido(t):
                     raise ErrorApi(malo)
+                for x in (t, previo[1] if previo else {}):          # la vista de la foto de un recuadro se hace la primera vez
+                    if x.get("recuadro") and (f := self._del_catalogo(x["recuadro"]["archivo"])).get("tipo") == "foto":
+                        self.vista_foto(f["id"])
                 r = corregidos.hacer(self.d, e, dict(t, entrada_s=a["entrada_s"], salida_s=a["salida_s"]), bool(a.get("ligero")), previo)
         except (RuntimeError, OSError, ValueError) as x:
             raise ErrorApi(f"no se pudo preparar la copia corregida: {x}", 422) from None
@@ -717,6 +733,44 @@ class Api:
         except (ValueError, OSError) as x:
             raise ErrorApi(str(x)) from None
         return {"nombre": n, "luts": mod_color.luts(self.d)}
+
+    def _voz_en_off(self, x):
+        """La copia que suena en la vista previa de la voz en off de una toma o una foto, y lo que dura la grabación entera:
+        {narracion_audio, narracion_largo_s}; None si no se puede."""
+        if not x.get("narracion"):
+            return {}
+        from . import narracion
+        try:
+            return {"narracion_audio": narracion.copia(self.d, x["narracion"]),
+                    "narracion_largo_s": round(narracion.duracion(narracion.ruta(self.d, x["narracion"]["archivo"])), 3)}
+        except (ValueError, OSError):
+            return {"narracion_audio": None}
+
+    def grabar(self, a):
+        """Op `grabar`: {accion: empezar | nivel | parar | cancelar}. Graba el micrófono en el proyecto; ver narracion.py."""
+        from . import narracion
+        accion = a.get("accion")
+        try:
+            if accion == "empezar":
+                return narracion.empezar(self.d)
+            if accion == "nivel":
+                return narracion.nivel() or {"parada": True}
+            if accion in ("parar", "cancelar"):
+                return narracion.parar(self.d, guardar=accion == "parar")
+        except (ValueError, OSError) as x:
+            raise ErrorApi(str(x)) from None
+        raise ErrorApi("grabar: la acción debe ser empezar, nivel, parar o cancelar")
+
+    def narracion_anadir(self, a):
+        """Op `narracion_anadir`: guarda en el proyecto un audio elegido en la página ({nombre, datos: base64})."""
+        import base64
+        from . import narracion
+        if not (isinstance(a.get("nombre"), str) and isinstance(a.get("datos"), str)):
+            raise ErrorApi("faltan «nombre» y «datos»")
+        try:
+            return {"archivo": narracion.anadir(self.d, nombre=a["nombre"], datos=base64.b64decode(a["datos"], validate=True))}
+        except (ValueError, OSError) as x:
+            raise ErrorApi(str(x)) from None
 
     VISTA_LADO = 1600
 
@@ -985,6 +1039,10 @@ class Api:
             r = edicion.fundido_imagen(self.d, refs, entrada_s=a.get("entrada_s"), salida_s=a.get("salida_s"), encadenado_s=a.get("encadenado_s"))
         elif accion == "color":
             r = edicion.color(self.d, refs, **self._args_color(a))
+        elif accion == "recuadro":
+            r = edicion.recuadro(self.d, refs, cambios=a.get("cambios"), quitar=bool(a.get("quitar")))
+        elif accion == "narracion":
+            r = edicion.narracion(self.d, refs, cambios=a.get("cambios"), quitar=bool(a.get("quitar")))
         elif accion == "titulo":
             r = edicion.titulo(self.d, refs, cambios=a.get("cambios"), quitar=bool(a.get("quitar")))
         elif accion == "frase":
@@ -995,6 +1053,8 @@ class Api:
             r = edicion.optica(self.d, refs, cambios=a.get("cambios"), quitar=bool(a.get("quitar")))
         elif accion == "velocidad":
             r = edicion.velocidad(self.d, refs, a.get("v"), rango=bool(a.get("rango")))
+        elif accion == "rampa":
+            r = edicion.rampa(self.d, refs, a.get("forma"), a.get("cantidad"))
         elif accion == "deslizar":
             r = edicion.deslizar(self.d, refs, a.get("delta_s"))
         elif accion == "rodar":
@@ -1037,7 +1097,7 @@ class Api:
             return edicion.foto_estado(self.d, sid, archivo, a["elegida"])
         if accion == "foto_giro":
             return edicion.foto_girar(self.d, sid, archivo, a.get("grados"))
-        if accion in ("foto_zoom", "foto_fundido_imagen", "foto_color", "foto_titulo"):
+        if accion in ("foto_zoom", "foto_fundido_imagen", "foto_color", "foto_titulo", "foto_narracion"):
             # varias fotos del mismo segmento en un solo cambio: `archivos`, o todas las refs <sid>/<archivo>
             archivos = a.get("archivos")
             if archivos is None and len(refs) > 1:
@@ -1049,6 +1109,8 @@ class Api:
                 archivos = archivo
             if accion == "foto_zoom":
                 return edicion.foto_zoom(self.d, sid, archivos, a.get("modo"), pct=a.get("pct"))
+            if accion == "foto_narracion":
+                return edicion.foto_narracion(self.d, sid, archivos, cambios=a.get("cambios"), quitar=bool(a.get("quitar")))
             if accion == "foto_titulo":
                 return edicion.foto_titulo(self.d, sid, archivos, cambios=a.get("cambios"), quitar=bool(a.get("quitar")))
             if accion == "foto_color":
@@ -1212,6 +1274,8 @@ class Api:
             return 200, self.api_segmento(a.get("sid"))
         if op == "catalogo":
             return 200, self.api_catalogo(a.get("sid"))
+        if op == "archivos":
+            return 200, self.api_archivos()
         if op == "material":
             return 200, self.api_material(a.get("sid"))
         if op == "fotos":
@@ -1231,6 +1295,10 @@ class Api:
             return 200, self.lut(a)
         if op == "lut_anadir":
             return 200, self.lut_anadir(a)
+        if op == "grabar":
+            return 200, self.grabar(a)
+        if op == "narracion_anadir":
+            return 200, self.narracion_anadir(a)
         if op == "picos":
             return 200, self.picos((a or {}).get("audio"))
         if op == "vista":

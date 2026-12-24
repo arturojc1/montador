@@ -30,7 +30,7 @@ import tempfile
 import time
 
 from . import catalogo as cat
-from . import audio as mod_audio, color as mod_color, corregidos, elecciones, optica as mod_optica, titulos as mod_titulos, velocidad as mod_velocidad, propuesta, proyecto, voces
+from . import audio as mod_audio, color as mod_color, corregidos, elecciones, narracion as mod_narracion, optica as mod_optica, recuadro as mod_recuadro, titulos as mod_titulos, velocidad as mod_velocidad, propuesta, proyecto, voces
 from .api import Api, ErrorApi
 from .revision import con_cerrojo
 
@@ -903,6 +903,24 @@ def velocidad(d, refs, v, rango=False):
     return _editar(d, refs, mutar)
 
 
+def rampa(d, refs, forma, cantidad=None):
+    """Hace que la velocidad cambie dentro del clip: `forma` es una de velocidad.FORMAS o «ninguna»; `cantidad`, de 1 a 100 (None:
+    la que tuviera, o velocidad.CANTIDAD). La velocidad media no cambia: el clip dura lo mismo y enseña el mismo trozo de vídeo."""
+    if forma not in (*mod_velocidad.FORMAS, "ninguna"):
+        raise ErrorEdicion(f"rampa no válida: {forma!r} ({', '.join(mod_velocidad.FORMAS)} o ninguna)")
+    if forma == "ninguna":
+        return _editar(d, refs, lambda k, t, c, a: {"rampa": None})
+
+    def mutar(k, t, ctx, avisos):
+        if t.get("voz") or t.get("ancla") == "apertura":
+            raise ErrorEdicion(f"{ref_de(ctx[k][0], t)}: suena con su voz, y una rampa descuadraría la imagen del sonido")
+        r = {"forma": forma, "cantidad": cantidad if cantidad is not None else (t.get("rampa") or {}).get("cantidad", mod_velocidad.CANTIDAD)}
+        if error := mod_velocidad.rampa_invalida(r):
+            raise ErrorEdicion(error)
+        return {"rampa": r}
+    return _editar(d, refs, mutar)
+
+
 def _arriba(x):
     """Segundos redondeados HACIA ARRIBA a una décima («1,94» → «2,0 s»): lo que se propone ha de valer."""
     return f"{math.ceil(round(x * 10, 6)) / 10:.1f}".replace(".", ",") + " s"
@@ -936,7 +954,23 @@ def dividir(d, ref, en_s):
         elif original.get("ancla"):
             avisos.append(f"{nombre}: el ancla «{original['ancla']}» se queda en la primera mitad; "
                           f"la segunda va en su hora (no detrás de la primera)")
+        if original.get("rampa"):
+            cambio["rampa"] = None
+            avisos.append(f"{nombre}: la rampa era del clip entero; las dos mitades van a velocidad constante")
+        if original.get("recuadro"):
+            cambio["recuadro"] = mitades()[0] or None
+        if narracion_detras():
+            cambio["narracion"] = None
         return cambio
+
+    def narracion_detras():
+        """La voz en off que empieza pasado el corte, para la segunda mitad; None si se queda en la primera (y sigue sonando)."""
+        n, corte = original.get("narracion"), (en_s - original["entrada_s"]) / mod_velocidad.de(original)
+        return mod_narracion.limpio({**n, "desde_s": n["desde_s"] - corte}) if n and n.get("desde_s", 0) >= corte else None
+
+    def mitades():
+        v = mod_velocidad.de(original)
+        return mod_recuadro.partir(original["recuadro"], mod_velocidad.largo(original), (en_s - original["entrada_s"]) / v)
 
     def anadir(k, primera):
         nuevo = {"archivo": primera["archivo"], "entrada_s": en_s, "salida_s": original["salida_s"],
@@ -948,6 +982,10 @@ def dividir(d, ref, en_s):
                   "fundido_img_salida_s", "color", "audio", "optica", "velocidad"):
             if c in original:
                 nuevo[c] = original[c]
+        if original.get("recuadro") and (r := mitades()[1]):
+            nuevo["recuadro"] = r
+        if (n := narracion_detras()):
+            nuevo["narracion"] = n
         return nuevo
 
     return _editar(d, [ref], mutar, anadir)
@@ -1121,9 +1159,10 @@ def sustituir(d, ref, por_ref=None, por_archivo=None, entrada_s=None):
         return round(salida, 3)
 
     def heredado(nuevo_t):
-        """Lo del sitio: el ancla, el `tras` y el título del viejo."""
-        if viejo.get("titulo") and not nuevo_t.get("titulo"):
-            nuevo_t["titulo"] = json.loads(json.dumps(viejo["titulo"]))
+        """Lo del sitio: el ancla, el `tras`, el título y la voz en off del viejo."""
+        for c in ("titulo", "narracion"):
+            if viejo.get(c) and not nuevo_t.get(c):
+                nuevo_t[c] = json.loads(json.dumps(viejo[c]))
         nuevo_t["ancla"] = viejo.get("ancla")
         nuevo_t.pop("tras", None)
         tr = viejo.get("tras")
@@ -1156,8 +1195,9 @@ def sustituir(d, ref, por_ref=None, por_archivo=None, entrada_s=None):
             heredado(hecho)
             cambio["ancla"] = hecho["ancla"]
             cambio["tras"] = hecho.get("tras")
-            if hecho.get("titulo") != t.get("titulo"):
-                cambio["titulo"] = hecho["titulo"]
+            for c in ("titulo", "narracion"):
+                if hecho.get(c) != t.get(c):
+                    cambio[c] = hecho[c]
             av.extend(avisos)
             return cambio
 
@@ -1550,6 +1590,93 @@ def titulo(d, refs, cambios=None, quitar=False):
     return _editar(d, refs, mutar)
 
 
+def recuadro(d, refs, cambios=None, quitar=False):
+    """Otro vídeo o una foto en pequeño sobre la imagen del clip (ver recuadro.py). `cambios`: {campo: valor, o None para quitarlo},
+    encima de lo que tuviera cada uno; al cambiar de archivo se empieza por su principio si no se dice otra entrada. `quitar`: fuera."""
+    if (cambios is None) == (not quitar):
+        raise ErrorEdicion("recuadro: da una sola cosa: cambios o quitar")
+    if quitar:
+        return _editar(d, refs, lambda k, t, c, a: {"recuadro": None})
+    if not (isinstance(cambios, dict) and cambios):
+        raise ErrorEdicion("recuadro: los cambios deben ser un objeto {campo: valor}, no vacío")
+    idx = elecciones.indice(cat.cargar(d))
+
+    def mutar(k, t, ctx, avisos):
+        antes = dict(t.get("recuadro") or {})
+        if cambios.get("archivo") and cambios["archivo"] != antes.get("archivo"):
+            antes.pop("entrada_s", None)
+        r = {k: v for k, v in {**antes, **cambios}.items() if v is not None}
+        if error := mod_recuadro.invalido(r):
+            raise ErrorEdicion(error)
+        e = idx.get(r["archivo"])
+        if e is None or e.get("tipo") not in ("video", "foto"):
+            raise ErrorEdicion(f"recuadro: «{r['archivo']}» no está en el catálogo")
+        if e["tipo"] == "foto":
+            r.pop("entrada_s", None)
+        elif e.get("duracion_s"):
+            queda = e["duracion_s"] - r.get("entrada_s", 0)
+            if queda < mod_recuadro.DURA_MIN:
+                raise ErrorEdicion(f"recuadro: «{r['archivo']}» dura {e['duracion_s']:g} s; no se puede empezar en {r.get('entrada_s', 0):g}")
+            x, y = mod_recuadro.ventana(r, mod_velocidad.largo(t))
+            if queda < y - x - 0.05:
+                avisos.append(f"{ref_de(ctx[k][0], t)}: el vídeo del recuadro se acaba a los {queda:.1f} s y se va antes que el clip")
+        return {"recuadro": mod_recuadro.limpio(r)}
+    return _editar(d, refs, mutar)
+
+
+def _narracion_nueva(d, actual, cambios, quitar):
+    """La voz en off que queda al poner `cambios` sobre `actual`; None si se quita."""
+    if (cambios is None) == (not quitar):
+        raise ErrorEdicion("voz en off: da una sola cosa: cambios o quitar")
+    if quitar:
+        return None
+    if not (isinstance(cambios, dict) and cambios):
+        raise ErrorEdicion("voz en off: los cambios deben ser un objeto {campo: valor}, no vacío")
+    antes = dict(actual or {})
+    if cambios.get("archivo") and cambios["archivo"] != antes.get("archivo"):
+        antes.pop("entrada_s", None)
+        antes.pop("dura_s", None)
+    n = {k: v for k, v in {**antes, **cambios}.items() if v is not None}
+    if not n.get("archivo"):
+        raise ErrorEdicion("voz en off: aquí no hay ninguna; di qué audio poner")
+    try:
+        largo = mod_narracion.duracion(mod_narracion.ruta(d, n["archivo"]))
+        n.setdefault("dura_s", largo)
+        if error := mod_narracion.invalido(n):
+            raise ErrorEdicion(error)
+    except ValueError as x:
+        raise ErrorEdicion(str(x)) from None
+    queda = largo - n.get("entrada_s", 0)
+    if queda < mod_narracion.DURA_MIN:
+        raise ErrorEdicion(f"voz en off: «{n['archivo']}» dura {largo:.1f} s; no se puede empezar en {n['entrada_s']:g}")
+    n["dura_s"] = min(n["dura_s"], queda)
+    return mod_narracion.limpio(n)
+
+
+def narracion(d, ref, cambios=None, quitar=False):
+    """La voz en off que empieza en un clip (ver narracion.py). `cambios`: {campo: valor, o None para quitarlo}, encima de lo que
+    tuviera; al cambiar de archivo suena entero si no se dice otra cosa. `quitar`: fuera (la grabación se queda en su carpeta)."""
+    def mutar(k, t, ctx, avisos):
+        return {"narracion": _narracion_nueva(d, t.get("narracion"), cambios, quitar)}
+    refs = [ref] if isinstance(ref, str) else list(ref)
+    if len(refs) != 1 and not quitar:
+        raise ErrorEdicion("voz en off: elige un solo clip o una sola foto")
+    return _editar(d, refs, mutar)
+
+
+def foto_narracion(d, sid, archivos, cambios=None, quitar=False):
+    """Como `narracion`, para una foto del segmento."""
+    if not quitar and not isinstance(archivos, str) and len(archivos) != 1:
+        raise ErrorEdicion("voz en off: elige un solo clip o una sola foto")
+
+    def mutar(datos, idx):
+        for a in _fotos_de(d, sid, archivos, idx):
+            actual = dict(datos["efectos"].get(a) or {})
+            n = _narracion_nueva(d, actual.pop("narracion", None), cambios, quitar)
+            datos["efectos"][a] = {**actual, "narracion": n} if n else actual
+    return _editar_fotos(d, sid, mutar)
+
+
 def foto_titulo(d, sid, archivos, cambios=None, quitar=False):
     """Como `titulo`, para una o varias fotos del segmento."""
     def mutar(datos, idx):
@@ -1662,7 +1789,7 @@ def _efectos_visibles(x, foto=False):
             res["zoom_pct"] = x.get("zoom_pct", elecciones.ZOOM_PCT_DEFECTO)
     if x.get("sonido") == "ambiente":
         res["nivel_db"] = x.get("nivel_db", elecciones.NIVEL_DEFECTO_DB)
-    for k in ("fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "color", "audio", "optica", "velocidad", "titulo"):
+    for k in ("fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "color", "audio", "optica", "velocidad", "rampa", "recuadro", "titulo", "narracion"):
         if x.get(k):
             res[k] = x[k]
     if x.get("voz_frases"):

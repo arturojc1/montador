@@ -17,6 +17,12 @@ def dimensiones(e):
     return (h, w) if abs(int(e.get("rotacion") or 0)) % 180 == 90 else (w, h)
 
 
+def aspecto(e):
+    """ancho/alto de la imagen del clip, o None si no se sabe."""
+    w, h = dimensiones(e)
+    return w / h if w and h else None
+
+
 def _destino_rel(proxy_rel):
     return os.path.join(CARPETA, os.path.basename(proxy_rel))
 

@@ -215,6 +215,25 @@ menos o más trozo de vídeo; los que llevan voz conservan la frase entera y lo 
 delante su velocidad («2× GX011137»). En cámara lenta, si el vídeo no tiene fotogramas de sobra, los que faltan salen de mezclar
 los vecinos. La voz cambia de ritmo, no de tono.
 
+**Ritmo** hace que la velocidad cambie dentro del clip: *Acelera*, *Frena*, *Lento en medio* o *Rápido en medio*, con su cantidad. El
+clip dura lo mismo y enseña el mismo trozo de vídeo. No vale para los clips con voz.
+
+### Imagen dentro de imagen
+En **Imagen dentro de imagen** (solo en los clips) eliges otro vídeo o una foto del proyecto y sale en pequeño encima: su sitio, su
+tamaño, su forma, el borde blanco, desde qué segundo se enseña y cuánto rato se ve. Va sin sonido y sin las correcciones de color del
+clip. Al reproducir se ve cuando la copia está lista; si el clip lleva zoom, el recuadro crece con él.
+
+### Voz en off
+Elige un clip o una foto y abre **Voz en off**. Pon el cabezal donde quieras empezar a hablar y pulsa **Grabar**: hay una cuenta atrás de
+tres segundos, la línea se reproduce y se graba el micrófono que tengas elegido en el sistema. **Terminar** (o pausar la línea) la guarda
+y la deja en su sitio; **Cancelar** o Esc la tira. Mientras grabas el montaje está callado; marca **Oír el montaje** solo si llevas
+auriculares, o la música se colará en la grabación.
+
+También puedes traer un audio que ya tengas con **Añadir un audio…**. La voz sale en la pista de voces, empieza con ese clip, se mueve
+con él y puede seguir sobre los siguientes, hasta que acabe el segmento. Debajo se ajusta cuándo empieza, qué parte se oye, el volumen,
+cuánto baja la música y **Limpiar la voz**. Suena igual de fuerte que las voces de los clips. Hay una por clip, y las grabaciones se
+quedan en la carpeta `narraciones` del proyecto aunque las quites del montaje.
+
 ### Texto sobre la imagen
 Elige un clip o una foto y escribe en la sección **Texto** del inspector. La primera línea va más grande que las demás. Se ve mientras
 escribes (con un instante de retraso) y se guarda al salir del cuadro o con Ctrl+Intro; si lo dejas vacío, se quita. Debajo eliges:
@@ -259,6 +278,10 @@ se ve como estaba y la copia se prepara al parar.
 - **Un solo color:** elige un color (o tómalo de la imagen con el cuentagotas) y cambia su tono, su saturación o su luz sin tocar
   los demás; también puedes quitar el color a todo lo que no sea él. **Ver qué entra** enseña en el visor la parte de la imagen que
   se va a cambiar mientras la afinas. Hasta tres colores por clip.
+- **Zonas:** ajusta solo una parte de la imagen, con un **círculo**, un **rectángulo** o un **degradado** (para cielos). Con **Colocar**
+  la mueves, la giras y le cambias el tamaño sobre el visor; **Ver qué entra** apaga lo que queda fuera. Cada una tiene su exposición,
+  contraste, luces, sombras, temperatura, tinte, saturación e intensidad, y **Al revés** ajusta lo de fuera. Hasta tres por clip o foto.
+  Se quedan quietas: no siguen a algo que se mueva.
 - **Curvas por tonos:** una curva de tono, saturación o luz que recorre todos los colores, del rojo al rojo. Sube o baja el que quieras.
 - **Detalle y película:** nitidez, reducir ruido, quitar parpadeo (los saltos de luz de los timelapses), viñeta (oscurece los bordes)
   y grano. Menos la viñeta, se ven cuando la copia está lista. El grano y el parpadeo son solo para los clips.
