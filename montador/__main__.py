@@ -649,6 +649,10 @@ def cmd_trozo_velocidad(args):
     _editar(args, lambda d: edicion.velocidad(d, args.refs, args.a, rango=args.rango))
 
 
+def cmd_trozo_seguir(args):
+    _editar(args, lambda d: edicion.seguir_zona(d, args.id, args.zona, args.desde, args.quieta))
+
+
 def cmd_trozo_rampa(args):
     refs, forma = _refs_y_valor(args, (*velocidad.TODAS, "ninguna"))
     _editar(args, lambda d: edicion.rampa(d, refs, forma, args.cantidad, args.en))
@@ -1038,6 +1042,12 @@ def construir_parser():
     q.add_argument("--cantidad", type=float, metavar="N", help=f"de 1 a 100 (por defecto {velocidad.CANTIDAD}); con «congela», qué parte del clip está parada")
     q.add_argument("--en", type=float, metavar="PCT", help="con «congela», dónde se para la imagen: de 0 a 100 %% del clip")
     q.set_defaults(func=cmd_trozo_rampa)
+    q = comun(st.add_parser("seguir", help="que una zona de color vaya detrás de lo que tiene dentro (ver «trozo color --zona»)"))
+    q.add_argument("id", metavar="REF")
+    q.add_argument("--zona", type=int, default=1, metavar="N", help="cuál de sus zonas (por defecto, la primera)")
+    q.add_argument("--desde", type=float, metavar="S", help="el segundo del original en que está puesta sobre lo que hay que seguir (por defecto, la mitad del clip)")
+    q.add_argument("--quieta", action="store_true", help="que deje de moverse")
+    q.set_defaults(func=cmd_trozo_seguir)
     q = comun(st.add_parser("deslizar", help="enseñar otra parte del vídeo sin cambiar la duración ni el sitio del clip"))
     q.add_argument("refs", nargs="+", metavar="REF")
     q.add_argument("--s", type=float, required=True, metavar="S", help="segundos del original: positivo, más adelante")

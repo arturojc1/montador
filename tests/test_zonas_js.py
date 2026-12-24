@@ -43,6 +43,18 @@ const res = {};
     r.lejos = zonMover(z, "mover", 9, -9, A); r.recto = zonMover(z, "giro", 0.4 + 0.01, 0.2, A).giro; r.ancho0 = zonMover(z, "ancho", 0.4, 0.6, A).ancho;
     return r; })()`);
   res.partida = z;
+  // la que sigue a algo: se dibuja donde está ahora y se guarda su sitio de partida
+  sel("d1#0"); fetches.length = 0; timers.length = 0;
+  res.sigue = run(`(() => { const x = L.items[0], s = segundoVisto(x, tiempoLinea()), z = { forma: "circulo", x: 40, y: 50, exposicion: 1, sigue: [[s - 1, 0, 0], [s + 1, 20, -10]] };
+    COR.visto = null; ZON.activa = { refs: [refDe(x)], i: 0 }; ZON.borrador = null; x.toma.color = { zonas: [z] };
+    const a = zonActivaDe(x), r = { ahora: [a.z.x, a.z.y] };
+    ZON.gesto = { x, que: "mover", dx: 0, dy: 0, M: { de: () => [0.6, 0.55], aspecto: 16 / 9 } }; zonArrastrar({ clientX: 0, clientY: 0 });
+    const g = ZON.borrador.lista[0]; ZON.gesto = null; r.guardada = [g.x, g.y, g.sigue.length];
+    r.pegar = corSinSeguir({ zonas: [z], contraste: 3 }); return r; })()`);
+  res.dibujo = run(`(() => { const x = L.items[0]; x.toma.proxy = x.toma.proxy || "p.mp4"; const s = segundoVisto(x, x.ini + 1), de = zonPintar, t = []; ZON.activa = { refs: [refDe(x)], i: 0 };
+    ZON.borrador = null; x.toma.color = { zonas: [{ forma: "circulo", x: 40, exposicion: 1, sigue: [[s - 1, 0, 0], [s + 1, 20, 0]] }] };
+    zonPintar = y => { if (y) t.push(Math.round(zonActivaDe(y).z.x)); }; corAlPintar(x, x.ini); corAlPintar(x, x.ini + 1); zonPintar = de; return t; })()`);
+  run("pintarInspector()"); res.botonesSigue = ["Volver a seguir", "Dejar quieta"].map(t => botones(t).length);
   console.log(JSON.stringify(res)); process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });
 """
@@ -84,6 +96,14 @@ class Zonas(unittest.TestCase):
             for k, v in z.items():
                 self.assertEqual(m[que][k], v) if k == "forma" else self.assertAlmostEqual(m[que][k], v, delta=0.11, msg=f"{que} {k}")
         self.assertEqual((m["lejos"]["x"], m["lejos"]["y"], m["recto"], m["ancho0"]), (120, -20, 0, 2))
+
+    def test_la_que_sigue_a_algo(self):
+        r = self.r["sigue"]
+        self.assertEqual(r["ahora"], [50, 45])
+        self.assertEqual(r["guardada"], [50, 60, 2])
+        self.assertEqual(r["pegar"], {"zonas": [{"forma": "circulo", "x": 40, "y": 50, "exposicion": 1}], "contraste": 3})
+        self.assertEqual(self.r["dibujo"], [40, 50])                 # el dibujo, del instante que se ve, no del de antes
+        self.assertEqual(self.r["botonesSigue"], [1, 1])
 
 
 if __name__ == "__main__":

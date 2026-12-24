@@ -125,7 +125,7 @@ function rutaAOp(metodo, ruta, cuerpo) {
     if (post && area === "editar") return { op: "editar", args: c };
     if (post && area === "deshacer") return { op: "deshacer", args: c };
     if (post && area === "rehacer") return { op: "rehacer", args: c };
-    if (post && ["fotograma", "corregir", "lut", "lut_anadir", "revelado", "revelar", "titulo", "grabar", "narracion_anadir"].includes(area)) return { op: area, args: c };
+    if (post && ["fotograma", "corregir", "lut", "lut_anadir", "revelado", "revelar", "seguir", "titulo", "grabar", "narracion_anadir"].includes(area)) return { op: area, args: c };
     if (get && area === "picos") {
       const audio = new URLSearchParams(consulta).get("audio");
       return audio == null ? null : { op: "picos", args: { audio } };
@@ -705,11 +705,11 @@ const FUERZA_RAMPA = 0.85, CANTIDAD_RAMPA = 60, EN_RAMPA = 50;
 function recorrido(r, u) {
   if (r && r.forma === "atras") return 1 - u;
   if (r && r.forma === "vaiven") return Math.min(u, 1 - u);
-  if (!r || !(u > 0 && u < 1)) return u;
-  if (r.forma === "congela") {
+  if (r && r.forma === "congela") {
     const en = (r.en == null ? EN_RAMPA : r.en) / 100, c = (r.cantidad == null ? CANTIDAD_RAMPA : r.cantidad) / 100;
     return u < en ? u : Math.max(en, u - c);
   }
+  if (!r || !(u > 0 && u < 1)) return u;
   const [signo, n] = RAMPAS[r.forma], k = FUERZA_RAMPA * (r.cantidad == null ? CANTIDAD_RAMPA : r.cantidad) / 100;
   return u + signo * k * Math.sin(n * Math.PI * u) / (n * Math.PI);
 }

@@ -9,6 +9,7 @@ Operaciones (op: args):
   linea: {}                    vista_foto: {fid} -> {"ruta": "vistas/<fid>.jpg"} (relativa al proyecto)
   picos: {audio: "audio/<f>.mp3"} -> {"picos": "audio/<f>.picos"} (los genera si faltan; ver picos.py)
   fotograma: {archivo, t_s?} -> {imagen: "data:image/jpeg;base64,…"}   (sin corregir; de un vídeo, en t_s del clip)
+  seguir: {archivo, entrada_s, salida_s, t_s, zona, optica?, velocidad?} -> {sigue: [[s, x, y]…], perdido}   (el recorrido de una zona de color; ver seguir.py)
   corregir: {archivo, entrada_s, salida_s, color?, audio?, optica?, velocidad?, rampa?, recuadro?, encuadre?, ligero?} -> {ruta, desde_s}   (la copia corregida; ver corregidos.py)
   titulo: {titulo} -> {imagen: "data:image/png;base64,…"}   (el texto sobre la imagen, transparente; ver titulos.py)
   luts: {} -> {luts: [nombre]}; lut: {nombre} -> {nombre, tabla}; lut_anadir: {nombre, texto} -> {nombre, luts}   (LUT .cube del proyecto)
@@ -712,6 +713,25 @@ class Api:
             raise ErrorApi("no hay nada que corregir")
         return r
 
+    def seguir(self, a):
+        """Op `seguir`: por dónde va lo que hay dentro de una zona de color, sin guardar nada."""
+        from . import color as mod_color, optica as mod_optica, seguir as mod_seguir, velocidad as mod_velocidad
+        e = self._del_catalogo(a.get("archivo"))
+        z = a.get("zona")
+        if e.get("tipo") == "foto":
+            raise ErrorApi("en una foto no hay nada que seguir")
+        if not all(_num(a.get(k)) for k in ("entrada_s", "salida_s", "t_s")) or not 0 <= a["entrada_s"] < a["salida_s"]:
+            raise ErrorApi("entrada_s y salida_s deben ser el rango de la toma, y t_s el instante en que se colocó la zona")
+        malo = mod_color.invalido({"zonas": [z]}) or (mod_optica.invalido(a["optica"]) if a.get("optica") else None)
+        if not malo and a.get("velocidad") is not None:
+            malo = mod_velocidad.invalida(a["velocidad"])
+        if malo:
+            raise ErrorApi(malo)
+        try:
+            return mod_seguir.ruta(self.d, e, {k: a[k] for k in ("entrada_s", "salida_s", "optica", "velocidad") if a.get(k) is not None}, z, a["t_s"])
+        except (RuntimeError, OSError, ValueError) as x:
+            raise ErrorApi(f"no se pudo seguir: {x}", 422) from None
+
     def _previo(self, p):
         """(clip, toma) de la toma anterior, con la que se funde la que se está preparando."""
         if not (isinstance(p, dict) and _num(p.get("entrada_s")) and _num(p.get("salida_s")) and 0 <= p["entrada_s"] < p["salida_s"]):
@@ -1340,6 +1360,8 @@ class Api:
             return 200, self.lut_anadir(a)
         if op == "revelado":
             return 200, self.revelado(a)
+        if op == "seguir":
+            return 200, self.seguir(a)
         if op == "revelar":
             return 200, self.revelar(a)
         if op == "grabar":

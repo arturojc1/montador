@@ -53,6 +53,7 @@ COLOR_EFECTOS = ("giro", "saturacion", "luz", "resto")
 LOOK_PCT_DEFECTO = 100
 # las zonas (máscaras): una forma sobre la imagen que se ve y los ajustes que se aplican solo dentro. En % de su ancho y de su alto.
 MAX_ZONAS = 3
+MAX_SIGUE = 200              # puntos del recorrido de una zona que sigue a algo (ver seguir.py)
 FORMAS_ZONA = ("circulo", "rectangulo", "degradado")
 ZONA_CAMPOS = {"x": (-20.0, 120.0, 50.0), "y": (-20.0, 120.0, 50.0), "ancho": (2.0, 200.0, 40.0), "alto": (2.0, 200.0, 60.0),
                "giro": (-180.0, 180.0, 0.0), "borde": (0.0, 100.0, 50.0)}
@@ -119,13 +120,17 @@ def _zonas_invalidas(v):
     if not isinstance(v, (list, tuple)) or len(v) > MAX_ZONAS or not all(isinstance(z, dict) for z in v):
         return f"color: zonas debe ser una lista de hasta {MAX_ZONAS} zonas"
     for z in v:
-        raros = sorted(set(map(str, z)) - {"forma", "invertir", *ZONA_CAMPOS, *ZONA_AJUSTES})
+        raros = sorted(set(map(str, z)) - {"forma", "invertir", "sigue", *ZONA_CAMPOS, *ZONA_AJUSTES})
         if raros:
             return f"color: en zonas no existe {', '.join(raros)} (hay forma, invertir, {', '.join((*ZONA_CAMPOS, *ZONA_AJUSTES))})"
         if z.get("forma") not in FORMAS_ZONA:
             return f"color: la forma de una zona debe ser {', '.join(FORMAS_ZONA)}"
         if not isinstance(z.get("invertir", False), bool):
             return "color: en zonas, invertir debe ser true o false"
+        s = z.get("sigue")
+        if s is not None and not (isinstance(s, (list, tuple)) and 0 < len(s) <= MAX_SIGUE and all(isinstance(p, (list, tuple)) and len(p) == 3 and all(map(_num, p))
+                                  and abs(p[1]) <= 140 and abs(p[2]) <= 140 for p in s) and all(a[0] < b[0] for a, b in zip(s, s[1:]))):
+            return f"color: en zonas, sigue debe ser una lista de hasta {MAX_SIGUE} [segundo, x, y], por orden"
         for k in (*ZONA_CAMPOS, *ZONA_AJUSTES):
             a, b = (ZONA_CAMPOS.get(k) or RANGOS[k])[:2]
             if k in z and not (_num(z[k]) and a <= z[k] <= b):
@@ -227,7 +232,8 @@ def limpio(c):
         res["colores"] = colores
     zonas = [{"forma": z["forma"], **({"invertir": True} if z.get("invertir") else {}),
               **{k: _corto(z[k]) for k, (_, _, n) in ZONA_CAMPOS.items() if k in z and _corto(z[k]) != n},
-              **{k: _corto(z[k]) for k in ZONA_AJUSTES if _corto(z.get(k, 0)) != 0}} for z in c.get("zonas") or ()]
+              **{k: _corto(z[k]) for k in ZONA_AJUSTES if _corto(z.get(k, 0)) != 0},
+              **({"sigue": [list(p) for p in z["sigue"]]} if z.get("sigue") else {})} for z in c.get("zonas") or ()]
     zonas = [z for z in zonas if any(k in z for k in ZONA_AJUSTES)]
     if zonas:
         res["zonas"] = zonas
@@ -627,14 +633,59 @@ def _grano(c, alto):
 _ZONAS = itertools.count()
 
 
-def peso_zona(z, visto=(1.0, 1.0), tope=255):
+def simplificar(puntos, tol):
+    """Los puntos (t, x, y) que hacen falta para que la línea que los une no se aparte de la de todos más de `tol`."""
+    if len(puntos) < 3:
+        return list(puntos)
+    quedan, pila = {0, len(puntos) - 1}, [(0, len(puntos) - 1)]
+    while pila:
+        a, b = pila.pop()
+        (ta, xa, ya), (tb, xb, yb) = puntos[a], puntos[b]
+        peor, k = tol, None
+        for i in range(a + 1, b):
+            t, x, y = puntos[i]
+            u = (t - ta) / (tb - ta)
+            if (e := math.hypot(x - xa - (xb - xa) * u, y - ya - (yb - ya) * u)) > peor:
+                peor, k = e, i
+        if k is not None:
+            quedan.add(k)
+            pila += [(a, k), (k, b)]
+    return [puntos[i] for i in sorted(quedan)]
+
+
+def movida(sigue, s):
+    """(x, y): cuánto se ha movido la zona, en %, en el segundo `s` del original. Antes y después del recorrido se queda quieta."""
+    if s <= sigue[0][0]:
+        return tuple(sigue[0][1:])
+    for (a, xa, ya), (b, xb, yb) in zip(sigue, sigue[1:]):
+        if s <= b:
+            u = (s - a) / (b - a)
+            return xa + (xb - xa) * u, ya + (yb - ya) * u
+    return tuple(sigue[-1][1:])
+
+
+def con_recorrido(c, segundo, frames):
+    """La corrección `c` con el recorrido de sus zonas en fotogramas (a 25 por segundo) de lo que se va a filtrar: `segundo(n)` es el del original
+    que se ve en el fotograma `n`, de los `frames` que hay."""
+    if not any(z.get("sigue") for z in (c or {}).get("zonas") or ()):
+        return c
+    def zona(z):
+        if not z.get("sigue"):
+            return z
+        xs = [(n, *movida(z["sigue"], segundo(n))) for n in range(max(frames, 1))]
+        return {**{k: v for k, v in z.items() if k != "sigue"}, "mueve": simplificar(xs, 0.05)}
+    return {**c, "zonas": [zona(z) for z in c["zonas"]]}
+
+
+def peso_zona(z, visto=(1.0, 1.0), tope=255, veces=(1, 1)):
     """La expresión de geq que da cuánto entra cada punto en la zona `z`, de 0 a `tope`. `visto`: la parte del ancho y del alto de esta imagen
-    que se acabará viendo, centrada (un 4:3 se ve recortado a 16:9). Como `pesosZona` en color.js."""
+    que se acabará viendo, centrada (un 4:3 se ve recortado a 16:9). Como `pesosZona` en color.js.
+    `veces`: cuántas veces mayor que la imagen es la máscara, con la imagen en su esquina."""
     x, y, ancho, alto, giro, borde = (z.get(k, n) for k, (_, _, n) in ZONA_CAMPOS.items())
     cos, sen = math.cos(math.radians(giro)), math.sin(math.radians(giro))
     # en altos de lo que se ve, desde el centro de la zona y girado con ella: 0 y 1
-    e = (f"st(4,W*{visto[0]:.6f}/(H*{visto[1]:.6f}));st(2,(((X+0.5)/W-0.5)/{visto[0]:.6f}+{0.5 - x / 100:.6f})*ld(4));"
-         f"st(3,((Y+0.5)/H-0.5)/{visto[1]:.6f}+{0.5 - y / 100:.6f});"
+    e = (f"st(4,W/{veces[0]}*{visto[0]:.6f}/(H/{veces[1]}*{visto[1]:.6f}));st(2,(((X+0.5)*{veces[0]}/W-0.5)/{visto[0]:.6f}+{0.5 - x / 100:.6f})*ld(4));"
+         f"st(3,((Y+0.5)*{veces[1]}/H-0.5)/{visto[1]:.6f}+{0.5 - y / 100:.6f});"
          f"st(0,ld(2)*{cos:.7f}+ld(3)*{sen:.7f});st(1,ld(3)*{cos:.7f}-ld(2)*{sen:.7f});")
     if z["forma"] == "degradado":
         t = f"0.5-ld(1)/{alto / 100:.6f}"
@@ -646,14 +697,35 @@ def peso_zona(z, visto=(1.0, 1.0), tope=255):
     return f"{e}st(5,clip({t},0,1));{tope}*({'1-' if z.get('invertir') else ''}{w})"
 
 
-def _zona(z, visto, fmt):
+def _zona(z, visto, fmt, alto=0):
     """El filtro de una zona sobre una imagen en `fmt` (gbrp o gbrp10le): la mezcla de la imagen con ella misma corregida. La máscara se
-    calcula una vez, con el primer fotograma."""
+    calcula una vez, con el primer fotograma; si la zona se mueve, se calcula mayor y se va eligiendo qué parte de ella toca."""
     a, b, r, m, c = (f"[z{next(_ZONAS)}]" for _ in range(5))
     gris, tope = ("gray10le", 1023) if fmt == "gbrp10le" else ("gray", 255)
     tabla = lut({k: z[k] for k in ZONA_AJUSTES if k in z})
-    return (f"split=3{a}{b}{r};{r}trim=end_frame=1,format={gris},geq=lum='{peso_zona(z, visto, tope)}',mergeplanes=0x000000:{fmt}{m};"
+    if z.get("mueve"):
+        mascara = _mascara_movil(z, visto, tope, 2 if alto > 1200 else 1)
+    else:
+        mascara = f"geq=lum='{peso_zona(z, visto, tope)}'"
+    return (f"split=3{a}{b}{r};{r}trim=end_frame=1,format={gris},{mascara},mergeplanes=0x000000:{fmt}{m};"
             f"{b}lut3d=file='{tabla}':interp=tetrahedral{c};{a}{c}{m}maskedmerge")
+
+
+def _mascara_movil(z, visto, tope, entre):
+    """Los filtros que hacen, del primer fotograma, la máscara de una zona que se mueve. `entre`: a qué fracción del tamaño se calcula."""
+    m = z["mueve"]
+    lados, veces = [], []
+    for j in (1, 2):
+        mayor, menor = max(p[j] for p in m), min(p[j] for p in m)
+        veces.append(1 + math.ceil((mayor - menor) / 100 * visto[j - 1] - 1e-9))
+        # de la máscara grande, la zona está puesta en su sitio más avanzado: cuánto hay que correrse para verla en el que toca
+        pasos = "".join(f"+{b[j] - a[j]:.3f}*clip((n-{a[0]})/{b[0] - a[0]},0,1)" for a, b in zip(m, m[1:]) if abs(b[j] - a[j]) >= 0.0005)
+        lados.append(f"{'iw' if j == 1 else 'ih'}/{veces[-1]}*{visto[j - 1] / 100:.7f}*({mayor:.3f}-({m[0][j]:.3f}{pasos}))".replace("+-", "-"))
+    campos = {k: n for k, (_, _, n) in ZONA_CAMPOS.items()}
+    lejos = {**z, "x": z.get("x", campos["x"]) + max(p[1] for p in m), "y": z.get("y", campos["y"]) + max(p[2] for p in m)}
+    tam = f"scale=iw/{entre}*{veces[0]}:ih/{entre}*{veces[1]}:flags=neighbor," if entre > 1 or veces != [1, 1] else ""
+    return (f"{tam}geq=lum='{peso_zona(lejos, visto, tope, veces)}',loop=loop={m[-1][0]}:size=1:start=0,setpts=STARTPTS+N/(25*TB),"
+            f"crop=w=iw/{veces[0]}:h=ih/{veces[1]}:x='{lados[0]}':y='{lados[1]}'" + (f",scale=iw*{entre}:ih*{entre}:flags=bilinear" if entre > 1 else ""))
 
 
 def mira_delante(c):
@@ -676,7 +748,7 @@ def filtros(c, alto, esquina=1.0, visto=(1.0, 1.0)):
     if solo_lut(c) or c.get("vineta") or c.get("zonas"):
         res += ["scale=in_color_matrix=bt709:in_range=tv:out_range=pc", "format=gbrp10le",
                 *([f"lut3d=file='{lut(c)}':interp=tetrahedral"] if solo_lut(c) else []),
-                *(_zona(z, visto, "gbrp10le") for z in c.get("zonas") or ()),
+                *(_zona(z, visto, "gbrp10le", alto) for z in c.get("zonas") or ()),
                 *(["format=rgb24", _vineta(c, esquina)] if c.get("vineta") else []),
                 "scale=out_color_matrix=bt709:out_range=tv", "format=yuv420p"]
     if c.get("nitidez"):

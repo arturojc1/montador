@@ -700,6 +700,8 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
     leidos = todos + color.mira_delante(c.get("color"))
     hilos = HILOS_TOMA.get(alto, {})
     v, rampa = velocidad.de(c), c.get("rampa")
+    a0, corre = c["entrada_s"], rampa                  # el segundo del original que se ve en cada fotograma, para las zonas que siguen a algo
+    etalonaje = color.con_recorrido(c.get("color"), lambda n: a0 + velocidad.recorrido(corre, n / frames) * frames / FPS * v, leidos)
     orden = None
     if rampa and rampa["forma"] in velocidad.ORDENES:           # del revés: se prepara el trozo ya en ese orden y se sigue con él
         orden, antes = destino + ".orden.mp4", min(c["entrada_s"], optica.MARGEN_S * max(v, 1) + optica.PASO_S) if (c.get("optica") or {}).get("estabilizar") else 0
@@ -733,7 +735,7 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
         ancho = mw if encuadra else W if w / h >= HORIZONTAL_MIN else round(H * w / h)
         zoom, resto = zoom_de(c, frames, cola), sobre_imagen(c, frames, destino + ".ass")
         rec, efectos = c.get("recuadro"), ([zoom] if zoom else []) + ([] if n_enc else resto)
-        cad = _cadena_video(0, w, h, leidos, W, H, c.get("corregir_luz"), c.get("realce_cara"), [] if rec else efectos, c.get("color"), optica.filtros_lente(o),
+        cad = _cadena_video(0, w, h, leidos, W, H, c.get("corregir_luz"), c.get("realce_cara"), [] if rec else efectos, etalonaje, optica.filtros_lente(o),
                             optica.filtro_mover(o, trf, ancho, FPS) if trf else None, desde, ritmo, revela, encuadra, velocidad.parada(rampa, frames))
         if n_enc:
             entrada = [*entrada, *entrada_cola(previa)]

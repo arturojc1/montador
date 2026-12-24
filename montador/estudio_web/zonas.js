@@ -20,7 +20,27 @@ function zonNormal(z) {
   const r = { forma: z.forma, invertir: !!z.invertir };
   for (const k of Object.keys(COLOR.ZONA_CAMPOS)) r[k] = zonaDe(z, k);
   for (const k of COLOR.ZONA_AJUSTES) r[k] = z[k] || 0;
+  r.sigue = z.sigue || null;
   return r;
+}
+
+/** Cuánto se ha movido la zona `z`, en %, en el segundo `s` del original. Como color.movida. */
+function zonMovida(z, s) {
+  const q = z.sigue;
+  if (!q || !q.length || s == null) return [0, 0];
+  if (s <= q[0][0]) return [q[0][1], q[0][2]];
+  for (let i = 1; i < q.length; i++) if (s <= q[i][0]) {
+    const [a, xa, ya] = q[i - 1], [b, xb, yb] = q[i], u = (s - a) / (b - a);
+    return [xa + (xb - xa) * u, ya + (yb - ya) * u];
+  }
+  return [q[q.length - 1][1], q[q.length - 1][2]];
+}
+
+/** La zona donde está en el segundo que se ve de `x`. */
+function zonAhora(z, x) {
+  if (!z.sigue || x.tipo === "foto") return z;
+  const [dx, dy] = zonMovida(z, COR.visto && COR.visto.x === x ? COR.visto.t : segundoVisto(x, tiempoLinea()));
+  return { ...z, x: zonaDe(z, "x") + dx, y: zonaDe(z, "y") + dy };
 }
 
 /** Las zonas de lo elegido, con las que aún no cambian nada (como `corColoresDe`). */
@@ -29,12 +49,12 @@ function zonDe(refs, color) {
   return (b && b.refs.join("|") === refs.join("|") && zonIguales(b.lista.filter(zonaHace), c) ? b.lista : c).map(z => ({ ...z }));
 }
 
-/** La zona que se está colocando en el elemento `x`, o null: {z, i, xs, refs, lista}. */
+/** La zona que se está colocando en el elemento `x`, o null: {z (donde está ahora), i, refs, lista}. */
 function zonActivaDe(x) {
   const a = ZON.activa;
   if (!a || !x || !a.refs.includes(refDe(x))) return null;
   const lista = zonDe(a.refs, insDe(x).color);
-  return lista[a.i] ? { z: lista[a.i], i: a.i, refs: a.refs, lista } : null;
+  return lista[a.i] ? { z: zonAhora(lista[a.i], x), i: a.i, refs: a.refs, lista } : null;
 }
 
 // --- sobre el fotograma ------------------------------------------------------------------------------------------------
@@ -51,7 +71,7 @@ function zonAplicar(px, ancho, m, x) {
   for (const z of (insDe(x).color || {}).zonas || []) {
     const ajustes = {};
     for (const k of COLOR.ZONA_AJUSTES) if (z[k]) ajustes[k] = z[k];
-    if (Object.keys(ajustes).length) aplicarZona(zonGuardado(ZON.tablas, JSON.stringify(ajustes), () => tablaColor(ajustes)), px, ancho, m, pesos(z));
+    if (Object.keys(ajustes).length) aplicarZona(zonGuardado(ZON.tablas, JSON.stringify(ajustes), () => tablaColor(ajustes)), px, ancho, m, pesos(zonAhora(z, x)));
   }
   const a = ZON.viendo && zonActivaDe(x);
   if (a) apagarFuera(px, ancho, m, pesos(a.z));
@@ -151,7 +171,10 @@ function zonArrastrar(ev) {
   const g = ZON.gesto, a = g && zonActivaDe(g.x);
   if (!a) return;
   const [u, v] = g.M.de(ev.clientX, ev.clientY);
-  a.lista[a.i] = zonMover(a.z, g.que, u - g.dx, v - g.dy, g.M.aspecto);
+  // la que sigue a algo se dibuja donde está ahora: lo que se guarda es su sitio de partida
+  const z = a.lista[a.i], ax = zonaDe(a.z, "x") - zonaDe(z, "x"), ay = zonaDe(a.z, "y") - zonaDe(z, "y"), r1 = n => Math.round(limitar(n, -20, 120) * 10) / 10;
+  const q = zonMover(a.z, g.que, u - g.dx, v - g.dy, g.M.aspecto);
+  a.lista[a.i] = g.que === "mover" ? { ...q, x: r1(q.x - ax), y: r1(q.y - ay) } : { ...q, x: z.x, y: z.y };
   zonGuardar(itemsSeleccionados(), a.refs, a.lista);
   zonPintar(g.x);
 }
@@ -160,6 +183,29 @@ function zonSoltar() {
   if (!ZON.gesto) return;
   ZON.gesto = null;
   pintarInspector();             // los deslizadores de la posición, donde ha quedado
+}
+
+/** Busca por dónde va lo que hay dentro de la zona `i` en todo el clip, desde lo que se ve ahora, y la hace ir detrás. */
+async function zonSeguir(xs, refs, i) {
+  const x = xs[0], t = x.toma, ids = refs.join("|"), z = { ...zonAhora(zonDe(refs, insDe(x).color)[i], x) };
+  delete z.sigue;
+  ZON.siguiendo = `${ids}#${i}`; pintarInspector();
+  try {
+    const { status, d: r } = await pedirSeguro("POST", "/api/seguir", { archivo: t.archivo, entrada_s: t.entrada_s, salida_s: t.salida_s, optica: t.optica, velocidad: t.velocidad, zona: z,
+      t_s: COR.visto && COR.visto.x === x ? COR.visto.t : segundoVisto(x, tiempoLinea()) });
+    if (status !== 200) { estadoLinea(errores(r, status).join(" · "), true); return; }
+    const xs2 = itemsSeleccionados();
+    if (xs2.map(refDe).join("|") !== ids) return;                       // se ha elegido otra cosa mientras tanto
+    const lista = zonDe(refs, insDe(xs2[0]).color);
+    if (!lista[i]) return;
+    lista[i] = { ...lista[i], x: Math.round(zonaDe(z, "x") * 10) / 10, y: Math.round(zonaDe(z, "y") * 10) / 10, sigue: r.sigue };
+    ZON.activa = { refs: [...refs], i };
+    zonGuardar(xs2, refs, lista); insVolcar();
+    const [a, b] = r.perdido;
+    if (a != null || b != null) estadoLinea("Se ha perdido de vista en parte del clip: ahí la zona se queda quieta. Prueba a colocarla en otro momento o sobre algo con más detalle", true);
+  } finally {
+    ZON.siguiendo = null; pintarInspector();
+  }
 }
 
 // --- el panel --------------------------------------------------------------------------------------------------------------
@@ -214,6 +260,17 @@ function zonPanel(xs, refs) {
     const li = ins("label", "casilla"); li.append(inv);
     const alReves = insFila("Al revés", li); alReves.title = "Ajusta lo que queda fuera de la zona en lugar de lo de dentro";
     const campo = k => COLOR.ZONA_CAMPOS[k];
+    if (xs.length === 1 && xs[0].tipo !== "foto" && z.forma !== "degradado") {
+      const va = ZON.siguiendo === `${ids}#${i}`, b = ins("div", "ins-botones");
+      b.append(insBoton(va ? "Buscando…" : z.sigue ? "Volver a seguir" : "Seguir lo de dentro", () => zonSeguir(xs, refs, i),
+        { titulo: "Busca en todo el clip lo que ahora hay dentro de la zona, y la mueve con ello. Colócala antes sobre lo que quieras seguir", desactivado: !!ZON.siguiendo }));
+      if (z.sigue) b.append(insBoton("Dejar quieta", () => {
+        lista[i] = { ...zonAhora(z, xs[0]) }; delete lista[i].sigue;
+        for (const k of ["x", "y"]) lista[i][k] = Math.round(limitar(lista[i][k], -20, 120) * 10) / 10;
+        zonGuardar(xs, refs, lista); insVolcar(); pintarInspector();
+      }, { titulo: "Deja la zona donde está ahora, sin moverse" }));
+      caja.append(insFila("Movimiento", b));
+    }
     caja.append(...ZON_AJUSTES.map(([k, etq, paso]) => fila(k, etq, ...COLOR.RANGOS[k], paso, 0, textoSigno, COR_AYUDAS[k])),
       ...(z.forma === "degradado" ? [] : [fila("borde", "Borde suave", ...campo("borde").slice(0, 2), 1, campo("borde")[2], textoPorcentaje, "Lo que tarda en desaparecer el ajuste hacia el borde")]), alReves,
       insSubseccion("color_zona_sitio", "Posición exacta", ...ZON_SITIO.filter(([k]) => z.forma !== "degradado" || k !== "ancho").map(([k, etq, paso]) =>
@@ -229,7 +286,7 @@ function zonPanel(xs, refs) {
     }, { titulo: { circulo: "Una elipse: para una cara o un objeto", rectangulo: "Un rectángulo, que se puede girar", degradado: "De un lado al otro: para el cielo o el suelo" }[forma] }));
     caja.append(insFila(lista.length ? "Añadir otra" : "Añadir", b));
   }
-  if (!lista.length) caja.append(ins("p", "ins-ayuda", "Ajusta solo una parte de la imagen: oscurecer el cielo, aclarar una cara o apagar el fondo. La zona no se mueve con lo que pasa en el vídeo."));
+  if (!lista.length) caja.append(ins("p", "ins-ayuda", "Ajusta solo una parte de la imagen: oscurecer el cielo, aclarar una cara o apagar el fondo. En un vídeo, la zona puede ir detrás de lo que tiene dentro."));
   return caja;
 }
 

@@ -94,12 +94,15 @@ function corLienzo() { return $("#lin-color"); }
 function corAlPintar(x, t) {
   const c = corLienzo();
   if (!c) return;
-  if (typeof zonPintar === "function") zonPintar(L.jugando ? null : x);
-  if (typeof encPintar === "function") encPintar(L.jugando ? null : x);
-  if (L.jugando) { if (!c.hidden) c.hidden = true; COR.visto = null; if (COR.gotas) corSoltarGotas(); return; }
+  const dibujos = () => {           // al final: miran qué instante se está viendo
+    if (typeof zonPintar === "function") zonPintar(L.jugando ? null : x);
+    if (typeof encPintar === "function") encPintar(L.jugando ? null : x);
+  };
+  if (L.jugando) { if (!c.hidden) c.hidden = true; COR.visto = null; dibujos(); if (COR.gotas) corSoltarGotas(); return; }
   const d = x && insDe(x), hay = x && (x.tipo === "foto" ? d.id : d.proxy);
   const seg_ = hay && x.tipo !== "foto" ? Math.round(segundoVisto(x, t) * 1000) / 1000 : null;
   COR.visto = hay ? { x, t: seg_, linea: t, id: `${d.archivo}@${seg_}` } : null;
+  dibujos();
   corPedirPintado();
 }
 
@@ -292,6 +295,9 @@ function corCuerpos(campo, xs, resto) {
 
 function corAplicar(campo, xs, refs, resto) { insAplicarSelect(corCuerpos(campo, xs, resto), refs); }
 
+/** La corrección `c` para otro clip: las zonas, quietas, que lo que seguían no está ahí. */
+function corSinSeguir(c) { return c && c.zonas ? { ...c, zonas: c.zonas.map(({ sigue, ...z }) => z) } : c; }
+
 /** Al tocar el color de un clip que no está a la vista, el cabezal va a él: se ajusta lo que se ve. */
 function corVer(xs) {
   if (L.jugando) return;
@@ -363,7 +369,7 @@ function corPanelColor(xs, refs) {
     comparar,
     insBoton("Copiar", () => { COR.portapapeles = JSON.parse(JSON.stringify(insDe(xs[0]).color || {})); pintarInspector(); },
       { titulo: "Copia toda la corrección de color", desactivado: xs.length > 1 || !hayColor }),
-    insBoton("Pegar", () => aplicar({ cambios: corCompleta(COR.portapapeles) }), { titulo: "Pone la corrección copiada, en lugar de la que haya", desactivado: !COR.portapapeles }),
+    insBoton("Pegar", () => aplicar({ cambios: corCompleta(corSinSeguir(COR.portapapeles)) }), { titulo: "Pone la corrección copiada, en lugar de la que haya", desactivado: !COR.portapapeles }),
     insBoton("Quitar", () => aplicar({ quitar: true }), { titulo: "Quita toda la corrección de color", desactivado: !hayColor }));
   caja.append(botones);
   const vecinos = corVecinos(xs);

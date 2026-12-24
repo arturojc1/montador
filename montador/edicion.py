@@ -1562,6 +1562,36 @@ def color(d, refs, cambios=None, quitar=False, auto=False, igualar=None):
     return _editar(d, refs, mutar)
 
 
+def seguir_zona(d, ref, zona=1, desde_s=None, quieta=False):
+    """Hace que la zona de color número `zona` del clip vaya detrás de lo que tiene dentro en el segundo `desde_s` del original (None: la mitad
+    del clip), o la deja `quieta`."""
+    from . import seguir
+
+    def mutar(k, t, ctx, avisos):
+        r = ref_de(ctx[k][0], t)
+        zonas = [dict(z) for z in (t.get("color") or {}).get("zonas") or ()]
+        if not 1 <= zona <= len(zonas):
+            raise ErrorEdicion(f"{r}: no tiene la zona {zona}" + (f" (tiene {len(zonas)})" if zonas else "; ponla antes con «trozo color --zona»"))
+        z = zonas[zona - 1]
+        z.pop("sigue", None)
+        if not quieta:
+            if z["forma"] == "degradado":
+                raise ErrorEdicion(f"{r}: un degradado no sigue a nada: usa un círculo o un rectángulo")
+            s = (t["entrada_s"] + t["salida_s"]) / 2 if desde_s is None else desde_s
+            if not t["entrada_s"] <= s <= t["salida_s"]:
+                raise ErrorEdicion(f"{r}: --desde tiene que caer dentro del clip ({t['entrada_s']:g}–{t['salida_s']:g})")
+            try:
+                x = seguir.ruta(d, elecciones.indice(cat.cargar(d))[t["archivo"]], t, z, s)
+            except (RuntimeError, OSError, ValueError) as error:
+                raise ErrorEdicion(f"{r}: no se pudo seguir: {error}") from None
+            z["sigue"] = x["sigue"]
+            a, b = x["perdido"]
+            if a is not None or b is not None:
+                avisos.append(f"{r}: se pierde de vista " + " y ".join(p for p in (f"antes de {a:g} s" if a is not None else "", f"después de {b:g} s" if b is not None else "") if p) + ": ahí la zona se queda quieta")
+        return {"color": {**t["color"], "zonas": zonas}}
+    return _editar(d, [ref], mutar)
+
+
 def foto_color(d, sid, archivos, cambios=None, quitar=False, auto=False, igualar=None):
     """Como `color`, para una o varias fotos del segmento."""
     nuevo = _color_nuevo(d, cambios, quitar, auto, igualar)
@@ -1572,6 +1602,8 @@ def foto_color(d, sid, archivos, cambios=None, quitar=False, auto=False, igualar
             c = nuevo(actual.get("color"), lambda i, a=a: _pixeles_de(d, i, a))
             for k in ("grano", "parpadeo"):        # solo de los clips (ver color.filtros_foto)
                 c.pop(k, None)
+            for z in c.get("zonas") or ():
+                z.pop("sigue", None)
             actual.pop("color", None)
             datos["efectos"][a] = {**actual, "color": c} if c else actual
     return _editar_fotos(d, sid, mutar)

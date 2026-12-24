@@ -69,11 +69,11 @@ def recorrido(r, u):
     """Qué parte del trozo de vídeo (0 a 1) se ha visto en la parte `u` (0 a 1) del clip. Como en estudio.js."""
     if r and r["forma"] in ORDENES:
         return 1 - u if r["forma"] == "atras" else min(u, 1 - u)
-    if not r or not 0 < u < 1:
-        return u
-    if r["forma"] == CONGELA:
+    if r and r["forma"] == CONGELA:
         en, c = r.get("en", EN) / 100, r.get("cantidad", CANTIDAD) / 100
         return u if u < en else max(en, u - c)
+    if not r or not 0 < u < 1:
+        return u
     signo, n = FORMAS[r["forma"]]
     return u + signo * _fuerza(r) * math.sin(n * math.pi * u) / (n * math.pi)
 

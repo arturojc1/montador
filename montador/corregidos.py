@@ -248,7 +248,7 @@ def hacer(d, e, toma, ligero=False, previo=None):
                     sonido, entrada = entrada, ["-i", trf[0]]
                 else:
                     sonido = []
-                vf, af = _filtros_video(d, e, cor, p["desde_s"], entrada, es_ligero, trf), velocidad.filtros_audio(cor.get("velocidad", 1)) + audio.filtros(cor.get("audio"))
+                vf, af = _filtros_video(d, e, cor, p["desde_s"], entrada, es_ligero, trf, p["hasta_s"]), velocidad.filtros_audio(cor.get("velocidad", 1)) + audio.filtros(cor.get("audio"))
                 if cola or cor.get("recuadro"):
                     v, grafo, mas = cor.get("velocidad", 1), [f"[0:v:0]{','.join([*vf, f'fps={render.FPS}'])},setsar=1[p]"], []
                     if cor.get("recuadro"):
@@ -320,9 +320,15 @@ def _con_cola(base, enc, desde_s, antes, ligero, ep=None):
             f"{',lutyuv=y=16:u=128:v=128' if enc['negro'] else ''}[c];" + encadenado.mezcla(base, "c", n, desde_s) + "[v]")
 
 
-def _filtros_video(d, e, cor, desde_s, entrada, ligero, borrar):
+def _segundo(r, s):
+    """El segundo del original que se ve donde, sin la rampa `r`, se vería el `s`."""
+    dura = r["salida_s"] - r["entrada_s"] if r else 0
+    return r["entrada_s"] + velocidad.recorrido(r, (s - r["entrada_s"]) / dura) * dura if dura else s
+
+
+def _filtros_video(d, e, cor, desde_s, entrada, ligero, borrar, hasta_s=None):
     """Los filtros de imagen de la copia: óptica y color sobre la imagen sin sus bandas, que se vuelven a poner al final. El
-    fichero con el movimiento medido se apunta en `borrar`. `desde_s`: el segundo del clip en que empieza la copia."""
+    fichero con el movimiento medido se apunta en `borrar`. `desde_s` y `hasta_s`: los segundos del clip en que empieza y acaba la copia."""
     W, H = (proxies.LIGERO_W, proxies.LIGERO_H) if ligero else (PROXY_W, PROXY_H)
     pw, ph, esquina = _marco(e, W, H)
     recorte = [f"crop={pw}:{ph}"] if (pw, ph) != (W, H) else []
@@ -332,7 +338,8 @@ def _filtros_video(d, e, cor, desde_s, entrada, ligero, borrar):
     rampa = ({k: r[k] for k in ("forma", "cantidad", "en") if k in r}, r["entrada_s"] - desde_s, (r["salida_s"] - r["entrada_s"]) / v) if r else None
     ritmo = [x for y in velocidad.filtros_video(v, render.FPS, render.FPS, rampa) for x in y] if v != 1 or r else []
     en = cor.get("encuadre")
-    if (color.mira_delante(cor.get("color")) or en) and not ritmo:
+    c = color.con_recorrido(cor.get("color"), lambda n: _segundo(r, desde_s + n / render.FPS * v), round(((hasta_s or desde_s) - desde_s) / v * render.FPS))
+    if (color.mira_delante(c) or en or any("mueve" in z for z in (c or {}).get("zonas") or ())) and not ritmo:
         ritmo = [f"fps={render.FPS}"]
     antes = recorte + ritmo + optica.filtros_lente(o)
     vf = list(antes)
@@ -341,7 +348,7 @@ def _filtros_video(d, e, cor, desde_s, entrada, ligero, borrar):
         vf.append(optica.filtro_mover(o, borrar[-1], pw, render.FPS))
     if r:
         vf += velocidad.parada(r, round((r["salida_s"] - r["entrada_s"]) / v * render.FPS), round((r["entrada_s"] - desde_s) / v * render.FPS))
-    vf += color.filtros(color.con_lut(d, cor.get("color")), ph, esquina, _visto(pw, ph, esquina))
+    vf += color.filtros(color.con_lut(d, c), ph, esquina, _visto(pw, ph, esquina))
     if en:
         dura = (en["salida_s"] - en["entrada_s"]) / v
         avance = f"((in-1)/{render.FPS}-{(en['entrada_s'] - desde_s) / v:.4f})/{dura:.4f}"
