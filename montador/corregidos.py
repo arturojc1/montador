@@ -105,11 +105,17 @@ def _encadenado(d, e, toma, previo, ligero):
         # cada una con su encuadre: las dos van ya encuadradas en la copia
         z = encadenado.escala(p, toma)
         return {"encuadre": _encuadre(toma, en), "encadenado": {
-            "s": s, "entrada_s": toma["entrada_s"], "salida_s": p["salida_s"], "negro": bool(p.get("fundido_img_salida_s")), "escala": round(z, 4),
+            "s": s, **_transicion(toma), "entrada_s": toma["entrada_s"], "salida_s": p["salida_s"], "negro": bool(p.get("fundido_img_salida_s")), "escala": round(z, 4),
             "encuadre": None if copia and copia["correccion"].get("encuadre") else encuadre.final(sale), "cola": copia["rel"] if copia else _huella(d, origen, None)}}
-    return {"encadenado": {"s": s, "entrada_s": toma["entrada_s"], "salida_s": p["salida_s"], "negro": bool(p.get("fundido_img_salida_s")),
+    return {"encadenado": {"s": s, **_transicion(toma, _llena(e)), "entrada_s": toma["entrada_s"], "salida_s": p["salida_s"], "negro": bool(p.get("fundido_img_salida_s")),
                            "escala": round(encadenado.escala(p, toma, _llena(ep), _llena(e)), 4),
                            "cola": copia["rel"] if copia else _huella(d, origen, None)}}
+
+
+def _transicion(toma, llena=1.0):
+    """Lo que define cómo entra `toma`, si no se disuelve sin más: la transición y qué parte de la copia se ve."""
+    t = encadenado.tipo(toma)
+    return {} if t == "disolver" else {"tipo": t, "amplia": round(encadenado.amplia(toma, llena), 4)}
 
 
 def _encuadre(toma, e):
@@ -311,13 +317,15 @@ def _con_cola(base, enc, desde_s, antes, ligero, ep=None):
     W, H = (proxies.LIGERO_W, proxies.LIGERO_H) if ligero else (PROXY_W, PROXY_H)
     n = max(1, int(enc["s"] * render.FPS + 0.5))
     w, h = (round(x * enc["escala"] / 2) * 2 for x in (W, H))
-    coloca = ""
+    coloca, z = "", enc.get("amplia") or 1
+    vw, vh = (round(x / z / 2) * 2 for x in (W, H))
+    ventana = (vw, vh, (W - vw) // 4 * 2, (H - vh) // 4 * 2) if z > 1.001 else None
     if enc.get("encuadre") is not None:              # la anterior, encuadrada como acaba
         e, (pw, ph, _) = enc["encuadre"], _marco(ep, W, H)
         coloca = ",".join([*([f"crop={pw}:{ph}"] if (pw, ph) != (W, H) else []), *encuadre.filtros(e, _aspecto(ep), pw, ph, W, H, i=1)]) + ","
     return (f"[1:v:0]fps={render.FPS},tpad=stop_mode=clone:stop_duration=2,trim=start_frame={antes}:end_frame={antes + n},setpts=PTS-STARTPTS,"
             f"{coloca}scale={w}:{h},crop={min(w, W)}:{min(h, H)},pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
-            f"{',lutyuv=y=16:u=128:v=128' if enc['negro'] else ''}[c];" + encadenado.mezcla(base, "c", n, desde_s) + "[v]")
+            f"{',lutyuv=y=16:u=128:v=128' if enc['negro'] else ''}[c];" + encadenado.mezcla(base, "c", n, desde_s, enc.get("tipo") or "disolver", ventana, render.FPS) + "[v]")
 
 
 def _segundo(r, s):

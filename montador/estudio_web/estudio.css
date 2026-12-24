@@ -472,6 +472,7 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .lin-pantalla img { transform-origin: center; }
 /* fundido encadenado entre fotos: la anterior, encima de la nueva y yéndose (en los vídeos ya viene hecho en la copia) */
 .lin-cola { position: absolute; inset: 0; z-index: 1; background: #000; opacity: 0; pointer-events: none; }
+.lin-cola > div { position: absolute; inset: 0; overflow: hidden; background: #000; }
 /* el fotograma corregido mientras se ajusta (solo en pausa): encima del vídeo y de la foto, debajo del velo */
 .lin-pantalla canvas.lin-color { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; z-index: 2; pointer-events: none; }
 .lin-pantalla canvas.lin-color[hidden] { display: none; }

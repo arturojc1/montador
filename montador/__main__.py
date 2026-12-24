@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 
-from . import (audio, banco, biblioteca, catalogo, color, edicion, elecciones, encuadre, estudio, montaje, musica, narracion, optica, propuesta, proxies, proyecto, recuadro, render, revelado, rpc,
+from . import (audio, banco, biblioteca, catalogo, color, edicion, elecciones, encadenado, encuadre, estudio, montaje, musica, narracion, optica, propuesta, proxies, proyecto, recuadro, render, revelado, rpc,
                voces, titulos, velocidad)
 
 
@@ -421,7 +421,7 @@ def cmd_trozo_zoom(args):
 
 
 def cmd_trozo_fundido_imagen(args):
-    _editar(args, lambda d: edicion.fundido_imagen(d, args.refs, entrada_s=args.entrada, salida_s=args.salida, encadenado_s=args.encadenado))
+    _editar(args, lambda d: edicion.fundido_imagen(d, args.refs, entrada_s=args.entrada, salida_s=args.salida, encadenado_s=args.encadenado, transicion=args.transicion))
 
 
 def _opciones_color(q):
@@ -805,7 +805,7 @@ def cmd_foto_zoom(args):
 def cmd_foto_fundido_imagen(args):
     sid, archivos = _fotos_de_refs(args.refs)
     _editar(args, lambda d: edicion.foto_fundido_imagen(d, sid, archivos, entrada_s=args.entrada,
-                                                       salida_s=args.salida, encadenado_s=args.encadenado))
+                                                       salida_s=args.salida, encadenado_s=args.encadenado, transicion=args.transicion))
 
 
 def cmd_foto_final(args):
@@ -1044,6 +1044,7 @@ def construir_parser():
     q.add_argument("--entrada", type=float, metavar="S")
     q.add_argument("--salida", type=float, metavar="S")
     q.add_argument("--encadenado", type=float, metavar="S", help="aparece sobre el clip anterior, en vez de desde negro")
+    q.add_argument("--transicion", metavar="T", help=f"cómo entra sobre el anterior: corte (ninguna), {', '.join(encadenado.TRANSICIONES)} (sin --encadenado dura {encadenado.DURA_S:g} s)")
     q.set_defaults(func=cmd_trozo_fundido_imagen)
     q = comun(st.add_parser("color", help="corrección de color, enfoque y ruido de la imagen"))
     q.add_argument("refs", nargs="+", metavar="REF")
@@ -1139,6 +1140,7 @@ def construir_parser():
     q.add_argument("--entrada", type=float, metavar="S")
     q.add_argument("--salida", type=float, metavar="S")
     q.add_argument("--encadenado", type=float, metavar="S", help="aparece sobre la foto anterior, en vez de desde negro")
+    q.add_argument("--transicion", metavar="T", help=f"cómo entra sobre la anterior: corte (ninguna), {', '.join(encadenado.DE_FOTO)} (sin --encadenado dura {encadenado.DURA_S:g} s)")
     q.set_defaults(func=cmd_foto_fundido_imagen)
     q = comun(st.add_parser("color", help="corrección de color de una o varias fotos del mismo segmento"))
     q.add_argument("refs", nargs="+", metavar="REF")

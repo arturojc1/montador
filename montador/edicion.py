@@ -30,7 +30,7 @@ import tempfile
 import time
 
 from . import catalogo as cat
-from . import audio as mod_audio, color as mod_color, corregidos, elecciones, encuadre as mod_encuadre, narracion as mod_narracion, optica as mod_optica, recuadro as mod_recuadro, titulos as mod_titulos, velocidad as mod_velocidad, propuesta, proyecto, voces
+from . import audio as mod_audio, color as mod_color, corregidos, elecciones, encadenado as mod_encadenado, encuadre as mod_encuadre, narracion as mod_narracion, optica as mod_optica, recuadro as mod_recuadro, titulos as mod_titulos, velocidad as mod_velocidad, propuesta, proyecto, voces
 from .api import Api, ErrorApi
 from .revision import con_cerrojo
 
@@ -713,7 +713,7 @@ def _efectos_de_fotos(d, sid, archivos, campos):
     def mutar(datos, idx):
         for a in _fotos_de(d, sid, archivos, idx):
             actual = dict(datos["efectos"].get(a) or {})
-            for c, v in campos.items():
+            for c, v in _resolver(campos, actual).items():
                 if v is None:
                     actual.pop(c, None)
                 else:
@@ -733,10 +733,10 @@ def foto_zoom(d, sid, archivos, modo, pct=None):
     return _efectos_de_fotos(d, sid, archivos, _zoom_campos(modo, pct, False))
 
 
-def foto_fundido_imagen(d, sid, archivos, entrada_s=None, salida_s=None, encadenado_s=None):
+def foto_fundido_imagen(d, sid, archivos, entrada_s=None, salida_s=None, encadenado_s=None, transicion=None):
     """Fundido de la imagen de una o varias fotos desde y hacia negro, o encadenado con la foto anterior, de 0 a 1 s (0 quita
-    el campo). Lo que no se da no se toca."""
-    return _efectos_de_fotos(d, sid, archivos, _fundidos_imagen(entrada_s, salida_s, encadenado_s))
+    el campo). `transicion`: cómo se pasa de la anterior a esta (encadenado.DE_FOTO). Lo que no se da no se toca."""
+    return _efectos_de_fotos(d, sid, archivos, _fundidos_imagen(entrada_s, salida_s, encadenado_s, transicion, foto=True))
 
 
 def foto_final(d, sid, archivo):
@@ -1445,25 +1445,50 @@ def zoom(d, refs, modo, pct=None):
     return _editar(d, refs, lambda k, t, c, a: dict(campos))
 
 
-def _fundidos_imagen(entrada_s, salida_s, encadenado_s):
+CORTE = "corte"              # «transicion» que quita la que hubiera
+
+
+def _fundidos_imagen(entrada_s, salida_s, encadenado_s, transicion=None, foto=False):
     """Los campos de los fundidos de imagen que cambian. Un clip entra desde negro o encadenado con el anterior, no de las dos
-    formas: poner una quita la otra."""
-    if entrada_s and encadenado_s:
+    formas: poner una quita la otra. `transicion`: cómo pasa del anterior a este (encadenado.TRANSICIONES), o «corte» para quitarla;
+    sin decir cuánto dura, conserva lo que duraba (`encadenado_s` es entonces una función del trozo; ver `_resolver`)."""
+    if transicion is not None and transicion != CORTE and (malo := mod_encadenado.invalida(transicion, foto)):
+        raise ErrorEdicion(f"{malo} o {CORTE}")
+    if entrada_s and (encadenado_s or transicion not in (None, CORTE)):
         raise ErrorEdicion("fundido de imagen: entra desde negro (entrada_s) o encadenado con el anterior (encadenado_s), no los dos")
-    nuevos = _fundidos((("fundido_img_entrada_s", entrada_s), ("fundido_img_salida_s", salida_s), ("encadenado_s", encadenado_s)),
-                       elecciones.FUNDIDO_IMG_MAX_S, "fundido de imagen", "entrada_s, salida_s o encadenado_s")
+    if transicion == CORTE:
+        if encadenado_s:
+            raise ErrorEdicion("transicion: un corte no dura nada (encadenado_s)")
+        encadenado_s = 0
+    elif transicion is not None and encadenado_s is not None and not encadenado_s:
+        raise ErrorEdicion("transicion: tiene que durar algo (encadenado_s)")
+    if transicion not in (None, CORTE) and encadenado_s is None:
+        nuevos = _fundidos((("fundido_img_salida_s", salida_s),), elecciones.FUNDIDO_IMG_MAX_S, "") if salida_s is not None else {}
+        nuevos["encadenado_s"] = lambda t: mod_encadenado.de(t) or mod_encadenado.DURA_S
+    else:
+        nuevos = _fundidos((("fundido_img_entrada_s", entrada_s), ("fundido_img_salida_s", salida_s), ("encadenado_s", encadenado_s)),
+                       elecciones.FUNDIDO_IMG_MAX_S, "fundido de imagen", "entrada_s, salida_s, encadenado_s o transicion")
     if nuevos.get("encadenado_s"):
         nuevos["fundido_img_entrada_s"] = None
     elif nuevos.get("fundido_img_entrada_s"):
         nuevos["encadenado_s"] = None
+    if "encadenado_s" in nuevos and not nuevos["encadenado_s"]:
+        nuevos["transicion"] = None
+    elif transicion is not None:
+        nuevos["transicion"] = None if transicion == "disolver" else transicion
     return nuevos
 
 
-def fundido_imagen(d, refs, entrada_s=None, salida_s=None, encadenado_s=None):
+def _resolver(campos, t):
+    """`campos` con lo que depende de lo que ya tenía el trozo o la foto `t`."""
+    return {k: v(t) if callable(v) else v for k, v in campos.items()}
+
+
+def fundido_imagen(d, refs, entrada_s=None, salida_s=None, encadenado_s=None, transicion=None):
     """Fundido de la imagen del clip desde negro al entrar y/o hacia negro al salir, o encadenado con la del clip anterior, de 0 a
-    1 s (0 quita el campo). Lo que no se da no se toca."""
-    nuevos = _fundidos_imagen(entrada_s, salida_s, encadenado_s)
-    return _editar(d, refs, lambda k, t, c, a: dict(nuevos))
+    1 s (0 quita el campo). `transicion`: cómo se pasa del anterior a este. Lo que no se da no se toca."""
+    nuevos = _fundidos_imagen(entrada_s, salida_s, encadenado_s, transicion)
+    return _editar(d, refs, lambda k, t, c, a: _resolver(nuevos, t))
 
 
 # --- corrección de color y de sonido -------------------------------------------------------------------------------
@@ -1875,7 +1900,7 @@ def _efectos_visibles(x, foto=False):
             res["zoom_pct"] = x.get("zoom_pct", elecciones.ZOOM_PCT_DEFECTO)
     if x.get("sonido") == "ambiente":
         res["nivel_db"] = x.get("nivel_db", elecciones.NIVEL_DEFECTO_DB)
-    for k in ("fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "color", "encuadre", "audio", "optica", "velocidad", "rampa", "recuadro", "titulo", "narracion"):
+    for k in ("fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "transicion", "color", "encuadre", "audio", "optica", "velocidad", "rampa", "recuadro", "titulo", "narracion"):
         if x.get(k):
             res[k] = x[k]
     if x.get("voz_frases"):

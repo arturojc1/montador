@@ -700,7 +700,7 @@ class Api:
             else:
                 if not (_num(a.get("entrada_s")) and _num(a.get("salida_s")) and 0 <= a["entrada_s"] < a["salida_s"]):
                     raise ErrorApi("entrada_s y salida_s deben ser el rango de la toma")
-                t.update({k: a[k] for k in ("encadenado_s", "zoom", "zoom_pct", "recuadro", "encuadre") if a.get(k)})
+                t.update({k: a[k] for k in ("encadenado_s", "transicion", "zoom", "zoom_pct", "recuadro", "encuadre") if a.get(k)})
                 previo = self._previo(a["previo"]) if a.get("previo") and encadenado.de(t) else None
                 if malo := elecciones._sonido_invalido(t):
                     raise ErrorApi(malo)
@@ -1114,7 +1114,7 @@ class Api:
         elif accion == "zoom":
             r = edicion.zoom(self.d, refs, a.get("modo"), pct=a.get("pct"))
         elif accion == "fundido_imagen":
-            r = edicion.fundido_imagen(self.d, refs, entrada_s=a.get("entrada_s"), salida_s=a.get("salida_s"), encadenado_s=a.get("encadenado_s"))
+            r = edicion.fundido_imagen(self.d, refs, entrada_s=a.get("entrada_s"), salida_s=a.get("salida_s"), encadenado_s=a.get("encadenado_s"), transicion=a.get("transicion"))
         elif accion == "color":
             r = edicion.color(self.d, refs, **self._args_color(a))
         elif accion == "recuadro":
@@ -1198,7 +1198,7 @@ class Api:
             if accion == "foto_color":
                 return edicion.foto_color(self.d, sid, archivos, **self._args_color(a))
             return edicion.foto_fundido_imagen(self.d, sid, archivos, entrada_s=a.get("entrada_s"),
-                                               salida_s=a.get("salida_s"), encadenado_s=a.get("encadenado_s"))
+                                               salida_s=a.get("salida_s"), encadenado_s=a.get("encadenado_s"), transicion=a.get("transicion"))
         return edicion.foto_final(self.d, sid, archivo)
 
     def deshacer(self, a):

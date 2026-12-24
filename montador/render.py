@@ -505,13 +505,13 @@ def entrada_cola(previa):
     return ["-ss", f"{max(frames - 0.5, 0) / FPS:.3f}", "-i", ruta]
 
 
-def con_cola(cad, i, cola, n, resto=()):
-    """El grafo `cad`, que acaba en [v{i}], con la imagen de [cola] fundiéndose encima `n` fotogramas (fundido encadenado) y
+def con_cola(cad, i, cola, n, resto=(), tipo="disolver"):
+    """El grafo `cad`, que acaba en [v{i}], con la imagen de [cola] encima `n` fotogramas, yéndose con la transición `tipo`, y
     después los filtros `resto`; acaba también en [v{i}]."""
     base = cad.removesuffix(f"[v{i}]")
     fin = "".join(f",{x}" for x in resto)
     return (f"{base}[base{i}];[{cola}]trim=end_frame={n},setpts=PTS-STARTPTS,setsar=1[cola{i}];"
-            + encadenado.mezcla(f"base{i}", f"cola{i}", n) + f"{fin}[v{i}]")
+            + encadenado.mezcla(f"base{i}", f"cola{i}", n, tipo=tipo, fps=FPS) + f"{fin}[v{i}]")
 
 
 def colas(tomas, frames_tomas):
@@ -769,7 +769,7 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
             entrada += mas
             cad = f"{cad.removesuffix('[v0]')}[sin];{encima};[con]{','.join(efectos or ['null'])}[v0]"
         if n_enc:
-            cad = con_cola(cad, 0, "1:v", n_enc, resto)
+            cad = con_cola(cad, 0, "1:v", n_enc, resto, encadenado.tipo(c))
         ffmpeg([*entrada,
             "-filter_complex", grafo(cad), "-map", "[v0]", "-an", "-r", str(FPS), *intermedia(alto),
             *(["-threads", str(hilos["salida"])] if hilos else []),

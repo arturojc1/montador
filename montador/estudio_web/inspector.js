@@ -394,16 +394,24 @@ function insEfectos(xs, refs) {
     rf.title = clave === "entrada" ? "La imagen aparece desde negro al empezar el clip" : "La imagen se funde a negro al acabar el clip";
     caja.append(insFila(etq, rf, tf));
   }
-  // fundido encadenado: solo los que tienen otro delante en su segmento
+  // la transición: solo los que tienen otro delante en su segmento
   const enc = xs.filter(anteriorDe);
   if (enc.length) {
+    const conFotos = enc.some(x => x.tipo === "foto"), deCual = x => encadenadoDe(insDe(x)) ? insDe(x).transicion || "disolver" : "corte";
+    const cual = insComun(enc, deCual);
+    const st = insSelectComun([["corte", "Ninguna (corte)"], ...Object.entries(TRANSICIONES).filter(([, [, foto]]) => foto || !conFotos).map(([k, [n]]) => [k, n])], cual,
+      transicion => insAplicarSelect(insCuerpos(enc, r => ({ accion: "fundido_imagen", refs: r, transicion }),
+        (sid, archivos) => ({ accion: "foto_fundido_imagen", sid, archivos, transicion })), refs));
+    st.title = "Cómo se pasa del anterior a este, desde el corte. Sustituye al fundido desde negro; no cambia lo que dura nada";
+    caja.append(insFila("Transición", st));
+    if (cual === "corte") return caja;
     const [re, te] = insRango("efecto_encadenado", { min: 0, max: EFECTOS_CONST.FUNDIDO_IMG_MAX_S, paso: 0.05, texto: textoFundidoImagen, refs,
       valor: encadenadoDe(insDe(enc[0])), varios: insComun(enc, x => encadenadoDe(insDe(x))) === undefined,
       cuerpo: v => insCuerpos(enc, r => ({ accion: "fundido_imagen", refs: r, encadenado_s: v }),
         (sid, archivos) => ({ accion: "foto_fundido_imagen", sid, archivos, encadenado_s: v })),
       local: insLocal(enc, "encadenado_s") });
-    re.title = "La imagen aparece poco a poco sobre la del anterior, desde el corte. Sustituye al fundido desde negro; no cambia lo que dura nada";
-    caja.append(insFila("Encadenado", re, te));
+    re.title = "Cuánto dura la transición, desde el corte";
+    caja.append(insFila("Dura", re, te));
   }
   return caja;
 }

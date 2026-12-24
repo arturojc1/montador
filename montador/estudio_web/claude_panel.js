@@ -139,6 +139,7 @@ function textoCambio(campo, antes, despues) {
     case "fundido_img_entrada_s": return despues ? `fundido de imagen de entrada ${numeroComa(despues)} s` : "sin fundido de imagen de entrada";
     case "fundido_img_salida_s": return despues ? `fundido de imagen de salida ${numeroComa(despues)} s` : "sin fundido de imagen de salida";
     case "encadenado_s": return despues ? `encadenado con el anterior ${numeroComa(despues)} s` : "sin encadenar con el anterior";
+    case "transicion": return `transición: ${TRANSICIONES[despues || "disolver"][0].toLowerCase()}`;
     case "color": return despues ? `color: ${textoColor(despues)}` : "sin corrección de color";
     case "encuadre": return despues ? `encuadre: ${[despues.escala && `ampliado al ${numeroComa(despues.escala, 0)} %`, (despues.x || despues.y) && "movido", despues.giro && `girado ${numeroComa(despues.giro, 1)}°`,
       despues.fondo && { difuminado: "fondo borroso", llenar: "sin huecos" }[despues.fondo], despues.hasta && "va a otro encuadre", despues.vertical && "corte vertical movido"].filter(Boolean).join(", ")}` : "sin encuadre";

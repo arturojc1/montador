@@ -163,7 +163,7 @@ def _foto_encadenada(f, previa, frames, frames_previa, W, H, alto, destino, que)
     if previa.get("fundido_img_salida_s"):
         cola = cola.removesuffix("[v1]") + ",lutyuv=y=16:u=128:v=128[v1]"
     cad = render.con_cola(cadena_foto(0, frames, W, H, orientacion_exif(f["ruta"]), giro=f.get("giro", 0), efectos=sin(f), medidas=medidas(f, W, H)),
-                          0, "v1", n, render.sobre_imagen(f, frames, destino + ".ass"))
+                          0, "v1", n, render.sobre_imagen(f, frames, destino + ".ass"), encadenado.tipo(f))
     render.ffmpeg(["-noautorotate", "-i", f["ruta"], "-noautorotate", "-i", previa["ruta"], "-filter_complex", render.grafo(f"{cola};{cad}"),
                    "-map", "[v0]", "-an", "-r", str(FPS), *render.intermedia(alto), "-frames:v", str(frames), destino], f"{que}, foto {f['archivo']}")
 

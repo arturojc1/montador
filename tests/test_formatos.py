@@ -106,6 +106,8 @@ TODO = {
 VARIANTES = {"encuadre en movimiento": {}, "fondo borroso": {"encuadre": {"escala": 120, "fondo": "difuminado"}}, "congela": {"rampa": {"forma": "congela", "cantidad": 40, "en": 50}},
              "atrás": {"rampa": {"forma": "atras"}}, "lento": {"velocidad": 0.5}}
 
+TRANSICION = dict(zip(VARIANTES, ("disolver", "zoom", "empuje_izq", "desenfoque", "circulo")))      # cada mezcla, con la suya
+
 
 class TodoALaVez(unittest.TestCase):
     """Que ninguna mezcla de correcciones deje un grafo que ffmpeg no acepte: con recuadro y encadenado, en 8 y 10 bits y en los tres formatos."""
@@ -115,6 +117,7 @@ class TodoALaVez(unittest.TestCase):
             v, p = os.path.join(d, "v.mp4"), os.path.join(d, "p.mkv")
             tc.ff("-f", "lavfi", "-i", "testsrc2=s=360x640:d=0.8:r=25" if variante == "fondo borroso" else "testsrc2=s=640x360:d=0.8:r=25", "-pix_fmt", "yuv420p", v)
             c = {"archivo": "v", "ruta": v, "entrada_s": 0.0, "salida_s": 0.4, **TODO, "encadenado_s": 0.1,
+                 "transicion": TRANSICION[variante],
                  "recuadro": {"archivo": "v", "ruta": v, "tipo": "video", "duracion_s": 0.8, "entrada_s": 0.0, "forma": "circulo"}, **VARIANTES[variante]}
             for bits in (8, 10):
                 for f in render.FORMATOS:

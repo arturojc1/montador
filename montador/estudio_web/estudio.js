@@ -9,7 +9,7 @@
 
 const CAMPOS = ["archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen", "comentario", "tras",
   "volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s",
-  "sonido", "nivel_db", "zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "color", "encuadre", "audio", "optica", "velocidad", "rampa", "recuadro", "titulo", "narracion"];     // lo que guarda el autoguardado de Escenas: lo que no esté aquí se borraría
+  "sonido", "nivel_db", "zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "transicion", "color", "encuadre", "audio", "optica", "velocidad", "rampa", "recuadro", "titulo", "narracion"];     // lo que guarda el autoguardado de Escenas: lo que no esté aquí se borraría
 const RETARDO_VISTA = 350;   // ms tras el último cambio antes de pedir /vista
 const EPS = 0.005;
 const MARGEN_2C = 0.05;      // s de holgura al dimensionar n compases (como elecciones.MARGEN_2C)
@@ -2070,6 +2070,44 @@ function transformFoto(x, t, ef, cruda = false) {
 /** Los segundos que tarda en aparecer sobre el anterior (fundido encadenado); con un fundido desde negro no cuenta (como encadenado.de). */
 function encadenadoDe(o) { return o.fundido_img_entrada_s > 0 ? 0 : o.encadenado_s || 0; }
 
+/** Las formas de pasar del anterior a este (encadenado.TRANSICIONES) y si valen para las fotos (encadenado.DE_FOTO), que las mezcla la página. */
+const TRANSICIONES = {
+  disolver: ["Disolver", true],
+  barrido_izq: ["Barrido hacia la izquierda", false], barrido_der: ["Barrido hacia la derecha", false],
+  empuje_izq: ["Empuje hacia la izquierda", true], empuje_der: ["Empuje hacia la derecha", true], empuje_arr: ["Empuje hacia arriba", true],
+  zoom: ["Zoom", true], circulo: ["Círculo que se abre", false], desenfoque: ["Desenfoque", false],
+  blanco: ["Destello blanco", true], negro: ["Pasar por negro", true],
+};
+const ZOOM_TRANSICION = 0.6;            // cuánto se acerca la foto que se va en «zoom» (encadenado.ZOOM_MAS)
+
+const suavizar = (a, b, v) => { const p = limitar((v - a) / (b - a), 0, 1); return p * p * (3 - 2 * p); };
+
+/** Cómo están las dos fotos cuando ha pasado `p` (de 0 a 1) de la transición `tipo`: `op`, la opacidad de la capa de la anterior; `foto`, la
+ * de su imagen dentro de la capa, que es del color `fondo`; `sale` y `entra`, lo que se mueve cada una. Las mismas cuentas que hace ffmpeg. */
+function pasoTransicion(tipo, p) {
+  const r = { op: 1, foto: 1, fondo: "#000", sale: "", entra: "" }, e = suavizar(0, 1, p), pct = v => `${Math.round(v * 1e4) / 100}%`;
+  if (tipo === "empuje_izq") return { ...r, sale: `translate(${pct(-e)}, 0)`, entra: `translate(${pct(1 - e)}, 0) ` };
+  if (tipo === "empuje_der") return { ...r, sale: `translate(${pct(e)}, 0)`, entra: `translate(${pct(e - 1)}, 0) ` };
+  if (tipo === "empuje_arr") return { ...r, sale: `translate(0, ${pct(-e)})`, entra: `translate(0, ${pct(1 - e)}) ` };
+  if (tipo === "blanco" || tipo === "negro") {
+    const q = 1 - p, sale = suavizar(0.8, 1, q) * q, entra = (1 - suavizar(0.2, 1, q)) * p;
+    return { ...r, op: 1 - entra, foto: entra < 1 ? sale / (1 - entra) : 0, fondo: tipo === "blanco" ? "#fff" : "#000" };
+  }
+  return { ...r, op: 1 - p, sale: tipo === "zoom" ? `scale(${Math.round((1 + ZOOM_TRANSICION * p * p) * 1e4) / 1e4})` : "" };
+}
+
+/** Por dónde va (de 0 a 1) la transición con que entra la foto `x` en el instante `t`; null si no hay o ya ha acabado. */
+function avanceTransicion(x, t) {
+  const s = encadenadoDe(x.foto);
+  return s && t - x.ini < s && anteriorDe(x) ? Math.max(t - x.ini, 0) / Math.min(s, x.fin - x.ini) : null;
+}
+
+/** Lo que mueve a la foto `x` la transición con que entra: va delante de su propia transformación. */
+function entradaFoto(x, t) {
+  const p = avanceTransicion(x, t);
+  return p == null ? "" : pasoTransicion(x.foto.transicion, p).entra;
+}
+
 /** El clip (o la foto) que va justo antes de `x` en su segmento, o null: con el que se puede fundir. */
 function anteriorDe(x) {
   const a = L.items[L.items.indexOf(x) - 1];
@@ -2078,25 +2116,32 @@ function anteriorDe(x) {
 
 function fuenteFoto(x) { return url(x.foto.corregida ? rutaMedio(x.foto.corregida) : `vistas/${x.foto.id}.jpg`); }
 
-/** El encadenado entre fotos: la anterior, tal como acaba, encima de `x` y yéndose. Se carga mientras aún se ve, para que en el corte
- * ya esté lista; después solo cambia una opacidad. */
+/** La transición entre fotos: la anterior, tal como acaba, encima de `x` y yéndose. Se carga mientras aún se ve, para que en el corte
+ * ya esté lista; después solo cambian opacidades y desplazamientos. */
 function pintarEncadenado(x, t) {
-  const c = $("#lin-cola"), im = c.firstElementChild;
-  let a = null, op = 0;
+  const c = $("#lin-cola"), caja = c.firstElementChild, mil = v => Math.round(v * 1000) / 1000;
+  let a = null, paso = null;
   if (x && x.tipo === "foto") {
-    const s = encadenadoDe(x.foto), sig = L.items[L.items.indexOf(x) + 1];
-    if (s && t - x.ini < s && (a = anteriorDe(x))) op = Math.round((1 - Math.max(t - x.ini, 0) / Math.min(s, x.fin - x.ini)) * 1000) / 1000;
+    const p = avanceTransicion(x, t), sig = L.items[L.items.indexOf(x) + 1];
+    if (p != null) { a = anteriorDe(x); paso = pasoTransicion(x.foto.transicion, p); }
     else if (sig && sig.seg === x.seg && sig.tipo === "foto" && encadenadoDe(sig.foto)) a = x;
   }
   if (a && a.foto.id) {
-    const src = fuenteFoto(a), tr = transformFoto(a, a.fin, efectoImagen(a, a.fin));
+    const im = caja.firstElementChild, src = fuenteFoto(a), tr = transformFoto(a, a.fin, efectoImagen(a, a.fin));
     if (im.dataset.src !== src) { im.dataset.src = src; im.src = src; }
     if (im.style.transform !== tr) im.style.transform = tr;
     const negro = a.foto.fundido_img_salida_s > 0;
     if (im.hidden !== negro) im.hidden = negro;
   }
-  const capa = a && L.jugando ? "opacity" : "";
-  if ((c.style.willChange || "") !== capa) c.style.willChange = capa;
+  const op = paso ? mil(paso.op) : 0, poner = (el, k, v) => { if ((el.style[k] || "") !== v) el.style[k] = v; };
+  const capa = !!(a && L.jugando);
+  if (capa !== !!L.capaCola) { L.capaCola = capa; c.style.willChange = capa ? "opacity" : ""; caja.style.willChange = capa ? "transform, opacity" : ""; }
+  if (paso) {
+    poner(caja, "transform", paso.sale);
+    poner(caja, "opacity", String(mil(paso.foto)));
+    // al empujar, la capa se va entera; si fuera de color taparía a la que entra
+    poner(c, "backgroundColor", paso.entra ? "transparent" : paso.fondo);
+  }
   if (L.cola !== op) { L.cola = op; c.style.opacity = String(op); }
 }
 
@@ -2738,12 +2783,12 @@ function pintarPista() {
 
 /** La rampa que enseña en el bloque `b` cuánto tarda el elemento en aparecer sobre el anterior. */
 function marcaEncadenado(b, x) {
-  const s = Math.min(encadenadoDe(x.tipo === "foto" ? x.foto : x.toma), x.fin - x.ini);
+  const o = x.tipo === "foto" ? x.foto : x.toma, s = Math.min(encadenadoDe(o), x.fin - x.ini);
   if (!s || !anteriorDe(x)) return;
   const m = document.createElement("div"); m.className = "tl-encadenado";
   m.style.width = `${s * L.pps}px`;
   b.append(m);
-  b.title += `\nFundido encadenado con el anterior: ${seg(s, 2)}`;
+  b.title += `\nTransición con el anterior: ${TRANSICIONES[o.transicion || "disolver"][0].toLowerCase()}, ${seg(s, 2)}`;
 }
 
 // --- miniaturas de las fotos: un Image por foto (una sola carga), pintado solo si está a la vista ----------------------
@@ -3326,7 +3371,7 @@ function pintarLinea() {
       }
       const r = L.relevo && L.relevo.clave === x.clave && img.complete === false ? L.relevo : null;
       if (!r) L.relevo = null;
-      if (!r || !r.foto) { img.style.transform = transformFoto(x, t, ef); prepararCapa(img, L.jugando && !!ef); }
+      if (!r || !r.foto) { const entra = entradaFoto(x, t); img.style.transform = entra + transformFoto(x, t, ef); prepararCapa(img, L.jugando && (!!ef || !!entra)); }
       ponerVelo(!r ? negroDe(ef) : r.foto ? r.negro : Math.max(r.negro, negroDe(ef)), !!ef);
       img.hidden = false;
     } else { img.hidden = true; prepararCapa(img, false); L.xDelante = null; L.relevo = null; ponerVelo(0, false); }

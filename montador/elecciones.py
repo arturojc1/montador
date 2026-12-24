@@ -26,6 +26,7 @@ y, opcionales (OPCIONALES):
   zoom_pct             de 2 a 20: cuánto cambia la escala entre el principio y el final de la toma (sin campo: 8)
   fundido_img_entrada_s, fundido_img_salida_s   fundido de la imagen desde y hacia negro, de 0 a 1 s (sin campo: 0)
   encadenado_s         fundido encadenado: la imagen aparece sobre la del anterior, de 0 a 1 s (sin campo: corte) (ver encadenado.py)
+  transicion           cómo entra mientras dura encadenado_s: "barrido_izq", "empuje_arr", "zoom", "circulo"… (sin campo: se disuelve) (ver encadenado.py)
   encuadre             ampliar, mover y girar la imagen, y pasar de un encuadre a otro: {escala, x, y, giro, fondo, hasta} (ver encuadre.py)
   color                corrección de color: {exposicion, contraste, ruedas, curva, look...} (ver color.py)
   audio                corrección del sonido propio: {graves_hz, ruido, compresor...} (ver audio.py)
@@ -60,7 +61,7 @@ TIEMPOS_COMPAS = 4       # pulsos por compás si el tramo no lo dice
 Trozo = dict
 CAMPOS = ("archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen")
 SONIDO = ("volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s", "sonido", "nivel_db", "audio")   # el sonido propio del clip
-IMAGEN = ("zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "color", "encuadre", "titulo", "narracion")   # zoom, fundidos, color, encuadre, texto y voz en off
+IMAGEN = ("zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "transicion", "color", "encuadre", "titulo", "narracion")   # zoom, fundidos, color, encuadre, texto y voz en off
 EFECTOS = SONIDO + IMAGEN + ("optica", "velocidad", "rampa", "recuadro")      # solo de los clips: la óptica (estabilizar, gran angular), la velocidad y su rampa, y otra imagen encima
 OPCIONALES = ("comentario", "tras") + EFECTOS
 SONIDOS = ("mudo", "ambiente", "voz")   # qué se oye del clip
@@ -299,7 +300,7 @@ def normalizar_sonido(t):
     return x
 
 
-def _imagen_invalida(t):
+def _imagen_invalida(t, foto=False):
     """Texto del error si algún campo de imagen (zoom, fundidos) de un trozo o de una foto no vale, o None."""
     if "zoom" in t and not (isinstance(t["zoom"], str) and t["zoom"] in ZOOMS):
         return f"zoom debe ser uno de {', '.join(ZOOMS)}"
@@ -310,6 +311,8 @@ def _imagen_invalida(t):
             return f"{k}: el fundido de imagen debe ser un número entre 0 y {FUNDIDO_IMG_MAX_S:g} s"
     if "encadenado_s" in t and not (_num_finito(t["encadenado_s"]) and 0 <= t["encadenado_s"] <= mod_encadenado.MAX_S):
         return f"encadenado_s: el fundido encadenado debe ser un número entre 0 y {mod_encadenado.MAX_S:g} s"
+    if "transicion" in t and (error := mod_encadenado.invalida(t["transicion"], foto)):
+        return error
     if "titulo" in t and (error := mod_titulos.invalido(t["titulo"])):
         return error
     if "encuadre" in t and (error := mod_encuadre.invalido(t["encuadre"])):
@@ -582,13 +585,13 @@ def validar_fotos(datos):
     if efectos is not None:
         if not (isinstance(efectos, dict) and all(_archivo_valido(k) and isinstance(v, dict)
                                                   for k, v in efectos.items())):
-            errores.append("«efectos» debe ser {foto: {zoom, zoom_pct, fundido_img_entrada_s, fundido_img_salida_s, encadenado_s, color, encuadre}}")
+            errores.append("«efectos» debe ser {foto: {zoom, zoom_pct, fundido_img_entrada_s, fundido_img_salida_s, encadenado_s, transicion, color, encuadre}}")
         else:
             for k, v in efectos.items():
                 if set(v) - set(IMAGEN):
                     errores.append(f"«efectos» de {k}: campos {sorted(v)}; se esperan {', '.join(IMAGEN)}")
                     continue
-                err = _imagen_invalida(v)
+                err = _imagen_invalida(v, True)
                 if err:
                     errores.append(f"«efectos» de {k}: {err}")
     return errores
@@ -617,6 +620,8 @@ def efectos_limpios(datos):
             x[k] = limpio(v[k]) if limpio else v[k]
             if limpio and not x[k]:
                 del x[k]
+        if not x.get("encadenado_s") or x.get("transicion") == "disolver":
+            x.pop("transicion", None)
         if x:
             res[foto] = x
     return res
