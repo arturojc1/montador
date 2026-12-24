@@ -209,7 +209,7 @@ def _opciones_final(args):
     if (args.desde is None) != (args.hasta is None):
         raise ValueError("un tramo necesita --desde y --hasta a la vez")
     if args.perfil is not None and args.perfil not in montaje.PERFILES:
-        raise ValueError(f"perfil no válido: {args.perfil!r} (vale {', '.join(montaje.PERFILES)})")
+        raise ValueError(f"perfil no válido: {args.perfil!r} (vale {montaje.TEXTO_PERFILES})")
     alcance = None
     if args.segmento is not None:
         alcance = {"tipo": "segmento", "id": args.segmento}

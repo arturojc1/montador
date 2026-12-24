@@ -595,7 +595,7 @@ class TestMontaje(unittest.TestCase):
             codigo, texto = capturar_cli(["final", "--confirmado", "--perfil", "8k", "--progreso", "--proyecto", self.d])
             self.assertEqual(codigo, 1)
             self.assertEqual(json.loads(texto.splitlines()[-1]),
-                             {"error": "perfil no válido: '8k' (vale 4k o 1080)"})
+                             {"error": "perfil no válido: '8k' (vale 4k, 1080 o sonido)"})
             err = io.StringIO()
             with contextlib.redirect_stderr(err):
                 codigo, _ = capturar_cli(["final", "--confirmado", "--perfil", "8k", "--proyecto", self.d])
@@ -740,6 +740,10 @@ class TestMontaje(unittest.TestCase):
         self.assertAlmostEqual(render.duracion(r["rutas"]["final"]), 20.5, delta=0.1)
         self.assertAlmostEqual(render.medir_sonido(r["rutas"]["final"])["lufs"], r["lufs"], delta=0.05)
         self.assertEqual(proyecto.siguiente_version(salida_dir, TITULO), 2)
+        # un tramo deja sus variantes «aparte» en el proyecto, que es de todos los tests: se quitan las que no estaban
+        carpeta = os.path.join(self.d, "previas", "segmentos")
+        estaban = set(os.listdir(carpeta))
+        self.addCleanup(lambda: [os.unlink(os.path.join(carpeta, x)) for x in set(os.listdir(carpeta)) - estaban])
         r = montaje.final(self.d, confirmado=True, salida_dir=salida_dir, perfil="sonido", alcance={"tipo": "tramo", "desde": 2, "hasta": 6})
         self.assertAlmostEqual(render.duracion(r["rutas"]["final"]), 4, delta=0.1)
         self.assertFalse([x for x in os.listdir(os.path.dirname(r["rutas"]["final"])) if x.endswith(".mp4")])

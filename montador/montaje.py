@@ -54,6 +54,7 @@ PERFILES = {"4k": {"alto": 2160, "techo": render.TECHO[2160]},
             "1080": {"alto": 1080, "techo": render.TECHO[1080]},
             # solo el sonido, en un .m4a: sale de los segmentos de la versión en baja (suenan igual), que suelen estar ya hechos
             "sonido": {"alto": 540, "techo": render.TECHO[540]}}
+TEXTO_PERFILES = "4k, 1080 o sonido"
 NOMBRES_PERFIL = {"4k": "4K", "1080": "1080p", "sonido": "del sonido"}
 FADE_BORDE_S = 0.3                # fundido de sonido en los bordes de un tramo
 COLOR_BT709 = render.COLOR_BT709
@@ -1033,7 +1034,7 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
         raise ValueError(f"alcance no válido: {alcance!r} (vale todo, un segmento o un tramo)")
     nombre_perfil = perfil or "1080"
     if nombre_perfil not in PERFILES:
-        raise ValueError(f"perfil no válido: {perfil!r} (vale {', '.join(PERFILES)})")
+        raise ValueError(f"perfil no válido: {perfil!r} (vale {TEXTO_PERFILES})")
     if (volumen or "normal") not in VOLUMENES:
         raise ValueError(f"volumen no válido: {volumen!r} (vale {', '.join(VOLUMENES)})")
     pidieron_capitulos = extras is not None and "capitulos" in extras
