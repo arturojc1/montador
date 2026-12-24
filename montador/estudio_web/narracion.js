@@ -10,7 +10,7 @@ const NAR = {
   grabando: null,                 // {fase: "preparando" | "cuenta" | "grabando" | "guardando", ref, x, t0, entrada_s, ...}
   oir: false,                     // al grabar, oír el montaje (con auriculares)
   bucle: 0, voz: null,
-  DURA_MIN: 0.3, FUNDIDO_S: 0.05, ANTES_S: 4, SILENCIO_S: 0.5, COLA_S: 0.25, DERIVA: 0.2, MAX_FICHERO: 45 * 1024 * 1024,
+  DURA_MIN: 0.3, FUNDIDO_S: 0.05, ANTES_S: 4, SILENCIO_S: 0.5, COLA_S: 0.25, REPOSO_S: 0.6, parada: null, DERIVA: 0.2, MAX_FICHERO: 45 * 1024 * 1024,
 };
 
 // --- cómo suena --------------------------------------------------------------------------------------------------------------
@@ -55,9 +55,9 @@ function narAlPintar(t) {
   // en marcha un poco antes y un poco después, en silencio: encender o parar un audio justo en un corte retrasa la imagen que entra
   const v = suena || NAR.grabando || !L.jugando ? suena : lista.find(y => t >= y.a - NAR.SILENCIO_S && t < y.a) || lista.find(y => t >= y.b && t < y.b + NAR.COLA_S);
   if (!v || !v.src) {
-    if (!a.paused) a.pause();
-    // la siguiente, preparada en su entrada
-    const sig = L.jugando && lista.find(y => y.a > t && y.a - t < NAR.ANTES_S && y.src);
+    if (!a.paused) { a.pause(); NAR.parada = t; }
+    // la siguiente, preparada en su entrada; no recién parada: buscar mientras se para deja la página unos 200 ms sin pintar (medido)
+    const sig = L.jugando && !(Math.abs(t - NAR.parada) < NAR.REPOSO_S) && lista.find(y => y.a > t && y.a - t < NAR.ANTES_S && y.src);
     if (sig) narCargar(a, sig, Math.max(0, narPunto(sig, sig.a - NAR.SILENCIO_S)));
     return 0;
   }

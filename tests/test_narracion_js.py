@@ -41,7 +41,7 @@ const res = {};
     const viejo = document.querySelector; document.querySelector = s => s === "#lin-narracion" ? a : viejo(s);
     const r = [], x0 = L.items[0].ini, ver = s => { const v = narAlPintar(x0 + s); r.push([v, a.paused, Math.round(a.currentTime * 100) / 100, Math.round(a.volume * 100) / 100]); };
     L.jugando = true; L.arranque = null; ver(0.1); ver(1.5); a.currentTime = 1.5; ver(1.6); a.currentTime = 2; ver(1.7); ver(3.9);
-    L.pistas.a1.silencio = true; ver(2); L.pistas.a1.silencio = false; L.jugando = false; ver(2); L.jugando = true; a.pause(); ver(-0.2); ver(3.6); a.ended = true; a.duration = 3; a.paused = true; ver(3.4); ver(1); document.querySelector = viejo; return r; })()`);
+    L.pistas.a1.silencio = true; ver(2); L.pistas.a1.silencio = false; L.jugando = false; ver(2); L.jugando = true; a.pause(); ver(-0.2); ver(3.6); a.ended = true; a.duration = 3; a.paused = true; ver(3.4); ver(1); a.ended = false; a.paused = false; a.currentTime = 3.9; ver(3.8); ver(3.9); L.items[0].toma.narracion.desde_s = 6; NAR.sucia = true; ver(4); ver(4.6); document.querySelector = viejo; return r; })()`);
   sel("f1#0"); res.enFotos = !!seccion("Voz en off"); sel("d1#0", "d1#1"); res.enVarios = !!seccion("Voz en off");
   res.desdeCabezal = run(`(() => { const x = L.items[0]; return [narDesde(x, x.ini + 1.2342), narDesde(x, x.fin + 1)]; })()`);
   console.log(JSON.stringify(res)); process.exit(0);
@@ -83,6 +83,9 @@ class Narracion(unittest.TestCase):
         self.assertEqual((s[8][0], s[8][1]), (0, False))    # recién acabada: sigue un momento, callada
         self.assertTrue(s[9][1])                            # la grabación se ha acabado: no se reinicia
         self.assertEqual(s[10][1:3], [False, 1.0])          # se vuelve atrás: suena otra vez
+        self.assertTrue(s[11][1])                           # acabada del todo: parada
+        self.assertEqual(s[13][2], s[11][2])                # recién parada no se mueve
+        self.assertEqual(s[14][1:3], [True, 0])             # y al rato, en su sitio para la siguiente
 
     def test_ajustes(self):
         r = self.r
