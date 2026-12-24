@@ -279,7 +279,7 @@ def huella(x, alto, hueco_f=0, ventana=None):
              "zoom": fotos.ZOOM_POR_S if x["edl"]["tipo"] == "fotos" else None}
     if hueco_f:
         datos["transicion_f"] = hueco_f
-    if any(t.get("encuadre") for t in [*x["edl"].get("tomas", ()), *x["edl"].get("fotos", ())]):
+    if any(t.get("encuadre") for t in [*datos["edl"].get("tomas", ()), *datos["edl"].get("fotos", ())]):
         datos["recorte"] = 2                              # 2: en posición par (ver encuadre.filtros)
     if ventana:
         datos["ventana"] = list(ventana)
