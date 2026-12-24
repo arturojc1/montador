@@ -27,6 +27,7 @@ y, opcionales (OPCIONALES):
   fundido_img_entrada_s, fundido_img_salida_s   fundido de la imagen desde y hacia negro, de 0 a 1 s (sin campo: 0)
   encadenado_s         fundido encadenado: la imagen aparece sobre la del anterior, de 0 a 1 s (sin campo: corte) (ver encadenado.py)
   transicion           cómo entra mientras dura encadenado_s: "barrido_izq", "empuje_arr", "zoom", "circulo"… (sin campo: se disuelve) (ver encadenado.py)
+  marcadores           notas con color en instantes del trozo; no cambian el vídeo (ver marcadores.py)
   encuadre             ampliar, mover y girar la imagen, y pasar de un encuadre a otro: {escala, x, y, giro, fondo, hasta} (ver encuadre.py)
   color                corrección de color: {exposicion, contraste, ruedas, curva, look...} (ver color.py)
   audio                corrección del sonido propio: {graves_hz, ruido, compresor...} (ver audio.py)
@@ -51,7 +52,7 @@ import os
 import re
 import tempfile
 
-from . import audio as mod_audio, color as mod_color, encadenado as mod_encadenado, encuadre as mod_encuadre, narracion as mod_narracion, optica as mod_optica, recuadro as mod_recuadro, titulos as mod_titulos, velocidad as mod_velocidad
+from . import audio as mod_audio, color as mod_color, encadenado as mod_encadenado, encuadre as mod_encuadre, marcadores as mod_marcadores, narracion as mod_narracion, optica as mod_optica, recuadro as mod_recuadro, titulos as mod_titulos, velocidad as mod_velocidad
 
 LEAD_VOZ = 0.25          # s de imagen antes de que empiece la frase en la toma de voz
 COLA_VOZ = 0.25          # s mínimos de imagen tras el final de la frase (caben la rampa del ducking y el fundido)
@@ -61,7 +62,7 @@ TIEMPOS_COMPAS = 4       # pulsos por compás si el tramo no lo dice
 Trozo = dict
 CAMPOS = ("archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen")
 SONIDO = ("volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s", "sonido", "nivel_db", "audio")   # el sonido propio del clip
-IMAGEN = ("zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "transicion", "color", "encuadre", "titulo", "narracion")   # zoom, fundidos, color, encuadre, texto y voz en off
+IMAGEN = ("zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "transicion", "color", "encuadre", "titulo", "narracion", "marcadores")   # zoom, fundidos, color, encuadre, texto, voz en off y marcadores (que no se ven en el vídeo)
 EFECTOS = SONIDO + IMAGEN + ("optica", "velocidad", "rampa", "recuadro")      # solo de los clips: la óptica (estabilizar, gran angular), la velocidad y su rampa, y otra imagen encima
 OPCIONALES = ("comentario", "tras") + EFECTOS
 SONIDOS = ("mudo", "ambiente", "voz")   # qué se oye del clip
@@ -319,6 +320,8 @@ def _imagen_invalida(t, foto=False):
         return error
     if "narracion" in t and (error := mod_narracion.invalido(t["narracion"])):
         return error
+    if "marcadores" in t and (error := mod_marcadores.invalido(t["marcadores"])):
+        return error
     return mod_color.invalido(t["color"]) if "color" in t else None
 
 
@@ -505,7 +508,7 @@ def limpiar(trozos):
         for k in EFECTOS:
             if k in t:
                 x[k] = t[k]
-        for k, mod in (("color", mod_color), ("audio", mod_audio), ("optica", mod_optica), ("encuadre", mod_encuadre), ("titulo", mod_titulos), ("narracion", mod_narracion), ("recuadro", mod_recuadro)):
+        for k, mod in (("color", mod_color), ("audio", mod_audio), ("optica", mod_optica), ("encuadre", mod_encuadre), ("titulo", mod_titulos), ("narracion", mod_narracion), ("marcadores", mod_marcadores), ("recuadro", mod_recuadro)):
             if k in x:
                 x[k] = mod.limpio(x[k])
                 if not x[k]:
@@ -616,7 +619,7 @@ def efectos_limpios(datos):
                 continue
             if (k.startswith("fundido_img") or k == "encadenado_s") and not v[k]:
                 continue
-            limpio = {"color": mod_color.limpio, "encuadre": mod_encuadre.limpio, "titulo": mod_titulos.limpio, "narracion": mod_narracion.limpio}.get(k)
+            limpio = {"color": mod_color.limpio, "encuadre": mod_encuadre.limpio, "titulo": mod_titulos.limpio, "narracion": mod_narracion.limpio, "marcadores": mod_marcadores.limpio}.get(k)
             x[k] = limpio(v[k]) if limpio else v[k]
             if limpio and not x[k]:
                 del x[k]

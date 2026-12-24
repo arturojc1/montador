@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 
-from . import (audio, banco, biblioteca, catalogo, color, edicion, elecciones, encadenado, encuadre, estudio, montaje, musica, narracion, optica, propuesta, proxies, proyecto, recuadro, render, revelado, rpc,
+from . import (audio, banco, biblioteca, catalogo, color, edicion, elecciones, encadenado, encuadre, estudio, marcadores, montaje, musica, narracion, optica, propuesta, proxies, proyecto, recuadro, render, revelado, rpc,
                voces, titulos, velocidad)
 
 
@@ -396,6 +396,23 @@ def cmd_trozo_ancla(args):
 
 def cmd_trozo_comentario(args):
     _editar(args, lambda d: edicion.fijar_comentario(d, args.ref, args.texto))
+
+
+def _opciones_marcador(q, que):
+    q.add_argument("ref", metavar="REF")
+    q.add_argument("--en", type=float, metavar="S", help=que)
+    q.add_argument("--texto", metavar="T", help="la nota")
+    q.add_argument("--color", choices=marcadores.COLORES, help=f"por defecto, {marcadores.DEFECTO}")
+    q.add_argument("--quitar", action="store_true", help="quita el de --en, o todos los del clip o la foto si no se da")
+
+
+def cmd_trozo_marcador(args):
+    _editar(args, lambda d: edicion.marcador(d, args.ref, args.en, args.texto, args.color, args.quitar))
+
+
+def cmd_foto_marcador(args):
+    sid, archivo = _foto_de_ref(args.ref)
+    _editar(args, lambda d: edicion.foto_marcador(d, sid, archivo, args.en, args.texto, args.color, args.quitar))
 
 
 def cmd_trozo_volumen(args):
@@ -1016,6 +1033,9 @@ def construir_parser():
     q.add_argument("ref", metavar="REF")
     q.add_argument("texto")
     q.set_defaults(func=cmd_trozo_comentario)
+    q = comun(st.add_parser("marcador", help="pone una nota con color en un instante del clip (no cambia el vídeo)"))
+    _opciones_marcador(q, "segundo del original, dentro del clip")
+    q.set_defaults(func=cmd_trozo_marcador)
     q = comun(st.add_parser("volumen", help="volumen del sonido propio (de -30 a 0 dB)"))
     q.add_argument("refs", nargs="+", metavar="REF")
     q.add_argument("--db", type=float, required=True, metavar="DB", help="de -30 a 0 (0 = sin cambio)")
@@ -1135,6 +1155,9 @@ def construir_parser():
     q.add_argument("refs_y_valor", nargs="+", metavar="REF… ninguno|acercar|alejar|predeterminado")
     q.add_argument("--pct", type=float, metavar="N", help="de 2 a 20: cuánto cambia la escala (por defecto 8)")
     q.set_defaults(func=cmd_foto_zoom)
+    q = comun(st.add_parser("marcador", help="pone una nota con color en un instante de la foto (no cambia el vídeo)"))
+    _opciones_marcador(q, "segundos desde que aparece la foto")
+    q.set_defaults(func=cmd_foto_marcador)
     q = comun(st.add_parser("fundido-imagen", help="fundido de la foto desde y hacia negro, o encadenado con la anterior (0 a 1 s)"))
     q.add_argument("refs", nargs="+", metavar="REF")
     q.add_argument("--entrada", type=float, metavar="S")

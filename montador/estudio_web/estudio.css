@@ -911,6 +911,23 @@ button.claude-fila:hover { background: var(--boton); }
 .tl-menu button { text-align: left; padding: 6px 10px; background: none; border: 0; border-radius: var(--radio); color: inherit; cursor: pointer; font: inherit; }
 .tl-menu button:hover { background: var(--boton); }
 
+/* marcadores: un banderín en la regla, y su lista */
+.mcd-azul { --mcd: #4f8fe6; } .mcd-verde { --mcd: #3fa66a; } .mcd-amarillo { --mcd: #d9a520; } .mcd-rojo { --mcd: #d9534f; } .mcd-morado { --mcd: #9a6bd6; }
+.mcd-pin { position: absolute; bottom: 0; width: 11px; height: 13px; min-height: 0; margin-left: -5px; padding: 0; border: 0; border-radius: 2px; z-index: 3; cursor: pointer;
+  background: var(--mcd); clip-path: polygon(0 0, 100% 0, 100% 62%, 50% 100%, 0 62%); }
+.mcd-pin:hover { background: var(--mcd); filter: brightness(1.2); }
+.mcd-caja { width: 360px; padding: 8px; gap: 8px; }
+.mcd-caja[hidden] { display: none; }
+.mcd-cab { display: flex; align-items: center; gap: 6px; }
+.mcd-cab b { flex: 1; }
+.mcd-caja button { text-align: center; padding: 0 10px; border: 1px solid var(--borde); background: var(--boton); }
+.mcd-lista { display: flex; flex-direction: column; gap: 4px; max-height: 40vh; margin: -3px; padding: 3px; overflow: auto; list-style: none; }
+.mcd-fila { display: flex; align-items: center; gap: 6px; }
+.mcd-fila input { flex: 1; min-width: 0; }
+.mcd-caja .mcd-color { flex: none; width: 16px; height: 16px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: var(--mcd); }
+.mcd-caja .mcd-tiempo { flex: none; min-width: 48px; padding: 0 4px; border-color: transparent; background: transparent; font-variant-numeric: tabular-nums; }
+.mcd-caja .ico-btn { flex: none; padding: 0; border-color: transparent; background: transparent; }
+
 /* marcas de entrada y salida sobre la regla: franja de 10 px con --hilo y dos asas (sin bordes de acento) */
 .tl-franja { position: absolute; top: 0; height: 10px; background: var(--hilo); pointer-events: none; }
 .tl-marca { position: absolute; top: 0; bottom: 0; width: 9px; margin-left: -4px; cursor: ew-resize; z-index: 2; }

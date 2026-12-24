@@ -30,7 +30,7 @@ import tempfile
 import time
 
 from . import catalogo as cat
-from . import audio as mod_audio, color as mod_color, corregidos, elecciones, encadenado as mod_encadenado, encuadre as mod_encuadre, narracion as mod_narracion, optica as mod_optica, recuadro as mod_recuadro, titulos as mod_titulos, velocidad as mod_velocidad, propuesta, proyecto, voces
+from . import audio as mod_audio, color as mod_color, corregidos, elecciones, encadenado as mod_encadenado, encuadre as mod_encuadre, marcadores as mod_marcadores, narracion as mod_narracion, optica as mod_optica, recuadro as mod_recuadro, titulos as mod_titulos, velocidad as mod_velocidad, propuesta, proyecto, voces
 from .api import Api, ErrorApi
 from .revision import con_cerrojo
 
@@ -969,6 +969,8 @@ def dividir(d, ref, en_s):
             cambio["encuadre"] = encuadres()[0] or None
         if original.get("recuadro"):
             cambio["recuadro"] = mitades()[0] or None
+        if original.get("marcadores"):
+            cambio["marcadores"] = mod_marcadores.partir(original["marcadores"], en_s)[0] or None
         if narracion_detras():
             cambio["narracion"] = None
         return cambio
@@ -999,6 +1001,8 @@ def dividir(d, ref, en_s):
             nuevo["encuadre"] = e
         if original.get("recuadro") and (r := mitades()[1]):
             nuevo["recuadro"] = r
+        if original.get("marcadores") and (m := mod_marcadores.partir(original["marcadores"], en_s)[1]):
+            nuevo["marcadores"] = m
         if (n := narracion_detras()):
             nuevo["narracion"] = n
         return nuevo
@@ -1337,6 +1341,46 @@ def fijar_ancla(d, ref, ancla):
 def fijar_comentario(d, ref, texto):
     texto = (texto or "").strip()
     return _editar(d, [ref], lambda k, t, c, a: {"comentario": texto or None})
+
+
+def _marcadores(s, texto, color, quitar):
+    """La función que cambia los marcadores de un trozo o una foto."""
+    if s is not None:
+        s = round(_numero(s, "s"), 3)
+        if s < 0:
+            raise ErrorEdicion("s: el instante del marcador debe ser 0 o más")
+    elif not quitar:
+        raise ErrorEdicion("falta s: en qué segundo va el marcador")
+    if (malo := mod_marcadores.invalido([{"s": s or 0, **{k: v for k, v in (("texto", texto), ("color", color)) if v is not None}}])):
+        raise ErrorEdicion(malo)
+
+    def nuevos(t):
+        hay = t.get("marcadores")
+        if quitar:
+            if s is not None and not mod_marcadores.en(hay, s):
+                raise ErrorEdicion(f"no hay ningún marcador en {s:g} s")
+            return mod_marcadores.quitar(hay, s) or None
+        res = mod_marcadores.poner(hay, s, texto, color)
+        if len(res) > mod_marcadores.MAX:
+            raise ErrorEdicion(f"ya hay {mod_marcadores.MAX} marcadores, el máximo")
+        return res
+    return nuevos
+
+
+def marcador(d, ref, s=None, texto=None, color=None, quitar=False):
+    """Pone, cambia o quita un marcador en el segundo `s` del original del clip `ref` (con `quitar` y sin `s`, todos)."""
+    nuevos = _marcadores(s, texto, color, quitar)
+
+    def mutar(k, t, c, a):
+        if not quitar and not t["entrada_s"] - 0.05 <= s <= t["salida_s"] + 0.05:
+            raise ErrorEdicion(f"{ref_de(_partir(ref)[0], t)}: el marcador ({s:g}) debe estar dentro del trozo ({t['entrada_s']:g}–{t['salida_s']:g})")
+        return {"marcadores": nuevos(t)}
+    return _editar(d, [ref], mutar)
+
+
+def foto_marcador(d, sid, archivo, s=None, texto=None, color=None, quitar=False):
+    """Lo mismo en una foto; `s` son los segundos desde que aparece."""
+    return _efectos_de_fotos(d, sid, archivo, {"marcadores": _marcadores(s, texto, color, quitar)})
 
 
 def _numero(x, que):
@@ -1900,7 +1944,7 @@ def _efectos_visibles(x, foto=False):
             res["zoom_pct"] = x.get("zoom_pct", elecciones.ZOOM_PCT_DEFECTO)
     if x.get("sonido") == "ambiente":
         res["nivel_db"] = x.get("nivel_db", elecciones.NIVEL_DEFECTO_DB)
-    for k in ("fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "transicion", "color", "encuadre", "audio", "optica", "velocidad", "rampa", "recuadro", "titulo", "narracion"):
+    for k in ("fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "transicion", "color", "encuadre", "audio", "optica", "velocidad", "rampa", "recuadro", "titulo", "narracion", "marcadores"):
         if x.get(k):
             res[k] = x[k]
     if x.get("voz_frases"):

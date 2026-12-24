@@ -249,10 +249,12 @@ def _fuentes(x):
 
 
 def _sin_comentarios(edl):
-    """El edl sin los comentarios de las tomas ni sus frases (no afectan al render: no deben invalidar la caché)."""
+    """El edl sin los comentarios ni los marcadores de las tomas ni sus frases (no afectan al render: no deben invalidar la caché)."""
     e = {k: v for k, v in edl.items() if k != "avisos"}
     if isinstance(e.get("tomas"), list):
-        e["tomas"] = [{k: v for k, v in t.items() if k not in ("comentario", "voz_frases")} for t in e["tomas"]]
+        e["tomas"] = [{k: v for k, v in t.items() if k not in ("comentario", "voz_frases", "marcadores")} for t in e["tomas"]]
+    if isinstance(e.get("fotos"), list):
+        e["fotos"] = [{k: v for k, v in f.items() if k != "marcadores"} if isinstance(f, dict) else f for f in e["fotos"]]
     if render.formato() == "horizontal":              # hacia dónde se corta en vertical no cambia nada aquí
         for k in ("tomas", "fotos"):
             if isinstance(e.get(k), list):

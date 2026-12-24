@@ -47,7 +47,7 @@ REV_FRASES = ["frases.json"]
 OPS_CON_REV = ("guardar", "guardar_fotos", "frase", "tramo", "ajustar")   # aceptan rev_base y forzar
 
 ACCIONES_FOTOS = ("fotos_orden", "foto_estado", "foto_giro", "foto_final", "fotos_compases", "foto_zoom",
-                  "foto_fundido_imagen", "foto_color", "foto_encuadre", "foto_titulo", "foto_narracion")
+                  "foto_fundido_imagen", "foto_color", "foto_encuadre", "foto_titulo", "foto_narracion", "foto_marcador")
 
 
 class ErrorApi(Exception):
@@ -1143,6 +1143,10 @@ class Api:
             r = edicion.rodar(self.d, refs[0], refs[1], a.get("compases"))
         elif accion == "audio":
             r = edicion.audio(self.d, refs, cambios=a.get("cambios"), quitar=bool(a.get("quitar")), preset=a.get("preset"))
+        elif accion == "marcador":
+            if ref is None:
+                return 400, {"errores": ["marcador: da una sola ref"]}
+            r = edicion.marcador(self.d, ref, a.get("s"), a.get("texto"), a.get("color"), bool(a.get("quitar")))
         elif accion in ("ancla", "comentario"):
             if ref is None:
                 return 400, {"errores": [f"{accion}: da exactamente una ref"]}
@@ -1177,7 +1181,7 @@ class Api:
             return edicion.foto_estado(self.d, sid, archivo, a["elegida"])
         if accion == "foto_giro":
             return edicion.foto_girar(self.d, sid, archivo, a.get("grados"))
-        if accion in ("foto_zoom", "foto_fundido_imagen", "foto_color", "foto_encuadre", "foto_titulo", "foto_narracion"):
+        if accion in ("foto_zoom", "foto_fundido_imagen", "foto_color", "foto_encuadre", "foto_titulo", "foto_narracion", "foto_marcador"):
             # varias fotos del mismo segmento en un solo cambio: `archivos`, o todas las refs <sid>/<archivo>
             archivos = a.get("archivos")
             if archivos is None and len(refs) > 1:
@@ -1189,6 +1193,8 @@ class Api:
                 archivos = archivo
             if accion == "foto_zoom":
                 return edicion.foto_zoom(self.d, sid, archivos, a.get("modo"), pct=a.get("pct"))
+            if accion == "foto_marcador":
+                return edicion.foto_marcador(self.d, sid, archivos, a.get("s"), a.get("texto"), a.get("color"), bool(a.get("quitar")))
             if accion == "foto_narracion":
                 return edicion.foto_narracion(self.d, sid, archivos, cambios=a.get("cambios"), quitar=bool(a.get("quitar")))
             if accion == "foto_titulo":

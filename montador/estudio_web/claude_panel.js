@@ -139,6 +139,7 @@ function textoCambio(campo, antes, despues) {
     case "fundido_img_entrada_s": return despues ? `fundido de imagen de entrada ${numeroComa(despues)} s` : "sin fundido de imagen de entrada";
     case "fundido_img_salida_s": return despues ? `fundido de imagen de salida ${numeroComa(despues)} s` : "sin fundido de imagen de salida";
     case "encadenado_s": return despues ? `encadenado con el anterior ${numeroComa(despues)} s` : "sin encadenar con el anterior";
+    case "marcadores": return despues ? `${despues.length === 1 ? "un marcador" : `${despues.length} marcadores`}` : "sin marcadores";
     case "transicion": return `transición: ${TRANSICIONES[despues || "disolver"][0].toLowerCase()}`;
     case "color": return despues ? `color: ${textoColor(despues)}` : "sin corrección de color";
     case "encuadre": return despues ? `encuadre: ${[despues.escala && `ampliado al ${numeroComa(despues.escala, 0)} %`, (despues.x || despues.y) && "movido", despues.giro && `girado ${numeroComa(despues.giro, 1)}°`,
@@ -274,7 +275,7 @@ function resumenCambios(acciones, fichas, titulo = s => s) {
 
 const VERBOS_ORDEN = {
   "trozo ajustar": "Ajustando", "trozo voz": "Cambiando la voz de", "trozo estado": "Cambiando el estado de",
-  "trozo mover": "Moviendo", "trozo dividir": "Dividiendo", "trozo ancla": "Anclando", "trozo comentario": "Comentando",
+  "trozo mover": "Moviendo", "trozo dividir": "Dividiendo", "trozo ancla": "Anclando", "trozo comentario": "Comentando", "trozo marcador": "Marcando", "foto marcador": "Marcando",
   "trozo volumen": "Ajustando el volumen de", "trozo duck": "Ajustando la música bajo", "trozo fundidos": "Ajustando los fundidos de",
   "trozo sonido": "Ajustando el sonido de", "trozo zoom": "Ajustando el zoom de", "trozo fundido-imagen": "Ajustando los fundidos de imagen de",
   "trozo color": "Corrigiendo el color de", "foto color": "Corrigiendo el color de", "trozo encuadre": "Encuadrando", "foto encuadre": "Encuadrando", "trozo audio": "Corrigiendo el sonido de", "trozo optica": "Estabilizando", "trozo velocidad": "Cambiando la velocidad de", "trozo rampa": "Cambiando el ritmo de", "trozo seguir": "Siguiendo una zona de", "trozo recuadro": "Poniendo un recuadro sobre",
