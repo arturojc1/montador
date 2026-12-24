@@ -116,7 +116,7 @@ PERFILES = {
     "slog3": ("Sony S-Log3 · S-Gamut3.Cine", _slog3, "sgamut3cine", True),
     "slog3g": ("Sony S-Log3 · S-Gamut3", _slog3, "sgamut3", True),
     "slog2": ("Sony S-Log2 · S-Gamut", _slog2, "sgamut3", True),
-    "dlog": ("DJI D-Log · D-Gamut", _dlog, "dgamut", True),
+    "dlog": ("DJI D-Log · D-Gamut (no D-Log M)", _dlog, "dgamut", True),
     "applelog": ("Apple Log (iPhone)", _apple, "2020", False),
     "vlog": ("Panasonic V-Log · V-Gamut", _vlog, "vgamut", True),
     "clog3": ("Canon Log 3 · Cinema Gamut", _clog3, "canon", True),

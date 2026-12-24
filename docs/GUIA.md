@@ -292,6 +292,10 @@ inspector, lo convierte antes de cualquier corrección. Vale para el vídeo ente
 2. Ajusta la **exposición** mirando la muestra: aquí se recuperan las luces que en la corrección ya estarían quemadas.
 3. **Aplicar**, a ese vídeo o a todos los de la misma cámara. Montador rehace su copia de trabajo; a partir de ahí se edita igual.
 
+**Drones y cámaras pequeñas de DJI** (Mini 5 Pro, Mini 4 Pro, Osmo…): graban en **D-Log M**, que no es el D-Log de la lista y cuya fórmula
+DJI no publica. Usa su LUT oficial, «D-Log M to Rec.709», que está en [dji.com/lut](https://www.dji.com/lut); hay una para cada modelo. Si
+grabas en HLG se detecta solo.
+
 Si tu cámara no está en la lista (Samsung Log, por ejemplo), descarga la LUT de conversión a Rec.709 que da el fabricante y añádela ahí
 mismo como **LUT de cámara**. No uses para esto la LUT de la sección Color, que va al final. Para no perder lo que ganas al grabar así,
 exporta en 10 bits.
