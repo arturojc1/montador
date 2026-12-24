@@ -98,5 +98,38 @@ class EnLaToma(unittest.TestCase):
                         self.assertAlmostEqual(im[5, H // 2, int(x * W)], (14 + 180 * (x0 + x * ancho)) * 255 / 219, delta=3, msg=(f, lado, x))
 
 
+TODO = {
+    "color": {"exposicion": 0.2, "contraste": 10, "nitidez": 30, "ruido": 20, "vineta": 30, "grano": 20, "parpadeo": 20, "look": "cine",
+              "zonas": [{"forma": "circulo", "x": 40, "y": 40, "ancho": 30, "alto": 30, "exposicion": 0.5, "sigue": [[0.0, 0, 0], [0.4, 5, 2]]}]},
+    "optica": {"lente": 20}, "encuadre": {"escala": 120, "giro": 3, "vertical": 40, "hasta": {"escala": 150, "x": 40}}, "zoom": "acercar",
+    "titulo": {"texto": "Hola", "estilo": "rotulo"}, "fundido_img_salida_s": 0.1}
+VARIANTES = {"encuadre en movimiento": {}, "fondo borroso": {"encuadre": {"escala": 120, "fondo": "difuminado"}}, "congela": {"rampa": {"forma": "congela", "cantidad": 40, "en": 50}},
+             "atrás": {"rampa": {"forma": "atras"}}, "lento": {"velocidad": 0.5}}
+
+
+class TodoALaVez(unittest.TestCase):
+    """Que ninguna mezcla de correcciones deje un grafo que ffmpeg no acepte: con recuadro y encadenado, en 8 y 10 bits y en los tres formatos."""
+
+    def prueba(self, variante):
+        with tempfile.TemporaryDirectory() as d:
+            v, p = os.path.join(d, "v.mp4"), os.path.join(d, "p.mkv")
+            tc.ff("-f", "lavfi", "-i", "testsrc2=s=360x640:d=0.8:r=25" if variante == "fondo borroso" else "testsrc2=s=640x360:d=0.8:r=25", "-pix_fmt", "yuv420p", v)
+            c = {"archivo": "v", "ruta": v, "entrada_s": 0.0, "salida_s": 0.4, **TODO, "encadenado_s": 0.1,
+                 "recuadro": {"archivo": "v", "ruta": v, "tipo": "video", "duracion_s": 0.8, "entrada_s": 0.0, "forma": "circulo"}, **VARIANTES[variante]}
+            for bits in (8, 10):
+                for f in render.FORMATOS:
+                    with self.subTest(bits=bits, formato=f), render.a_bits(bits), render.en_formato(f):
+                        W, H = render.tamano(540)
+                        render._toma_intermedia(0, {"archivo": "v", "ruta": v, "entrada_s": 0.0, "salida_s": 0.4}, 10, W, H, 540, p, "p", 3)
+                        s = os.path.join(d, "s.mkv")
+                        render._toma_intermedia(1, c, 10, W, H, 540, s, "s", 0, (p, 10))
+                        n = len(tc.ff("-i", s, "-vf", "format=gray", "-f", "rawvideo", "-"))
+                        self.assertEqual(n, W * H * 10)
+
+
+for _k in VARIANTES:
+    setattr(TodoALaVez, "test_" + _k.replace(" ", "_").replace("á", "a"), lambda self, k=_k: self.prueba(k))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -161,4 +161,4 @@ def poner(base, salida, k, r, ruta, aspecto, marco, tramo, borrar, fps=25, zoom=
         f"[{k}:v]{imagen},setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=2,trim=end_frame={n}[rec_i];"
         f"[{k + 2}:v]format=yuva420p[rec_b];[rec_i][rec_b]overlay=eof_action=repeat,format=yuva420p[rec_o];"
         f"[{k + 1}:v]format=rgba,extractplanes=r[rec_m];[rec_o][rec_m]alphamerge{''.join(',' + f for f in final)}[rec_f];"
-        f"[{base}][rec_f]overlay={x}:{y}:eof_action=pass,format=yuv420p[{salida}]")
+        f"[{base}][rec_f]overlay=x={x}:y={y}:eof_action=pass,format=yuv420p[{salida}]")
