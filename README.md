@@ -53,7 +53,7 @@ proyecto (o con `--proyecto`):
 | Propuesta automática | `bin/montador proponer` |
 | Estudio web | `bin/montador estudio` (abre un servidor en `127.0.0.1`) |
 | Versión en baja | `bin/montador montar --baja` (540p, en `previas/`) |
-| Versión final | `bin/montador final --confirmado` (1080p, 540p, móvil y `.mlt` de Shotcut); con `--perfil 4k\|1080`, `--segmento ID` o `--desde S --hasta S` (un segmento o un tramo, en segundos de la Línea) y `--extras copia1080,capitulos,miniaturas,movil,previa,mlt,subtitulos` y `--volumen normal\|youtube\|tv` (ver la [guía](docs/GUIA.md#opciones-de-exportación)). Por la CLI no hay tope de memoria: ver la nota de abajo |
+| Versión final | `bin/montador final --confirmado` (1080p, 540p, móvil y `.mlt` de Shotcut); con `--perfil 4k\|1080\|sonido` (`sonido`: solo el audio, en `.m4a`), `--segmento ID` o `--desde S --hasta S` (un segmento o un tramo, en segundos de la Línea) y `--extras copia1080,capitulos,miniaturas,movil,previa,mlt,subtitulos` y `--volumen normal\|youtube\|tv` (ver la [guía](docs/GUIA.md#opciones-de-exportación)). Por la CLI no hay tope de memoria: ver la nota de abajo |
 
 Un 4K gasta bastante memoria: la app lanza la final con un tope (ver [app/README.md](app/README.md)); por la CLI, lánzala
 tú igual, con `systemd-run --user --scope -p MemoryMax=<~60 % de la RAM> -p MemorySwapMax=0 -p OOMPolicy=continue nice -n 10 bin/montador final --confirmado …`.
@@ -69,15 +69,15 @@ se arrastran a un hueco entre clips (insertar) o sobre un clip (sustituir) y con
 
 En el cajón, al elegir un vídeo se abre además el panel **«Fragmento»**, donde se edita su trozo (dónde empieza y
 acaba, estado, voz, orden y comentario) o se añade uno nuevo. Cada clip tiene en el inspector una sección **«Efectos»**:
-sonido (mudo, ambiente o voz), zoom y fundidos de imagen a negro (las fotos, zoom y fundidos). Por la línea de órdenes:
+sonido (mudo, ambiente o voz), zoom, fundidos de imagen a negro y fundido encadenado con el anterior (las fotos, lo mismo menos el sonido). Por la línea de órdenes:
 
 ```sh
 bin/montador trozo sonido REF… mudo|ambiente|voz [--nivel-db N]        # −30 a 0 dB respecto a la música (−12)
 bin/montador trozo zoom REF… ninguno|acercar|alejar [--pct N]          # 2 a 20 % (8)
-bin/montador trozo fundido-imagen REF… [--entrada S] [--salida S]      # 0 a 1 s; 0 lo quita
+bin/montador trozo fundido-imagen REF… [--entrada S] [--salida S] [--encadenado S]   # 0 a 1 s; 0 lo quita
 bin/montador foto zoom REF… ninguno|acercar|alejar|predeterminado [--pct N]
-bin/montador foto fundido-imagen REF… [--entrada S] [--salida S]
-bin/montador trozo color REF… [--exposicion N] [--contraste N] … [--look cine] | --auto | --igualar REF2 | --quitar
+bin/montador foto fundido-imagen REF… [--entrada S] [--salida S] [--encadenado S]
+bin/montador trozo color REF… [--exposicion N] [--contraste N] … [--look cine] [--un-color azul giro=20] [--por-tonos saturacion "…"] [--parpadeo N] | --auto | --igualar REF2 | --quitar
 bin/montador foto color REF… (igual que trozo color)
 bin/montador trozo audio REF… [--graves-hz HZ] [--ruido N] … | --preset voz|viento|ambiente | --quitar
 bin/montador trozo optica REF… [--estabilizar N] [--lente N] | --quitar            # de 0 a 100
@@ -109,7 +109,7 @@ fluidez de la Línea; la app lo mide con `MONTADOR_BANCO` puesto (ver [tools/ban
   directamente**: recortas una toma arrastrando su borde (con imán al compás), reordenas arrastrando, y el
   inspector del lateral izquierdo ajusta voz, volumen, estado y comentarios; todo se guarda solo y se deshace
   y se rehace (botones ↶ ↷, con Ctrl+Z, Ctrl+Mayús+Z y Ctrl+Y);
-- **Compilar ▾** en la cabecera: la previa (540p) o **Exportar…**, un diálogo con el perfil (4K o 1080p), qué exportar (todo, un segmento o lo que hay entre las marcas) y los extras (copia 1080p, capítulos de YouTube, miniaturas, móvil, previa, Shotcut y subtítulos aparte) y el volumen (como sale, para YouTube o para televisión), en segundo plano y con
+- **Compilar ▾** en la cabecera: la previa (540p) o **Exportar…**, un diálogo con el perfil (4K, 1080p o solo el sonido), qué exportar (todo, un segmento o lo que hay entre las marcas) y los extras (copia 1080p, capítulos de YouTube, miniaturas, móvil, previa, Shotcut y subtítulos aparte) y el volumen (como sale, para YouTube o para televisión), en segundo plano y con
   prioridad baja, con barra de progreso y **Cancelar** (una previa cancelada no deja nada; una final a medias avisa
   de lo que haya quedado, sin borrar). Con una tarea en marcha las nuevas se ponen en cola (hasta 8) y arrancan
   solas; al pulsar la barra se abre el registro de la compilación (pasos, avisos, tiempo y memoria) con la cola;

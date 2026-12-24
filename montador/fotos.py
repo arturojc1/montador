@@ -14,7 +14,7 @@ import os
 import re
 import subprocess
 
-from . import color, render, titulos
+from . import color, encadenado, render, titulos
 from .render import FPS
 
 ZOOM_POR_S = 0.008          # el zoom crece lo mismo por segundo en todas: 2 compases a 120 bpm ≈ ×1,03; 12 s ≈ ×1,10
@@ -95,7 +95,7 @@ def zoom_perspective(W, H, ritmo=ZOOM_POR_S, fps=FPS):
     return render.perspective_zoom(f"1+{ritmo}*in/{fps}")
 
 
-def cadena_foto(i, frames, W, H, orientacion=1, ritmo=ZOOM_POR_S, giro=0, efectos=None, textos=()):
+def cadena_foto(i, frames, W, H, orientacion=1, ritmo=ZOOM_POR_S, giro=0, efectos=None, textos=(), quieta=None):
     """[i:v] (un único fotograma) -> [v{i}]: enderezada (EXIF y giro del autor), encajada en W×H sobre negro (una
     vez), repetida `frames` veces y con el zoom lento subpíxel. `setparams=range=tv`: el JPEG llega marcado como rango
     completo y el RGB saldría convertido a yuvj420p; todos los fragmentos tienen que ser iguales para unirse sin
@@ -103,9 +103,12 @@ def cadena_foto(i, frames, W, H, orientacion=1, ritmo=ZOOM_POR_S, giro=0, efecto
     bt601 y los colores salen cambiados.
 
     efectos: la foto del plan; su `zoom`, si lo tiene, sustituye al zoom lento ("ninguno": quieta), y sus fundidos
-    de imagen no cambian los fotogramas. `textos`: el filtro de su título (titulos.filtro_toma)."""
+    de imagen no cambian los fotogramas. `textos`: el filtro de su título (titulos.filtro_toma). `quieta`: la escala a la que se
+    queda parada, en lugar de su zoom."""
     efectos = efectos or {}
     zoom = render.zoom_de(efectos, frames) if efectos.get("zoom") else zoom_perspective(W, H, ritmo)
+    if quieta:
+        zoom = render.perspective_zoom(f"{quieta:.5f}")
     zoom = f"{zoom}," if zoom else ""
     etalonaje = "".join(f"{f}," for f in color.filtros_foto(efectos.get("color"), H))
     fundidos = "".join(f"{f}," for f in render.fundidos_imagen(efectos, frames))
@@ -115,6 +118,21 @@ def cadena_foto(i, frames, W, H, orientacion=1, ritmo=ZOOM_POR_S, giro=0, efecto
             f"flags=lanczos,{etalonaje}pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=gbrp,"
             f"loop=loop={frames - 1}:size=1:start=0,setpts=N/{FPS}/TB,{zoom}"
             f"trim=end_frame={frames}{textos},{fundidos}setparams=range=tv,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[v{i}]")
+
+
+def _foto_encadenada(f, previa, frames, frames_previa, W, H, alto, destino, que):
+    """La foto `f` fundiéndose con la `previa`, que se queda como acaba, en un vídeo intermedio de `frames` fotogramas."""
+    n = encadenado.fotogramas(f, frames, FPS)
+    sin = lambda x: {k: v for k, v in x.items() if not k.startswith("fundido_img")}
+    acaba = encadenado.zoom(previa, 1) if previa.get("zoom") else 1 + ZOOM_POR_S * frames_previa / FPS
+    cola = cadena_foto(1, n, W, H, orientacion_exif(previa["ruta"]), giro=previa.get("giro", 0), efectos=sin(previa), quieta=acaba)
+    if previa.get("fundido_img_salida_s"):
+        cola = cola.removesuffix("[v1]") + ",lutyuv=y=16:u=128:v=128[v1]"
+    cad = render.con_cola(cadena_foto(0, frames, W, H, orientacion_exif(f["ruta"]), giro=f.get("giro", 0), efectos=sin(f)),
+                          0, "v1", n, render.sobre_imagen(f, frames, destino + ".ass"))
+    render.ffmpeg(["-noautorotate", "-i", f["ruta"], "-noautorotate", "-i", previa["ruta"], "-filter_complex", f"{cola};{cad}",
+                   "-map", "[v0]", "-an", "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast", "-crf", render.INTERMEDIA_CRF[alto],
+                   "-pix_fmt", "yuv420p", "-frames:v", str(frames), destino], f"{que}, foto {f['archivo']}")
 
 
 def segmento_fotos(p, seg, eleccion, tramo, salida, alto=540, hueco_f=0):
@@ -140,6 +158,10 @@ def segmento_fotos(p, seg, eleccion, tramo, salida, alto=540, hueco_f=0):
 
     def foto(i, j):
         f = pl["fotos"][i]
+        if i and encadenado.de(f):
+            ruta = os.path.join(tomas_dir, f"foto{i:03d}.mp4")
+            _foto_encadenada(f, pl["fotos"][i - 1], frames_fotos[i], frames_fotos[i - 1], W, H, alto, ruta, que)
+            return ["-i", ruta], render._cadena_video(j, W, H, frames_fotos[i], W, H), [ruta]
         return (["-noautorotate", "-i", f["ruta"]],
                 cadena_foto(j, frames_fotos[i], W, H, orientacion_exif(f["ruta"]), giro=f.get("giro", 0),
                             efectos=f, textos=titulos.filtro_toma(f, frames_fotos[i], FPS, os.path.join(tomas_dir, f"foto{i:03d}.ass"))), [])

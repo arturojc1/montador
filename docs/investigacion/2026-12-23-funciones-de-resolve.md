@@ -39,9 +39,9 @@ Estado: ✅ ya estaba · 🟢 hecho en esta fase · 🔜 siguiente · ⏳ despu�
 | Antes / después | «Sin corregir» | ninguno | 🟢 |
 | Importar LUT `.cube` | «LUT», con cantidad; carpeta `luts/` del proyecto | ninguno | 🟢 |
 | Curvas por canal | Selector de canal en «Curva» | ninguno | 🟢 |
-| Curvas Hue/Sat/Lum | Se puede en la misma LUT | ninguno | ⏳ |
+| Curvas Hue/Sat/Lum | «Curvas por tonos» | ninguno | 🟢 |
 | Viñeta y grano | «Detalle y película» | ninguno | 🟢 |
-| Cualificadores HSL (tocar solo un color) | Se puede en la misma LUT | ninguno | ⏳ |
+| Cualificadores HSL (tocar solo un color) | «Un solo color», con cuentagotas y «Ver qué entra» | ninguno | 🟢 |
 | Power Windows y seguimiento | Máscaras; exige seguimiento | ninguno | ⏳ |
 | Nodos, HDR, Color Warper, ACES, RAW | Para etalonaje de cine; el material es de GoPro y móvil | — | ✖ |
 
@@ -53,7 +53,7 @@ Estado: ✅ ya estaba · 🟢 hecho en esta fase · 🔜 siguiente · ⏳ despu�
 | Reducción de ruido [Studio] | «Reducir ruido» (`hqdn3d`) | ninguno | 🟢 |
 | Estabilización | «Estabilizar» (`vidstab`, en la copia corregida) | ninguno | 🟢 |
 | Corrección de lente (ojo de pez de la GoPro) | «Ojo de pez» (`lenscorrection`) | ninguno | 🟢 |
-| Deflicker | Para timelapses | ninguno | ⏳ |
+| Deflicker | «Quitar parpadeo», para timelapses | ninguno | 🟢 |
 | Super Scale, borrar objetos, retoque de cara [Studio] | Piden modelos de IA que no están instalados | — | ✖ |
 
 ### Audio
@@ -81,7 +81,7 @@ Estado: ✅ ya estaba · 🟢 hecho en esta fase · 🔜 siguiente · ⏳ despu�
 | Velocidad del clip | «Velocidad», de 0,25× a 8× (en la copia corregida) | ninguno | 🟢 |
 | Rampas de velocidad | Velocidad que cambia dentro del clip | ninguno | ⏳ |
 | Títulos | Textos sobre la imagen de clips y fotos, en cuatro estilos (los capítulos con rótulo, en la rama `rotulos`) | una imagen ya dibujada; solo cambia su opacidad | 🟢 |
-| Transiciones | Fundido a negro ya; encadenado, horneado en el corte | ninguno | ⏳ |
+| Transiciones | Fundido a negro y encadenado, entre clips (en la copia) y entre fotos | ninguno | 🟢 |
 | Imagen dentro de imagen, multicámara | Exige otra pista de vídeo | alto | ⏳ |
 
 ### Entrega
@@ -90,7 +90,7 @@ Estado: ✅ ya estaba · 🟢 hecho en esta fase · 🔜 siguiente · ⏳ despu�
 |---|---|---|---|
 | Perfiles, cola, capítulos | — | ninguno | ✅ |
 | Subtítulos (incrustados o SRT) | Salen de la transcripción y se corrigen en el inspector | cambia el texto al cambiar de frase | 🟢 |
-| Exportar solo el audio | — | ninguno | ⏳ |
+| Exportar solo el audio | «Solo el sonido (.m4a)» en Exportar | ninguno | 🟢 |
 
 ## Fuentes
 

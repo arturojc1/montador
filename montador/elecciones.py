@@ -25,6 +25,7 @@ y, opcionales (OPCIONALES):
   zoom                 "ninguno" | "acercar" | "alejar": zoom lento de la imagen a lo largo de la toma (sin campo: ninguno)
   zoom_pct             de 2 a 20: cuánto cambia la escala entre el principio y el final de la toma (sin campo: 8)
   fundido_img_entrada_s, fundido_img_salida_s   fundido de la imagen desde y hacia negro, de 0 a 1 s (sin campo: 0)
+  encadenado_s         fundido encadenado: la imagen aparece sobre la del anterior, de 0 a 1 s (sin campo: corte) (ver encadenado.py)
   color                corrección de color: {exposicion, contraste, ruedas, curva, look...} (ver color.py)
   audio                corrección del sonido propio: {graves_hz, ruido, compresor...} (ver audio.py)
   optica               estabilizar y enderezar el gran angular: {estabilizar, lente} (ver optica.py)
@@ -46,7 +47,7 @@ import os
 import re
 import tempfile
 
-from . import audio as mod_audio, color as mod_color, optica as mod_optica, titulos as mod_titulos, velocidad as mod_velocidad
+from . import audio as mod_audio, color as mod_color, encadenado as mod_encadenado, optica as mod_optica, titulos as mod_titulos, velocidad as mod_velocidad
 
 LEAD_VOZ = 0.25          # s de imagen antes de que empiece la frase en la toma de voz
 COLA_VOZ = 0.25          # s mínimos de imagen tras el final de la frase (caben la rampa del ducking y el fundido)
@@ -56,7 +57,7 @@ TIEMPOS_COMPAS = 4       # pulsos por compás si el tramo no lo dice
 Trozo = dict
 CAMPOS = ("archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen")
 SONIDO = ("volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s", "sonido", "nivel_db", "audio")   # el sonido propio del clip
-IMAGEN = ("zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "color", "titulo")   # zoom, fundidos, color y texto
+IMAGEN = ("zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "color", "titulo")   # zoom, fundidos, color y texto
 EFECTOS = SONIDO + IMAGEN + ("optica", "velocidad")      # la óptica (estabilizar, gran angular) y la velocidad son solo de los clips
 OPCIONALES = ("comentario", "tras") + EFECTOS
 SONIDOS = ("mudo", "ambiente", "voz")   # qué se oye del clip
@@ -303,6 +304,8 @@ def _imagen_invalida(t):
     for k in ("fundido_img_entrada_s", "fundido_img_salida_s"):
         if k in t and not (_num_finito(t[k]) and 0 <= t[k] <= FUNDIDO_IMG_MAX_S):
             return f"{k}: el fundido de imagen debe ser un número entre 0 y {FUNDIDO_IMG_MAX_S:g} s"
+    if "encadenado_s" in t and not (_num_finito(t["encadenado_s"]) and 0 <= t["encadenado_s"] <= mod_encadenado.MAX_S):
+        return f"encadenado_s: el fundido encadenado debe ser un número entre 0 y {mod_encadenado.MAX_S:g} s"
     if "titulo" in t and (error := mod_titulos.invalido(t["titulo"])):
         return error
     return mod_color.invalido(t["color"]) if "color" in t else None
@@ -570,7 +573,7 @@ def validar_fotos(datos):
     if efectos is not None:
         if not (isinstance(efectos, dict) and all(_archivo_valido(k) and isinstance(v, dict)
                                                   for k, v in efectos.items())):
-            errores.append("«efectos» debe ser {foto: {zoom, zoom_pct, fundido_img_entrada_s, fundido_img_salida_s, color}}")
+            errores.append("«efectos» debe ser {foto: {zoom, zoom_pct, fundido_img_entrada_s, fundido_img_salida_s, encadenado_s, color}}")
         else:
             for k, v in efectos.items():
                 if set(v) - set(IMAGEN):
@@ -599,7 +602,7 @@ def efectos_limpios(datos):
                 continue
             if k == "zoom_pct" and v[k] == ZOOM_PCT_DEFECTO:
                 continue
-            if k.startswith("fundido_img") and not v[k]:
+            if (k.startswith("fundido_img") or k == "encadenado_s") and not v[k]:
                 continue
             limpio = {"color": mod_color.limpio, "titulo": mod_titulos.limpio}.get(k)
             x[k] = limpio(v[k]) if limpio else v[k]

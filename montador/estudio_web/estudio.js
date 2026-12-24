@@ -9,7 +9,7 @@
 
 const CAMPOS = ["archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen", "comentario", "tras",
   "volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s",
-  "sonido", "nivel_db", "zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "color", "audio", "optica", "velocidad", "titulo"];     // lo que guarda el autoguardado de Escenas: lo que no esté aquí se borraría
+  "sonido", "nivel_db", "zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "color", "audio", "optica", "velocidad", "titulo"];     // lo que guarda el autoguardado de Escenas: lo que no esté aquí se borraría
 const RETARDO_VISTA = 350;   // ms tras el último cambio antes de pedir /vista
 const EPS = 0.005;
 const MARGEN_2C = 0.05;      // s de holgura al dimensionar n compases (como elecciones.MARGEN_2C)
@@ -2007,6 +2007,39 @@ function transformFoto(x, t, ef) {
   return `rotate(${g}deg) scale(${(g % 180 ? 9 / 16 : 1) * zoom})`;
 }
 
+/** Los segundos que tarda en aparecer sobre el anterior (fundido encadenado); con un fundido desde negro no cuenta (como encadenado.de). */
+function encadenadoDe(o) { return o.fundido_img_entrada_s > 0 ? 0 : o.encadenado_s || 0; }
+
+/** El clip (o la foto) que va justo antes de `x` en su segmento, o null: con el que se puede fundir. */
+function anteriorDe(x) {
+  const a = L.items[L.items.indexOf(x) - 1];
+  return a && a.seg === x.seg && a.tipo === x.tipo ? a : null;
+}
+
+function fuenteFoto(x) { return url(x.foto.corregida ? rutaMedio(x.foto.corregida) : `vistas/${x.foto.id}.jpg`); }
+
+/** El encadenado entre fotos: la anterior, tal como acaba, encima de `x` y yéndose. Se carga mientras aún se ve, para que en el corte
+ * ya esté lista; después solo cambia una opacidad. */
+function pintarEncadenado(x, t) {
+  const c = $("#lin-cola"), im = c.firstElementChild;
+  let a = null, op = 0;
+  if (x && x.tipo === "foto") {
+    const s = encadenadoDe(x.foto), sig = L.items[L.items.indexOf(x) + 1];
+    if (s && t - x.ini < s && (a = anteriorDe(x))) op = Math.round((1 - Math.max(t - x.ini, 0) / Math.min(s, x.fin - x.ini)) * 1000) / 1000;
+    else if (sig && sig.seg === x.seg && sig.tipo === "foto" && encadenadoDe(sig.foto)) a = x;
+  }
+  if (a && a.foto.id) {
+    const src = fuenteFoto(a), tr = transformFoto(a, a.fin, efectoImagen(a, a.fin));
+    if (im.dataset.src !== src) { im.dataset.src = src; im.src = src; }
+    if (im.style.transform !== tr) im.style.transform = tr;
+    const negro = a.foto.fundido_img_salida_s > 0;
+    if (im.hidden !== negro) im.hidden = negro;
+  }
+  const capa = a && L.jugando ? "opacity" : "";
+  if ((c.style.willChange || "") !== capa) c.style.willChange = capa;
+  if (L.cola !== op) { L.cola = op; c.style.opacity = String(op); }
+}
+
 function negroDe(ef) { return ef ? Math.round((1 - ef.op) * 1000) / 1000 : 0; }
 
 /** `will-change` de la imagen (vídeo o foto): solo escribe si cambia. */
@@ -2042,6 +2075,7 @@ function quitarCapas() {
 function quitarEfectoLinea() {
   quitarCapas();
   L.efNegro = 0; $("#lin-negro").style.opacity = "0";
+  pintarEncadenado(null, 0);
 }
 
 // --- cabeceras de pista: ocultar el vídeo y silenciar voces o música (solo la vista previa, nunca el render) ---------
@@ -2592,6 +2626,7 @@ function pintarPista() {
         + (ap ? "\nApertura: antes de la música, con su sonido" : "") + (tm.ancla === "final" ? "\nAncla: final" : "")
         + (tm.descripcion ? `\n${tm.descripcion}` : ""));
       tiraVideo(b, x, ancho);
+      marcaEncadenado(b, x);
       const asas = claseAsas(ancho);
       if (asas) b.classList.add(asas);                           // estrecho: asas de 4 px; mínimo: sin asas (queda zona para mover)
       b.dataset.clave = x.clave;
@@ -2620,6 +2655,7 @@ function pintarPista() {
         b.append(cv);
         MINIS_FOTO.push({ cv, x, pintado: false });
       }
+      marcaEncadenado(b, x);
       const banda = document.createElement("div"); banda.className = "tl-banda-foto";   // la banda propia de las fotos
       b.append(banda);
       etiqueta(b, f.archivo.split("/").pop().replace(/\.[^.]+$/, ""), seg(x.fin - x.ini, 1));
@@ -2636,6 +2672,16 @@ function pintarPista() {
   lienzo.append(c);
   moverCabezalLinea(tiempoLinea());
   pintarFotosVisibles();
+}
+
+/** La rampa que enseña en el bloque `b` cuánto tarda el elemento en aparecer sobre el anterior. */
+function marcaEncadenado(b, x) {
+  const s = Math.min(encadenadoDe(x.tipo === "foto" ? x.foto : x.toma), x.fin - x.ini);
+  if (!s || !anteriorDe(x)) return;
+  const m = document.createElement("div"); m.className = "tl-encadenado";
+  m.style.width = `${s * L.pps}px`;
+  b.append(m);
+  b.title += `\nFundido encadenado con el anterior: ${seg(s, 2)}`;
 }
 
 // --- miniaturas de las fotos: un Image por foto (una sola carga), pintado solo si está a la vista ----------------------
@@ -3210,7 +3256,7 @@ function pintarLinea() {
         if (natural && antes.tipo === "foto") img.style.transform = transformFoto(antes, antes.fin, efectoImagen(antes, antes.fin));
       }
       L.xDelante = x;
-      const src = url(x.foto.corregida ? rutaMedio(x.foto.corregida) : `vistas/${x.foto.id}.jpg`);
+      const src = fuenteFoto(x);
       if (img.dataset.src !== src) {
         img.dataset.src = src; img.src = src;
         img.onload = img.onerror = () => { if (!L.jugando) pintarLinea(); };
@@ -3222,6 +3268,7 @@ function pintarLinea() {
       img.hidden = false;
     } else { img.hidden = true; prepararCapa(img, false); L.xDelante = null; L.relevo = null; ponerVelo(0, false); }
   }
+  pintarEncadenado(x, t);
   const nivelMusica = pintarMusicaLinea(t, x, vozActiva);
   pintarMedidorLinea(nivelMusica, nivelVoz);
   pintarMarcoLinea(t, x);

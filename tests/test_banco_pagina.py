@@ -313,7 +313,7 @@ if (prueba === "integracion") {
     ok(d.fotogramas.n >= 15, "fotogramas " + d.fotogramas.n);
     ok(d.fotogramas.p50 >= 30 && d.fotogramas.p50 <= 60, "p50 " + d.fotogramas.p50);
     ok(d.raf.n > 20 && d.perdidos.total > 15, "raf y perdidos " + JSON.stringify([d.raf.n, d.perdidos]));
-    igual(d.segmento.efectos, { zoom: 1, fundido_img: 1, ambiente: 0, texto: 0, color: 0, audio: 0, fotos_con_efecto: 0 }, "efectos del segmento");
+    igual(d.segmento.efectos, { zoom: 1, fundido_img: 1, ambiente: 0, texto: 0, color: 0, audio: 0, encadenado: 0, fotos_encadenadas: 0, fotos_con_efecto: 0 }, "efectos del segmento");
     igual(d.interfaz, null, "N0 sin interfaz cargada");
     ok(d.deriva_video_ms.n > 10 && d.deriva_audio_ms.n > 10, "deriva medida");
     ok(!JSON.stringify(posts).includes("NaN"), "sin NaN");

@@ -4148,8 +4148,8 @@ document.createElement = tag => { const e = new El(); e.tag = tag; return e; };
 const IDS = ["#compilar-boton", "#compilar-previa", "#compilar-exportar", "#compilar-cancelar", "#compilar-carpeta", "#compilar-fin-cerrar",
   "#compilar-fin", "#compilar-fin-texto", "#compilar-fin-detalle", "#compilar-barra", "#compilar-texto", "#compilar-pista", "#compilar-relleno", "#compilar-registro", "#compilar-ver-registro", "#compilar-registro-ver", "#registro-cabecera", "#registro-lineas", "#registro-cola",
   "#exportar", "#exp-ok", "#exp-cancelar", "#exp-estimacion", "#exp-segmento", "#exp-tramo-texto",
-  "#exp-perfil-4k", "#exp-perfil-1080", "#exp-alcance-todo", "#exp-alcance-segmento", "#exp-alcance-tramo",
-  ...["copia1080", "previa", "movil", "mlt", "capitulos", "miniaturas"].map(x => "#exp-extra-" + x)];
+  "#exp-perfil-4k", "#exp-perfil-1080", "#exp-perfil-sonido", "#exp-alcance-todo", "#exp-alcance-segmento", "#exp-alcance-tramo",
+  ...["copia1080", "previa", "movil", "mlt", "capitulos", "subtitulos", "miniaturas"].map(x => "#exp-extra-" + x)];
 for (const id of IDS) els[id] = new El();
 const window = U();
 window.addEventListener = () => {};
@@ -4189,7 +4189,7 @@ const cambia = async (id, props) => { Object.assign(els[id], props); for (const 
 const abrir = async () => { await clic("#compilar-exportar"); };
 const estado = () => {
   const x = {};
-  for (const k of ["copia1080", "previa", "movil", "mlt", "capitulos", "miniaturas"]) x[k] = { marcada: els["#exp-extra-" + k].checked, desactivada: els["#exp-extra-" + k].disabled };
+  for (const k of ["copia1080", "previa", "movil", "mlt", "capitulos", "subtitulos", "miniaturas"]) x[k] = { marcada: els["#exp-extra-" + k].checked, desactivada: els["#exp-extra-" + k].disabled };
   return { abierto: els["#exportar"].abierto, perfil4k: els["#exp-perfil-4k"].checked, perfil1080: els["#exp-perfil-1080"].checked,
     todo: els["#exp-alcance-todo"].checked, segmento: els["#exp-alcance-segmento"].checked, tramo: els["#exp-alcance-tramo"].checked,
     tramo_desactivado: els["#exp-alcance-tramo"].disabled, tramo_texto: els["#exp-tramo-texto"].textContent,
@@ -4225,6 +4225,9 @@ const SALIDA = {};
   res.recordado_1080 = estado();
   await cambia("#exp-perfil-4k", { checked: true });
   res.vuelve_4k = estado();
+  await cambia("#exp-perfil-sonido", { checked: true });
+  res.sonido = [estado().extras, run(`opcionesExportar()`), els["#exp-estimacion"].textContent];
+  await cambia("#exp-perfil-4k", { checked: true });
   await clic("#exp-cancelar");
   res.cancelado_cerrado = estado().abierto;
   res.cancelado_invoca = llamadas("compilar").length;
@@ -4335,6 +4338,12 @@ class TestExportar(unittest.TestCase):
         self.assertEqual(self.r["invoca_1080"]["opciones"]["perfil"], "1080")
         self.assertEqual(self.r["invoca_1080"]["opciones"]["extras"], ["capitulos", "miniaturas"])
         self.assertFalse(self.r["vuelve_4k"]["extras"]["copia1080"]["desactivada"])
+
+    def test_solo_el_sonido(self):
+        extras, opciones, estimacion = self.r["sonido"]
+        self.assertEqual(sorted(k for k, v in extras.items() if not v["desactivada"]), ["capitulos", "subtitulos"])
+        self.assertEqual((opciones["perfil"], opciones["extras"]), ("sonido", ["capitulos"]))
+        self.assertIn("si ya has hecho la previa", estimacion)
 
     def test_capitulos_solo_con_todo(self):
         s = self.r["en_segmento"]

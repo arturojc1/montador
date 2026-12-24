@@ -270,7 +270,17 @@ class TestCliEdicion(te.Base):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         t = self.leer("estudio/s1.json")["trozos"][1]
         self.assertEqual((t["fundido_img_entrada_s"], t["fundido_img_salida_s"]), (0.5, 1))
-        for _ in range(3):
+        r = self.run_cli("trozo", "fundido-imagen", refs[1], "--encadenado", "0.4", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        t = self.leer("estudio/s1.json")["trozos"][1]
+        self.assertEqual((t.get("fundido_img_entrada_s"), t["encadenado_s"]), (None, 0.4))
+        r = self.run_cli("trozo", "fundidos", refs[1], "--entrada", "0.2", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = self.run_cli("trozo", "color", refs[1], "--un-color", "azul", "giro=20", "--por-tonos", "luz", "0.5,0.2", "--parpadeo", "40", "--json")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        c = self.leer("estudio/s1.json")["trozos"][1]["color"]
+        self.assertEqual((c["parpadeo"], c["tonos"], c["colores"][0]["giro"]), (40, {"luz": [[0.5, 0.2]]}, 20))
+        for _ in range(6):
             self.assertEqual(self.run_cli("deshacer", "--json").returncode, 0)
         self.assertEqual(self.bytes_s1(), antes)
         # texto (sin --json) y errores: código 2 y no se escribe nada
@@ -278,6 +288,9 @@ class TestCliEdicion(te.Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("zoom: None -> alejar", r.stdout)
         despues = self.bytes_s1()
+        r = self.run_cli("trozo", "color", REF, "--un-color", "marrón", "giro=20", "--json")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("no conozco el color «marrón» (hay rojo, naranja", r.stdout)
         for args in (("trozo", "sonido", REF, "ruido"), ("trozo", "sonido", REF, "voz", "--nivel-db", "-6"),
                      ("trozo", "sonido", REF, "ambiente", "--nivel-db", "-40"), ("trozo", "sonido", "ambiente"),
                      ("trozo", "zoom", REF, "dentro"), ("trozo", "zoom", REF, "acercar", "--pct", "50"),
@@ -294,6 +307,9 @@ class TestCliEdicion(te.Base):
         r = self.run_cli("foto", "zoom", "fotos/F1.jpg", "fotos/F2.jpg", "acercar", "--pct", "10", "--json")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual([c["ref"] for c in json.loads(r.stdout)["cambios"]], ["fotos/F1.jpg", "fotos/F2.jpg"])
+        r = self.run_cli("foto", "fundido-imagen", "fotos/F2.jpg", "--encadenado", "0.4", "--json")
+        self.assertEqual(self.leer("estudio/fotos.json")["efectos"]["F2.jpg"]["encadenado_s"], 0.4)
+        self.run_cli("foto", "fundido-imagen", "fotos/F2.jpg", "--encadenado", "0", "--json")
         r = self.run_cli("foto", "fundido-imagen", "fotos/F1.jpg", "--salida", "0.5", "--json")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.leer("estudio/fotos.json")["efectos"], {

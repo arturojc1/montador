@@ -733,12 +733,10 @@ def foto_zoom(d, sid, archivos, modo, pct=None):
     return _efectos_de_fotos(d, sid, archivos, _zoom_campos(modo, pct, False))
 
 
-def foto_fundido_imagen(d, sid, archivos, entrada_s=None, salida_s=None):
-    """Fundido de la imagen de una o varias fotos desde y hacia negro, de 0 a 1 s (0 quita el campo). Lo que no se
-    da no se toca."""
-    return _efectos_de_fotos(d, sid, archivos, _fundidos(
-        (("fundido_img_entrada_s", entrada_s), ("fundido_img_salida_s", salida_s)),
-        elecciones.FUNDIDO_IMG_MAX_S, "fundido de imagen"))
+def foto_fundido_imagen(d, sid, archivos, entrada_s=None, salida_s=None, encadenado_s=None):
+    """Fundido de la imagen de una o varias fotos desde y hacia negro, o encadenado con la foto anterior, de 0 a 1 s (0 quita
+    el campo). Lo que no se da no se toca."""
+    return _efectos_de_fotos(d, sid, archivos, _fundidos_imagen(entrada_s, salida_s, encadenado_s))
 
 
 def foto_final(d, sid, archivo):
@@ -1316,7 +1314,7 @@ def fijar_fundidos(d, refs, entrada_s=None, salida_s=None):
     return _editar(d, refs, lambda k, t, c, a: dict(nuevos))
 
 
-def _fundidos(nuevos_por_campo, maximo, que):
+def _fundidos(nuevos_por_campo, maximo, que, faltan="entrada_s, salida_s o los dos"):
     """{campo: valor redondeado o None si es 0}, con cada valor entre 0 y `maximo` s. Lo que es None no se toca."""
     nuevos = {}
     for campo, v in nuevos_por_campo:
@@ -1327,7 +1325,7 @@ def _fundidos(nuevos_por_campo, maximo, que):
             raise ErrorEdicion(f"{campo}: {v:g} s fuera de rango (de 0 a {maximo:g})")
         nuevos[campo] = round(v, 3) or None
     if not nuevos:
-        raise ErrorEdicion(f"{que}: da entrada_s, salida_s o los dos")
+        raise ErrorEdicion(f"{que}: da {faltan}")
     return nuevos
 
 
@@ -1392,11 +1390,24 @@ def zoom(d, refs, modo, pct=None):
     return _editar(d, refs, lambda k, t, c, a: dict(campos))
 
 
-def fundido_imagen(d, refs, entrada_s=None, salida_s=None):
-    """Fundido de la imagen del clip desde negro al entrar y/o hacia negro al salir, de 0 a 1 s (0 quita el campo).
-    Lo que no se da no se toca."""
-    nuevos = _fundidos((("fundido_img_entrada_s", entrada_s), ("fundido_img_salida_s", salida_s)),
-                       elecciones.FUNDIDO_IMG_MAX_S, "fundido de imagen")
+def _fundidos_imagen(entrada_s, salida_s, encadenado_s):
+    """Los campos de los fundidos de imagen que cambian. Un clip entra desde negro o encadenado con el anterior, no de las dos
+    formas: poner una quita la otra."""
+    if entrada_s and encadenado_s:
+        raise ErrorEdicion("fundido de imagen: entra desde negro (entrada_s) o encadenado con el anterior (encadenado_s), no los dos")
+    nuevos = _fundidos((("fundido_img_entrada_s", entrada_s), ("fundido_img_salida_s", salida_s), ("encadenado_s", encadenado_s)),
+                       elecciones.FUNDIDO_IMG_MAX_S, "fundido de imagen", "entrada_s, salida_s o encadenado_s")
+    if nuevos.get("encadenado_s"):
+        nuevos["fundido_img_entrada_s"] = None
+    elif nuevos.get("fundido_img_entrada_s"):
+        nuevos["encadenado_s"] = None
+    return nuevos
+
+
+def fundido_imagen(d, refs, entrada_s=None, salida_s=None, encadenado_s=None):
+    """Fundido de la imagen del clip desde negro al entrar y/o hacia negro al salir, o encadenado con la del clip anterior, de 0 a
+    1 s (0 quita el campo). Lo que no se da no se toca."""
+    nuevos = _fundidos_imagen(entrada_s, salida_s, encadenado_s)
     return _editar(d, refs, lambda k, t, c, a: dict(nuevos))
 
 
@@ -1443,7 +1454,7 @@ def _medida_de(d, idx, ref):
     return m
 
 
-SIN_BALANCE = ("look", "look_pct", "lut", "lut_pct") + mod_color.FUERA_DE_LUT
+SIN_BALANCE = ("tonos", "colores", "look", "look_pct", "lut", "lut_pct") + mod_color.FUERA_DE_LUT
 
 
 def _color_nuevo(d, cambios, quitar, auto, igualar):
@@ -1504,7 +1515,8 @@ def foto_color(d, sid, archivos, cambios=None, quitar=False, auto=False, igualar
         for a in _fotos_de(d, sid, archivos, idx):
             actual = dict(datos["efectos"].get(a) or {})
             c = nuevo(actual.get("color"), lambda i, a=a: _pixeles_de(d, i, a))
-            c.pop("grano", None)                   # solo de los clips (ver color.filtros_foto)
+            for k in ("grano", "parpadeo"):        # solo de los clips (ver color.filtros_foto)
+                c.pop(k, None)
             actual.pop("color", None)
             datos["efectos"][a] = {**actual, "color": c} if c else actual
     return _editar_fotos(d, sid, mutar)
@@ -1650,7 +1662,7 @@ def _efectos_visibles(x, foto=False):
             res["zoom_pct"] = x.get("zoom_pct", elecciones.ZOOM_PCT_DEFECTO)
     if x.get("sonido") == "ambiente":
         res["nivel_db"] = x.get("nivel_db", elecciones.NIVEL_DEFECTO_DB)
-    for k in ("fundido_img_entrada_s", "fundido_img_salida_s", "color", "audio", "optica", "velocidad", "titulo"):
+    for k in ("fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "color", "audio", "optica", "velocidad", "titulo"):
         if x.get(k):
             res[k] = x[k]
     if x.get("voz_frases"):

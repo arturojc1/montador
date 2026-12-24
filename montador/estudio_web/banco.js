@@ -1,6 +1,6 @@
 // Modo banco de fluidez (docs/superpowers/specs/2026-12-21-banco-de-fluidez-design.md): con `?banco=1` (o `MONTADOR_BANCO`
 // en la app, que la app pasa como `window.__MONTADOR_BANCO__`) la página abre la Línea de un proyecto generado con
-// `montador banco crear` y reproduce, uno tras otro, los segmentos de nivel (N0…N6, F0, F1) de principio a fin midiendo la
+// `montador banco crear` y reproduce, uno tras otro, los segmentos de nivel (N0…N10, F0…F2) de principio a fin midiendo la
 // fluidez; guarda un JSON por nivel con la op `banco_guardar` (`<proyecto>/.cache/banco/<corrida>-<nivel>.json`).
 // Sin el flag no hace nada: ni cambia funciones, ni toca el DOM, ni registra observadores (test_banco_pagina.py).
 //
@@ -19,7 +19,7 @@
 
 const BANCO_VERSION = 1;
 const BANCO_CALENTAMIENTO_S = 5;
-const BANCO_NIVELES = /^[NF]\d$/;
+const BANCO_NIVELES = /^[NF]\d+$/;
 const BANCO_FIN_MARGEN_S = 0.2;        // se para un poco antes del final del segmento (no entra el fundido final de la música)
 
 // --- estadística (pura) ---------------------------------------------------------------------------------------------
@@ -290,6 +290,8 @@ function bancoEfectosDe(seg) {
     texto: tomas.filter(t => t.titulo && typeof TXT !== "undefined" && TXT.dibujos.has(txtClave(t.titulo))).length,
     color: tomas.filter(t => t.color && t.corregido && (t.corregido.normal || t.corregido.ligera)).length,
     audio: tomas.filter(t => t.audio && t.corregido && (t.corregido.normal || t.corregido.ligera)).length,
+    encadenado: tomas.filter(t => t.encadenado_s > 0 && t.corregido && (t.corregido.normal || t.corregido.ligera)).length,
+    fotos_encadenadas: (seg.fotos || []).filter(f => f.encadenado_s > 0).length,
     fotos_con_efecto: (seg.fotos || []).filter(f => f.zoom || f.fundido_img_entrada_s || f.fundido_img_salida_s).length,
   };
 }
@@ -391,7 +393,7 @@ async function bancoArrancar(par) {
   if (!(await irA("linea", undefined, { preguntar: false }))) { bancoMensaje("Banco: no se pudo abrir la Línea", true); return; }
   if (!(await bancoEsperarHasta(() => L.total > 0 && L.datos, 30000))) { bancoMensaje("Banco: la Línea está vacía", true); return; }
   const niveles = bancoNiveles(par);
-  if (!niveles.length) { bancoMensaje("Banco: el proyecto no tiene segmentos de nivel (N0…F1): ¿es un banco?", true); return; }
+  if (!niveles.length) { bancoMensaje("Banco: el proyecto no tiene segmentos de nivel (N0…F2): ¿es un banco?", true); return; }
   // las copias corregidas se preparan antes de medir, como cuando se deja la Línea quieta
   if (typeof corFaltan === "function" && corFaltan().length) {
     bancoMensaje("Banco de fluidez: preparando las correcciones…");

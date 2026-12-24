@@ -78,7 +78,7 @@ Se piden a Claude («renderiza en 4K», «exporta solo el día 1») o desde la a
 
 | Opción | Qué hace |
 |---|---|
-| `--perfil 4k` o `--perfil 1080` | El alto del máster. Por defecto, 1080. |
+| `--perfil 4k`, `1080` o `sonido` | El alto del máster (por defecto, 1080) o solo el sonido, sin imagen. |
 | `--segmento ID` | Exporta solo ese segmento. |
 | `--desde S --hasta S` | Exporta un tramo, en segundos de la Línea (el tiempo del montaje unido). Van juntas y no se combinan con `--segmento`. |
 | `--extras a,b,…` | Qué salidas se hacen además del máster. Valen `copia1080`, `capitulos`, `miniaturas`, `movil`, `previa`, `mlt` y `subtitulos`. `--extras ""` no hace ninguna. |
@@ -88,10 +88,13 @@ Se piden a Claude («renderiza en 4K», «exporta solo el día 1») o desde la a
 Valores por defecto de los extras:
 - Sin `--perfil` ni `--extras`: previsualización 540p, móvil y `.mlt` (lo de siempre).
 - Con `--perfil 4k` y sin `--extras`: copia 1080p, capítulos y miniaturas.
+- Con `--perfil sonido`: ninguno; valen `capitulos` y `subtitulos`, los demás necesitan la imagen y no se hacen.
 - Si pasas `--extras`, sustituye a esos valores por defecto.
 
 Salidas nuevas:
 - `<Título> vN.mp4` es siempre el máster del perfil elegido (2160p con `--perfil 4k`);
+- `<Título> vN.m4a`: solo el sonido, con `--perfil sonido`. Sale de los segmentos de la versión en baja, que suenan igual, así que
+  tarda poco si ya la has hecho;
 - `<Título> vN (1080p).mp4`: copia del máster a 1080p (con el perfil 1080 se ignora);
 - `<Título> vN – capítulos.txt`: los capítulos con su tiempo;
 - `<Título> vN.srt`: los subtítulos en un fichero aparte (YouTube y muchas teles lo leen si está junto al vídeo);
@@ -200,6 +203,12 @@ La Línea lo enseña aproximado, reproduciendo y también en pausa (la imagen de
 en baja es la referencia. Por la línea de órdenes: `trozo sonido`, `trozo zoom`, `trozo fundido-imagen`, `foto zoom` y
 `foto fundido-imagen` (ver el README).
 
+### Fundido encadenado
+En **Efectos**, **Encadenado** (hasta 1 s) mezcla el final del clip o de la foto anterior con el principio de este. En la pista se ve
+como una rampa al principio del clip. Nada cambia de sitio ni de duración: el anterior sigue un poco más por debajo mientras entra
+el nuevo; si su vídeo ya no tiene más, se queda en el último fotograma. Entre clips se prepara por detrás, como el color. Es solo
+de imagen (el sonido lleva sus fundidos), no pasa de un segmento a otro y sustituye al fundido desde negro del mismo clip.
+
 ### Velocidad: cámara rápida y lenta
 En **Efectos**, **Velocidad** va de 0,25× (cuatro veces más lento) a 8×. El clip sigue durando lo mismo en el montaje y enseña
 menos o más trozo de vídeo; los que llevan voz conservan la frase entera y lo que cambia es su duración. El nombre del clip lleva
@@ -247,8 +256,12 @@ se ve como estaba y la copia se prepara al parar.
   devuelve a cero.
 - **Ruedas de color** para sombras, medios y luces (arrastra el punto; con Mayús, más fino) con su nivel debajo; **Curva**
   (clic añade un punto, doble clic lo quita), para todos los colores o solo para el rojo, el verde o el azul.
-- **Detalle y película:** nitidez, reducir ruido, viñeta (oscurece los bordes) y grano. Menos la viñeta, se ven cuando la
-  copia está lista. El grano es solo para los clips.
+- **Un solo color:** elige un color (o tómalo de la imagen con el cuentagotas) y cambia su tono, su saturación o su luz sin tocar
+  los demás; también puedes quitar el color a todo lo que no sea él. **Ver qué entra** enseña en el visor la parte de la imagen que
+  se va a cambiar mientras la afinas. Hasta tres colores por clip.
+- **Curvas por tonos:** una curva de tono, saturación o luz que recorre todos los colores, del rojo al rojo. Sube o baja el que quieras.
+- **Detalle y película:** nitidez, reducir ruido, quitar parpadeo (los saltos de luz de los timelapses), viñeta (oscurece los bordes)
+  y grano. Menos la viñeta, se ven cuando la copia está lista. El grano y el parpadeo son solo para los clips.
 
 ### Estabilizar y corregir el objetivo
 En la misma parte del inspector, solo para los clips:

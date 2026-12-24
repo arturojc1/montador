@@ -412,6 +412,8 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .lin-pantalla video { background: #000; z-index: 1; }   /* el negro mantiene opaco el letterbox: el de detrás no se asoma */
 .lin-pantalla video.delante { z-index: 2; }      /* el de detrás se pinta igual (opacity 0 podría no componerse en WebKitGTK) */
 .lin-pantalla img { transform-origin: center; }
+/* fundido encadenado entre fotos: la anterior, encima de la nueva y yéndose (en los vídeos ya viene hecho en la copia) */
+.lin-cola { position: absolute; inset: 0; z-index: 1; background: #000; opacity: 0; pointer-events: none; }
 /* el fotograma corregido mientras se ajusta (solo en pausa): encima del vídeo y de la foto, debajo del velo */
 .lin-pantalla canvas.lin-color { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; z-index: 2; pointer-events: none; }
 .lin-pantalla canvas.lin-color[hidden] { display: none; }
@@ -505,6 +507,13 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .cor-curva svg[data-canal="rojo"] .cor-linea { stroke: #ff7a70; }
 .cor-curva svg[data-canal="verde"] .cor-linea { stroke: #6fd67a; }
 .cor-curva svg[data-canal="azul"] .cor-linea { stroke: #7fa6ff; }
+/* las curvas por tonos: detrás, el color de cada sitio, muy oscuro para que la línea se lea */
+.cor-tonos svg { max-width: none; aspect-ratio: 208 / 108; background: linear-gradient(rgba(12, 12, 13, .62), rgba(12, 12, 13, .62)),
+  linear-gradient(90deg, #e33 2%, #ee3 18%, #3e3 34%, #3ee 50%, #33e 66%, #e3e 82%, #e33 98%); }
+.cor-rejilla.medio { stroke: rgba(255, 255, 255, .4); }
+.cor-muestra { flex: 0 0 18px; height: 18px; border-radius: var(--radio); }
+.cor-uno-cab { margin-top: 4px; }
+.lin-pantalla.gotas { cursor: crosshair; }
 .cor-curva circle { fill: #fff; stroke: #000; stroke-width: 1; vector-effect: non-scaling-stroke; cursor: move; }
 .lin-actual { color: var(--suave); font-family: var(--dato); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lin-pie { padding: 8px 16px; box-sizing: border-box; min-height: 0; overflow: auto;
@@ -594,6 +603,8 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .tl-clip.sel::after { content: counter(n); position: absolute; inset: 2px auto auto 2px; z-index: 2; min-width: 1.4em; padding: .3em 3px; text-align: center;
   font-size: 11px; line-height: 1.3; border-radius: var(--radio); background: var(--papel); color: var(--texto); pointer-events: none; }
 .tl-clip.sel .tl-etq { padding-left: calc(1.4em + 10px); }   /* la etiqueta deja sitio a la insignia; la insignia no se recorta nunca */
+/* fundido encadenado con el clip anterior: una rampa en su esquina, tan ancha como dura */
+.tl-encadenado { position: absolute; left: 0; top: var(--franja-alto); bottom: 0; z-index: 1; pointer-events: none; background: linear-gradient(to bottom right, rgba(0, 0, 0, .62) 49%, rgba(255, 255, 255, .85) 49% 52%, transparent 52%); }
 .tl-clip.sel.resalta::before { background: rgba(0, 0, 0, .25); }
 .tl-tira { position: absolute; inset: var(--franja-alto, 0px) 0 0 0; display: flex; overflow: hidden; opacity: .9; }
 .tl-clip:hover .tl-tira { opacity: 1; filter: brightness(1.18); }

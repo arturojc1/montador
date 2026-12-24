@@ -29,7 +29,7 @@ import re
 import subprocess
 import threading
 
-from . import catalogo, corregidos, elecciones, subtitulos, titulos, fotos as mod_fotos, musica, picos as mod_picos, propuesta, proxies, proyecto, revision, voces
+from . import catalogo, corregidos, elecciones, encadenado, subtitulos, titulos, fotos as mod_fotos, musica, picos as mod_picos, propuesta, proxies, proyecto, revision, voces
 
 MAX_PUNTOS_ENERGIA = 400
 
@@ -71,7 +71,7 @@ def _num(x):
 SONIDO_POR_DEFECTO = {"volumen_db": 0, "duck_db": -14, "fundido_entrada_s": 0, "fundido_salida_s": 0}
 # efectos de una toma de la Línea cuando el trozo no dice otra cosa (`sonido` se calcula aparte: depende de `voz`)
 EFECTOS_POR_DEFECTO = {"nivel_db": elecciones.NIVEL_DEFECTO_DB, "zoom": "ninguno",
-                       "zoom_pct": elecciones.ZOOM_PCT_DEFECTO, "fundido_img_entrada_s": 0, "fundido_img_salida_s": 0}
+                       "zoom_pct": elecciones.ZOOM_PCT_DEFECTO, "fundido_img_entrada_s": 0, "fundido_img_salida_s": 0, "encadenado_s": 0}
 # y los de una foto: sin `zoom`, el zoom lento de siempre (None)
 EFECTOS_FOTO_POR_DEFECTO = dict(EFECTOS_POR_DEFECTO, zoom=None)
 EFECTOS_FOTO_POR_DEFECTO.pop("nivel_db")
@@ -584,14 +584,16 @@ class Api:
                         trozos = self._leer_estudio(sid, "clips") or []
                         r = elecciones.componer(trozos, tramo, entradas, vs)
                     x["apertura_s"] = r.get("apertura_s", 0.0)
-                    for tm in r["tomas"]:
+                    for i_, tm in enumerate(r["tomas"]):
                         c = idx.get(tm["archivo"]) or {}
+                        antes = encadenado.anterior(r["tomas"][i_ - 1]) if i_ and encadenado.de(tm) else None
                         w, h = proxies.dimensiones(c)
                         x["tomas"].append({**SONIDO_POR_DEFECTO, **EFECTOS_POR_DEFECTO, **tm,
                                            "sonido": elecciones.sonido_de(tm), "proxy": elecciones._proxy(self.d, c),
                                            "proxy_ligero": proxies.ruta_ligero(self.d, c) if c else None,
-                                           **({"corregido": corregidos.estado(self.d, c, tm)}
-                                              if c and (tm.get("color") or tm.get("audio") or tm.get("optica") or tm.get("velocidad")) else {}),
+                                           **({"previo": antes} if antes else {}),
+                                           **({"corregido": corregidos.estado(self.d, c, tm, antes and (idx.get(antes["archivo"]), antes))}
+                                              if c and (antes or tm.get("color") or tm.get("audio") or tm.get("optica") or tm.get("velocidad")) else {}),
                                            "aspecto": (w / h if w and h else None), "hoja": self._hoja(c),
                                            "duracion_clip_s": c.get("duracion_s"),
                                            **({"rotulos": subs} if (subs := subtitulos.de_toma(tm)) else {}),
@@ -676,12 +678,25 @@ class Api:
             else:
                 if not (_num(a.get("entrada_s")) and _num(a.get("salida_s")) and 0 <= a["entrada_s"] < a["salida_s"]):
                     raise ErrorApi("entrada_s y salida_s deben ser el rango de la toma")
-                r = corregidos.hacer(self.d, e, dict(t, entrada_s=a["entrada_s"], salida_s=a["salida_s"]), ligero=bool(a.get("ligero")))
+                t.update({k: a[k] for k in ("encadenado_s", "zoom", "zoom_pct") if a.get(k)})
+                previo = self._previo(a["previo"]) if a.get("previo") and encadenado.de(t) else None
+                if malo := elecciones._imagen_invalida(t):
+                    raise ErrorApi(malo)
+                r = corregidos.hacer(self.d, e, dict(t, entrada_s=a["entrada_s"], salida_s=a["salida_s"]), bool(a.get("ligero")), previo)
         except (RuntimeError, OSError, ValueError) as x:
             raise ErrorApi(f"no se pudo preparar la copia corregida: {x}", 422) from None
         if r is None:
             raise ErrorApi("no hay nada que corregir")
         return r
+
+    def _previo(self, p):
+        """(clip, toma) de la toma anterior, con la que se funde la que se está preparando."""
+        if not (isinstance(p, dict) and _num(p.get("entrada_s")) and _num(p.get("salida_s")) and 0 <= p["entrada_s"] < p["salida_s"]):
+            raise ErrorApi("previo debe ser la toma anterior: archivo, entrada_s y salida_s")
+        p = {k: p[k] for k in encadenado.DEL_ANTERIOR if k in p}
+        if malo := elecciones._sonido_invalido(p):
+            raise ErrorApi(f"previo: {malo}")
+        return self._del_catalogo(p.get("archivo")), p
 
     def lut(self, a):
         """Op `lut`: la tabla de una LUT del proyecto, para enseñar el ajuste en la página."""
@@ -967,7 +982,7 @@ class Api:
         elif accion == "zoom":
             r = edicion.zoom(self.d, refs, a.get("modo"), pct=a.get("pct"))
         elif accion == "fundido_imagen":
-            r = edicion.fundido_imagen(self.d, refs, entrada_s=a.get("entrada_s"), salida_s=a.get("salida_s"))
+            r = edicion.fundido_imagen(self.d, refs, entrada_s=a.get("entrada_s"), salida_s=a.get("salida_s"), encadenado_s=a.get("encadenado_s"))
         elif accion == "color":
             r = edicion.color(self.d, refs, **self._args_color(a))
         elif accion == "titulo":
@@ -1039,7 +1054,7 @@ class Api:
             if accion == "foto_color":
                 return edicion.foto_color(self.d, sid, archivos, **self._args_color(a))
             return edicion.foto_fundido_imagen(self.d, sid, archivos, entrada_s=a.get("entrada_s"),
-                                               salida_s=a.get("salida_s"))
+                                               salida_s=a.get("salida_s"), encadenado_s=a.get("encadenado_s"))
         return edicion.foto_final(self.d, sid, archivo)
 
     def deshacer(self, a):

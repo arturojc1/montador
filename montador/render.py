@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 
-from . import audio, color, elecciones, optica, titulos, velocidad
+from . import audio, color, elecciones, encadenado, optica, titulos, velocidad
 
 FPS = 25
 DUCK_DB = -14.0
@@ -381,15 +381,15 @@ def perspective_zoom(z):
             f"x3='{x_b}':y3='{y_b}':interpolation=cubic:sense=source:eval=frame")
 
 
-def zoom_de(c, frames):
+def zoom_de(c, frames, cola=0):
     """El filtro del zoom que pide la toma o foto `c` a lo largo de sus `frames` fotogramas; None sin zoom.
-    Con t/d la fracción recorrida: acercar z = 1 + pct/100·t/d; alejar z = 1 + pct/100·(1 − t/d)."""
+    Con `cola`, sigue tantos fotogramas más tal como acaba. Con t/d la fracción recorrida: acercar z = 1 + pct/100·t/d; alejar z = 1 + pct/100·(1 − t/d)."""
     modo = c.get("zoom")
     if modo not in ("acercar", "alejar"):
         return None
     pct = c.get("zoom_pct")
     k = (elecciones.ZOOM_PCT_DEFECTO if pct is None else pct) / 100
-    avance = f"(in-1)/{frames}"
+    avance = f"min((in-1)/{frames},1)" if cola else f"(in-1)/{frames}"
     return perspective_zoom(f"1+{k:g}*{avance}" if modo == "acercar" else f"1+{k:g}*(1-{avance})")
 
 
@@ -417,11 +417,36 @@ def fundidos_imagen(c, frames):
     return res
 
 
-def efectos_imagen(c, frames, textos=None):
-    """Los filtros de imagen (zoom, textos y fundidos) de la toma `c`, en orden; [] sin campos. `textos`: el fichero donde dejar el
+def sobre_imagen(c, frames, textos=None):
+    """Los filtros que van sobre la imagen ya colocada de la toma `c`: sus textos y sus fundidos. `textos`: el fichero donde dejar el
     guion de su título y sus subtítulos (sin él no se dibujan). El zoom no los amplía y el fundido a negro sí los apaga."""
+    return (titulos.filtro_toma(c, frames, FPS, textos) if textos else []) + fundidos_imagen(c, frames)
+
+
+def efectos_imagen(c, frames, textos=None):
+    """Los filtros de imagen (zoom, textos y fundidos) de la toma `c`, en orden; [] sin campos."""
     z = zoom_de(c, frames)
-    return ([z] if z else []) + (titulos.filtro_toma(c, frames, FPS, textos) if textos else []) + fundidos_imagen(c, frames)
+    return ([z] if z else []) + sobre_imagen(c, frames, textos)
+
+
+def entrada_cola(previa):
+    """Los argumentos para leer la cola de `previa` = (toma intermedia, sus fotogramas sin contar la cola)."""
+    ruta, frames = previa
+    return ["-ss", f"{max(frames - 0.5, 0) / FPS:.3f}", "-i", ruta]
+
+
+def con_cola(cad, i, cola, n, resto=()):
+    """El grafo `cad`, que acaba en [v{i}], con la imagen de [cola] fundiéndose encima `n` fotogramas (fundido encadenado) y
+    después los filtros `resto`; acaba también en [v{i}]."""
+    base = cad.removesuffix(f"[v{i}]")
+    fin = "".join(f",{x}" for x in resto)
+    return (f"{base}[base{i}];[{cola}]trim=end_frame={n},setpts=PTS-STARTPTS,setsar=1[cola{i}];"
+            + encadenado.mezcla(f"base{i}", f"cola{i}", n) + f"{fin}[v{i}]")
+
+
+def colas(tomas, frames_tomas):
+    """Los fotogramas de cola que tiene que dejar cada toma (o foto) para que la siguiente se funda con ella."""
+    return [encadenado.fotogramas(tomas[i + 1], frames_tomas[i + 1], FPS) if i + 1 < len(tomas) else 0 for i in range(len(tomas))]
 
 
 def _cadena_video(i, w, h, frames, W, H, luz=False, realce=None, efectos=(), correccion=None, lente=(), mover=None, desde=0, ritmo=None):
@@ -606,17 +631,22 @@ def segmento_clips(p, seg, edl, tramo, salida, alto=540, hueco_f=0):
                         total_mus, ap_s, hueco_f)
 
 
-def _toma_intermedia(i, c, frames, W, H, alto, destino, que):
+def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None):
     """Renderiza la toma `c` sola (un único decodificador del original) a W×H, 25 fps y `frames` fotogramas, con
     su luz, su realce, su zoom y sus fundidos de imagen, en `destino`. Así el grafo del segmento no abre todos los originales a la vez: con
-    originales grandes (5K HEVC de GoPro) decenas de decodificadores simultáneos agotan la memoria."""
+    originales grandes (5K HEVC de GoPro) decenas de decodificadores simultáneos agotan la memoria.
+    `cola`: los fotogramas de más que se dejan al final para que la siguiente se funda con ella. `previa`: (fichero, fotogramas) de la
+    anterior, si esta se funde con ella: su cola va por debajo de los textos y de los fundidos a negro."""
+    todos, n_enc = frames + cola, encadenado.fotogramas(c, frames, FPS) if previa else 0
+    # el antiparpadeo mira los fotogramas de después: se le dan, y `-frames:v` los corta
+    leidos = todos + color.mira_delante(c.get("color"))
     ruta = c["ruta"]
     w, h = dimensiones(ruta)
     hilos = HILOS_TOMA.get(alto, {})
     v = velocidad.de(c)
     ritmo = velocidad.filtros_video(v, _fps(ruta) if v < 1 else None, FPS)
     entrada = [*(["-threads", str(hilos["entrada"])] if hilos else []),
-               "-ss", f"{c['entrada_s']:.3f}", "-t", f"{(frames / FPS + 0.5) * v:.3f}", "-i", ruta]
+               "-ss", f"{c['entrada_s']:.3f}", "-t", f"{(leidos / FPS + 0.5) * v:.3f}", "-i", ruta]
     o = optica.limpio(c.get("optica") or {})
     trf, desde = None, 0
     if o.get("estabilizar"):
@@ -628,14 +658,18 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que):
         trf = _medir_movimiento(entrada, o, w, h, W, H, alto, ritmo)
     try:
         ancho = W if w / h >= HORIZONTAL_MIN else round(H * w / h)
-        cad = _cadena_video(0, w, h, frames, W, H, c.get("corregir_luz"), c.get("realce_cara"),
-                            efectos_imagen(c, frames, destino + ".ass"), c.get("color"), optica.filtros_lente(o),
+        zoom, resto = zoom_de(c, frames, cola), sobre_imagen(c, frames, destino + ".ass")
+        cad = _cadena_video(0, w, h, leidos, W, H, c.get("corregir_luz"), c.get("realce_cara"),
+                            ([zoom] if zoom else []) + ([] if n_enc else resto), c.get("color"), optica.filtros_lente(o),
                             optica.filtro_mover(o, trf, ancho, FPS) if trf else None, desde, ritmo)
+        if n_enc:
+            entrada = [*entrada, *entrada_cola(previa)]
+            cad = con_cola(cad, 0, "1:v", n_enc, resto)
         ffmpeg([*entrada,
             "-filter_complex", cad, "-map", "[v0]", "-an", "-r", str(FPS),
             "-c:v", "libx264", "-preset", "veryfast", "-crf", INTERMEDIA_CRF[alto], "-pix_fmt", "yuv420p",
             *(["-threads", str(hilos["salida"])] if hilos else []),
-            "-frames:v", str(frames), destino], f"{que}, toma {i + 1} ({c.get('archivo')})")
+            "-frames:v", str(todos), destino], f"{que}, toma {i + 1} ({c.get('archivo')})")
     finally:
         if trf:
             os.unlink(trf)
@@ -838,10 +872,14 @@ def _segmento_clips(seg, edl, tramo, salida, alto, que, W, H, total, n_total, in
     # 1. el vídeo, por tandas de pocas tomas, cada una un fragmento con la codificación final
     frames_tomas = [inicios[i + 1] - inicios[i] for i in range(len(edl))]
 
+    cola = colas(edl, frames_tomas)
+
     def toma(i, j):
         ruta = os.path.join(tomas_dir, f"{i:03d}.mp4")
-        _toma_intermedia(i, edl[i], frames_tomas[i], W, H, alto, ruta, que)
-        return ["-i", ruta], _cadena_video(j, W, H, frames_tomas[i], W, H), [ruta]
+        previa = (os.path.join(tomas_dir, f"{i - 1:03d}.mp4"), frames_tomas[i - 1]) if i and cola[i - 1] else None
+        _toma_intermedia(i, edl[i], frames_tomas[i], W, H, alto, ruta, que, cola[i], previa)
+        # la que presta su cola se borra con la que la usa (puede ir en otra tanda)
+        return ["-i", ruta], _cadena_video(j, W, H, frames_tomas[i], W, H), ([] if cola[i] else [ruta]) + ([previa[0]] if previa else [])
     fragmentos = video_por_tandas(frames_tomas, toma, tomas_dir, W, H, alto, que, hueco_f)
     lista = os.path.join(tomas_dir, "tandas.txt")
     lista_concat(fragmentos, lista)

@@ -1,5 +1,6 @@
 """Copias corregidas para la vista previa: el trozo del proxy que usa una toma, con su corrección de color, de sonido y óptica ya
-puesta, en .cache/corregidos/. Reproducirlas cuesta lo mismo que un proxy, así que corregir no quita fluidez.
+puesta, en .cache/corregidos/. Reproducirlas cuesta lo mismo que un proxy, así que corregir no quita fluidez. También lleva puesto el
+fundido encadenado con la toma anterior (encadenado.py), que si no obligaría a reproducir dos vídeos a la vez.
 
 Cada copia cubre el rango de la toma con un margen y se nombra con la huella de todo lo que la define: si algo cambia es
 otra copia, y las viejas se borran cuando la carpeta pasa de TOPE_BYTES."""
@@ -13,7 +14,7 @@ import tempfile
 import threading
 import time
 
-from . import audio, color, elecciones, optica, proxies, render, velocidad
+from . import audio, color, elecciones, encadenado, optica, proxies, render, velocidad
 
 VERSION = 3
 MAX_CAUDAL = "4M"         # tope de las copias: el grano no se comprime, y sin tope cuesta el quíntuple de reproducir
@@ -65,10 +66,33 @@ def _origen(d, e, ligero):
     return (proxies.ruta_ligero(d, e) if ligero else None) or elecciones._proxy(d, e)
 
 
-def plan(d, e, toma, ligero=False):
+def _llena(e):
+    """Cuánto amplía la página el proxy del clip para llenar el cuadro (como `escalaToma`)."""
+    w, h = proxies.dimensiones(e)
+    a = w / h if w and h else 16 / 9
+    return (16 / 9) / a if render.HORIZONTAL_MIN <= a < 16 / 9 - 0.02 else 1.0
+
+
+def _encadenado(d, e, toma, previo, ligero):
+    """Lo que define el fundido encadenado con la toma anterior, `previo` = (su clip, ella): {s, entrada_s, escala, negro, salida_s, cola,
+    correccion}; {} si no lo hay o el clip anterior no tiene proxy. `cola` es la huella de la imagen de la que sale."""
+    s = encadenado.de(toma)
+    if not s or not previo or not previo[0]:
+        return {}
+    ep, p = previo
+    origen = _origen(d, ep, ligero)
+    if not origen:
+        return {}
+    copia = plan(d, ep, p, ligero)
+    return {"encadenado": {"s": s, "entrada_s": toma["entrada_s"], "salida_s": p["salida_s"], "negro": bool(p.get("fundido_img_salida_s")),
+                           "escala": round(encadenado.escala(p, toma, _llena(ep), _llena(e)), 4),
+                           "cola": copia["rel"] if copia else _huella(d, origen, None)}}
+
+
+def plan(d, e, toma, ligero=False, previo=None):
     """{rel, desde_s, hasta_s, origen, correccion} de la copia corregida de la toma, exista o no; None si la toma no tiene
-    correcciones o el clip no tiene proxy."""
-    cor = _correccion(toma)
+    correcciones o el clip no tiene proxy. `previo`: (clip, toma) de la anterior, por si se funde con ella."""
+    cor = {**_correccion(toma), **(_encadenado(d, e, toma, previo, ligero) if e else {})}
     origen = _origen(d, e, ligero) if cor and e else None
     if not origen:
         return None
@@ -89,12 +113,12 @@ def _usar(ruta):
         return False
 
 
-def estado(d, e, toma):
+def estado(d, e, toma, previo=None):
     """Para la línea: {normal, ligera: ruta o None si falta hacerla, desde_s}; None sin correcciones."""
-    p = plan(d, e, toma)
+    p = plan(d, e, toma, previo=previo)
     if p is None:
         return None
-    q = plan(d, e, toma, ligero=True)
+    q = plan(d, e, toma, True, previo)
     return {"normal": p["rel"] if _usar(os.path.join(d, p["rel"])) else None,
             "ligera": q["rel"] if _usar(os.path.join(d, q["rel"])) else None, "desde_s": p["desde_s"],
             **({"velocidad": v} if (v := velocidad.de(toma)) != 1 else {})}
@@ -134,21 +158,28 @@ def _podar(carpeta, salvo):
         total -= tam
 
 
-def hacer(d, e, toma, ligero=False):
+def hacer(d, e, toma, ligero=False, previo=None):
     """La copia corregida de la toma, hecha si falta: {ruta, desde_s}. None si no hay nada que corregir."""
-    p = plan(d, e, toma, ligero)
+    p = plan(d, e, toma, ligero, previo)
     if p is None:
         return None
     destino = os.path.join(d, p["rel"])
+    enc = p["correccion"].get("encadenado")
+    cola = _entrada_cola(d, enc, *previo, ligero) if enc and not _usar(destino) else None
     with _CERROJO:                         # de una en una: la edición no compite con ella
         if not _usar(destino):
             cor = p["correccion"]
+            es_ligero = ligero and p["origen"] == proxies.ruta_ligero(d, e)
             entrada = ["-ss", f"{p['desde_s']:g}", "-t", f"{p['hasta_s'] - p['desde_s']:.3f}", "-i", os.path.join(d, p["origen"])]
             trf = []
             try:
-                vf, af = _filtros_video(d, e, cor, entrada, ligero, trf), velocidad.filtros_audio(cor.get("velocidad", 1)) + audio.filtros(cor.get("audio"))
-                _ffmpeg(destino, ["-threads", "2", *entrada, "-map", "0:v:0", "-map", "0:a:0?",
-                              *(["-vf", ",".join(vf)] if vf else []), *(["-af", ",".join(af)] if af else []),
+                vf, af = _filtros_video(d, e, cor, entrada, es_ligero, trf), velocidad.filtros_audio(cor.get("velocidad", 1)) + audio.filtros(cor.get("audio"))
+                if cola:
+                    grafo = _con_cola(vf, enc, (enc["entrada_s"] - p["desde_s"]) / cor.get("velocidad", 1), cola[1], es_ligero)
+                    imagen = [*cola[0], "-filter_complex", grafo, "-map", "[v]"]
+                else:
+                    imagen = ["-map", "0:v:0", *(["-vf", ",".join(vf)] if vf else [])]
+                _ffmpeg(destino, ["-threads", "2", *entrada, *imagen, "-map", "0:a:0?", *(["-af", ",".join(af)] if af else []),
                               "-c:v", "libx264", "-preset", "superfast", "-crf", "21", "-maxrate", MAX_CAUDAL, "-bufsize", MAX_CAUDAL, "-bf", "0", "-g", "12",
                               "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
                               "-color_range", "tv", "-threads", "3", "-c:a", "aac", "-b:a", "128k", "-ac", "2",
@@ -160,6 +191,27 @@ def hacer(d, e, toma, ligero=False):
     return {"ruta": p["rel"], "desde_s": p["desde_s"], **({"velocidad": v} if (v := velocidad.de(toma)) != 1 else {})}
 
 
+def _entrada_cola(d, enc, ep, p, ligero):
+    """(argumentos de entrada, fotogramas que sobran delante) de la cola de la toma anterior: lo que sigue a su salida, con sus
+    correcciones. Se lee desde un poco antes: si el vídeo se acaba ahí, se repite su último fotograma."""
+    copia = hacer(d, ep, p, ligero)
+    t = (p["salida_s"] - copia["desde_s"]) / copia.get("velocidad", 1) if copia else p["salida_s"]
+    antes = min(int(t * render.FPS), 12)
+    return (["-ss", f"{t - antes / render.FPS:.3f}", "-t", f"{antes / render.FPS + enc['s'] + 0.2:.3f}",
+             "-i", os.path.join(d, copia["ruta"] if copia else _origen(d, ep, ligero))], antes)
+
+
+def _con_cola(vf, enc, desde_s, antes, ligero):
+    """El grafo de la copia de una toma que se funde con la anterior: sus filtros `vf` y, desde su entrada, la cola encima."""
+    W, H = (proxies.LIGERO_W, proxies.LIGERO_H) if ligero else (PROXY_W, PROXY_H)
+    n = max(1, int(enc["s"] * render.FPS + 0.5))
+    w, h = (round(x * enc["escala"] / 2) * 2 for x in (W, H))
+    return (f"[0:v:0]{','.join([*vf, f'fps={render.FPS}'])},setsar=1[p];"
+            f"[1:v:0]fps={render.FPS},tpad=stop_mode=clone:stop_duration=2,trim=start_frame={antes}:end_frame={antes + n},setpts=PTS-STARTPTS,"
+            f"scale={w}:{h},crop={min(w, W)}:{min(h, H)},pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
+            f"{',lutyuv=y=16:u=128:v=128' if enc['negro'] else ''}[c];" + encadenado.mezcla("p", "c", n, desde_s) + "[v]")
+
+
 def _filtros_video(d, e, cor, entrada, ligero, borrar):
     """Los filtros de imagen de la copia: óptica y color sobre la imagen sin sus bandas, que se vuelven a poner al final. El
     fichero con el movimiento medido se apunta en `borrar`."""
@@ -169,6 +221,8 @@ def _filtros_video(d, e, cor, entrada, ligero, borrar):
     o = cor.get("optica") or {}
     v = cor.get("velocidad", 1)
     ritmo = [x for y in velocidad.filtros_video(v, render.FPS, render.FPS) for x in y] if v != 1 else []
+    if color.mira_delante(cor.get("color")) and not ritmo:
+        ritmo = [f"fps={render.FPS}"]
     antes = recorte + ritmo + optica.filtros_lente(o)
     vf = list(antes)
     if o.get("estabilizar"):

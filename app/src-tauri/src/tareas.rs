@@ -65,7 +65,7 @@ fn id_valido(s: &str) -> bool {
 
 /// Valida las opciones contra listas cerradas. Lo que sale de aquí es seguro de pasar como argumentos al CLI.
 pub fn validar_opciones(o: &OpcionesExportar) -> Result<(), String> {
-    if !["4k", "1080"].contains(&o.perfil.as_str()) {
+    if !["4k", "1080", "sonido"].contains(&o.perfil.as_str()) {
         return Err(format!("perfil no válido: {}", o.perfil));
     }
     match o.alcance.as_str() {
@@ -231,6 +231,14 @@ fn nombre_volumen(v: &str) -> &str {
     }
 }
 
+fn nombre_perfil(p: &str) -> &str {
+    match p {
+        "4k" => "4K",
+        "sonido" => "del sonido",
+        _ => "1080p",
+    }
+}
+
 fn nombre_extra(e: &str) -> &str {
     match e {
         "copia1080" => "copia 1080p",
@@ -261,7 +269,7 @@ pub fn texto_confirmacion_final(titulo: &str, aviso_previa: bool, opciones: Opti
             "Vas a renderizar la versión final (1080p, previsualización 540p, móvil y Shotcut) en Montajes/{titulo}/. Tarda bastante. ¿Seguro?"
         ),
         Some(o) => {
-            let perfil = if o.perfil == "4k" { "4K" } else { "1080p" };
+            let sonido = o.perfil == "sonido";
             let alcance = match o.alcance.as_str() {
                 "segmento" => format!("el segmento «{}»", o.segmento.as_deref().unwrap_or("")),
                 "tramo" => format!(
@@ -279,7 +287,14 @@ pub fn texto_confirmacion_final(titulo: &str, aviso_previa: bool, opciones: Opti
                 [uno] => format!(", con {uno}"),
                 [resto @ .., ultimo] => format!(", con {} y {ultimo}", resto.join(", ")),
             };
-            format!("Vas a exportar en {perfil} {alcance}{con}, en Montajes/{titulo}/. Tarda bastante. ¿Seguro?")
+            // «de el segmento» se contrae
+            let que = if sonido {
+                format!("solo el sonido de {alcance}").replacen("de el ", "del ", 1)
+            } else {
+                format!("en {} {alcance}", nombre_perfil(&o.perfil))
+            };
+            let tarda = if sonido { "Tarda poco si ya has hecho la previa." } else { "Tarda bastante." };
+            format!("Vas a exportar {que}{con}, en Montajes/{titulo}/. {tarda} ¿Seguro?")
         }
     };
     if aviso_previa {
@@ -295,7 +310,7 @@ pub fn texto_de_tarea(tipo: &str, opciones: Option<&OpcionesExportar>) -> String
         ("previa", _) => "Previa 540p".to_string(),
         ("final", Some(o)) => {
             let mut partes = vec![
-                format!("Exportación {}", if o.perfil == "4k" { "4K" } else { "1080p" }),
+                format!("Exportación {}", nombre_perfil(&o.perfil)),
                 match o.alcance.as_str() {
                     "segmento" => format!("segmento «{}»", o.segmento.as_deref().unwrap_or("")),
                     "tramo" => format!(

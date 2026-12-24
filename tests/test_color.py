@@ -13,6 +13,9 @@ CASOS = [
     {"ruedas": {"sombras": [0.5, -0.4, 0.1], "medios": [-0.3, 0.6, -0.2], "luces": [0.2, 0.2, 0.3]}},
     {"curva": [[0, 0.1], [0.3, 0.2], [0.7, 0.85], [1, 0.95]]}, {"curva": [[0.1, 0], [0.5, 0.5], [0.6, 0.5], [0.9, 1]]},
     {"curvas": {"azul": [[0, 0.15], [1, 0.9]], "rojo": [[0, 0], [0.4, 0.5], [1, 1]]}, "contraste": 20},
+    {"tonos": {"tono": [[0.1, 0.5], [0.6, -1]], "saturacion": [[0.3, 0], [0.6, 0.8], [0.9, 0]], "luz": [[0.55, -0.6]]}, "exposicion": 0.2},
+    {"colores": [{"tono": 213, "giro": -40, "saturacion": 60, "luz": -50}, {"tono": 5, "ancho": 12, "sat_min": 20, "luz_min": 20, "luz_max": 70, "saturacion": -70}]},
+    {"colores": [{"tono": 350, "resto": 100}, {"tono": 120, "resto": 60, "luz": 30}], "look": "cine"},
     *({"look": k, "look_pct": 60, "exposicion": 0.2} for k in color.LOOKS),
 ]
 
@@ -47,6 +50,39 @@ class Formula(unittest.TestCase):
         r, g, b = color.funcion({"look": "bn"})(0.8, 0.2, 0.4)
         self.assertAlmostEqual(r, g); self.assertAlmostEqual(g, b)
 
+    def test_un_solo_color(self):
+        cielo, hierba, gris = (0.35, 0.55, 0.85), (0.35, 0.55, 0.2), (0.5, 0.5, 0.5)
+        croma = lambda p: max(p) - min(p)
+        luma = lambda p: color.LR * p[0] + color.LG * p[1] + color.LB * p[2]
+        f = color.funcion({"colores": [{"tono": 213, "saturacion": 50}]})
+        self.assertAlmostEqual(croma(f(*cielo)), 1.5 * croma(cielo), delta=0.03)
+        self.assertAlmostEqual(luma(f(*cielo)), luma(cielo), delta=0.005)
+        for p in (hierba, gris):                                              # lo demás ni se entera
+            for a, b in zip(p, f(*p)):
+                self.assertAlmostEqual(a, b, places=6)
+        r = color.funcion({"colores": [{"tono": 213, "giro": 120}]})(*cielo)    # el azul pasa a rojo rosado sin cambiar de luz
+        self.assertAlmostEqual(color.tono_de(*r)[0] * 360, (color.tono_de(*cielo)[0] * 360 + 120) % 360, delta=1)
+        self.assertAlmostEqual(luma(r), luma(cielo), delta=0.005)
+        solo = color.funcion({"colores": [{"tono": 213, "resto": 100}]})       # solo queda ese color
+        self.assertAlmostEqual(croma(solo(*hierba)), 0, places=6)
+        self.assertAlmostEqual(croma(solo(*cielo)), croma(cielo), delta=0.01)
+        oscuro = color.funcion({"colores": [{"tono": 213, "luz": -100, "luz_max": 40}]})      # el cielo claro queda fuera
+        self.assertAlmostEqual(oscuro(*cielo)[2], cielo[2], places=6)
+        self.assertLess(oscuro(0.1, 0.18, 0.4)[2], 0.25)
+
+    def test_curvas_por_tonos_dan_la_vuelta(self):
+        f = color.funcion({"tonos": {"saturacion": [[0.05, 1], [0.5, -1]]}})
+        antes = None
+        for i in range(721):                                                  # sin escalón al pasar por el rojo
+            r = f(*(0.4 + 0.3 * x for x in color._del_tono(i / 720)))
+            s = max(r) - min(r)
+            if antes is not None:
+                self.assertLess(abs(s - antes), 0.02, i)
+            antes = s
+        g = color.funcion({"tonos": {"luz": [[0.3, -1]]}})                     # un solo punto: igual para todos, y nada para los grises
+        self.assertAlmostEqual(g(0.8, 0.2, 0.2)[0], 0.4, places=6)
+        self.assertAlmostEqual(g(0.5, 0.5, 0.5)[0], 0.5, places=9)
+
     def test_siempre_monotona_en_grises_y_dentro_de_rango(self):
         for c in CASOS:
             f, antes = color.funcion(c), -1
@@ -68,6 +104,10 @@ class Validacion(unittest.TestCase):
                   {"ruedas": {"grises": [0, 0, 0]}}, {"ruedas": {"luces": [0, 0]}}, {"ruedas": {"luces": [0, 0, 2]}},
                   {"curva": [[0, 0]]}, {"curva": [[0.5, 0], [0.5, 1]]}, {"curva": [[0, 0], [1, 1.2]]}, {"look": "sepia"},
                   {"curvas": {"cian": [[0, 0], [1, 1]]}}, {"curvas": {"rojo": [[0, 0]]}}, {"curvas": []}, {"vineta": -1}, {"grano": 101},
+                  {"tonos": {"brillo": [[0, 1]]}}, {"tonos": {"luz": []}}, {"tonos": {"luz": [[1, 0.5]]}}, {"tonos": {"luz": [[0.2, 1.5]]}},
+                  {"tonos": {"luz": [[0.5, 0], [0.2, 0]]}}, {"tonos": {"luz": [[0, 0], [0.995, 0]]}}, {"tonos": []}, {"parpadeo": 101},
+                  {"colores": {}}, {"colores": [{"giro": 10}]}, {"colores": [{"tono": 400}]}, {"colores": [{"tono": 10, "nada": 1}]},
+                  {"colores": [{"tono": 10, "luz_min": 60, "luz_max": 40}]}, {"colores": [{"tono": 10}] * 4}, {"colores": [10]},
                   {"lut": ""}, {"lut": "../x"}, {"lut": "a/b"}, {"lut": ".oculta"}, {"lut": 3}, {"lut": "x", "lut_pct": 101}, {"lut_ruta": "/etc/passwd"},
                   {"look": ["cine"]}, {"look": "cine", "look_pct": 120}):
             self.assertIsNotNone(color.invalido(c), c)
@@ -186,6 +226,9 @@ class ParidadPagina(unittest.TestCase):
         c = self.js("COLOR")
         self.assertEqual({k: tuple(v) for k, v in c["RANGOS"].items()}, color.RANGOS)
         self.assertEqual(c["LOOKS"], json.loads(json.dumps(color.LOOKS)))
+        self.assertEqual({k: tuple(v) for k, v in c["COLOR_CAMPOS"].items()}, color.COLOR_CAMPOS)
+        self.assertEqual((tuple(c["CURVAS_TONO"]), c["GIRO_CURVA"], c["MAX_COLORES"], tuple(c["COLOR_EFECTOS"])),
+                         (color.CURVAS_TONO, color.GIRO_CURVA, color.MAX_COLORES, color.COLOR_EFECTOS))
         self.assertEqual((tuple(c["RUEDAS"]), c["MAX_PUNTOS"], c["TAMANO_LUT"], c["PIVOTE"], c["LOOK_PCT_DEFECTO"]),
                          (color.RUEDAS, color.MAX_PUNTOS, color.TAMANO_LUT, color.PIVOTE, color.LOOK_PCT_DEFECTO))
 
@@ -222,6 +265,7 @@ class ParidadPagina(unittest.TestCase):
 
     def test_limpiar_como_el_motor(self):
         casos = CASOS + [{"curvas": {"rojo": [[0, 0], [1, 1]], "azul": [[0, 0.1], [1, 1]]}, "lut": "x", "lut_pct": 100, "vineta": 0, "grano": 3}, {"lut": "x", "lut_pct": 0},
+                         {"tonos": {"luz": [[0.2, 0], [0.4, 0]], "tono": [[0, 0.1]]}, "colores": [{"tono": 10, "ancho": 40}, {"tono": 20, "luz": 5}]},
                          {"exposicion": 0, "look": "cine", "look_pct": 0, "curva": [[0, 0], [1, 1]], "ruedas": {"luces": [0, 0, 0]}}]
         self.assertEqual(self.js("D.map(limpiarColor)", casos), json.loads(json.dumps([color.limpio(c) for c in casos])))
 

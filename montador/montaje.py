@@ -51,11 +51,16 @@ class EspacioInsuficiente(ValueError):
 
 # Perfiles de exportación: alto y techo de tasa (maxrate/bufsize/profile/level) del máster.
 PERFILES = {"4k": {"alto": 2160, "techo": render.TECHO[2160]},
-            "1080": {"alto": 1080, "techo": render.TECHO[1080]}}
+            "1080": {"alto": 1080, "techo": render.TECHO[1080]},
+            # solo el sonido, en un .m4a: sale de los segmentos de la versión en baja (suenan igual), que suelen estar ya hechos
+            "sonido": {"alto": 540, "techo": render.TECHO[540]}}
+TEXTO_PERFILES = "4k, 1080 o sonido"
+NOMBRES_PERFIL = {"4k": "4K", "1080": "1080p", "sonido": "del sonido"}
 FADE_BORDE_S = 0.3                # fundido de sonido en los bordes de un tramo
 COLOR_BT709 = render.COLOR_BT709
 EXTRAS = ("copia1080", "capitulos", "miniaturas", "movil", "previa", "mlt", "subtitulos")
 ORDEN_EXTRAS = ("copia1080", "previa", "movil", "mlt", "capitulos", "subtitulos", "miniaturas")    # el orden en que se hacen
+EXTRAS_SONIDO = ("capitulos", "subtitulos")      # los que no necesitan la imagen
 EXTRAS_HOY = ("previa", "movil", "mlt")
 EXTRAS_4K = ("copia1080", "capitulos", "miniaturas")
 # El volumen de la final (LUFS): None lo deja como sale de la mezcla. YouTube baja lo que pasa de −14 y no sube lo que no llega;
@@ -329,7 +334,7 @@ def _texto_empieza(perfil, alcance, extras, titulos):
         que = f"tramo de {render.mmss(alcance['desde'])} a {render.mmss(alcance['hasta'])}"
     else:
         que = "todo el montaje"
-    texto = f"Empieza: exportación {'4K' if perfil == '4k' else '1080p'} · {que}"
+    texto = f"Empieza: exportación {NOMBRES_PERFIL[perfil]} · {que}"
     return texto + (f" · extras: {', '.join(extras)}" if extras else "")
 
 
@@ -813,9 +818,9 @@ def _planas(rutas):
 
 def aviso_final_incompleto(rutas, salida=None, perfil=None):
     """Avisa (en stderr) de qué salidas de la versión están escritas y cuáles faltan. El máster no se borra."""
-    nombres = {"final": "vídeo final 4K" if perfil == "4k" else "vídeo final 1080p", "copia1080": "copia 1080p",
+    nombres = {"final": {"4k": "vídeo final 4K", "sonido": "sonido"}.get(perfil, "vídeo final 1080p"), "copia1080": "copia 1080p",
                "previa": "previsualización 540p", "movil": "versión móvil", "mlt": "proyecto de Shotcut (.mlt)",
-               "capitulos": "capítulos", "miniaturas": "miniatura"}
+               "capitulos": "capítulos", "miniaturas": "miniatura", "subtitulos": "subtítulos"}
     hechas, faltan = [], []
     for k, v in rutas.items():
         for r in (v if isinstance(v, list) else [v]):
@@ -970,6 +975,13 @@ def _ajustar_volumen(tmp, objetivo, sonido, dur_f, progreso):
     return nuevo
 
 
+def _solo_el_sonido(video, tmp):
+    """Saca el sonido de `video`, sin recodificarlo, a `tmp` y borra el vídeo. -> tmp"""
+    render.ffmpeg(["-i", video, "-map", "0:a", "-c:a", "copy", "-map_chapters", "-1", "-movflags", "+faststart", tmp], "solo el sonido")
+    os.unlink(video)
+    return tmp
+
+
 def _comprobar_pico(ruta, tmp, sonido=None):
     if sonido is None:
         render.mensaje("Midiendo el sonido")
@@ -1004,7 +1016,7 @@ def _un_segmento(origen, tmp, dur_f, progreso):
 def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None, perfil=None, alcance=None,
           extras=None, volumen=None):
     """La versión final en Montajes/<título>/ («<título> vN» siguiente libre). Se niega sin `confirmado`.
-    `perfil`: "1080" (None) o "4k": el alto del máster. `extras`: de EXTRAS; None = previa, móvil y .mlt (lo de
+    `perfil`: "1080" (None) o "4k": el alto del máster; o "sonido": solo el sonido, en un .m4a, con los extras de EXTRAS_SONIDO. `extras`: de EXTRAS; None = previa, móvil y .mlt (lo de
     hoy) y, con perfil "4k", copia 1080p, capítulos y miniaturas. `copia1080` se ignora con el perfil 1080.
     `alcance`: None («todo»), {"tipo": "segmento", "id"} o {"tipo": "tramo", "desde", "hasta"} (segundos de la
     Línea); ver plan_alcance. En un parcial `capitulos` se ignora (con un aviso en `avisos`). Para si el pico real del máster pasa de −1 dBTP.
@@ -1022,16 +1034,19 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
         raise ValueError(f"alcance no válido: {alcance!r} (vale todo, un segmento o un tramo)")
     nombre_perfil = perfil or "1080"
     if nombre_perfil not in PERFILES:
-        raise ValueError(f"perfil no válido: {perfil!r} (vale {' o '.join(PERFILES)})")
+        raise ValueError(f"perfil no válido: {perfil!r} (vale {TEXTO_PERFILES})")
     if (volumen or "normal") not in VOLUMENES:
         raise ValueError(f"volumen no válido: {volumen!r} (vale {', '.join(VOLUMENES)})")
     pidieron_capitulos = extras is not None and "capitulos" in extras
     if extras is None:
-        extras = EXTRAS_4K if perfil == "4k" else EXTRAS_HOY
+        extras = {"4k": EXTRAS_4K, "sonido": ()}.get(perfil, EXTRAS_HOY)
     desconocidos = [e for e in extras if e not in EXTRAS]
     if desconocidos:
         raise ValueError(f"extra no válido: {', '.join(map(str, desconocidos))} (valen {', '.join(EXTRAS)})")
     extras = [e for e in ORDEN_EXTRAS if e in extras and not (e == "copia1080" and nombre_perfil == "1080")]
+    solo_sonido = nombre_perfil == "sonido"
+    if solo_sonido:
+        extras = [e for e in extras if e in EXTRAS_SONIDO]
     alto, techo = PERFILES[nombre_perfil]["alto"], PERFILES[nombre_perfil]["techo"]
     p = proyecto.cargar(d)
     titulo = p["titulo"]
@@ -1044,7 +1059,8 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
         if pidieron_capitulos:
             resultado["avisos"] = ["los capítulos no se hacen en una exportación parcial: se ignoran"]
     version = proyecto.siguiente_version(salida_dir, titulo)
-    rutas = proyecto.rutas_salida(titulo, version, salida_dir, sufijo=plan["sufijo"], extras=extras)
+    rutas = proyecto.rutas_salida(titulo, version, salida_dir, sufijo=plan["sufijo"], extras=extras, ext="m4a" if solo_sonido else "mp4")
+    maestro = os.path.splitext(rutas["final"])[0] + ".mp4"      # donde se monta (un temporal suyo); la final, salvo si es solo el sonido
     proyecto.comprobar_libres(_planas(rutas))
     # la duración se conoce sin renderizar: los frames de cada segmento están en su EDL
     _, _, unida_f = piezas(p_unir, [(x, {"ruta": None, "frames": x["edl"]["frames"]}) for x in xs])
@@ -1064,7 +1080,7 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
     if plan["tipo"] == "segmento":
         lista = piezas(p_unir, [(xs[0], {"ruta": segs[0][1]["ruta"], "frames": xs[0]["edl"]["frames"]})])[0]
         total_f = plan["dur_f"]
-        tmp = render.temporal_junto(rutas["final"])
+        tmp = render.temporal_junto(maestro)
         try:
             if os.path.exists(tmp):
                 os.unlink(tmp)
@@ -1080,7 +1096,7 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
         lista, _, tmp_interm = unir(d, p_unir, segs, interm, alto, progreso, techo=(),
                                     codif=["-c:v", "libx264", "-preset", "veryfast", "-crf", render.INTERMEDIA_CRF[alto]])
         total_f = plan["dur_f"]
-        tmp = render.temporal_junto(rutas["final"])
+        tmp = render.temporal_junto(maestro)
         try:
             if os.path.exists(tmp):
                 os.unlink(tmp)
@@ -1097,7 +1113,7 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
     else:
         if progreso:
             progreso({"paso": "unir"})
-        lista, total_f, tmp = unir(d, p_unir, segs, rutas["final"], alto, progreso, techo=techo)
+        lista, total_f, tmp = unir(d, p_unir, segs, maestro, alto, progreso, techo=techo)
     render.mensaje("Midiendo el sonido")
     sonido, objetivo = render.medir_sonido(tmp), VOLUMENES[volumen or "normal"]
     if objetivo is not None:
@@ -1107,6 +1123,8 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
         sonido = _ajustar_volumen(tmp, objetivo, sonido, total_f, progreso)
     pico = _comprobar_pico(rutas["final"], tmp, sonido)
     render.mensaje(f"Volumen: {texto_volumen(sonido)}")
+    if solo_sonido:
+        tmp = _solo_el_sonido(tmp, render.temporal_junto(rutas["final"]))
     proyecto.mover_sin_pisar(tmp, rutas["final"])
     seg_render = time.monotonic() - t0          # solo render y unión: los extras no cuentan
     lista_unida = lista
@@ -1166,7 +1184,7 @@ def final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None,
     try:
         # solo una final completa y sin segmentos sacados de la caché: con alguno reutilizado el tiempo sería de
         # menos trabajo y falsearía la estimación del diálogo
-        if not parcial and not any(i["reutilizado"] for _, i in segs):
+        if not parcial and not solo_sonido and not any(i["reutilizado"] for _, i in segs):
             _guardar_tiempo(d, nombre_perfil, seg_render, total_s)
     except OSError:
         pass                                # el tiempo es solo una estimación: no estropea una final hecha

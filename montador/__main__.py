@@ -209,7 +209,7 @@ def _opciones_final(args):
     if (args.desde is None) != (args.hasta is None):
         raise ValueError("un tramo necesita --desde y --hasta a la vez")
     if args.perfil is not None and args.perfil not in montaje.PERFILES:
-        raise ValueError(f"perfil no válido: {args.perfil!r} (vale {' o '.join(montaje.PERFILES)})")
+        raise ValueError(f"perfil no válido: {args.perfil!r} (vale {montaje.TEXTO_PERFILES})")
     alcance = None
     if args.segmento is not None:
         alcance = {"tipo": "segmento", "id": args.segmento}
@@ -421,7 +421,7 @@ def cmd_trozo_zoom(args):
 
 
 def cmd_trozo_fundido_imagen(args):
-    _editar(args, lambda d: edicion.fundido_imagen(d, args.refs, entrada_s=args.entrada, salida_s=args.salida))
+    _editar(args, lambda d: edicion.fundido_imagen(d, args.refs, entrada_s=args.entrada, salida_s=args.salida, encadenado_s=args.encadenado))
 
 
 def _opciones_color(q):
@@ -434,6 +434,13 @@ def _opciones_color(q):
     q.add_argument("--curva", metavar="PUNTOS", help='de 2 a 8 puntos «x,y» de 0 a 1: "0,0 0.25,0.2 0.75,0.8 1,1" (o «ninguna»)')
     q.add_argument("--curva-canal", action="append", nargs=2, metavar=("CANAL", "PUNTOS"),
                    help="la curva de un solo canal (rojo, verde o azul), con puntos como los de --curva (o «ninguna»)")
+    q.add_argument("--un-color", action="append", nargs="+", metavar=("COLOR", "CAMPO=N"),
+                   help=f"corrige un solo color: su tono en grados (0 a 360) o su nombre ({', '.join(color.NOMBRES_TONO)}) y qué se le hace: "
+                        "giro=N (grados), saturacion=N, luz=N, resto=N (quita color a todo lo demás); para afinar qué entra: ancho=N, "
+                        "sat_min=N, luz_min=N, luz_max=N. Hasta 3 veces; sustituye a los que hubiera («ninguno» los quita)")
+    q.add_argument("--por-tonos", action="append", nargs=2, metavar=("QUÉ", "PUNTOS"),
+                   help='cambia el tono, la saturacion o la luz de cada color según su tono: puntos «x,v» con x de 0 a 1 (rojo 0, verde '
+                        '0.33, azul 0.67) y v de -1 a 1: saturacion "0.33,0 0.6,0.5 0.8,0" (o «ninguna»)')
     q.add_argument("--lut", metavar="NOMBRE", help="una LUT del proyecto (ver `montador lut`), o «ninguna»")
     q.add_argument("--lut-pct", type=float, metavar="N", help="su intensidad, de 0 a 100")
     q.add_argument("--look", choices=[*color.LOOKS, "ninguno"], help="un aspecto ya hecho")
@@ -442,6 +449,20 @@ def _opciones_color(q):
     g.add_argument("--auto", action="store_true", help="balance automático: mide la imagen")
     g.add_argument("--igualar", metavar="REF", help="acerca el color al de este otro clip o foto")
     g.add_argument("--quitar", action="store_true", help="quita toda la corrección")
+
+
+def _un_color(tono, *campos):
+    if tono in color.NOMBRES_TONO:
+        res = {"tono": color.NOMBRES_TONO[tono]}
+    else:
+        try:
+            res = {"tono": float(tono)}
+        except ValueError:
+            raise edicion.ErrorEdicion(f"--un-color: no conozco el color «{tono}» (hay {', '.join(color.NOMBRES_TONO)}, o su tono de 0 a 360)") from None
+    for x in campos:
+        k, _, v = x.partition("=")
+        res[k] = float(v)
+    return res
 
 
 def _args_color(args):
@@ -455,8 +476,12 @@ def _args_color(args):
             cambios["curva"] = puntos(args.curva)
         if args.curva_canal:
             cambios["curvas"] = {k: puntos(v) for k, v in args.curva_canal}
+        if args.por_tonos:
+            cambios["tonos"] = {k: puntos(v) for k, v in args.por_tonos}
+        if args.un_color:
+            cambios["colores"] = None if args.un_color == [["ninguno"]] else [_un_color(*x) for x in args.un_color]
     except ValueError:
-        raise edicion.ErrorEdicion("--rueda y --curva llevan números (con punto decimal)") from None
+        raise edicion.ErrorEdicion("--rueda, --curva, --por-tonos y --un-color llevan números (con punto decimal)") from None
     if args.look is not None:
         cambios["look"] = None if args.look == "ninguno" else args.look
     if args.look_pct is not None:
@@ -467,7 +492,7 @@ def _args_color(args):
         cambios["lut_pct"] = args.lut_pct
     r = {"cambios": cambios or None, "quitar": args.quitar, "auto": args.auto, "igualar": args.igualar}
     if not any(r.values()):
-        raise edicion.ErrorEdicion("di qué cambiar: un control, --look, --lut, --auto, --igualar o --quitar")
+        raise edicion.ErrorEdicion("di qué cambiar: un control, --un-color, --look, --lut, --auto, --igualar o --quitar")
     return r
 
 
@@ -610,7 +635,7 @@ def cmd_foto_zoom(args):
 def cmd_foto_fundido_imagen(args):
     sid, archivos = _fotos_de_refs(args.refs)
     _editar(args, lambda d: edicion.foto_fundido_imagen(d, sid, archivos, entrada_s=args.entrada,
-                                                       salida_s=args.salida))
+                                                       salida_s=args.salida, encadenado_s=args.encadenado))
 
 
 def cmd_foto_final(args):
@@ -712,8 +737,8 @@ def construir_parser():
     p.add_argument("--proyecto", help="carpeta del proyecto (montaje/); por defecto, la actual")
     p.add_argument("--confirmado", action="store_true",
                    help="el autor ha visto la versión en baja y ha dado el visto bueno al render en alta")
-    p.add_argument("--perfil", metavar="4k|1080",
-                   help="alto del máster (por defecto 1080; con 4k, sin --extras: copia1080,capitulos,miniaturas)")
+    p.add_argument("--perfil", metavar="4k|1080|sonido",
+                   help="alto del máster (por defecto 1080; con 4k, sin --extras: copia1080,capitulos,miniaturas), o solo el sonido, en un .m4a")
     p.add_argument("--segmento", metavar="ID", help="exporta solo ese segmento")
     p.add_argument("--desde", type=float, metavar="S", help="inicio del tramo (s de la Línea); pide --hasta")
     p.add_argument("--hasta", type=float, metavar="S", help="fin del tramo (s de la Línea); pide --desde")
@@ -825,10 +850,11 @@ def construir_parser():
     q.add_argument("refs_y_valor", nargs="+", metavar="REF… ninguno|acercar|alejar")
     q.add_argument("--pct", type=float, metavar="N", help="de 2 a 20: cuánto cambia la escala en la toma (por defecto 8)")
     q.set_defaults(func=cmd_trozo_zoom)
-    q = comun(st.add_parser("fundido-imagen", help="fundido de la imagen desde y hacia negro (0 a 1 s)"))
+    q = comun(st.add_parser("fundido-imagen", help="fundido de la imagen desde y hacia negro, o encadenado con el clip anterior (0 a 1 s)"))
     q.add_argument("refs", nargs="+", metavar="REF")
     q.add_argument("--entrada", type=float, metavar="S")
     q.add_argument("--salida", type=float, metavar="S")
+    q.add_argument("--encadenado", type=float, metavar="S", help="aparece sobre el clip anterior, en vez de desde negro")
     q.set_defaults(func=cmd_trozo_fundido_imagen)
     q = comun(st.add_parser("color", help="corrección de color, enfoque y ruido de la imagen"))
     q.add_argument("refs", nargs="+", metavar="REF")
@@ -890,10 +916,11 @@ def construir_parser():
     q.add_argument("refs_y_valor", nargs="+", metavar="REF… ninguno|acercar|alejar|predeterminado")
     q.add_argument("--pct", type=float, metavar="N", help="de 2 a 20: cuánto cambia la escala (por defecto 8)")
     q.set_defaults(func=cmd_foto_zoom)
-    q = comun(st.add_parser("fundido-imagen", help="fundido de la foto desde y hacia negro (0 a 1 s)"))
+    q = comun(st.add_parser("fundido-imagen", help="fundido de la foto desde y hacia negro, o encadenado con la anterior (0 a 1 s)"))
     q.add_argument("refs", nargs="+", metavar="REF")
     q.add_argument("--entrada", type=float, metavar="S")
     q.add_argument("--salida", type=float, metavar="S")
+    q.add_argument("--encadenado", type=float, metavar="S", help="aparece sobre la foto anterior, en vez de desde negro")
     q.set_defaults(func=cmd_foto_fundido_imagen)
     q = comun(st.add_parser("color", help="corrección de color de una o varias fotos del mismo segmento"))
     q.add_argument("refs", nargs="+", metavar="REF")
