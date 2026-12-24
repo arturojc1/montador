@@ -1215,7 +1215,7 @@ const textos = () => fichas().map(f => f.children[0].textContent);
   res.enviar_sin = [env2.a.fichas, els["#claude-hist"].children[0].children.length];
   oyentes["claude-fin"]({ payload: { ok: true, ediciones: false } }); await pausa();
   // el historial guardado también las muestra
-  run(`pintarHistorialClaude([{ rol: "arturo", texto: "hola", fichas: [{ n: 1, ref: "d1/A@1.0", texto: "1 · Día 1 · A 0:12–0:15" }, { n: 2, ref: "x", texto: "2 · Día 1 · F" }] },
+  run(`pintarHistorialClaude([{ rol: "arturo", texto: "hola", fichas: [{ n: 1, ref: "d1/A@1.0", texto: "1 · A 0:12–0:15" }, { n: 2, ref: "x", texto: "2 · F" }] },
                               { rol: "arturo", texto: "viejo" }])`);
   res.historial = els["#claude-hist"].children.map(m => m.children.map(c => c.textContent));
 
