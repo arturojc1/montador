@@ -826,8 +826,8 @@ button.claude-fila:hover { background: var(--boton); }
 .exp-grupo legend { padding: 0 4px; font-size: 12px; color: var(--suave); }
 .exp-fila { display: flex; align-items: center; gap: 8px; }
 .exp-fila select { flex: 1 1 0; min-width: 0; }
-.exp-volumen { padding: 6px 10px; margin: 0 0 10px; }
-.exp-volumen .etq { flex: 0 0 auto; }
+.exp-volumen { padding: 2px 10px; margin: 0 0 6px; }
+.exp-volumen .etq { flex: 0 0 60px; }
 .exp-op input { accent-color: var(--tinta); }
 .exp-op input:disabled + span { opacity: .45; }
 .exp-estimacion { margin: 4px 0 12px; font-size: 13px; color: var(--suave); }
