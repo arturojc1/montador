@@ -125,7 +125,7 @@ que hace más que no se usan). Si paras una exportación o se corta, la siguient
 
 **Cuánto tarda:** el 4K tarda unas 3-4 veces más que el 1080p, y un montaje largo puede ser cuestión de horas. Las
 piezas se unen sin recodificar, así que no hace falta mucha memoria, pero sí disco libre (un 4K ocupa unos 30 MB por
-segundo de vídeo mientras se hace). Si falta espacio, se para antes de empezar. Si falta memoria, la exportación se detiene con un aviso
+segundo de vídeo mientras se hace). Si falta espacio, se para antes de empezar. Si a un clip le falta memoria, se repite en dos pasos, que gastan menos; si aun así no llega, la exportación se detiene con un aviso
 (prueba con 1080p o cierra otras aplicaciones). Tras un primer render, la app
 estima el tiempo con lo que tardó el anterior de cada perfil (solo cuenta el render del máster, y solo si en
 ese render no se reutilizó nada de una vez anterior).
