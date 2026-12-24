@@ -94,6 +94,7 @@ function corLienzo() { return $("#lin-color"); }
 function corAlPintar(x, t) {
   const c = corLienzo();
   if (!c) return;
+  if (typeof encPintarCorte === "function") encPintarCorte(x, t);
   const dibujos = () => {           // al final: miran qué instante se está viendo
     if (typeof zonPintar === "function") zonPintar(L.jugando ? null : x);
     if (typeof encPintar === "function") encPintar(L.jugando ? null : x);

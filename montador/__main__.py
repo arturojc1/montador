@@ -234,7 +234,7 @@ def cmd_final(args):
     def lanzar(progreso=None):
         perfil, alcance, extras = _opciones_final(args)
         return montaje.final(_dir_proyecto(args), confirmado=True, progreso=progreso, perfil=perfil,
-                             alcance=alcance, extras=extras, volumen=args.volumen, bits=args.bits)
+                             alcance=alcance, extras=extras, volumen=args.volumen, bits=args.bits, formato=args.formato)
     if args.progreso:
         return _con_progreso(args, lanzar)
     d = _dir_proyecto(args)
@@ -533,14 +533,14 @@ def cmd_trozo_optica(args):
 
 
 def _args_encuadre(args):
-    cambios = {k: v for k in (*encuadre.RANGOS, "fondo") if (v := getattr(args, k)) is not None}
+    cambios = {k: v for k in (*encuadre.RANGOS, "fondo", "vertical") if (v := getattr(args, k)) is not None}
     hasta = {k: v for k in encuadre.VISTA if (v := getattr(args, "hasta_" + k)) is not None}
     if args.quieto and hasta:
         raise edicion.ErrorEdicion("--quieto quita el movimiento: no va con --hasta-…")
     if hasta or args.quieto:
         cambios["hasta"] = hasta or None
     if bool(cambios) == args.quitar:
-        raise edicion.ErrorEdicion("di qué cambiar (--escala, --x, --y, --giro, --fondo, --hasta-escala…, --quieto) o --quitar")
+        raise edicion.ErrorEdicion("di qué cambiar (--escala, --x, --y, --giro, --fondo, --vertical, --hasta-escala…, --quieto) o --quitar")
     return {"cambios": cambios or None, "quitar": args.quitar}
 
 
@@ -552,6 +552,7 @@ def _opciones_encuadre(q):
         if k in encuadre.VISTA:
             q.add_argument("--hasta-" + k, type=float, metavar="N", help="lo mismo, al final: la imagen va despacio de un encuadre a otro")
     q.add_argument("--fondo", choices=encuadre.FONDOS, help="lo que se ve donde no llega la imagen")
+    q.add_argument("--vertical", type=float, metavar="N", help="al exportar en vertical o cuadrado, hacia qué lado de lo que se ve se corta, de -100 a 100 (0, el centro)")
     q.add_argument("--quieto", action="store_true", help="quita el movimiento")
     q.add_argument("--quitar", action="store_true")
 
@@ -879,6 +880,8 @@ def construir_parser():
                    help="salidas además del máster: " + ", ".join(montaje.EXTRAS) +
                         " (sustituye a las de por defecto; «» = ninguna)")
     p.add_argument("--volumen", metavar="V", help="normal (como sale de la mezcla), youtube (−14 LUFS) o tv (−23 LUFS)")
+    p.add_argument("--formato", choices=montaje.FORMATOS, default="horizontal",
+                   help="vertical (9:16) o cuadrado (1:1), para el móvil: cada toma se vuelve a encuadrar desde el original (por defecto, horizontal)")
     p.add_argument("--bits", type=int, default=8, choices=montaje.BITS,
                    help="bits por color: 8 (H.264, por defecto) o 10 (HEVC: degradados más limpios, tarda el doble o más)")
     p.add_argument("--progreso", action="store_true", help="una línea JSON por evento en stdout y, al final, el resultado")

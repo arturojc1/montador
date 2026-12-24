@@ -8,6 +8,7 @@ El campo `encuadre` es un dict con solo lo que no es neutro:
   giro         −15 a 15 grados, como las agujas del reloj: endereza el horizonte; la imagen se amplía lo justo para no enseñar las esquinas
   fondo        lo que se ve donde no llega la imagen (un vídeo vertical, una foto): "negro" (sin campo), "difuminado" (la misma imagen,
                ampliada y borrosa) o "llenar" (se amplía hasta que no quede hueco)
+  vertical     −100 a 100: al exportar en vertical o en cuadrado, hacia qué lado de lo que se ve en 16:9 se corta (ver `en_formato`)
   hasta        {escala, x, y}: el encuadre al que se llega al final del clip, saliendo del otro, con la arrancada y la frenada suaves
 
 Al reproducir es una transformación del vídeo que hace la tarjeta gráfica, como el zoom: no cuesta nada. Solo va dentro de la copia
@@ -18,7 +19,8 @@ import math
 RANGOS = {"escala": (100.0, 400.0, 100.0), "x": (-100.0, 100.0, 0.0), "y": (-100.0, 100.0, 0.0), "giro": (-15.0, 15.0, 0.0)}
 VISTA = ("escala", "x", "y")
 FONDOS = ("negro", "difuminado", "llenar")
-CAMPOS = (*RANGOS, "fondo", "hasta")
+LADO = (-100.0, 100.0)       # `vertical`
+CAMPOS = (*RANGOS, "fondo", "hasta", "vertical")
 CUADRO = 16 / 9
 HORIZONTAL_MIN = 1.2         # como render.HORIZONTAL_MIN: desde aquí un vídeo llena el cuadro y se recorta; por debajo, entero con bandas
 PIXELES_MAX = 3840 * 2880    # lo más grande en que se prepara la imagen antes de recortarla: la memoria
@@ -47,6 +49,8 @@ def invalido(e):
         return error
     if "fondo" in e and e["fondo"] not in FONDOS:
         return f"encuadre: el fondo debe ser {', '.join(FONDOS[:-1])} o {FONDOS[-1]}"
+    if "vertical" in e and not (_num(e["vertical"]) and LADO[0] <= e["vertical"] <= LADO[1]):
+        return f"encuadre: vertical debe ser un número entre {LADO[0]:g} y {LADO[1]:g}"
     if "hasta" in e:
         h = e["hasta"]
         if not isinstance(h, dict) or set(h) - set(VISTA):
@@ -71,7 +75,14 @@ def limpio(e):
         h = vista(e["hasta"], VISTA)
         if h != {k: res[k] for k in VISTA if k in res}:
             res["hasta"] = h
+    if _numero(e.get("vertical") or 0):
+        res["vertical"] = _numero(e["vertical"])
     return res
+
+
+def apaisado(e):
+    """El encuadre `e` limpio y sin lo que solo cuenta en otros formatos."""
+    return {k: v for k, v in limpio(e).items() if k != "vertical"}
 
 
 def fundir(actual, cambios):
@@ -99,11 +110,16 @@ def suave(u):
 # --- las cuentas ------------------------------------------------------------------------------------------------------
 # Todo se mide en cuadros: la imagen, colocada como sale sin encuadrar, ocupa `ancho` × `alto` cuadros con su centro en el del cuadro.
 
+def otro_formato(cuadro):
+    """Si el cuadro (ancho/alto) no es el de 16:9 en el que se edita."""
+    return cuadro < 1.7
+
+
 def imagen(aspecto, foto=False, cuadro=CUADRO):
     """(ancho, alto) de la imagen en cuadros: un vídeo horizontal llena el cuadro y le sobra; uno vertical y las fotos van enteros."""
     if abs(aspecto - cuadro) < 0.02:
         return 1.0, 1.0
-    if not foto and (aspecto >= HORIZONTAL_MIN or cuadro < 1):
+    if not foto and (aspecto >= HORIZONTAL_MIN or otro_formato(cuadro)):
         return max(1.0, aspecto / cuadro), max(1.0, cuadro / aspecto)
     return min(1.0, aspecto / cuadro), min(1.0, cuadro / aspecto)
 
@@ -131,6 +147,37 @@ def vista(e, ancho, alto, u=0.0, cuadro=CUADRO):
     s = base(e, ancho, alto, cuadro) * v[0] / 100
     a, b = _gira(e, cuadro)
     return s, v[1] / 100 * max(0.0, (ancho - a / s) / 2), v[2] / 100 * max(0.0, (alto - b / s) / 2)
+
+
+def en_formato(e, aspecto, cuadro, foto=False):
+    """El encuadre que enseña en un `cuadro` vertical o cuadrado lo mismo que `e` en 16:9: el mismo alto de imagen y, a lo ancho, la parte que
+    diga `vertical`. Una foto que no llega a llenarlo va entera sobre ella misma borrosa, si no se eligió otro fondo."""
+    e = limpio(e)
+    lado = e.pop("vertical", 0) / 100
+    if not otro_formato(cuadro):
+        return e
+    if foto and "fondo" not in e:
+        e["fondo"] = "difuminado"
+    an, al = imagen_tras_fondo(e, *imagen(aspecto, foto))
+    res = {k: v for k, v in e.items() if k not in (*VISTA, "hasta")}
+    an2, al2 = imagen_tras_fondo(res, *imagen(aspecto, foto, cuadro))
+    minimo, (a, b), (a2, b2) = base(res, an2, al2, cuadro), _gira(e, CUADRO), _gira(e, cuadro)
+    ia, il = imagen(aspecto, foto)
+    ja, jl = imagen(aspecto, foto, cuadro)
+
+    def pasar(u):
+        s, cx, cy = vista(e, an, al, u)
+        s2 = max(minimo, minimo * s / base(e, an, al) if foto else s * il / jl)        # las fotos, enteras; un vídeo, con el mismo alto
+        medio, medio2 = min(a / s / ia, 1) / 2, min(a2 / s2 / ja, 1) / 2                     # medio ancho de lo que se ve, en partes de la imagen
+        x = (cx / ia + lado * max(medio - medio2, 0)) * ja
+        y = cy / il * jl
+        hx, hy = max(0.0, (an2 - a2 / s2) / 2), max(0.0, (al2 - b2 / s2) / 2)
+        parte = lambda v, h: min(max(v / h * 100, -100.0), 100.0) if h > 1e-9 else 0.0
+        return {"escala": s2 / minimo * 100, "x": parte(x, hx), "y": parte(y, hy)}
+    res.update(pasar(0.0))
+    if e.get("hasta") is not None:
+        res["hasta"] = pasar(1.0)
+    return res
 
 
 # --- ffmpeg -----------------------------------------------------------------------------------------------------------

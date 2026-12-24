@@ -4177,7 +4177,7 @@ document.createElement = tag => { const e = new El(); e.tag = tag; return e; };
 const IDS = ["#compilar-boton", "#compilar-previa", "#compilar-exportar", "#compilar-cancelar", "#compilar-carpeta", "#compilar-fin-cerrar",
   "#compilar-fin", "#compilar-fin-texto", "#compilar-fin-detalle", "#compilar-barra", "#compilar-texto", "#compilar-pista", "#compilar-relleno", "#compilar-registro", "#compilar-ver-registro", "#compilar-registro-ver", "#registro-cabecera", "#registro-lineas", "#registro-cola",
   "#exportar", "#exp-ok", "#exp-cancelar", "#exp-estimacion", "#exp-segmento", "#exp-tramo-texto",
-  "#exp-perfil-4k", "#exp-perfil-1080", "#exp-perfil-sonido", "#exp-bits", "#exp-alcance-todo", "#exp-alcance-segmento", "#exp-alcance-tramo",
+  "#exp-perfil-4k", "#exp-perfil-1080", "#exp-perfil-sonido", "#exp-bits", "#exp-formato", "#exp-alcance-todo", "#exp-alcance-segmento", "#exp-alcance-tramo",
   ...["copia1080", "previa", "movil", "mlt", "capitulos", "subtitulos", "miniaturas"].map(x => "#exp-extra-" + x)];
 for (const id of IDS) els[id] = new El();
 const window = U();
@@ -4300,7 +4300,10 @@ const SALIDA = {};
   await cambia("#exp-perfil-1080", { checked: true });
   await cambia("#exp-bits", { value: "10" });
   res.diez = [els["#exp-estimacion"].textContent, run(`opcionesExportar().bits`), JSON.parse(run(`(guardarExportar(), localStorage.getItem(CLAVE_EXPORTAR))`)).bits];
+  await cambia("#exp-formato", { value: "vertical" });
+  res.formato = [run(`opcionesExportar().formato`), els["#exp-extra-mlt"].disabled, JSON.parse(run(`(guardarExportar(), localStorage.getItem(CLAVE_EXPORTAR))`)).formato];
   await cambia("#exp-perfil-sonido", { checked: true });
+  res.formato.push(els["#exp-formato"].disabled, run(`"formato" in opcionesExportar()`));
   res.diez.push(els["#exp-bits"].disabled, run(`"bits" in opcionesExportar()`));
   run(`localStorage.setItem(CLAVE_EXPORTAR, ${JSON.stringify(recordado)})`);
   await clic("#exp-cancelar");
@@ -4395,6 +4398,9 @@ class TestExportar(unittest.TestCase):
         texto, bits, guardado, desactivado, con_sonido = self.r["diez"]
         self.assertIn("según el último", texto)
         self.assertEqual((bits, guardado, desactivado, con_sonido), (10, 10, True, False))
+
+    def test_formato(self):
+        self.assertEqual(self.r["formato"], ["vertical", True, "vertical", True, False])
 
     def test_opciones_recordadas(self):
         import json

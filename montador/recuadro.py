@@ -79,14 +79,14 @@ def partir(r, largo, corte):
     return res
 
 
-def sitio(r, aspecto, zoom=1.0):
-    """(x, y, ancho, alto) en partes del cuadro de 16:9. `aspecto`: ancho/alto de lo que se enseña; `zoom`: lo más que llega a ampliar
+def sitio(r, aspecto, zoom=1.0, cuadro=16 / 9):
+    """(x, y, ancho, alto) en partes del cuadro (en uno más estrecho que el de 16:9, algo mayor). `aspecto`: ancho/alto de lo que se enseña; `zoom`: lo más que llega a ampliar
     el zoom del clip. Como `recSitio` en recuadro.js."""
-    t = r.get("tam", TAM) / 100
-    a = (1 if r.get("forma", "entera") != "entera" else aspecto) * 9 / 16        # en partes del cuadro: 1 es su misma forma
+    t = min(r.get("tam", TAM) / 100 * math.sqrt(max(16 / 9 / cuadro, 1)), 0.9)
+    a = (1 if r.get("forma", "entera") != "entera" else aspecto) / cuadro        # en partes del cuadro: 1 es su misma forma
     w, h = (t, t / a) if a >= 1 else (t * a, t)
     n = titulos.POSICIONES[r.get("posicion", POSICION)] - 1
-    ex, ey = (0.5 - MARGEN * 9 / 16) / zoom, (0.5 - MARGEN) / zoom
+    ex, ey = (0.5 - MARGEN / max(cuadro, 1)) / zoom, (0.5 - MARGEN * min(cuadro, 1)) / zoom
     x = (0.5 - ex, 0.5 - w / 2, 0.5 + ex - w)[n % 3]
     y = (0.5 + ey - h, 0.5 - h / 2, 0.5 - ey)[n // 3]
     return x, y, w, h
@@ -125,15 +125,16 @@ def poner(base, salida, k, r, ruta, aspecto, marco, tramo, borrar, fps=25, zoom=
     ini, largo, queda = tramo
     a, b = ventana(r, largo, queda)
     mx, my, mw, mh = marco
-    x, y, w, h = sitio(r, aspecto, zoom)
+    x, y, w, h = sitio(r, aspecto, zoom, mw / mh if mw / mh < 1.7 else 16 / 9)
+    lado = min(mw, mh)
     par = lambda v: max(int(v / 2 + 0.5) * 2, 2)
     w, h = par(w * mw), par(h * mh)
     x, y = par(mx + x * mw), par(my + y * mh)
     antes, detras = a <= 1e-6, b >= largo - 1e-6          # entra y sale con el clip: se ve también en los márgenes de la copia
     dura = b - a + (COLA_S if detras else 0)
     # la forma y el borde, en una imagen: lo que tapa la foto es blanco; su transparencia, el borde
-    grosor = BORDE * mh if r.get("borde", True) else 0
-    radio = min(w, h) / 2 if r.get("forma") == "circulo" else RADIO * mh
+    grosor = BORDE * lado if r.get("borde", True) else 0
+    radio = min(w, h) / 2 if r.get("forma") == "circulo" else RADIO * lado
     forma = _mascara(w, h, radio)
     aro = np.zeros((h, w, 4))
     aro[..., :3], aro[..., 3] = 255, 255 * (1 - _mascara(w, h, radio, grosor)) if grosor else 0

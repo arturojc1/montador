@@ -81,11 +81,30 @@ VERSION_RENDER = 6         # súbela si cambia el render: invalida las huellas d
 HORIZONTAL_MIN = 1.2       # w/h desde el que una toma no 16:9 se recorta para llenar el cuadro (4:3 = 1,33)
 
 
+FORMATOS = {"horizontal": (16, 9), "vertical": (9, 16), "cuadrado": (1, 1)}
+_FORMATO = contextvars.ContextVar("formato", default="horizontal")
+
+
+@contextlib.contextmanager
+def en_formato(nombre):
+    """Dentro, todo se renderiza en ese formato (de FORMATOS): el montaje se edita en 16:9 y cada toma se vuelve a encuadrar desde el original."""
+    antes = _FORMATO.set(nombre)
+    try:
+        yield
+    finally:
+        _FORMATO.reset(antes)
+
+
+def formato():
+    return _FORMATO.get()
+
+
 def tamano(alto):
-    """(ancho, alto) 16:9 del render."""
+    """(ancho, alto) del render: `alto` es el lado corto, como en «1080p»."""
     if alto not in ALTOS:
         raise ValueError(f"alto no válido: {alto} (vale {' o '.join(map(str, ALTOS))})")
-    return alto * 16 // 9, alto
+    a, b = FORMATOS[formato()]
+    return alto * a // min(a, b), alto * b // min(a, b)
 
 
 @contextlib.contextmanager
@@ -720,7 +739,11 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
     trf, desde, borrar = None, 0, []
     revela = revelado.filtros(ruta, c.get("revelado"), "tv")
     enc, encuadra, (mw, mh, ma) = encuadre.limpio(c.get("encuadre")), None, (W, H, alto)
-    if enc or W < H:
+    if encuadre.otro_formato(W / H):
+        enc = encuadre.en_formato(enc, w / h, W / H)
+    else:
+        enc.pop("vertical", None)
+    if enc or encuadre.otro_formato(W / H):
         px, k = encuadre.tamano(enc, w / h, W, H, w)
         encuadra, (mw, mh, ma) = (enc, px, k, f"(in-1)/{frames}"), (*px, max(round(H * k), 1))
     if o.get("estabilizar"):

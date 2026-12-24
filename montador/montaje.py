@@ -27,7 +27,7 @@ import sys
 import tempfile
 import time
 
-from . import catalogo, color, elecciones, fotos, mlt, musica, narracion, proyecto, render, revelado, subtitulos
+from . import catalogo, color, elecciones, encuadre, fotos, mlt, musica, narracion, proyecto, render, revelado, subtitulos
 from .render import FPS
 
 PICO_MAX_DB = -1.0
@@ -66,6 +66,8 @@ EXTRAS_4K = ("copia1080", "capitulos", "miniaturas")
 # El volumen de la final (LUFS): None lo deja como sale de la mezcla. YouTube baja lo que pasa de −14 y no sube lo que no llega;
 # −23 es el de las televisiones europeas.
 BITS = (8, 10)
+FORMATOS = tuple(render.FORMATOS)
+SIN_FORMATO = ("mlt",)                     # los extras que solo se hacen en horizontal: el proyecto de Shotcut es de 16:9
 VOLUMENES = {"normal": None, "youtube": -14.0, "tv": -23.0}
 MB_POR_S = {540: 2, 1080: 8, 2160: 30}      # disco estimado por segundo de vídeo y alto (con intermedias)
 
@@ -251,7 +253,18 @@ def _sin_comentarios(edl):
     e = {k: v for k, v in edl.items() if k != "avisos"}
     if isinstance(e.get("tomas"), list):
         e["tomas"] = [{k: v for k, v in t.items() if k not in ("comentario", "voz_frases")} for t in e["tomas"]]
+    if render.formato() == "horizontal":              # hacia dónde se corta en vertical no cambia nada aquí
+        for k in ("tomas", "fotos"):
+            if isinstance(e.get(k), list):
+                e[k] = [_sin_vertical(t) for t in e[k]]
     return e
+
+
+def _sin_vertical(t):
+    if not (isinstance(t, dict) and "vertical" in (t.get("encuadre") or {})):
+        return t
+    enc = encuadre.apaisado(t["encuadre"])
+    return {**{k: v for k, v in t.items() if k != "encuadre"}, **({"encuadre": enc} if enc else {})}
 
 
 def huella(x, alto, hueco_f=0):
@@ -264,6 +277,8 @@ def huella(x, alto, hueco_f=0):
              "zoom": fotos.ZOOM_POR_S if x["edl"]["tipo"] == "fotos" else None}
     if hueco_f:
         datos["transicion_f"] = hueco_f
+    if render.formato() != "horizontal":
+        datos["formato"] = render.formato()
     # el techo de tasa, el perfil y el color van en el fragmento, no en la unión
     datos["techo"] = [render.techo(alto), render.COLOR_BT709]
     return hashlib.sha256(json.dumps(datos, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
@@ -290,7 +305,7 @@ def render_segmento(d, x, alto, hoja=False, hueco_f=0, aparte=False, orden=None)
     para no pisar la caché del montaje. `orden`: (i, n) del segmento entre los que se renderizan, para el registro.
     -> {ruta, dur_s (sin la transición), pico_db, reutilizado, hoja, frames (sin la transición), hueco_f, avisos}."""
     sid = x["seg"]["id"]
-    nombre = f"{sid}_{alto}" + ("_aparte" if aparte else "") + ("_10b" if render.bits() == 10 else "")
+    nombre = f"{sid}_{alto}" + ("_aparte" if aparte else "") + ("_10b" if render.bits() == 10 else "") + (f"_{render.formato()}" if render.formato() != "horizontal" else "")
     salida = os.path.join(d, "previas", "segmentos", f"{nombre}.mp4")
     cache = os.path.join(d, ".cache", "segmentos", f"{nombre}.json")
     h = huella(x, alto, hueco_f)
@@ -459,6 +474,7 @@ def _tarjeta(texto, dur_f, hueco_f, destino, alto, tmpdir, k, que):
     W, H = render.tamano(alto)
     dur = dur_f / FPS
     fuente = _fuente_tarjeta()
+    letras = H * 0.08 if W > H else min(W * 0.1, W * 0.88 / (0.56 * max(len(l) for l in texto.splitlines() or [" "])))        # que quepa a lo ancho
     ruta_texto = os.path.join(tmpdir, f"t{k}.txt")
     with open(ruta_texto, "w", encoding="utf-8") as f:
         f.write(texto)
@@ -466,7 +482,7 @@ def _tarjeta(texto, dur_f, hueco_f, destino, alto, tmpdir, k, que):
     td = hueco_f / FPS
     partes = [f"color=c=black:s={W}x{H}:r={FPS}:d={dur + td:.3f},format=yuv420p,"
               f"drawtext={letra}textfile={render.escapar_filtro(ruta_texto)}:fontcolor=white:"
-              f"fontsize={round(H * 0.08)}:x=(w-text_w)/2:y=(h-text_h)/2,"
+              f"fontsize={round(letras)}:x=(w-text_w)/2:y=(h-text_h)/2,"
               f"fade=t=in:st=0:d={FUNDIDO_TARJETA_S},"
               f"fade=t=out:st={dur - FUNDIDO_TARJETA_S:.3f}:d={FUNDIDO_TARJETA_S},"
               f"trim=end_frame={dur_f + hueco_f},setsar=1,{render.ETIQUETAS_COLOR}[vout]",
@@ -755,6 +771,12 @@ def recodificar(origen, destino, ancho, alto, codif, audio_k, progreso=None, tot
             os.unlink(tmp)
 
 
+def _medida(x):
+    """(ancho, alto, …) de una salida de 16:9, en el formato que se está haciendo."""
+    a, b = render.FORMATOS[render.formato()]
+    return x if a > b else (x[1] * a // min(a, b), x[1] * b // min(a, b), *x[2:])
+
+
 def segmentos_mlt(lista, final):
     """Los segmentos de la línea de tiempo para mlt.escribir, recortados del vídeo final."""
     res = []
@@ -1041,11 +1063,15 @@ def _un_segmento(origen, tmp, dur_f, progreso):
                   "segmento suelto", progreso=_avance(progreso, dur_f / FPS))
 
 
-def final(d, confirmado=False, bits=8, perfil=None, **opciones):
-    """La versión final (ver `_final`), con `bits` por color: 8 (H.264) o 10 (HEVC). El sonido solo no tiene color."""
+def final(d, confirmado=False, bits=8, perfil=None, formato=None, **opciones):
+    """La versión final (ver `_final`), con `bits` por color: 8 (H.264) o 10 (HEVC), y en el `formato` de FORMATOS (None, horizontal). El
+    sonido solo no tiene color ni forma."""
+    formato = formato or "horizontal"
+    if formato not in FORMATOS:
+        raise ValueError(f"formato no válido: {formato!r} (vale {', '.join(FORMATOS)})")
     if bits not in BITS:
         raise ValueError(f"bits no válidos: {bits!r} (vale {' o '.join(map(str, BITS))})")
-    with render.a_bits(8 if perfil == "sonido" else bits):
+    with render.a_bits(8 if perfil == "sonido" else bits), render.en_formato("horizontal" if perfil == "sonido" else formato):
         return _final(d, confirmado, perfil=perfil, **opciones)
 
 
@@ -1083,6 +1109,8 @@ def _final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None
     solo_sonido = nombre_perfil == "sonido"
     if solo_sonido:
         extras = [e for e in extras if e in EXTRAS_SONIDO]
+    if render.formato() != "horizontal":
+        extras = [e for e in extras if e not in SIN_FORMATO]
     alto, techo = PERFILES[nombre_perfil]["alto"], render.techo(PERFILES[nombre_perfil]["alto"])
     p = proyecto.cargar(d)
     titulo = p["titulo"]
@@ -1095,7 +1123,7 @@ def _final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None
         if pidieron_capitulos:
             resultado["avisos"] = ["los capítulos no se hacen en una exportación parcial: se ignoran"]
     version = proyecto.siguiente_version(salida_dir, titulo)
-    rutas = proyecto.rutas_salida(titulo, version, salida_dir, sufijo=plan["sufijo"], extras=extras, ext="m4a" if solo_sonido else "mp4")
+    rutas = proyecto.rutas_salida(titulo, version, salida_dir, sufijo=plan["sufijo"] + (f" – {render.formato()}" if render.formato() != "horizontal" else ""), extras=extras, ext="m4a" if solo_sonido else "mp4")
     maestro = os.path.splitext(rutas["final"])[0] + ".mp4"      # donde se monta (un temporal suyo); la final, salvo si es solo el sonido
     proyecto.comprobar_libres(_planas(rutas))
     # la duración se conoce sin renderizar: los frames de cada segmento están en su EDL
@@ -1173,11 +1201,11 @@ def _final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None
             if progreso:
                 progreso({"paso": extra})
             if extra == "copia1080":
-                recodificar(rutas["final"], rutas["copia1080"], 1920, 1080,
+                recodificar(rutas["final"], rutas["copia1080"], *render.tamano(1080),
                             render.CODIFICACION[1080] + render.TECHO[1080] + COLOR_BT709, None,
                             progreso=progreso, total_s=total_s)
             elif extra in ("previa", "movil"):
-                recodificar(rutas["final"], rutas[extra], *(PREVIA if extra == "previa" else MOVIL),
+                recodificar(rutas["final"], rutas[extra], *_medida(PREVIA if extra == "previa" else MOVIL),
                             progreso=progreso, total_s=total_s)
             elif extra == "mlt":
                 tmp_mlt = render.temporal_junto(rutas["mlt"])
@@ -1212,7 +1240,7 @@ def _final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None
                 for ruta, t in zip(rutas["miniaturas"], instantes):
                     _escribir_atomico(ruta, hacer=lambda tmp, t=t: render.ffmpeg(
                         ["-ss", f"{t:.3f}", "-i", rutas["final"], "-frames:v", "1",
-                         "-vf", "scale=1280:720:flags=lanczos,setsar=1", "-q:v", "3", tmp], f"miniatura {ruta}"))
+                         "-vf", "scale={}:{}:flags=lanczos,setsar=1".format(*_medida((1280, 720))), "-q:v", "3", tmp], f"miniatura {ruta}"))
                 resultado["miniaturas"] = list(rutas["miniaturas"])
     except BaseException as e:
         e.incompleta = aviso_final_incompleto(rutas, perfil=nombre_perfil)   # lo lee `montador final --progreso`

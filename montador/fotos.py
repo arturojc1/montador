@@ -121,7 +121,7 @@ def cadena_foto(i, frames, W, H, orientacion=1, ritmo=ZOOM_POR_S, giro=0, efecto
     de imagen no cambian los fotogramas. `textos`: el filtro de su título (titulos.filtro_toma). `quieta`: la escala a la que se
     queda parada, en lugar de su zoom. `medidas`: (ancho, alto) del fichero, que hace falta si lleva encuadre."""
     efectos = efectos or {}
-    e = encuadre.limpio(efectos.get("encuadre"))
+    e, otro = encuadre.apaisado(efectos.get("encuadre")), encuadre.otro_formato(W / H)
     # si va de un encuadre a otro ya se mueve: sin el zoom lento de siempre
     zoom = render.zoom_de(efectos, frames) if efectos.get("zoom") else "" if "hasta" in e else zoom_perspective(W, H, ritmo)
     if quieta:
@@ -129,8 +129,10 @@ def cadena_foto(i, frames, W, H, orientacion=1, ritmo=ZOOM_POR_S, giro=0, efecto
     zoom = f"{zoom}," if zoom else ""
     coloca = f"scale={W}:{H}:force_original_aspect_ratio=decrease:flags=lanczos,"
     alto, marco, mueve = H, f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=gbrp,", ""
-    if (e or W < H) and medidas:
+    if (e or otro) and medidas:
         w, h = medidas if (orientacion >= 5) == ((giro or 0) % 180 != 0) else medidas[::-1]
+        if otro:
+            e = encuadre.en_formato(efectos.get("encuadre"), w / h, W / H, True)
         (pw, ph), k = encuadre.tamano(e, w / h, W, H, w, True)
         coloca, alto = f"scale={pw}:{ph}:flags=lanczos,setsar=1,", round(H * k)
         fs = encuadre.filtros(e, w / h, pw, ph, W, H, f"(in-1)/{frames}", True, i)
@@ -147,7 +149,7 @@ def cadena_foto(i, frames, W, H, orientacion=1, ritmo=ZOOM_POR_S, giro=0, efecto
 
 def medidas(f, W, H):
     """(ancho, alto) del fichero de la foto si hacen falta para encuadrarla; si no, None."""
-    return render.dimensiones(f["ruta"]) if W < H or encuadre.limpio(f.get("encuadre")) else None
+    return render.dimensiones(f["ruta"]) if encuadre.otro_formato(W / H) or encuadre.apaisado(f.get("encuadre")) else None
 
 
 def _foto_encadenada(f, previa, frames, frames_previa, W, H, alto, destino, que):

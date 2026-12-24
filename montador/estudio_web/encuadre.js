@@ -14,6 +14,8 @@ const ENC = {
   tocando: null,              // {refs, fin}: qué encuadre se ajusta, si hay dos
   colocando: null,            // refs de los que se colocan arrastrando en el visor
   gesto: null,
+  corte: false,               // se enseña por dónde se corta al exportar en vertical
+  FORMATO_CORTE: 9 / 16,
 };
 
 // --- las cuentas -------------------------------------------------------------------------------------------------------
@@ -82,6 +84,7 @@ function encLimpio(e) {
   const vista = (v, ks) => Object.fromEntries(ks.filter(k => v[k] != null && Math.round(v[k] * 100) / 100 !== ENC.RANGOS[k][2]).map(k => [k, Math.round(v[k] * 100) / 100]));
   const r = vista(e, Object.keys(ENC.RANGOS));
   if (e.fondo && e.fondo !== "negro") r.fondo = e.fondo;
+  if (Math.round((e.vertical || 0) * 100)) r.vertical = Math.round(e.vertical * 100) / 100;
   if (e.hasta) {
     const h = vista(e.hasta, ENC.VISTA);
     if (ENC.VISTA.some(k => encDe(h, k) !== encDe(r, k))) r.hasta = h;
@@ -124,7 +127,7 @@ function encIr(xs, fin) {
 
 function encSecciones(xs, refs) {
   const caja = ins("div", "ins-grupo"), de = x => insDe(x).encuadre || {}, mueve = xs.every(x => de(x).hasta), fin = mueve && encFin(refs);
-  const cambiar = c => corCambiar("encuadre", xs, refs, fin && !("giro" in c) && !("fondo" in c) ? { hasta: c } : c);
+  const cambiar = c => corCambiar("encuadre", xs, refs, fin && !("giro" in c) && !("fondo" in c) && !("vertical" in c) ? { hasta: c } : c);
   const ya = c => { corCambiar("encuadre", xs, refs, c); insVolcar(); pintarInspector(); };
   const coloca = insBoton("Colocar en el visor", () => {
     ENC.colocando = encColoca(refs) ? null : encRefs(refs);
@@ -171,6 +174,16 @@ function encSecciones(xs, refs) {
   }
   const quieto = xs.every(x => { const v = encVista(de(x), ...encImagen(x.tipo === "foto" ? encAspectoFoto(x.foto) : x.toma.aspecto, x.tipo === "foto"), fin ? 1 : 0); return v.hx < 1e-6 && v.hy < 1e-6; });
   if (quieto) caja.append(ins("p", "ins-ayuda", "Amplía la imagen para poder moverla."));
+  const corte = insBoton("Ver el corte vertical", () => { ENC.corte = !ENC.corte; pintarInspector(); pintarLinea(); },
+    { titulo: "Oscurece en el visor lo que se queda fuera al exportar en vertical, para elegir hacia qué lado se corta", activo: ENC.corte });
+  corte.setAttribute("aria-pressed", String(ENC.corte));
+  const pie = ins("div", "ins-botones"); pie.append(corte);
+  caja.append(pie);
+  if (ENC.corte) {
+    if (xs.some(x => encCorte(x, 0))) caja.append(corRango("encuadre", xs, refs, "vertical", "Hacia dónde", { min: -100, max: 100, paso: 1, neutro: 0, texto: textoSigno,
+      ayuda: "Hacia qué lado de lo que se ve se corta al exportar en vertical o en cuadrado", leer: x => de(x).vertical || 0, cambiar: v => cambiar({ vertical: v || null }) }));
+    else caja.append(ins("p", "ins-ayuda", "Aquí no hay nada que elegir: en vertical, las fotos van enteras sobre un fondo borroso o, con «Sin huecos», cortadas por el centro."));
+  }
   return [insSubseccion("encuadre", "Encuadre", caja)];
 }
 
@@ -181,6 +194,24 @@ function encColocado(x) {
   if (!ENC.colocando || !x || L.jugando) return null;
   const xs = itemsSeleccionados(), refs = xs.map(refDe);
   return encColoca(refs) && xs.includes(x) ? { xs, refs, fin: encFin(refs) && !!(insDe(x).encuadre || {}).hasta } : null;
+}
+
+/** {izq, ancho} de lo que queda en vertical, en partes del visor, con `u` del clip recorrido; null si va entero (una foto). Como encuadre.en_formato. */
+function encCorte(x, u) {
+  if (x.tipo === "foto") return null;
+  const d = insDe(x), e = d.encuadre || {}, [an, al] = encImagen(d.aspecto, false), v = encVista(e, an, al, u), hay = Math.min(1, an * v.s), ancho = Math.min(ENC.FORMATO_CORTE / ENC.CUADRO, hay);
+  return { izq: 0.5 + (e.vertical || 0) / 100 * (hay - ancho) / 2 - ancho / 2, ancho };
+}
+
+/** El corte vertical, encima de la imagen; también al reproducir: solo cambia algo al pasar de un clip a otro. */
+function encPintarCorte(x, t) {
+  const c = $("#lin-corte");
+  if (!c) return;
+  const ef = ENC.corte && x ? efectoImagen(x, t) : null, q = ENC.corte && x ? encCorte(x, (ef && ef.u) || 0) : null;
+  if (c.hidden !== !q) c.hidden = !q;
+  if (!q) return;
+  const tr = `translateX(${(q.izq * 100).toFixed(2)}%) scaleX(${q.ancho.toFixed(4)})`, i = c.firstElementChild;
+  if (i.dataset.tr !== tr) { i.dataset.tr = tr; i.style.transform = tr; }
 }
 
 /** Lo llama corAlPintar: la rejilla solo está en pausa, con el cabezal en lo que se coloca. */

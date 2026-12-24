@@ -29,7 +29,7 @@ _CERROJO = threading.Lock()
 def _correccion(t):
     """{color, audio, optica, velocidad, rampa} de la toma o foto que cambian algo, o {}."""
     res = {k: c for k, mod in (("color", color), ("audio", audio), ("optica", optica)) if t.get(k) and (c := mod.limpio(t[k]))}
-    e = encuadre.limpio(t.get("encuadre"))
+    e = encuadre.apaisado(t.get("encuadre"))
     if e.get("fondo") == "difuminado":
         res["fondo"] = "difuminado"
     # la rampa depende de dónde empieza y acaba la toma
@@ -100,7 +100,7 @@ def _encadenado(d, e, toma, previo, ligero):
     if not origen:
         return {}
     copia = plan(d, ep, p, ligero)
-    en, sale = encuadre.limpio(toma.get("encuadre")), encuadre.limpio(p.get("encuadre"))
+    en, sale = encuadre.apaisado(toma.get("encuadre")), encuadre.apaisado(p.get("encuadre"))
     if en or sale:
         # cada una con su encuadre: las dos van ya encuadradas en la copia
         z = encadenado.escala(p, toma)
@@ -150,7 +150,7 @@ def _recuadro(d, toma, ligero):
         if not origen:
             return {}
         h = _huella(d, origen, None)
-    en = encuadre.limpio(toma.get("encuadre"))         # el recuadro no se mueve con la imagen: el encuadre va ya en la copia
+    en = encuadre.apaisado(toma.get("encuadre"))         # el recuadro no se mueve con la imagen: el encuadre va ya en la copia
     return {**({"encuadre": _encuadre(toma, en)} if en else {}), "recuadro": {"r": r, "origen": origen, "huella": h, "entrada_s": toma["entrada_s"], "salida_s": toma["salida_s"],
                          "zoom": round(recuadro.zoom_maximo(toma), 4)}}
 

@@ -751,6 +751,36 @@ class TestMontaje(unittest.TestCase):
             with self.assertRaises(ValueError):
                 montaje.final(self.d, confirmado=True, salida_dir=salida_dir, bits=malo)
 
+    def test_final_en_vertical(self):
+        """Todo el camino (tomas, fotos, tarjetas, unión y extras) a lo alto, sin tocar la caché de la horizontal."""
+        carpeta = os.path.join(self.d, "previas", "segmentos")
+        estaban = set(os.listdir(carpeta)) if os.path.isdir(carpeta) else set()
+        self.addCleanup(lambda: [os.unlink(os.path.join(carpeta, x)) for x in set(os.listdir(carpeta)) - estaban])
+        salida_dir = tempfile.mkdtemp(dir=self.tmp, prefix="Montajes-v ")
+        rapido = {k: ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "30", *v[-2:]] for k, v in render.CODIFICACION.items()}
+        with mock.patch.dict(render.CODIFICACION, rapido), mock.patch.object(render, "mensaje") as dice:
+            r = montaje.final(self.d, confirmado=True, salida_dir=salida_dir, formato="vertical", extras=["previa", "mlt", "miniaturas"])
+        self.assertTrue(r["rutas"]["final"].endswith(" v1 – vertical.mp4"), r["rutas"]["final"])
+        self.assertEqual([tam_video(r["rutas"][k]) for k in ("final", "previa")], [(1080, 1920), (540, 960)])
+        self.assertEqual(tam_video(r["rutas"]["miniaturas"][0]), (720, 1280))
+        self.assertNotIn("mlt", r["rutas"])
+        self.assertAlmostEqual(dur_video(r["rutas"]["final"]), 20.5, delta=2 / render.FPS + 1e-6)
+        self.assertFalse([c for c in dice.call_args_list if "recodificando" in c.args[0]])
+        self.assertEqual(render.formato(), "horizontal")
+        self.assertTrue([x for x in os.listdir(carpeta) if x.endswith("_vertical.mp4")])
+        with self.assertRaises(ValueError):
+            montaje.final(self.d, confirmado=True, salida_dir=salida_dir, formato="redondo")
+
+    def test_el_corte_en_vertical_no_rehace_la_horizontal(self):
+        x = montaje.preparar(self.d)[0]
+        antes = montaje.huella(x, 540)
+        x["edl"]["tomas"][0]["encuadre"] = {"vertical": 50}
+        self.assertEqual(montaje.huella(x, 540), antes)
+        with render.en_formato("vertical"):
+            con = montaje.huella(x, 540)
+            del x["edl"]["tomas"][0]["encuadre"]
+            self.assertNotEqual(montaje.huella(x, 540), con)
+
     def test_grafo_en_10_bits(self):
         g = "[0:v]scale=1:1,format=yuv420p[a];[b]format=yuva420p[c];[a][c]overlay=eof_action=pass,format=yuv420p,lutyuv=y=16:u=128:v=128,format=yuv420p10le[v]"
         self.assertEqual(render.grafo(g), g)

@@ -108,19 +108,26 @@ def _bgr(color):
     return f"&H{color[5:7]}{color[3:5]}{color[1:3]}&".upper()
 
 
-_CABECERA = f"""[Script Info]
+# el cuadro, cuánto encoge la letra de los títulos y los márgenes (a los lados y abajo) de cada formato: en el móvil, el texto y los botones de
+# las aplicaciones tapan la parte de abajo
+_FORMATO = {"horizontal": (ANCHO, ALTO, 1, 110, 90, 200, 64), "vertical": (1080, 1920, 0.72, 80, 330, 80, 330), "cuadrado": (1080, 1080, 0.72, 70, 80, 80, 60)}
+
+
+def _cabecera(formato):
+    ancho, alto, _, lado, abajo, lado_sub, abajo_sub = _FORMATO[formato]
+    return f"""[Script Info]
 ScriptType: v4.00+
-PlayResX: {ANCHO}
-PlayResY: {ALTO}
+PlayResX: {ancho}
+PlayResY: {alto}
 WrapStyle: 0
 ScaledBorderAndShadow: yes
 YCbCr Matrix: None
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: texto,Nimbus Sans,60,&H00FFFFFF,&H00FFFFFF,&H50000000,&H00000000,0,0,0,0,100,100,0,0,1,3,0,5,110,110,90,1
-Style: caja,Nimbus Sans,60,&H00FFFFFF,&H00FFFFFF,&H00000000,&H38000000,0,0,0,0,100,100,0,0,4,0,24,1,134,134,114,1
-Style: subtitulo,Nimbus Sans,54,&H00FFFFFF,&H00FFFFFF,&H40000000,&H00000000,0,0,0,0,100,100,0,0,1,3,0,2,200,200,64,1
+Style: texto,Nimbus Sans,60,&H00FFFFFF,&H00FFFFFF,&H50000000,&H00000000,0,0,0,0,100,100,0,0,1,3,0,5,{lado},{lado},{abajo},1
+Style: caja,Nimbus Sans,60,&H00FFFFFF,&H00FFFFFF,&H00000000,&H38000000,0,0,0,0,100,100,0,0,4,0,24,1,{lado + 24},{lado + 24},{abajo + 24},1
+Style: subtitulo,Nimbus Sans,54,&H00FFFFFF,&H00FFFFFF,&H40000000,&H00000000,0,0,0,0,100,100,0,0,1,3,0,2,{lado_sub},{lado_sub},{abajo_sub},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -131,10 +138,10 @@ def _evento(a, b, estilo, texto):
     return f"Dialogue: 0,{_tiempo(a)},{_tiempo(b)},{estilo},,0,0,0,,{texto}\n"
 
 
-def _titulo_ass(t, a, b, fundido):
+def _titulo_ass(t, a, b, fundido, encoge=1):
     estilo = t.get("estilo") or "grande"
     grande, chica, negrita, separa, desenfoque = _ESTILO[estilo]
-    k = float(t.get("tam") or 100) / 100
+    k = float(t.get("tam") or 100) / 100 * (encoge if estilo in ("grande", "cine") else 1)          # la letra pequeña ya cabe, y en el móvil se lee peor
     lineas = _lineas(t["texto"])
     if estilo == "cine":
         lineas = [x.upper() for x in lineas]
@@ -151,11 +158,12 @@ def _titulo_ass(t, a, b, fundido):
 
 def ass(titulo=None, dur=0.0, subs=(), fundido=True):
     """El guion de libass de un clip de `dur` segundos: su título y sus subtítulos ([(desde, hasta, texto)], en segundos del clip)."""
-    r = _CABECERA
+    from . import render
+    r = _cabecera(render.formato())
     for a, b, texto in subs:
         r += _evento(a, b, "subtitulo", "\\N".join(_seguro(x) for x in _lineas(texto)))
     if titulo:
-        r += _titulo_ass(titulo, *ventana(titulo, dur), fundido)
+        r += _titulo_ass(titulo, *ventana(titulo, dur), fundido, _FORMATO[render.formato()][2])
     return r
 
 

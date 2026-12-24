@@ -28,6 +28,8 @@ const res = {};
   const CASOS = __CASOS__;
   res.vistas = CASOS.map(([e, a, foto]) => run(`(() => { const [e, a, foto] = ${JSON.stringify([e, a, foto])};
     return [0, 0.3, 1].map(u => { const p = encPartes(foto ? { tipo: "foto", foto: { id: "zz", encuadre: e, aspecto: a } } : { tipo: "video", toma: { encuadre: e, aspecto: a } }, u); return [p.s, p.cx, p.cy, p.e]; }); })()`));
+  res.cortes = CASOS.filter(c => !c[0].giro).map(([e, a, foto]) => run(`(() => { const [e, a, foto] = ${JSON.stringify([e, a, foto])};
+    return [-100, 0, 70].map(v => { const d = { encuadre: { ...e, vertical: v }, aspecto: a, id: "zz" }, q = encCorte(foto ? { tipo: "foto", foto: d } : { tipo: "video", toma: d }, 0); return q && [q.izq, q.ancho]; }); })()`));
   await pausa(); await cargar();
   sel("d1#0"); fetches.length = 0; timers.length = 0;
   res.de_partida = [!!zona(), !!fila_("Fondo"), !!boton("Quitar el encuadre"), run(`transformVideo(L.items[0], null)`)];
@@ -119,6 +121,24 @@ class Encuadre(unittest.TestCase):
 
     def test_limpiar(self):
         self.assertEqual(self.r["limpio"], [{}, {"escala": 150}, {"escala": 150, "x": 20, "hasta": {"escala": 150, "x": -20}}, {"escala": 150, "hasta": {}}])
+
+    def test_el_corte_vertical_es_el_que_se_exporta(self):
+        """Lo que la guía deja a la vista en el visor de 16:9 es lo que sale en el vídeo vertical."""
+        v = 9 / 16
+        for (e, a, foto), cortes in zip((c for c in CASOS if not c[0].get("giro")), self.r["cortes"]):
+            for lado, q in zip((-100, 0, 70), cortes):
+                if foto:
+                    self.assertIsNone(q)
+                    continue
+                if e.get("fondo") == "difuminado":
+                    continue
+                n = encuadre.en_formato({**e, "vertical": lado}, a, v, foto)
+                (an, al), (jn, jl) = encuadre.imagen(a, foto), encuadre.imagen(a, foto, v)
+                s, cx, _ = encuadre.vista(e, an, al)
+                s2, cx2, _ = encuadre.vista(n, jn, jl, 0.0, v)
+                izq, ancho = (0.5 + (cx2 - 0.5 / s2) / jn), 1 / s2 / jn                           # en partes de la imagen
+                self.assertAlmostEqual(q[0], ((izq - 0.5) * an - cx) * s + 0.5, delta=0.004, msg=(e, a, lado))
+                self.assertAlmostEqual(q[1], ancho * an * s, delta=0.004, msg=(e, a, lado))
 
 
 if __name__ == "__main__":

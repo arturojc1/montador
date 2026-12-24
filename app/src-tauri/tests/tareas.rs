@@ -431,6 +431,7 @@ fn op(perfil: &str, alcance: &str, extras: &[&str]) -> OpcionesExportar {
         extras: extras.iter().map(|s| s.to_string()).collect(),
         volumen: None,
         bits: None,
+        formato: None,
     }
 }
 
@@ -500,6 +501,19 @@ fn extras_coinciden_con_montaje_py() {
     a.sort();
     b.sort();
     assert_eq!(a, b);
+}
+
+#[test]
+fn formato_de_la_final() {
+    let con = |p: &str, f: &str| OpcionesExportar { formato: Some(f.into()), ..op(p, "todo", &["subtitulos"]) };
+    let orden = |o: &OpcionesExportar| tareas::orden_tarea_con(std::path::Path::new("/m"), "final", Some(o), None).unwrap().join(" ");
+    assert!(orden(&con("1080", "vertical")).ends_with("--extras subtitulos --formato vertical --progreso"));
+    assert!(!orden(&con("4k", "horizontal")).contains("--formato"));
+    assert!(!orden(&con("sonido", "vertical")).contains("--formato"));
+    assert!(tareas::validar_opciones(&con("4k", "redondo")).is_err());
+    assert!(tareas::validar_opciones(&con("4k", "cuadrado")).is_ok());
+    assert!(tareas::texto_confirmacion_final("X", false, Some(&con("4k", "vertical"))).contains("en 4K vertical todo el montaje"));
+    assert!(tareas::texto_de_tarea("final", Some(&con("4k", "cuadrado"))).contains("· cuadrado"));
 }
 
 #[test]

@@ -112,6 +112,7 @@ try {
         <div class="lin-cuadro"><p id="lin-rotulo" class="lin-rotulo"></p></div>
         <div id="lin-negro" class="lin-negro" aria-hidden="true"></div>
         <div id="lin-encuadre" class="lin-encuadre" title="Arrastra para mover la imagen; la rueda la amplía" hidden></div>
+        <div id="lin-corte" class="lin-corte" aria-hidden="true" hidden><i></i></div>
         <svg id="lin-zona" class="lin-zona" aria-hidden="true" style="display:none" hidden>
           <path class="sombra"/><path class="sombra2"/><path class="borde" data-asa="mover"/><path class="dentro"/>
           <circle data-asa="mover" r="7"><title>Arrastra para mover la zona</title></circle><circle data-asa="ancho" r="6"><title>Arrastra para cambiar el ancho</title></circle>
@@ -429,6 +430,13 @@ try {
     <label class="casilla exp-op"><input type="checkbox" id="exp-extra-mlt"><span>Proyecto de Shotcut</span></label>
     <label class="casilla exp-op"><input type="checkbox" id="exp-extra-subtitulos"><span>Subtítulos en un fichero aparte (.srt)</span></label>
   </fieldset>
+  <label class="exp-fila exp-volumen"><span class="etq">Formato</span>
+    <select id="exp-formato" title="En vertical y en cuadrado cada toma se vuelve a encuadrar desde el original. Por dónde se corta se elige en «Encuadre», con «Ver el corte vertical»">
+      <option value="horizontal">Horizontal, 16:9 (tele y YouTube)</option>
+      <option value="vertical">Vertical, 9:16 (móvil, historias)</option>
+      <option value="cuadrado">Cuadrado, 1:1</option>
+    </select>
+  </label>
   <label class="exp-fila exp-volumen"><span class="etq">Color</span>
     <select id="exp-bits" title="Con 10 bits los cielos y los degradados salen sin escalones, sobre todo en vídeo logarítmico o HDR. Lo leen las teles y los móviles de los últimos años y YouTube">
       <option value="8">8 bits, H.264 (lo lee todo)</option>

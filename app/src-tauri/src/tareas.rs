@@ -41,6 +41,8 @@ const ESPERA_TERM: Duration = Duration::from_secs(3);
 pub const EXTRAS: [&str; 7] = ["copia1080", "capitulos", "miniaturas", "movil", "previa", "mlt", "subtitulos"];
 /// Los volúmenes de `montador final --volumen` (`VOLUMENES` de `montaje.py`).
 pub const VOLUMENES: [&str; 3] = ["normal", "youtube", "tv"];
+/// Los formatos de `montador final --formato` (`FORMATOS` de `montaje.py`).
+pub const FORMATOS: [&str; 3] = ["horizontal", "vertical", "cuadrado"];
 /// El orden en que el montador los hace (`ORDEN_EXTRAS` de `montaje.py`) y en que se nombran en la confirmación.
 const ORDEN_EXTRAS: [&str; 7] = ["copia1080", "previa", "movil", "mlt", "capitulos", "subtitulos", "miniaturas"];
 
@@ -59,6 +61,9 @@ pub struct OpcionesExportar {
     /// Bits por color, 8 o 10 (`BITS` de `montaje.py`). Sin él, 8.
     #[serde(default)]
     pub bits: Option<u8>,
+    /// La forma del cuadro. Sin ella, horizontal.
+    #[serde(default)]
+    pub formato: Option<String>,
 }
 
 /// ¿Es un id de segmento aceptable? `^[A-Za-z0-9_-]{1,64}$`.
@@ -103,6 +108,9 @@ pub fn validar_opciones(o: &OpcionesExportar) -> Result<(), String> {
     }
     if let Some(b) = o.bits.filter(|b| ![8, 10].contains(b)) {
         return Err(format!("bits no válidos: {b}"));
+    }
+    if let Some(f) = o.formato.as_deref().filter(|f| !FORMATOS.contains(f)) {
+        return Err(format!("formato no válido: {f}"));
     }
     for (i, e) in o.extras.iter().enumerate() {
         if !EXTRAS.contains(&e.as_str()) {
@@ -194,6 +202,9 @@ pub fn orden_tarea_con(
         if diez_bits(o) {
             nuevas.extend(["--bits".into(), "10".into()]);
         }
+        if let Some(f) = formato_pedido(o) {
+            nuevas.extend(["--formato".into(), f.into()]);
+        }
         let pos = args.len() - 1;
         args.splice(pos..pos, nuevas);
     }
@@ -230,6 +241,11 @@ pub fn murio_sin_memoria(codigo: Option<i32>, senal: Option<i32>, marca_sin_memo
 /// El volumen al que hay que llevar la final, si no es el de la mezcla.
 fn volumen_pedido(o: &OpcionesExportar) -> Option<&str> {
     o.volumen.as_deref().filter(|v| *v != "normal")
+}
+
+/// La forma del cuadro, si no es la horizontal. El sonido solo no tiene.
+fn formato_pedido(o: &OpcionesExportar) -> Option<&str> {
+    o.formato.as_deref().filter(|f| *f != "horizontal" && o.perfil != "sonido")
 }
 
 /// ¿Con 10 bits por color? El sonido solo no tiene color.
@@ -306,7 +322,7 @@ pub fn texto_confirmacion_final(titulo: &str, aviso_previa: bool, opciones: Opti
             let que = if sonido {
                 format!("solo el sonido de {alcance}").replacen("de el ", "del ", 1)
             } else {
-                format!("en {} {alcance}", nombre_perfil(&o.perfil))
+                format!("en {}{} {alcance}", nombre_perfil(&o.perfil), formato_pedido(o).map(|f| format!(" {f}")).unwrap_or_default())
             };
             let tarda = if sonido { "Tarda poco si ya has hecho la previa." } else { "Tarda bastante." };
             format!("Vas a exportar {que}{con}, en Montajes/{titulo}/. {tarda} ¿Seguro?")
@@ -336,6 +352,7 @@ pub fn texto_de_tarea(tipo: &str, opciones: Option<&OpcionesExportar>) -> String
                     _ => "todo el montaje".to_string(),
                 },
             ];
+            partes.extend(formato_pedido(o).map(|f| f.to_string()));
             partes.extend(diez_bits(o).then(|| "10 bits".to_string()));
             partes.extend(volumen_pedido(o).map(|v| nombre_volumen(v).to_string()));
             partes.extend(ORDEN_EXTRAS.iter().filter(|e| o.extras.iter().any(|x| x == *e)).map(|e| nombre_extra(e).to_string()));

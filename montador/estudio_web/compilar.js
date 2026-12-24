@@ -363,7 +363,8 @@ const PERFILES_EXPORTAR = ["4k", "1080", "sonido"];
 const EXTRAS_EXPORTAR_DEFECTO = ["copia1080", "capitulos", "miniaturas"];
 /** Lo elegido en el diálogo. `segmentos` y `total` salen de la Línea; `tiempos` de /api/tiempos_render. */
 const VOLUMENES_EXPORTAR = ["normal", "youtube", "tv"];          // como montaje.VOLUMENES
-const EXP = { perfil: "4k", bits: 8, volumen: "normal", alcance: "todo", segmento: null, extras: new Set(EXTRAS_EXPORTAR_DEFECTO), segmentos: [], total: 0, tiempos: null, seq: 0 };
+const FORMATOS_EXPORTAR = ["horizontal", "vertical", "cuadrado"];      // como montaje.FORMATOS
+const EXP = { perfil: "4k", formato: "horizontal", bits: 8, volumen: "normal", alcance: "todo", segmento: null, extras: new Set(EXTRAS_EXPORTAR_DEFECTO), segmentos: [], total: 0, tiempos: null, seq: 0 };
 
 /** Perfil y extras recordados (el alcance no se recuerda); lo que falte o esté roto, los valores por defecto. */
 function recordadoExportar() {
@@ -371,13 +372,14 @@ function recordadoExportar() {
   try { g = JSON.parse(localStorage.getItem(CLAVE_EXPORTAR)); } catch (e) { /* sin guardar o roto */ }
   const vale = g && typeof g === "object";
   EXP.perfil = vale && PERFILES_EXPORTAR.includes(g.perfil) ? g.perfil : "4k";
+  EXP.formato = vale && FORMATOS_EXPORTAR.includes(g.formato) ? g.formato : "horizontal";
   EXP.bits = vale && g.bits === 10 ? 10 : 8;
   EXP.volumen = vale && VOLUMENES_EXPORTAR.includes(g.volumen) ? g.volumen : "normal";
   EXP.extras = new Set(vale && Array.isArray(g.extras) ? g.extras.filter(x => EXTRAS_EXPORTAR.includes(x)) : EXTRAS_EXPORTAR_DEFECTO);
 }
 
 function guardarExportar() {
-  try { localStorage.setItem(CLAVE_EXPORTAR, JSON.stringify({ perfil: EXP.perfil, bits: EXP.bits, volumen: EXP.volumen, extras: EXTRAS_EXPORTAR.filter(x => EXP.extras.has(x)) })); }
+  try { localStorage.setItem(CLAVE_EXPORTAR, JSON.stringify({ perfil: EXP.perfil, formato: EXP.formato, bits: EXP.bits, volumen: EXP.volumen, extras: EXTRAS_EXPORTAR.filter(x => EXP.extras.has(x)) })); }
   catch (e) { /* sin almacenamiento */ }
 }
 
@@ -417,13 +419,14 @@ function alcanceExportar() {
 
 /** Si el extra `x` se puede pedir con lo elegido. */
 function extraDisponible(x, d = disponibleExportar()) {
-  return (x !== "copia1080" || d.copia1080) && (x !== "capitulos" || d.capitulos) && (EXP.perfil !== "sonido" || EXTRAS_SONIDO.includes(x));
+  return (x !== "copia1080" || d.copia1080) && (x !== "mlt" || EXP.formato === "horizontal") && (x !== "capitulos" || d.capitulos) && (EXP.perfil !== "sonido" || EXTRAS_SONIDO.includes(x));
 }
 
 /** Lo que `compilar` espera en `opciones`; los extras desactivados no se envían. */
 function opcionesExportar() {
   const alcance = alcanceExportar(), d = disponibleExportar();
   const o = { perfil: EXP.perfil, alcance };
+  if (EXP.formato !== "horizontal" && EXP.perfil !== "sonido") o.formato = EXP.formato;
   if (EXP.bits === 10 && EXP.perfil !== "sonido") o.bits = 10;
   if (EXP.volumen !== "normal") o.volumen = EXP.volumen;
   if (alcance === "segmento") o.segmento = EXP.segmento;
@@ -462,6 +465,8 @@ function pintarExportar() {
   $("#exp-segmento").disabled = alcance !== "segmento";
   $("#exp-tramo-texto").textContent = m ? `Entre las marcas (${minutosSegundos(m.a)}–${minutosSegundos(m.b)})` : "Entre las marcas (pon una entrada y una salida)";
   for (const x of EXTRAS_EXPORTAR) { const c = $("#exp-extra-" + x); c.checked = EXP.extras.has(x); c.disabled = !extraDisponible(x, d); }
+  $("#exp-formato").value = EXP.formato;
+  $("#exp-formato").disabled = EXP.perfil === "sonido";
   $("#exp-bits").value = String(EXP.bits);
   $("#exp-bits").disabled = EXP.perfil === "sonido";
   $("#exp-volumen").value = EXP.volumen;
@@ -545,6 +550,7 @@ function instalarExportar() {
   enlazarExportar("#exp-alcance-segmento", el => { if (el.checked) EXP.alcance = "segmento"; });
   enlazarExportar("#exp-alcance-tramo", el => { if (el.checked) EXP.alcance = "tramo"; });
   enlazarExportar("#exp-segmento", el => { EXP.segmento = el.value || null; });
+  enlazarExportar("#exp-formato", el => { EXP.formato = el.value; });
   enlazarExportar("#exp-bits", el => { EXP.bits = Number(el.value); });
   enlazarExportar("#exp-volumen", el => { EXP.volumen = el.value; });
   for (const x of EXTRAS_EXPORTAR) enlazarExportar("#exp-extra-" + x, el => { if (el.checked) EXP.extras.add(x); else EXP.extras.delete(x); });

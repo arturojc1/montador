@@ -462,6 +462,10 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .lin-encuadre[hidden] { display: none; }
 .lin-encuadre:active { cursor: grabbing; }
 .lin-pantalla { container-type: size; }
+/* la parte que queda al exportar en vertical: lo de fuera, oscuro */
+.lin-corte { --alto: min(100cqh, 56.25cqw); position: absolute; left: 50%; top: 50%; width: calc(var(--alto) * 16 / 9); height: var(--alto); transform: translate(-50%, -50%); z-index: 3; overflow: hidden; pointer-events: none; }
+.lin-corte[hidden] { display: none; }
+.lin-corte i { position: absolute; inset: 0; transform-origin: 0 0; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .62); }
 /* el recuadro 16:9 de la imagen dentro del visor; el subtítulo, con las medidas del estilo «subtitulo» de titulos.py (54 de 1080 de alto) */
 .lin-cuadro { --alto: min(100cqh, 56.25cqw); position: absolute; left: 50%; top: 50%; width: calc(var(--alto) * 16 / 9); height: var(--alto); transform: translate(-50%, -50%); z-index: 2; pointer-events: none;
   box-shadow: 0 0 0 100vmax var(--video); }        /* lo que se sale del cuadro al ampliar la imagen no saldrá en el montaje: se tapa */
