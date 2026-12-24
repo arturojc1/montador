@@ -27,7 +27,7 @@ import sys
 import tempfile
 import time
 
-from . import catalogo, color, elecciones, fotos, mlt, musica, proyecto, render, subtitulos
+from . import catalogo, color, elecciones, fotos, mlt, musica, narracion, proyecto, render, subtitulos
 from .render import FPS
 
 PICO_MAX_DB = -1.0
@@ -115,6 +115,15 @@ def _resumen_tramo(t):
     return {k: t.get(k) for k in ("cancion", "archivo", "ruta", "inicio_s", "fin_s", "bpm", "tiempos_compas")}
 
 
+def _ruta_narracion(d, x):
+    """Le pone a la voz en off de una toma o de una foto la ruta de su grabación."""
+    if x.get("narracion"):
+        try:
+            x["narracion"] = dict(x["narracion"], ruta=narracion.ruta(d, x["narracion"]["archivo"]))
+        except ValueError as error:
+            raise ValueError(f"{x['archivo']}: {error}") from None
+
+
 def _edl_clips(d, seg, entradas):
     sid = seg["id"]
     r = elecciones.componer_segmento(d, sid)
@@ -143,6 +152,7 @@ def _edl_clips(d, seg, entradas):
             if not r.get("ruta") or not os.path.isfile(r["ruta"]):
                 raise ValueError(f"{t['archivo']}: no encuentro lo que va en su recuadro, {r.get('ruta') or toma['recuadro']['archivo']}")
             toma["recuadro"] = dict(toma["recuadro"], ruta=r["ruta"], tipo=r.get("tipo"), duracion_s=r.get("duracion_s"))
+        _ruta_narracion(d, toma)
         tomas.append(toma)
     return tramo, {"tomas": tomas, "avisos": r["avisos"], "apertura_s": r.get("apertura_s", 0.0)}
 
@@ -159,6 +169,7 @@ def _edl_fotos(d, seg, entradas):
     for f in pl["fotos"]:
         if not f["ruta"] or not os.path.isfile(f["ruta"]):
             raise ValueError(f"no encuentro la foto {f['ruta'] or f['archivo']}")
+        _ruta_narracion(d, f)
     return tramo, pl
 
 
@@ -221,6 +232,7 @@ def _fuentes(x):
     rutas += sorted({c["recuadro"]["ruta"] for c in x["edl"].get("tomas", []) if c.get("recuadro")})
     rutas += [f["ruta"] for f in x["edl"].get("fotos", []) if x["edl"]["tipo"] == "fotos"]
     rutas += sorted({t["color"]["lut_ruta"] for k in ("tomas", "fotos") for t in x["edl"].get(k, []) if (t.get("color") or {}).get("lut_ruta")})
+    rutas += sorted({t["narracion"]["ruta"] for k in ("tomas", "fotos") for t in x["edl"].get(k, []) if t.get("narracion")})
     res = {}
     for r in rutas:
         st = os.stat(r)

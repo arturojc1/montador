@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 
-from . import audio, color, elecciones, encadenado, optica, recuadro, titulos, velocidad
+from . import audio, color, elecciones, encadenado, narracion, optica, recuadro, titulos, velocidad
 
 FPS = 25
 DUCK_DB = -14.0
@@ -911,8 +911,12 @@ def _segmento_clips(seg, edl, tramo, salida, alto, que, W, H, total, n_total, in
     partes = []
     cmd += entrada_musica(tramo, total_mus, que)
     rangos = rangos_voz(edl)
+    off = narracion.tramos(edl, total)
     # el ducking va en tiempo de la canción (que empieza tras la apertura, si la hay)
-    partes.append(cadena_musica(1, total_mus, [(a - ap_s, b - ap_s, c.get("duck_db", DUCK_DB)) for a, b, c in rangos],
+    bajadas = [(a, b, c.get("duck_db", DUCK_DB)) for a, b, c in rangos]
+    if off:
+        bajadas = narracion.unir(bajadas + [narracion.rango_duck(x) for x in off])
+    partes.append(cadena_musica(1, total_mus, [(a - ap_s, b - ap_s, db) for a, b, db in bajadas],
                                 ganancia_musica(tramo, total_mus)))
     mezcla = ["[mus]"]
     extra = 0
@@ -940,7 +944,8 @@ def _segmento_clips(seg, edl, tramo, salida, alto, que, W, H, total, n_total, in
                       f"adelay={ms}|{ms}[voz{k}]")
         mezcla.append(f"[voz{k}]")
     # el sonido ambiente de las tomas que lo piden (todo su rango, sin tocar la música)
-    _audio_ambiente(_tomas_ambiente(edl, inicios, 1 if ap_s else 0), 2 + extra + len(rangos), cmd, partes, mezcla,
+    narracion.poner(cmd, partes, mezcla, off, 2 + extra + len(rangos))
+    _audio_ambiente(_tomas_ambiente(edl, inicios, 1 if ap_s else 0), 2 + extra + len(rangos) + len(off), cmd, partes, mezcla,
                     tomas_dir, que)
     partes.append("".join(mezcla) + f"amix=inputs={len(mezcla)}:normalize=0:duration=first," + limitador(total))
     audio_sobre_video(cmd, partes, salida, n_total, que, hueco_f)

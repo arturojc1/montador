@@ -49,7 +49,7 @@ import os
 import re
 import tempfile
 
-from . import audio as mod_audio, color as mod_color, encadenado as mod_encadenado, optica as mod_optica, recuadro as mod_recuadro, titulos as mod_titulos, velocidad as mod_velocidad
+from . import audio as mod_audio, color as mod_color, encadenado as mod_encadenado, narracion as mod_narracion, optica as mod_optica, recuadro as mod_recuadro, titulos as mod_titulos, velocidad as mod_velocidad
 
 LEAD_VOZ = 0.25          # s de imagen antes de que empiece la frase en la toma de voz
 COLA_VOZ = 0.25          # s mínimos de imagen tras el final de la frase (caben la rampa del ducking y el fundido)
@@ -59,7 +59,7 @@ TIEMPOS_COMPAS = 4       # pulsos por compás si el tramo no lo dice
 Trozo = dict
 CAMPOS = ("archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen")
 SONIDO = ("volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s", "sonido", "nivel_db", "audio")   # el sonido propio del clip
-IMAGEN = ("zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "color", "titulo")   # zoom, fundidos, color y texto
+IMAGEN = ("zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "color", "titulo", "narracion")   # zoom, fundidos, color, texto y voz en off
 EFECTOS = SONIDO + IMAGEN + ("optica", "velocidad", "rampa", "recuadro")      # solo de los clips: la óptica (estabilizar, gran angular), la velocidad y su rampa, y otra imagen encima
 OPCIONALES = ("comentario", "tras") + EFECTOS
 SONIDOS = ("mudo", "ambiente", "voz")   # qué se oye del clip
@@ -311,6 +311,8 @@ def _imagen_invalida(t):
         return f"encadenado_s: el fundido encadenado debe ser un número entre 0 y {mod_encadenado.MAX_S:g} s"
     if "titulo" in t and (error := mod_titulos.invalido(t["titulo"])):
         return error
+    if "narracion" in t and (error := mod_narracion.invalido(t["narracion"])):
+        return error
     return mod_color.invalido(t["color"]) if "color" in t else None
 
 
@@ -497,7 +499,7 @@ def limpiar(trozos):
         for k in EFECTOS:
             if k in t:
                 x[k] = t[k]
-        for k, mod in (("color", mod_color), ("audio", mod_audio), ("optica", mod_optica), ("titulo", mod_titulos), ("recuadro", mod_recuadro)):
+        for k, mod in (("color", mod_color), ("audio", mod_audio), ("optica", mod_optica), ("titulo", mod_titulos), ("narracion", mod_narracion), ("recuadro", mod_recuadro)):
             if k in x:
                 x[k] = mod.limpio(x[k])
                 if not x[k]:
@@ -608,7 +610,7 @@ def efectos_limpios(datos):
                 continue
             if (k.startswith("fundido_img") or k == "encadenado_s") and not v[k]:
                 continue
-            limpio = {"color": mod_color.limpio, "titulo": mod_titulos.limpio}.get(k)
+            limpio = {"color": mod_color.limpio, "titulo": mod_titulos.limpio, "narracion": mod_narracion.limpio}.get(k)
             x[k] = limpio(v[k]) if limpio else v[k]
             if limpio and not x[k]:
                 del x[k]

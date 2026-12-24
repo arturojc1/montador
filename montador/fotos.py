@@ -14,7 +14,7 @@ import os
 import re
 import subprocess
 
-from . import color, encadenado, render, titulos
+from . import color, encadenado, narracion, render, titulos
 from .render import FPS
 
 ZOOM_POR_S = 0.008          # el zoom crece lo mismo por segundo en todas: 2 compases a 120 bpm ≈ ×1,03; 12 s ≈ ×1,10
@@ -173,6 +173,8 @@ def segmento_fotos(p, seg, eleccion, tramo, salida, alto=540, hueco_f=0):
         lista = os.path.join(tomas_dir, "tandas.txt")
         render.lista_concat(fragmentos, lista)
         cmd = ["-f", "concat", "-safe", "0", "-i", lista, *render.entrada_musica(tramo, total, que)]
-        partes = [render.cadena_musica(1, total, ganancia=render.ganancia_musica(tramo, total)),
-                  "[mus]" + render.limitador(total)]
+        off, mezcla = narracion.tramos(pl["fotos"], total), ["[mus]"]
+        partes = [render.cadena_musica(1, total, narracion.unir(map(narracion.rango_duck, off)), render.ganancia_musica(tramo, total))]
+        narracion.poner(cmd, partes, mezcla, off, 2)
+        partes.append(("".join(mezcla) + f"amix=inputs={len(mezcla)}:normalize=0:duration=first," if off else "[mus]") + render.limitador(total))
         render.audio_sobre_video(cmd, partes, salida, n_total, que, hueco_f)

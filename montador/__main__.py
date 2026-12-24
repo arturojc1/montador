@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 
-from . import (audio, banco, catalogo, color, edicion, elecciones, estudio, montaje, musica, optica, propuesta, proxies, proyecto, recuadro, render, rpc,
+from . import (audio, banco, catalogo, color, edicion, elecciones, estudio, montaje, musica, narracion, optica, propuesta, proxies, proyecto, recuadro, render, rpc,
                voces, titulos, velocidad)
 
 
@@ -564,6 +564,45 @@ def cmd_trozo_recuadro(args):
     _editar(args, lambda d: edicion.recuadro(d, args.refs, cambios=cambios or None, quitar=args.quitar))
 
 
+def _opciones_narracion(q):
+    """Las opciones de `trozo narracion` y `foto narracion`."""
+    q.add_argument("ref", metavar="REF")
+    q.add_argument("--archivo", metavar="A", help=f"un audio de la carpeta {narracion.CARPETA}/ del proyecto, o la ruta de otro (se copia ahí)")
+    q.add_argument("--desde", type=float, metavar="S", help="segundos desde que empieza el clip (0)")
+    q.add_argument("--entrada", type=float, metavar="S", help="desde qué segundo del audio (0)")
+    q.add_argument("--dura", type=float, metavar="S", help="cuánto suena (sin esto, hasta el final del audio)")
+    q.add_argument("--volumen", type=float, metavar="DB", help="de -30 a 0 dB (0)")
+    q.add_argument("--musica", type=int, choices=narracion.DUCKS_DB, help="cuánto baja la música debajo, en dB (-14)")
+    q.add_argument("--limpiar", choices=("on", "off"), help="quita ruido de fondo y golpes, y la iguala")
+    q.add_argument("--quitar", action="store_true", help="la quita del montaje; el audio se queda en su carpeta")
+
+
+def _narracion(args, editar):
+    cambios = {k: v for k, v in (("archivo", args.archivo), ("desde_s", args.desde), ("entrada_s", args.entrada), ("dura_s", args.dura), ("volumen_db", args.volumen),
+                                 ("duck_db", args.musica), ("limpiar", args.limpiar and args.limpiar == "on")) if v is not None}
+    if bool(cambios) == args.quitar:
+        raise edicion.ErrorEdicion("di qué audio poner (--archivo) o qué cambiarle, o --quitar")
+
+    def hacer(d):
+        a = cambios.get("archivo")
+        if a and (os.sep in a or not os.path.isfile(os.path.join(d, narracion.CARPETA, a))) and os.path.isfile(a):
+            try:
+                cambios["archivo"] = narracion.anadir(d, a)
+            except (ValueError, OSError) as x:
+                raise edicion.ErrorEdicion(str(x)) from None
+        return editar(d, cambios or None)
+    _editar(args, hacer)
+
+
+def cmd_trozo_narracion(args):
+    _narracion(args, lambda d, c: edicion.narracion(d, args.ref, cambios=c, quitar=args.quitar))
+
+
+def cmd_foto_narracion(args):
+    sid, archivos = _fotos_de_refs([args.ref])
+    _narracion(args, lambda d, c: edicion.foto_narracion(d, sid, archivos, cambios=c, quitar=args.quitar))
+
+
 def cmd_foto_titulo(args):
     sid, archivos = _fotos_de_refs(args.refs)
     _editar(args, lambda d: edicion.foto_titulo(d, sid, archivos, **_args_titulo(args)))
@@ -914,6 +953,9 @@ def construir_parser():
     q.add_argument("--dura", type=float, metavar="S", help="segundos que se ve (sin esto, hasta el final del clip)")
     q.add_argument("--quitar", action="store_true", help="quita el recuadro")
     q.set_defaults(func=cmd_trozo_recuadro)
+    q = comun(st.add_parser("narracion", help="una voz en off que empieza en el clip y puede seguir sobre los siguientes"))
+    _opciones_narracion(q)
+    q.set_defaults(func=cmd_trozo_narracion)
     q = comun(st.add_parser("frase", help="corregir lo que se dice en una frase (lo que sale en los subtítulos)"))
     q.add_argument("id", metavar="ID", help="el de la frase (`linea --json`, en `frases`)")
     q.add_argument("--texto", required=True, metavar="T", help="lo que se dice («»: el de la transcripción)")
@@ -978,6 +1020,9 @@ def construir_parser():
     q = comun(st.add_parser("titulo", help="un texto sobre la foto"))
     _opciones_titulo(q)
     q.set_defaults(func=cmd_foto_titulo)
+    q = comun(st.add_parser("narracion", help="una voz en off que empieza en la foto y puede seguir sobre las siguientes"))
+    _opciones_narracion(q)
+    q.set_defaults(func=cmd_foto_narracion)
     q = comun(st.add_parser("final", help="la foto del cierre"))
     q.add_argument("ref", metavar="REF")
     q.set_defaults(func=cmd_foto_final)
