@@ -6229,7 +6229,7 @@ class TestDistribucionLinea(unittest.TestCase):
         self.assertRegex(self.css, r"\.lin-pie\s*\{[^}]*max-height:\s*calc\(100vh - var\(--alto-cabeza, 0px\) - 206px\)")
 
     def test_ancho_minimo_y_transporte_estrecho(self):
-        self.assertRegex(self.css, r"body:has\(#p-linea:not\(\[hidden\]\)\)\s*\{\s*min-width:\s*1000px")
+        self.assertIn("body { min-width: 1000px; }", self.css)       # en todas las pestañas: el portátil deja 1153 px
         self.assertRegex(self.css, r"\.lin-controles\s*\{[^}]*minmax\(28px, 1fr\)")
         self.assertRegex(self.css, r"@container \(max-width: 480px\)\s*\{[^}]*\.lin-actual\s*\{\s*display:\s*none")
         self.assertRegex(self.css, r"\.lin-visor\s*\{[^}]*container-type:\s*inline-size")

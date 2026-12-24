@@ -413,10 +413,7 @@ function pintarPestanas() {
 }
 
 function textoSegmento(s) {
-  const partes = [s.titulo || s.id, s.tipo === "fotos" ? "fotos" : "clips"];
-  partes.push(s.cancion ? `«${s.cancion}»` : "sin canción");
-  partes.push(s.duracion_s != null ? seg(s.duracion_s) + (s.auto === false ? " (a mano)" : "") : "sin tramo");
-  return partes.join(" · ");
+  return [s.titulo || s.id, ...(!s.cancion ? ["sin canción"] : s.duracion_s == null ? ["sin tramo"] : [])].join(" · ");
 }
 
 function pintarSelectorSegmentos() {
@@ -4181,7 +4178,7 @@ function pintarMusica() {
   const c = cancionActual(), info = $("#mus-info");
   info.textContent = "";
   if (c) {
-    info.append(`${c.bpm ? num(c.bpm, 1) + " bpm" : "sin bpm"} · ${c.tiempos_compas} pulsos por compás`
+    info.append(`${c.tiempos_compas} pulsos por compás`
       + ` · ${c.estribillo_s == null ? "sin estribillo" : "estribillo en " + mmss(c.estribillo_s)}`);
   }
   const revisar = [];

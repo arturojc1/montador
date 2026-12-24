@@ -293,8 +293,7 @@ input[type=number] { width: 6.5em; font-variant-numeric: tabular-nums; }
 .botones { display: flex; gap: 8px; }
 
 /* ---------------------------------------------------------------- cabecera y pestañas */
-body { min-width: 1280px; }
-body:has(#p-linea:not([hidden])) { min-width: 1000px; }   /* la Línea se adapta: sin barra horizontal a 1440 con zoom 1,2 */
+body { min-width: 1000px; }   /* el portátil, con el texto del sistema al 130 %, deja 1153 px a la ventana maximizada */
 .cabeza {
   position: sticky; top: 0; z-index: 20; background: var(--papel); border-bottom: 1px solid var(--hilo-f);
   padding: 8px 16px;
@@ -309,7 +308,8 @@ body:has(#p-linea:not([hidden])) { min-width: 1000px; }   /* la Línea se adapta
 .pestanas button[aria-selected=true].sucio::after { color: var(--papel); }
 .selector-tema { margin-left: auto; flex: none; display: flex; align-items: center; gap: 6px; color: var(--suave); }
 .selector-tema[hidden] { display: none; }
-.seg-sel { display: flex; align-items: center; gap: 6px; flex: 0 1 44em; min-width: 14em; color: var(--suave); }
+.seg-sel { display: flex; align-items: center; gap: 6px; flex: 0 1 26em; min-width: 14em; color: var(--suave); }
+.barra .seg-sel { flex-basis: 38em; }        /* la canción, con su duración y sus bpm */
 .seg-sel[hidden] { display: none; }
 .seg-sel select { flex: 1 1 0; min-width: 0; color: var(--texto); }
 /* WebKitGTK cuenta el texto de las opciones como desbordamiento de la etiqueta (la página ganaba 34 px de barra horizontal a 1366) */
