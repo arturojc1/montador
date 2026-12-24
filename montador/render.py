@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 
-from . import audio, color, elecciones, encadenado, optica, titulos, velocidad
+from . import audio, color, elecciones, encadenado, optica, recuadro, titulos, velocidad
 
 FPS = 25
 DUCK_DB = -14.0
@@ -651,7 +651,7 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
     entrada = [*(["-threads", str(hilos["entrada"])] if hilos else []),
                "-ss", f"{c['entrada_s']:.3f}", "-t", f"{(leidos / FPS + 0.5) * v:.3f}", "-i", ruta]
     o = optica.limpio(c.get("optica") or {})
-    trf, desde = None, 0
+    trf, desde, borrar = None, 0, []
     if o.get("estabilizar"):
         # el mismo rango que mira la copia de la vista previa (optica.ventana), empezando a un número entero de fotogramas
         a, b = optica.ventana(c["entrada_s"], c["entrada_s"] + frames / FPS * v, v=v)
@@ -663,11 +663,16 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
     try:
         ancho = W if w / h >= HORIZONTAL_MIN else round(H * w / h)
         zoom, resto = zoom_de(c, frames, cola), sobre_imagen(c, frames, destino + ".ass")
-        cad = _cadena_video(0, w, h, leidos, W, H, c.get("corregir_luz"), c.get("realce_cara"),
-                            ([zoom] if zoom else []) + ([] if n_enc else resto), c.get("color"), optica.filtros_lente(o),
+        rec, efectos = c.get("recuadro"), ([zoom] if zoom else []) + ([] if n_enc else resto)
+        cad = _cadena_video(0, w, h, leidos, W, H, c.get("corregir_luz"), c.get("realce_cara"), [] if rec else efectos, c.get("color"), optica.filtros_lente(o),
                             optica.filtro_mover(o, trf, ancho, FPS) if trf else None, desde, ritmo)
         if n_enc:
             entrada = [*entrada, *entrada_cola(previa)]
+        if rec:
+            mas, grafo = _con_recuadro(c, 2 if n_enc else 1, frames, W, H, borrar)
+            entrada += mas
+            cad = f"{cad.removesuffix('[v0]')}[sin];{grafo};[con]{','.join(efectos or ['null'])}[v0]"
+        if n_enc:
             cad = con_cola(cad, 0, "1:v", n_enc, resto)
         ffmpeg([*entrada,
             "-filter_complex", cad, "-map", "[v0]", "-an", "-r", str(FPS),
@@ -675,8 +680,22 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
             *(["-threads", str(hilos["salida"])] if hilos else []),
             "-frames:v", str(todos), destino], f"{que}, toma {i + 1} ({c.get('archivo')})")
     finally:
-        if trf:
-            os.unlink(trf)
+        for f in [*borrar, *([trf] if trf else [])]:
+            os.unlink(f)
+
+
+def _con_recuadro(c, k, frames, W, H, borrar):
+    """(argumentos de entrada, grafo de [sin] a [con]) del recuadro de la toma `c`, con sus entradas desde la `k`."""
+    from . import fotos
+    r = c["recuadro"]
+    es_foto = r.get("tipo") == "foto"
+    w, h = dimensiones(r["ruta"])
+    o = fotos.orientacion_exif(r["ruta"]) if es_foto else 1
+    if o >= 5:
+        w, h = h, w
+    queda = None if es_foto or not r.get("duracion_s") else r["duracion_s"] - (r.get("entrada_s") or 0)
+    return recuadro.poner("sin", "con", k, r, r["ruta"], w / h, (0, 0, W, H), (0, frames / FPS, queda), borrar, FPS, recuadro.zoom_maximo(c),
+                          fotos.ROTACION.get(o, "") if es_foto else None)
 
 
 def _medir_movimiento(entrada, o, w, h, W, H, alto, ritmo):

@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 
-from . import (audio, banco, catalogo, color, edicion, elecciones, estudio, montaje, musica, optica, propuesta, proxies, proyecto, render, rpc,
+from . import (audio, banco, catalogo, color, edicion, elecciones, estudio, montaje, musica, optica, propuesta, proxies, proyecto, recuadro, render, rpc,
                voces, titulos, velocidad)
 
 
@@ -536,6 +536,14 @@ def cmd_trozo_titulo(args):
     _editar(args, lambda d: edicion.titulo(d, args.refs, **_args_titulo(args)))
 
 
+def cmd_trozo_recuadro(args):
+    cambios = {k: v for k, v in (("archivo", args.archivo), ("entrada_s", args.entrada), ("posicion", args.posicion), ("tam", args.tam), ("forma", args.forma),
+                                 ("borde", args.borde and args.borde == "on"), ("desde_s", args.desde), ("dura_s", args.dura)) if v is not None}
+    if bool(cambios) == args.quitar:
+        raise edicion.ErrorEdicion("di qué poner (--archivo) o qué cambiarle, o --quitar")
+    _editar(args, lambda d: edicion.recuadro(d, args.refs, cambios=cambios or None, quitar=args.quitar))
+
+
 def cmd_foto_titulo(args):
     sid, archivos = _fotos_de_refs(args.refs)
     _editar(args, lambda d: edicion.foto_titulo(d, sid, archivos, **_args_titulo(args)))
@@ -874,6 +882,18 @@ def construir_parser():
     q = comun(st.add_parser("titulo", help="un texto sobre la imagen del clip"))
     _opciones_titulo(q)
     q.set_defaults(func=cmd_trozo_titulo)
+    q = comun(st.add_parser("recuadro", help="otro vídeo o una foto en pequeño sobre la imagen del clip"))
+    q.add_argument("refs", nargs="+", metavar="REF")
+    q.add_argument("--archivo", metavar="A", help="el vídeo o la foto, como sale en el catálogo")
+    q.add_argument("--entrada", type=float, metavar="S", help="desde qué segundo se enseña, si es un vídeo (0)")
+    q.add_argument("--posicion", choices=tuple(titulos.POSICIONES), help=f"({recuadro.POSICION})")
+    q.add_argument("--tam", type=float, metavar="PCT", help=f"de {recuadro.TAM_MIN} a {recuadro.TAM_MAX} %% del cuadro ({recuadro.TAM})")
+    q.add_argument("--forma", choices=recuadro.FORMAS)
+    q.add_argument("--borde", choices=("on", "off"), help="el borde blanco (on)")
+    q.add_argument("--desde", type=float, metavar="S", help="segundos desde que empieza el clip (0)")
+    q.add_argument("--dura", type=float, metavar="S", help="segundos que se ve (sin esto, hasta el final del clip)")
+    q.add_argument("--quitar", action="store_true", help="quita el recuadro")
+    q.set_defaults(func=cmd_trozo_recuadro)
     q = comun(st.add_parser("frase", help="corregir lo que se dice en una frase (lo que sale en los subtítulos)"))
     q.add_argument("id", metavar="ID", help="el de la frase (`linea --json`, en `frases`)")
     q.add_argument("--texto", required=True, metavar="T", help="lo que se dice («»: el de la transcripción)")

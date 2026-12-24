@@ -138,6 +138,11 @@ def _edl_clips(d, seg, entradas):
                 toma[k] = e[k]
         if not toma["ruta"] or not os.path.isfile(toma["ruta"]):
             raise ValueError(f"no encuentro el vídeo {toma['ruta'] or t['archivo']}")
+        if toma.get("recuadro"):
+            r = idx.get(toma["recuadro"]["archivo"]) or {}
+            if not r.get("ruta") or not os.path.isfile(r["ruta"]):
+                raise ValueError(f"{t['archivo']}: no encuentro lo que va en su recuadro, {r.get('ruta') or toma['recuadro']['archivo']}")
+            toma["recuadro"] = dict(toma["recuadro"], ruta=r["ruta"], tipo=r.get("tipo"), duracion_s=r.get("duracion_s"))
         tomas.append(toma)
     return tramo, {"tomas": tomas, "avisos": r["avisos"], "apertura_s": r.get("apertura_s", 0.0)}
 
@@ -213,6 +218,7 @@ def preparar(d, p=None, solo=None):
 def _fuentes(x):
     rutas = [x["tramo"]["ruta"]]
     rutas += [c["ruta"] for c in x["edl"].get("tomas", [])]
+    rutas += sorted({c["recuadro"]["ruta"] for c in x["edl"].get("tomas", []) if c.get("recuadro")})
     rutas += [f["ruta"] for f in x["edl"].get("fotos", []) if x["edl"]["tipo"] == "fotos"]
     rutas += sorted({t["color"]["lut_ruta"] for k in ("tomas", "fotos") for t in x["edl"].get(k, []) if (t.get("color") or {}).get("lut_ruta")})
     res = {}

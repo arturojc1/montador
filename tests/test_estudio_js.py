@@ -5131,7 +5131,7 @@ class TestInspector(unittest.TestCase):
         self.assertEqual(s["etq"], ["Entrada", "Salida", "Duración", "En el montaje", "Con voz",
                                     "Sonido del clip", "Velocidad", "Ritmo", "Zoom", "Entra desde negro", "Sale a negro", "Estado", "Ancla", "Posición", "Comentario"])
         # Sonido del clip, Zoom, Estado y Ancla; y los dos fundidos de imagen: ni volumen, fundidos de sonido ni música
-        self.assertEqual((s["rangos"], s["selects"]), (2, 5))
+        self.assertEqual((s["rangos"], s["selects"]), (2, 6))
         self.assertEqual(s["nota"], ["Este clip no lleva sonido"])
         self.assertEqual(self.r["apertura_suena"], [True, True])       # la apertura suena aunque no sea «voz»
         self.assertEqual(self.r["con_sonido"], [True, True, True, 0])

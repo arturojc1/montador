@@ -141,6 +141,7 @@ function textoCambio(campo, antes, despues) {
     case "color": return despues ? `color: ${textoColor(despues)}` : "sin corrección de color";
     case "audio": return despues ? `sonido corregido: ${textoSonido(despues)}` : "sin corrección de sonido";
     case "velocidad": return despues ? `a velocidad ${textoVelocidad(despues)}` : "a velocidad normal";
+    case "recuadro": return despues ? `${nombreSinExt(despues.archivo)} en un recuadro` : "sin recuadro";
     case "rampa": return despues ? `ritmo: ${RAMPAS[despues.forma][2].toLowerCase()} al ${numeroComa(despues.cantidad == null ? CANTIDAD_RAMPA : despues.cantidad, 0)} %` : "a ritmo constante";
     case "optica": return despues ? [despues.estabilizar && `estabilizado al ${numeroComa(despues.estabilizar, 0)} %`,
       despues.lente && `ojo de pez corregido al ${numeroComa(despues.lente, 0)} %`].filter(Boolean).join(", ") : "sin estabilizar ni corregir el objetivo";
@@ -271,7 +272,7 @@ const VERBOS_ORDEN = {
   "trozo mover": "Moviendo", "trozo dividir": "Dividiendo", "trozo ancla": "Anclando", "trozo comentario": "Comentando",
   "trozo volumen": "Ajustando el volumen de", "trozo duck": "Ajustando la música bajo", "trozo fundidos": "Ajustando los fundidos de",
   "trozo sonido": "Ajustando el sonido de", "trozo zoom": "Ajustando el zoom de", "trozo fundido-imagen": "Ajustando los fundidos de imagen de",
-  "trozo color": "Corrigiendo el color de", "foto color": "Corrigiendo el color de", "trozo audio": "Corrigiendo el sonido de", "trozo optica": "Estabilizando", "trozo velocidad": "Cambiando la velocidad de", "trozo rampa": "Cambiando el ritmo de",
+  "trozo color": "Corrigiendo el color de", "foto color": "Corrigiendo el color de", "trozo audio": "Corrigiendo el sonido de", "trozo optica": "Estabilizando", "trozo velocidad": "Cambiando la velocidad de", "trozo rampa": "Cambiando el ritmo de", "trozo recuadro": "Poniendo un recuadro sobre",
   "trozo titulo": "Escribiendo sobre", "foto titulo": "Escribiendo sobre", "trozo frase": "Corrigiendo la frase",
   "trozo deslizar": "Buscando otro momento de", "trozo rodar": "Moviendo el corte de",
   "foto zoom": "Ajustando el zoom de", "foto fundido-imagen": "Ajustando los fundidos de imagen de",

@@ -14,7 +14,7 @@ import tempfile
 import threading
 import time
 
-from . import audio, color, elecciones, encadenado, optica, proxies, render, velocidad
+from . import audio, catalogo, color, elecciones, encadenado, optica, proxies, recuadro, render, velocidad
 
 VERSION = 3
 MAX_CAUDAL = "4M"         # tope de las copias: el grano no se comprime, y sin tope cuesta el quíntuple de reproducir
@@ -91,10 +91,47 @@ def _encadenado(d, e, toma, previo, ligero):
                            "cola": copia["rel"] if copia else _huella(d, origen, None)}}
 
 
+_CATALOGO = {}
+
+
+def _del_catalogo(d, archivo):
+    """La entrada de `archivo`; el catálogo solo se relee si cambia."""
+    ruta = os.path.join(d, "catalogo.json")
+    try:
+        st = os.stat(ruta)
+    except OSError:
+        return None
+    clave = (os.path.abspath(ruta), st.st_mtime_ns, st.st_size)
+    if _CATALOGO.get("clave") != clave:
+        _CATALOGO.update(clave=clave, indice=elecciones.indice(catalogo.cargar(d)))
+    return _CATALOGO["indice"].get(archivo)
+
+
+def _recuadro(d, toma, ligero):
+    """Lo que define el recuadro de la toma, {recuadro: {...}}; {} si no lleva, o si lo que enseña no está o no tiene proxy."""
+    r = recuadro.limpio(toma.get("recuadro"))
+    e = _del_catalogo(d, r["archivo"]) if r else None
+    if not e:
+        return {}
+    if e.get("tipo") == "foto":
+        # la huella es la del original: su vista se hace al preparar la copia
+        if not e.get("ruta") or not os.path.isfile(e["ruta"]):
+            return {}
+        origen, st = os.path.join("vistas", f"{e['id']}.jpg"), os.stat(e["ruta"])
+        h = [st.st_size, st.st_mtime_ns]
+    else:
+        origen = _origen(d, e, ligero)
+        if not origen:
+            return {}
+        h = _huella(d, origen, None)
+    return {"recuadro": {"r": r, "origen": origen, "huella": h, "entrada_s": toma["entrada_s"], "salida_s": toma["salida_s"],
+                         "zoom": round(recuadro.zoom_maximo(toma), 4)}}
+
+
 def plan(d, e, toma, ligero=False, previo=None):
     """{rel, desde_s, hasta_s, origen, correccion} de la copia corregida de la toma, exista o no; None si la toma no tiene
     correcciones o el clip no tiene proxy. `previo`: (clip, toma) de la anterior, por si se funde con ella."""
-    cor = {**_correccion(toma), **(_encadenado(d, e, toma, previo, ligero) if e else {})}
+    cor = {**_correccion(toma), **_recuadro(d, toma, ligero), **(_encadenado(d, e, toma, previo, ligero) if e else {})}
     origen = _origen(d, e, ligero) if cor and e else None
     if not origen:
         return None
@@ -176,9 +213,14 @@ def hacer(d, e, toma, ligero=False, previo=None):
             trf = []
             try:
                 vf, af = _filtros_video(d, e, cor, p["desde_s"], entrada, es_ligero, trf), velocidad.filtros_audio(cor.get("velocidad", 1)) + audio.filtros(cor.get("audio"))
-                if cola:
-                    grafo = _con_cola(vf, enc, (enc["entrada_s"] - p["desde_s"]) / cor.get("velocidad", 1), cola[1], es_ligero)
-                    imagen = [*cola[0], "-filter_complex", grafo, "-map", "[v]"]
+                if cola or cor.get("recuadro"):
+                    v, grafo, mas = cor.get("velocidad", 1), [f"[0:v:0]{','.join([*vf, f'fps={render.FPS}'])},setsar=1[p]"], []
+                    if cor.get("recuadro"):
+                        mas, g = _con_recuadro(d, e, cor["recuadro"], 2 if cola else 1, p["desde_s"], v, es_ligero, trf)
+                        grafo.append(g)
+                    if cola:
+                        grafo.append(_con_cola("q" if mas else "p", enc, (enc["entrada_s"] - p["desde_s"]) / v, cola[1], es_ligero))
+                    imagen = [*(cola[0] if cola else []), *mas, "-filter_complex", ";".join(grafo), "-map", "[v]" if cola else "[q]"]
                 else:
                     imagen = ["-map", "0:v:0", *(["-vf", ",".join(vf)] if vf else [])]
                 _ffmpeg(destino, ["-threads", "2", *entrada, *imagen, "-map", "0:a:0?", *(["-af", ",".join(af)] if af else []),
@@ -203,15 +245,33 @@ def _entrada_cola(d, enc, ep, p, ligero):
              "-i", os.path.join(d, copia["ruta"] if copia else _origen(d, ep, ligero))], antes)
 
 
-def _con_cola(vf, enc, desde_s, antes, ligero):
-    """El grafo de la copia de una toma que se funde con la anterior: sus filtros `vf` y, desde su entrada, la cola encima."""
+def _con_recuadro(d, e, rec, k, desde_s, v, ligero, borrar):
+    """(argumentos de entrada, grafo de [p] a [q]) del recuadro de una copia que empieza en el segundo `desde_s` del clip `e`."""
+    r = rec["r"]
+    W, H = (proxies.LIGERO_W, proxies.LIGERO_H) if ligero else (PROXY_W, PROXY_H)
+    w, h = W / _llena(e), H / _llena(e)              # lo que se verá del proxy cuando la página llene el cuadro con él
+    er = _del_catalogo(d, r["archivo"])
+    ruta, recorte, queda = os.path.join(d, rec["origen"]), "", None
+    if er.get("tipo") == "foto":
+        a, b = render.dimensiones(ruta)
+    else:
+        rw, rh = (proxies.LIGERO_W, proxies.LIGERO_H) if ligero and rec["origen"] == proxies.ruta_ligero(d, er) else (PROXY_W, PROXY_H)
+        a, b, _ = _marco(er, rw, rh)
+        recorte = f"crop={a}:{b}," if (a, b) != (rw, rh) else ""
+        queda = er["duracion_s"] - (r.get("entrada_s") or 0) if er.get("duracion_s") else None
+    return recuadro.poner("p", "q", k, r, ruta, a / b, ((W - w) / 2, (H - h) / 2, w, h),
+                          ((rec["entrada_s"] - desde_s) / v, (rec["salida_s"] - rec["entrada_s"]) / v, queda), borrar, render.FPS, rec["zoom"],
+                          "" if er.get("tipo") == "foto" else None, recorte)
+
+
+def _con_cola(base, enc, desde_s, antes, ligero):
+    """El grafo de la copia de una toma que se funde con la anterior: la cola encima de [base] desde su entrada, en [v]."""
     W, H = (proxies.LIGERO_W, proxies.LIGERO_H) if ligero else (PROXY_W, PROXY_H)
     n = max(1, int(enc["s"] * render.FPS + 0.5))
     w, h = (round(x * enc["escala"] / 2) * 2 for x in (W, H))
-    return (f"[0:v:0]{','.join([*vf, f'fps={render.FPS}'])},setsar=1[p];"
-            f"[1:v:0]fps={render.FPS},tpad=stop_mode=clone:stop_duration=2,trim=start_frame={antes}:end_frame={antes + n},setpts=PTS-STARTPTS,"
+    return (f"[1:v:0]fps={render.FPS},tpad=stop_mode=clone:stop_duration=2,trim=start_frame={antes}:end_frame={antes + n},setpts=PTS-STARTPTS,"
             f"scale={w}:{h},crop={min(w, W)}:{min(h, H)},pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
-            f"{',lutyuv=y=16:u=128:v=128' if enc['negro'] else ''}[c];" + encadenado.mezcla("p", "c", n, desde_s) + "[v]")
+            f"{',lutyuv=y=16:u=128:v=128' if enc['negro'] else ''}[c];" + encadenado.mezcla(base, "c", n, desde_s) + "[v]")
 
 
 def _filtros_video(d, e, cor, desde_s, entrada, ligero, borrar):

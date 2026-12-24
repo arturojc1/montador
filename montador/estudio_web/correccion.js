@@ -36,7 +36,9 @@ function corPeticion(x) {
   if (d.optica) p.optica = d.optica;
   if (d.velocidad) p.velocidad = d.velocidad;
   if (d.rampa) p.rampa = d.rampa;
-  if (d.previo) Object.assign(p, { previo: d.previo, encadenado_s: d.encadenado_s, zoom: d.zoom, zoom_pct: d.zoom_pct });
+  if (d.recuadro) p.recuadro = d.recuadro;
+  if (d.previo) Object.assign(p, { previo: d.previo, encadenado_s: d.encadenado_s });
+  if (d.previo || d.recuadro) Object.assign(p, { zoom: d.zoom, zoom_pct: d.zoom_pct });
   return p;
 }
 
@@ -91,7 +93,7 @@ function corAlPintar(x, t) {
   if (L.jugando) { if (!c.hidden) c.hidden = true; COR.visto = null; if (COR.gotas) corSoltarGotas(); return; }
   const d = x && insDe(x), hay = x && (x.tipo === "foto" ? d.id : d.proxy);
   const seg_ = hay && x.tipo !== "foto" ? Math.round(segundoVisto(x, t) * 1000) / 1000 : null;
-  COR.visto = hay ? { x, t: seg_, id: `${d.archivo}@${seg_}` } : null;
+  COR.visto = hay ? { x, t: seg_, linea: t, id: `${d.archivo}@${seg_}` } : null;
   corPedirPintado();
 }
 
@@ -113,7 +115,7 @@ function corHaceFalta(x) {
   if (corAlDia(x)) return false;
   const e = corDelante(x);
   const d = insDe(x);
-  return tieneColor(d.color) || !!(d.color && d.color.vineta) || !!(d.optica && d.optica.lente) || !!(e && (e.dataset.src || "").includes("corregidos/"));
+  return !!d.recuadro || tieneColor(d.color) || !!(d.color && d.color.vineta) || !!(d.optica && d.optica.lente) || !!(e && (e.dataset.src || "").includes("corregidos/"));
 }
 
 function corScope() { return document.getElementById("cor-scope"); }
@@ -136,6 +138,7 @@ function corPintar() {
   if (tapar) {
     if (c.width !== ent.width || c.height !== ent.height) { c.width = ent.width; c.height = ent.height; }
     c.getContext("2d").putImageData(sal, 0, 0);
+    if (!COR.sinCorregir && !corVerDe(v.x) && typeof recDibujar === "function") recDibujar(c, v.x, v.linea);
     const e = corDelante(v.x);
     c.style.transform = e ? e.style.transform : "";
     c.hidden = false;
@@ -244,7 +247,7 @@ function corLocal(campo, refs, cambios) {
     if (Object.keys(c).length) d[campo] = c; else delete d[campo];
     // la copia que hubiera ya no vale; la nueva se pide cuando esté guardado
     if (x.tipo === "foto") { delete d.corregida; d.local = true; }
-    else if (d.color || d.audio || d.optica || d.velocidad || d.rampa || d.previo) d.corregido = { normal: null, ligera: null, desde_s: 0, local: true };
+    else if (d.color || d.audio || d.optica || d.velocidad || d.rampa || d.recuadro || d.previo) d.corregido = { normal: null, ligera: null, desde_s: 0, local: true };
     else delete d.corregido;
   }
   if (!L.jugando) pintarLinea();

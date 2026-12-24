@@ -9,7 +9,7 @@ Operaciones (op: args):
   linea: {}                    vista_foto: {fid} -> {"ruta": "vistas/<fid>.jpg"} (relativa al proyecto)
   picos: {audio: "audio/<f>.mp3"} -> {"picos": "audio/<f>.picos"} (los genera si faltan; ver picos.py)
   fotograma: {archivo, t_s?} -> {imagen: "data:image/jpeg;base64,…"}   (sin corregir; de un vídeo, en t_s del clip)
-  corregir: {archivo, entrada_s, salida_s, color?, audio?, optica?, velocidad?, rampa?, ligero?} -> {ruta, desde_s}   (la copia corregida; ver corregidos.py)
+  corregir: {archivo, entrada_s, salida_s, color?, audio?, optica?, velocidad?, rampa?, recuadro?, ligero?} -> {ruta, desde_s}   (la copia corregida; ver corregidos.py)
   titulo: {titulo} -> {imagen: "data:image/png;base64,…"}   (el texto sobre la imagen, transparente; ver titulos.py)
   luts: {} -> {luts: [nombre]}; lut: {nombre} -> {nombre, tabla}; lut_anadir: {nombre, texto} -> {nombre, luts}   (LUT .cube del proyecto)
             {archivo, color} -> {ruta}   (de una foto)
@@ -411,6 +411,15 @@ class Api:
         celdas = self._celdas() if tipo == "foto" else {}
         return [self._ficha(e, idx, celdas) for e in propuesta.material(seg, entradas, tipo)]
 
+    def api_archivos(self):
+        """Todos los vídeos y fotos del proyecto, por fecha, para elegir qué se pone en un recuadro. Un vídeo sin proxy no se puede enseñar."""
+        entradas = catalogo.cargar(self.d)
+        idx = elecciones.indice(entradas)
+        return {"archivos": [{"archivo": elecciones.clave(e, idx), "id": e.get("id"), "tipo": e["tipo"], "dia": e.get("dia"), "duracion_s": e.get("duracion_s"),
+                              "descripcion": e.get("descripcion", ""), "proxy": elecciones._proxy(self.d, e) if e["tipo"] == "video" else None,
+                              "aspecto": proxies.aspecto(e)}
+                             for e in sorted(entradas, key=lambda e: e.get("fecha") or "") if e.get("tipo") in ("video", "foto")]}
+
     def api_material(self, sid):
         """El cajón de material: los vídeos del segmento por orden de grabación, cada uno con sus trozos del estudio
         como `rangos` [{ref, entrada_s, salida_s, estado, voz, tras (None, "inicio" o {archivo, entrada_s}), comentario}] (vacío si no tiene ninguno). Barato: no compone nada.
@@ -587,14 +596,13 @@ class Api:
                     for i_, tm in enumerate(r["tomas"]):
                         c = idx.get(tm["archivo"]) or {}
                         antes = encadenado.anterior(r["tomas"][i_ - 1]) if i_ and encadenado.de(tm) else None
-                        w, h = proxies.dimensiones(c)
                         x["tomas"].append({**SONIDO_POR_DEFECTO, **EFECTOS_POR_DEFECTO, **tm,
                                            "sonido": elecciones.sonido_de(tm), "proxy": elecciones._proxy(self.d, c),
                                            "proxy_ligero": proxies.ruta_ligero(self.d, c) if c else None,
                                            **({"previo": antes} if antes else {}),
                                            **({"corregido": corregidos.estado(self.d, c, tm, antes and (idx.get(antes["archivo"]), antes))}
-                                              if c and (antes or tm.get("color") or tm.get("audio") or tm.get("optica") or tm.get("velocidad") or tm.get("rampa")) else {}),
-                                           "aspecto": (w / h if w and h else None), "hoja": self._hoja(c),
+                                              if c and (antes or tm.get("color") or tm.get("audio") or tm.get("optica") or tm.get("velocidad") or tm.get("rampa") or tm.get("recuadro")) else {}),
+                                           "aspecto": proxies.aspecto(c), "hoja": self._hoja(c),
                                            "duracion_clip_s": c.get("duracion_s"),
                                            **({"rotulos": subs} if (subs := subtitulos.de_toma(tm)) else {}),
                                            "descripcion": c.get("descripcion", "")})
@@ -681,10 +689,13 @@ class Api:
             else:
                 if not (_num(a.get("entrada_s")) and _num(a.get("salida_s")) and 0 <= a["entrada_s"] < a["salida_s"]):
                     raise ErrorApi("entrada_s y salida_s deben ser el rango de la toma")
-                t.update({k: a[k] for k in ("encadenado_s", "zoom", "zoom_pct") if a.get(k)})
+                t.update({k: a[k] for k in ("encadenado_s", "zoom", "zoom_pct", "recuadro") if a.get(k)})
                 previo = self._previo(a["previo"]) if a.get("previo") and encadenado.de(t) else None
-                if malo := elecciones._imagen_invalida(t):
+                if malo := elecciones._sonido_invalido(t):
                     raise ErrorApi(malo)
+                for x in (t, previo[1] if previo else {}):          # la vista de la foto de un recuadro se hace la primera vez
+                    if x.get("recuadro") and (f := self._del_catalogo(x["recuadro"]["archivo"])).get("tipo") == "foto":
+                        self.vista_foto(f["id"])
                 r = corregidos.hacer(self.d, e, dict(t, entrada_s=a["entrada_s"], salida_s=a["salida_s"]), bool(a.get("ligero")), previo)
         except (RuntimeError, OSError, ValueError) as x:
             raise ErrorApi(f"no se pudo preparar la copia corregida: {x}", 422) from None
@@ -988,6 +999,8 @@ class Api:
             r = edicion.fundido_imagen(self.d, refs, entrada_s=a.get("entrada_s"), salida_s=a.get("salida_s"), encadenado_s=a.get("encadenado_s"))
         elif accion == "color":
             r = edicion.color(self.d, refs, **self._args_color(a))
+        elif accion == "recuadro":
+            r = edicion.recuadro(self.d, refs, cambios=a.get("cambios"), quitar=bool(a.get("quitar")))
         elif accion == "titulo":
             r = edicion.titulo(self.d, refs, cambios=a.get("cambios"), quitar=bool(a.get("quitar")))
         elif accion == "frase":
@@ -1217,6 +1230,8 @@ class Api:
             return 200, self.api_segmento(a.get("sid"))
         if op == "catalogo":
             return 200, self.api_catalogo(a.get("sid"))
+        if op == "archivos":
+            return 200, self.api_archivos()
         if op == "material":
             return 200, self.api_material(a.get("sid"))
         if op == "fotos":
