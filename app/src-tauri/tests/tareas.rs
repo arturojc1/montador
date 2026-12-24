@@ -429,6 +429,7 @@ fn op(perfil: &str, alcance: &str, extras: &[&str]) -> OpcionesExportar {
         desde: None,
         hasta: None,
         extras: extras.iter().map(|s| s.to_string()).collect(),
+        volumen: None,
     }
 }
 
@@ -498,6 +499,27 @@ fn extras_coinciden_con_montaje_py() {
     a.sort();
     b.sort();
     assert_eq!(a, b);
+}
+
+#[test]
+fn volumen_de_la_final() {
+    let py = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../montador/montaje.py")).unwrap();
+    let l = py.lines().find(|l| l.starts_with("VOLUMENES = {")).unwrap();
+    for v in tareas::VOLUMENES {
+        assert!(l.contains(&format!("\"{v}\":")), "{v}");
+    }
+    assert_eq!(l.matches(':').count(), tareas::VOLUMENES.len());
+    let con = |v: &str| OpcionesExportar { volumen: Some(v.into()), ..op("1080", "todo", &["subtitulos"]) };
+    let orden = |o: &OpcionesExportar| tareas::orden_tarea_con(std::path::Path::new("/m"), "final", Some(o), None).unwrap().join(" ");
+    assert!(orden(&con("youtube")).ends_with("--extras subtitulos --volumen youtube --progreso"));
+    assert_eq!(orden(&con("normal")), orden(&op("1080", "todo", &["subtitulos"])));
+    assert!(tareas::validar_opciones(&con("tv")).is_ok());
+    assert!(tareas::validar_opciones(&con("--x")).is_err());
+    assert!(tareas::texto_confirmacion_final("P", false, Some(&con("youtube"))).contains(", con volumen para YouTube y subtítulos, en"));
+    assert_eq!(tareas::texto_de_tarea("final", Some(&con("tv"))), "Exportación 1080p · todo el montaje · volumen para televisión · subtítulos");
+    // una página de antes no lo manda
+    let o: OpcionesExportar = serde_json::from_str(r#"{"perfil":"4k","alcance":"todo","extras":[]}"#).unwrap();
+    assert!(o.volumen.is_none());
 }
 
 #[test]

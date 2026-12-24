@@ -30,6 +30,7 @@ CAMPOS_FRASE = ("id", "entrada", "archivo", "ruta", "dia", "fecha", "inicio_s", 
 # Se conservan al regenerar como cualquier campo añadido; con los límites, inicio_s/fin_s pasan a ser los del autor.
 ESTADOS_FRASE = ("propuesta", "elegida", "descartada")
 INICIO_AUTOR, FIN_AUTOR = "inicio_autor_s", "fin_autor_s"
+TEXTO_AUTOR = "texto_autor"             # lo que se dice, corregido a mano (los subtítulos)
 # Troceado de segmentos largos
 FIN_FRASE = (".", "!", "?", "…")
 PAUSA_S = 0.5
@@ -383,10 +384,12 @@ def guardar_frases(d, lista):
 
 
 def aplicar_limites_del_autor(f):
-    """Si el autor retocó los límites de la frase (inicio_autor_s/fin_autor_s), pasan a inicio_s/fin_s."""
+    """Si el autor retocó los límites de la frase (inicio_autor_s/fin_autor_s) o su texto (texto_autor), pasan a los que valen."""
     a, b = f.get(INICIO_AUTOR), f.get(FIN_AUTOR)
     if all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in (a, b)) and a < b:
         f["inicio_s"], f["fin_s"] = a, b
+    if isinstance(f.get(TEXTO_AUTOR), str):
+        f["texto"] = f[TEXTO_AUTOR]
     return f
 
 

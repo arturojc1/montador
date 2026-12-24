@@ -52,9 +52,9 @@ function limitesRecorte(item, anclar = "inicio") {
   let max_s = Infinity;
   if (anclar === "fin") {
     const fin = tm.trozo_salida_s != null ? tm.trozo_salida_s : tm.salida_s;   // el final del trozo, no el de la toma centrada
-    if (fin != null) max_s = fin;
+    if (fin != null) max_s = fin / velDe(tm);
   } else if (tm.duracion_clip_s) {
-    max_s = tm.duracion_clip_s - (tm.trozo_entrada_s != null ? tm.trozo_entrada_s : tm.entrada_s);
+    max_s = (tm.duracion_clip_s - (tm.trozo_entrada_s != null ? tm.trozo_entrada_s : tm.entrada_s)) / velDe(tm);
   }
   return { min_s, max_s: Math.max(max_s, min_s) };
 }
@@ -172,7 +172,8 @@ function edicionPulsar(ev, clip) {
   const base = { item: x, x0: ev.clientX, y0: ev.clientY || 0, activo: false, ultimo: ev, pointerId: ev.pointerId };
   const asa = ev.target && typeof ev.target.closest === "function" ? ev.target.closest(".tl-asa") : null;
   if (x.tipo === "video" && asa && anchoAsa(x_(x.fin) - x_(x.ini)) > 0 && asa.dataset && (asa.dataset.lado === "izq" || asa.dataset.lado === "der")) {
-    EDL.gesto = { ...base, tipo: "borde", lado: asa.dataset.lado };
+    const par = L.herramienta === "recorte" ? parDelCorte(x, asa.dataset.lado) : null;
+    EDL.gesto = par ? { ...base, tipo: "rodar", par } : { ...base, tipo: "borde", lado: asa.dataset.lado };
     return { borde: true };
   }
   if (L.herramienta === "cuchilla") {                                  // un clic corta: no elige ni mueve el cabezal (el asa de arriba sigue recortando)
@@ -181,9 +182,9 @@ function edicionPulsar(ev, clip) {
     return { cuchilla: true };
   }
   if (ev.ctrlKey || ev.metaKey || ev.shiftKey) return null;           // Ctrl y Mayús son para elegir
-  if (L.herramienta === "recorte" && x.tipo === "video") {            // todo el clip es borde: la mitad izquierda recorta la entrada
-    const t = (ev.clientX - origenLienzo()) / L.pps;                  // (una sola medida, al pulsar)
-    EDL.gesto = { ...base, tipo: "borde", lado: t < (x.ini + x.fin) / 2 ? "izq" : "der" };
+  if (L.herramienta === "recorte" && x.tipo === "video") {            // un tercio para cada borde y el del centro desliza el contenido
+    const f = ((ev.clientX - origenLienzo()) / L.pps - x.ini) / (x.fin - x.ini);       // (una sola medida, al pulsar)
+    EDL.gesto = f >= 1 / 3 && f <= 2 / 3 ? { ...base, tipo: "deslizar" } : { ...base, tipo: "borde", lado: f < 0.5 ? "izq" : "der" };
     return { borde: true };
   }
   const elegidos = L.seleccion.has(x.clave) ? itemsSeleccionados() : [];
@@ -202,7 +203,7 @@ function edicionMover(ev) {
     return false;
   }
   if (!g.activo) {
-    if (Math.hypot(ev.clientX - g.x0, (ev.clientY || 0) - g.y0) < EDL.UMBRAL_PX) return g.tipo === "borde";
+    if (Math.hypot(ev.clientX - g.x0, (ev.clientY || 0) - g.y0) < EDL.UMBRAL_PX) return g.tipo !== "mover";
     g.activo = true;
     L.arrastrando = false;                  // ya no es un scrub
     arrancarFantasma(g);
@@ -232,13 +233,17 @@ function arrancarFantasma(g) {
   if (g.tipo === "borde") {
     g.dur0 = g.item.fin - g.item.ini;
     g.tabla = tablaRecorte(g.item, g.lado === "der" ? "inicio" : "fin");
+  } else if (g.tipo === "rodar") {
+    g.cortes = cortesPosibles(g.par);
+  } else if (g.tipo === "deslizar") {
+    prepararDeslizar(g);
   } else {
     g.huecos = huecosDe(g);
     g.ancho = Math.max(g.mueven.reduce((a, i) => a + x_(i.fin - i.ini), 0), 1);
     g.etiquetaMover = g.mueven.length > 1 ? `${g.mueven.length} clips` : "";
   }
   if (g.tipo === "mover") for (const i of g.mueven) { const b = claseClip(i.clave); if (b) b.classList.add("arrastrado"); }
-  fijarCursor(g.tipo === "borde" ? "ew-resize" : "grabbing");
+  fijarCursor(g.tipo === "borde" ? "ew-resize" : g.tipo === "rodar" ? "col-resize" : "grabbing");
 }
 
 function fijarCursor(c) {
@@ -255,8 +260,80 @@ function quitarFantasma(g) {
   EDL.capa = null;
   if (g && g.tipo === "mover") for (const i of g.mueven) { const b = claseClip(i.clave); if (b) b.classList.remove("arrastrado"); }
   $("#tl-scroll").style.cursor = "";
+  if (g && g.tipo === "deslizar") acabarDeslizar(g);
   if (g && g.sc && g.alScroll) g.sc.removeEventListener("scroll", g.alScroll);
 }
+
+// --- mover el corte entre dos clips (roll) y deslizar el contenido (slip), con la herramienta Recorte -------------------
+
+/** Los dos clips seguidos del corte que hay en el borde `lado` de `x`, o null si ahí no hay otro clip que pueda ceder. */
+function parDelCorte(x, lado) {
+  const k = L.items.indexOf(x), otro = L.items[lado === "izq" ? k - 1 : k + 1];
+  const vale = i => i && i.tipo === "video" && i.seg === x.seg && i.toma.ancla !== "apertura" && i.toma.compases > 0;
+  return vale(x) && vale(otro) && compasInicio(x) >= 0 ? (lado === "izq" ? [otro, x] : [x, otro]) : null;
+}
+
+/** Los sitios a los que puede ir el corte: [{n, t}], `n` compases desde donde está y `t` en la Línea. Cada clip se queda con un
+ * compás al menos, y ninguno pide más vídeo del que hay. */
+function cortesPosibles([a, b]) {
+  const g = tramoDeCompases(a.seg), k = compasInicio(b), ta = a.toma, tb = b.toma, res = [];
+  for (let n = 1 - ta.compases; n <= tb.compases - 1; n++) {
+    const t = b.ini + tCompasDe(g, k + n) - tCompasDe(g, k);
+    if (n > 0 && ta.duracion_clip_s && ta.entrada_s + (t - a.ini) * velDe(ta) > ta.duracion_clip_s + 1e-6) continue;
+    if (n < 0 && tb.salida_s - (b.fin - t) * velDe(tb) < -1e-6) continue;
+    res.push({ n, t });
+  }
+  return res;
+}
+
+function corteDe(g, ev) {
+  const t = g.par[1].ini + (ev.clientX - g.x0) / L.pps;
+  return g.cortes.reduce((m, c) => Math.abs(c.t - t) < Math.abs(m.t - t) ? c : m);
+}
+
+/** Para ver qué se elige al deslizar, el vídeo de detrás se carga con el clip entero (la copia corregida es solo un trozo) y pasa
+ * delante cuando tiene imagen: el de delante no se toca. */
+function prepararDeslizar(g) {
+  const tm = g.item.toma, ent = tm.trozo_entrada_s != null ? tm.trozo_entrada_s : tm.entrada_s,
+    sal = tm.trozo_salida_s != null ? tm.trozo_salida_s : tm.salida_s;
+  g.min = -ent; g.max = tm.duracion_clip_s ? Math.max(tm.duracion_clip_s - sal, 0) : 0;
+  if (L.jugando) pausarLinea();
+  const t = tiempoLinea();
+  if (t < g.item.ini || t >= g.item.fin) buscarLinea(g.item.ini);
+  g.s0 = segundoDe(g.item, limitar(t, g.item.ini, g.item.fin - 0.04));
+  if (t < g.item.ini || t >= g.item.fin) g.s0 = tm.entrada_s;
+  abandonarCambio(); abandonarAdelanto();
+  const v = videosLinea().find(e => e !== L.delante), src = url(rutaMedio(proxyDe(tm)));
+  g.v = v;
+  L.cargado.delete(v);
+  v.muted = true; v.hidden = false;
+  if (v.dataset.src !== src) { v.dataset.src = src; v._desde = 0; v._vel = 1; v.src = src; }
+  v.style.transform = transformVideo(g.item, null);
+  g.alLlegar = () => {
+    if (EDL.gesto !== g) return;
+    const c = $("#lin-color");
+    if (c) c.hidden = true;                 // el fotograma corregido es el de antes de deslizar
+    if (L.delante !== v) ponerDelante(v);
+    if (g.pide != null) verDeslizar(g, g.pide);
+  };
+  v.addEventListener("seeked", g.alLlegar);
+}
+
+/** Pide el fotograma `s` del original; si aún busca el anterior, espera a que llegue y pide el último. */
+function verDeslizar(g, s) {
+  if (g.v.seeking || g.v.readyState < 1) { g.pide = s; return; }
+  g.pide = null;
+  if (Math.abs(tiempoVideo(g.v) - s) > 0.02) llevarVideo(g.v, s);
+}
+
+function acabarDeslizar(g) {
+  if (!g.v) return;
+  g.v.removeEventListener("seeked", g.alLlegar);
+  if (!L.jugando) pintarLinea();            // vuelve a su sitio, por el otro vídeo si hace falta
+}
+
+/** Cuánto se corre el contenido: hacia la derecha se ve lo de antes, como si se tirase de la película. */
+function deslizDe(g, ev) { return limitar(-(ev.clientX - g.x0) / L.pps * velDe(g.item.toma), g.min, g.max); }
 
 /** La duración que sale de arrastrar el borde hasta el evento `ev`. */
 function recorteDe(g, ev) {
@@ -283,6 +360,24 @@ function pintarFantasma(g) {
     capa.hueco.style.display = "none";
     return;
   }
+  if (g.tipo === "rodar") {
+    const c = corteDe(g, ev), [a, b] = g.par;
+    capa.bloque.style.left = `${x_(a.ini)}px`;
+    capa.bloque.style.width = `${Math.max(x_(b.fin - a.ini), 1)}px`;
+    capa.etq.textContent = `${seg(c.t - a.ini)} | ${seg(b.fin - c.t)}`;
+    capa.hueco.style.display = "block";
+    capa.hueco.style.left = `${x_(c.t)}px`;
+    return;
+  }
+  if (g.tipo === "deslizar") {
+    const d = deslizDe(g, ev);
+    capa.bloque.style.left = `${x_(g.item.ini)}px`;
+    capa.bloque.style.width = `${Math.max(x_(g.item.fin - g.item.ini), 1)}px`;
+    capa.etq.textContent = `${d < 0 ? "−" : "+"}${seg(Math.abs(d))} de vídeo`;
+    capa.hueco.style.display = "none";
+    verDeslizar(g, g.s0 + d);
+    return;
+  }
   const px = xContenido(g, ev), hueco = huecoDe(g, px), ancho = g.ancho;
   capa.bloque.style.left = `${px - ancho / 2}px`;
   capa.bloque.style.width = `${Math.max(ancho, 1)}px`;
@@ -304,6 +399,13 @@ function edicionSoltar(ev) {
   }
   g.ultimo = ev && ev.clientX != null ? ev : g.ultimo;
   if (g.tipo === "borde") soltarBorde(g);
+  else if (g.tipo === "rodar") {
+    const c = corteDe(g, g.ultimo), refs = g.par.map(refDe);
+    if (c.n) aplicarEdicion({ accion: "rodar", refs, compases: c.n }, [refDe(g.item)]);
+  } else if (g.tipo === "deslizar") {
+    const d = redondear(deslizDe(g, g.ultimo)), ref = refDe(g.item);
+    if (Math.abs(d) >= 0.02) aplicarEdicion({ accion: "deslizar", refs: [ref], delta_s: d }, [ref]);
+  }
   else soltarTraslado(g);
   return true;
 }
@@ -410,6 +512,7 @@ async function aplicarEdicion(cuerpo, refsAElegir) {
       nuevas.clear(); if (nueva) nuevas.add(nueva.ref);
     }
     quitarCuchilla();
+    EDL.porElegir = nuevas.size > 0;             // el inspector espera a la selección nueva en vez de vaciarse un instante
     limpiarSeleccion();                          // las claves son posicionales: tras recargar ya no valen
     await cargarLinea(null, st.seqNav);
     elegirPorRefs(nuevas);
@@ -417,11 +520,13 @@ async function aplicarEdicion(cuerpo, refsAElegir) {
     return true;
   } finally {
     EDL.ocupado = false;
+    if (EDL.porElegir) { EDL.porElegir = false; if (typeof pintarInspector === "function") pintarInspector(); }     // la recarga falló
   }
 }
 
 /** Elige en la línea recién cargada los clips con esas refs. */
 function elegirPorRefs(refs) {
+  EDL.porElegir = false;
   L.seleccion.clear(); L.ancla = null;
   for (const x of L.items) if (refs.has(refDe(x))) { L.seleccion.add(x.clave); L.ancla = L.ancla || x.clave; }
   pintarSeleccion();
@@ -434,7 +539,8 @@ const HERRAMIENTAS = ["seleccion", "recorte", "cuchilla"];
 const CLAVE_HERRAMIENTA = "estudio.herramienta";
 const AYUDA_HERRAMIENTA = {
   seleccion: "Elige, mueve arrastrando y recorta por los bordes.",
-  recorte: "Todo el clip es borde: arrastrar desde su mitad izquierda recorta la entrada y desde la derecha la salida.",
+  recorte: "Arrastra el centro de un clip para enseñar otra parte del vídeo sin cambiar lo que dura, sus lados para recortarlo, "
+    + "o el corte entre dos clips para moverlo sin mover lo demás.",
   cuchilla: "Un clic divide el clip en la línea vertical, ajustada al compás (Mayús: sin ajuste). "
     + "Las dos mitades se cuadran por separado: no se garantiza continuidad exacta de imagen.",
 };
@@ -476,7 +582,7 @@ function cuchillaEn(x, t, sinIman) {
     if (mejor !== null) t = mejor;
   }
   // el clip dibujado va de toma.entrada_s a toma.salida_s (la toma va centrada en el trozo): el motor rechaza lo que caiga fuera del trozo
-  return { t_linea: t, en_s: redondear(x.toma.entrada_s + (t - x.ini)) };
+  return { t_linea: t, en_s: redondear(segundoDe(x, t)) };
 }
 
 /** Un clic de Cuchilla sobre el clip `x`: manda `dividir` (el rechazo del motor sale por la barra de estado). */

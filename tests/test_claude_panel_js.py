@@ -169,6 +169,18 @@ class TestResumen(unittest.TestCase):
             r = resumen([accion("a", orden, [cambio(self.R, self.R, **campos)])])
             self.assertEqual(r["filas"][0]["cambios"], esperado, campos)
 
+    def test_correcciones_de_color_y_de_sonido(self):
+        c = {"look": "cine", "look_pct": 50, "contraste": 12, "exposicion": -0.35, "ruedas": {"luces": [0, 0, 0.1]}}
+        r = resumen([accion("a", "trozo color", [cambio(self.R, self.R, color=(None, c))]),
+                     accion("b", "trozo audio", [cambio(self.R, self.R, audio=(None, {"graves_hz": 90, "eq_agudos": 1.5, "ruido": 30}))])])
+        self.assertEqual(r["filas"][0]["cambios"], ["color: aspecto cine al 50 %, exposición −0,35, contraste +12, ruedas",
+                                                    "sonido corregido: corte de graves a 90 Hz, menos ruido, agudos +1,5 dB"])
+        r = resumen([accion("a", "trozo color", [cambio(self.R, self.R, color=(c, None))])])
+        self.assertEqual(r["filas"][0]["cambios"], ["sin corrección de color"])
+        r = resumen([accion("a", "trozo color", [cambio(self.R, self.R, color=(None, {"lut": "Teal", "lut_pct": 40, "vineta": 30, "curvas": {"rojo": [[0, 0], [1, 0.9]]}}))]),
+                     accion("b", "trozo optica", [cambio(self.R, self.R, optica=(None, {"estabilizar": 50, "lente": 20}))])])
+        self.assertEqual(r["filas"][0]["cambios"], ["color: viñeta +30, curva del rojo, LUT «Teal» al 40 %", "estabilizado al 50 %, ojo de pez corregido al 20 %"])
+
     def test_zoom_solo_modo_o_solo_porcentaje(self):
         r = resumen([accion("a", "trozo zoom", [cambio(self.R, self.R, zoom=("acercar", "alejar"))])])
         self.assertEqual(r["filas"][0]["cambios"], ["zoom: alejar"])

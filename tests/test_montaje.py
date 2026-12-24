@@ -184,7 +184,7 @@ class TestEfectosImagen(unittest.TestCase):
             "pad=960:540:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=gbrp,loop=loop=49:size=1:start=0,"
             f"setpts=N/25/TB,perspective=x0='W*{S}':y0='H*{S}':x1='W-W*{S}':y1='H*{S}':x2='W*{S}':"
             f"y2='H-H*{S}':x3='W-W*{S}':y3='H-H*{S}':interpolation=cubic:sense=source:eval=frame,"
-            "trim=end_frame=50,setparams=range=tv,format=yuv420p[v0]")
+            "trim=end_frame=50,setparams=range=tv,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[v0]")
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -247,7 +247,7 @@ class TestEfectosImagen(unittest.TestCase):
         self.assertIn("transpose=1,scale=", cad)
         self.assertLess(cad.index("pad="), cad.index("perspective="))
         self.assertTrue(cad.endswith("trim=end_frame=50,fade=t=in:s=0:n=10,fade=t=out:s=39:n=10,"
-                                     "setparams=range=tv,format=yuv420p[v0]"), cad)
+                                     "setparams=range=tv,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[v0]"), cad)
         quieta = fotos.cadena_foto(0, 50, 960, 540, 1, efectos={"zoom": "ninguno"})
         self.assertNotIn("perspective", quieta)
         self.assertNotIn("fade", quieta)
@@ -691,13 +691,41 @@ class TestMontaje(unittest.TestCase):
             shutil.copyfile(self.r1["salida"], tmp)
             return [], 1, tmp
 
-        with mock.patch.object(render, "pico_real_db", return_value=-0.3), \
+        with mock.patch.object(render, "medir_sonido", return_value={"lufs": -16.0, "lra": 5.0, "pico_db": -0.3}), \
                 mock.patch.object(montaje, "unir", union_falsa):
             with self.assertRaisesRegex(RuntimeError, "pico real"):
                 montaje.final(self.d, confirmado=True, validar_mlt=False)
         v5 = proyecto.rutas_salida(TITULO, 5, self.montajes)
         self.assertFalse([k for k, v in v5.items() if os.path.exists(v)])
         self.assertTrue(os.path.exists(render.temporal_junto(v5["final"])))       # se queda para revisarlo
+
+    def test_final_con_subtitulos_y_volumen(self):
+        ruta = os.path.join(self.d, "proyecto.json")
+        with open(ruta, encoding="utf-8") as f:
+            antes = f.read()
+        self.addCleanup(lambda: open(ruta, "w", encoding="utf-8").write(antes))
+        sin = {x["seg"]["id"]: montaje.huella(x, 540) for x in montaje.preparar(self.d)}
+        with open(ruta, "w", encoding="utf-8") as f:
+            json.dump(dict(json.loads(antes), subtitulos=True), f)
+        con = {x["seg"]["id"]: x for x in montaje.preparar(self.d)}
+        self.assertNotEqual(montaje.huella(con["dia1"], 540), sin["dia1"])                 # el que habla se rehace; el de las fotos, no
+        self.assertEqual([montaje.huella(con[k], 540) == sin[k] for k in sin if con[k]["seg"]["tipo"] == "fotos"], [True])
+        rotulos = [t.get("subtitulos") for t in con["dia1"]["edl"]["tomas"]]
+        self.assertTrue(rotulos[0] and not rotulos[1], rotulos)
+        pasos = []
+        salida_dir = tempfile.mkdtemp(dir=self.tmp, prefix="Montajes-subs ")
+        r = montaje.final(self.d, confirmado=True, salida_dir=salida_dir, extras=["subtitulos"], volumen="youtube", progreso=lambda e: pasos.append(e.get("paso")))
+        self.assertAlmostEqual(r["lufs"], -14, delta=0.7)
+        self.assertAlmostEqual(render.medir_sonido(r["rutas"]["final"])["lufs"], r["lufs"], delta=0.05)
+        self.assertLessEqual(r["pico_db"], -1.0)
+        self.assertAlmostEqual(dur_video(r["rutas"]["final"]), 20.5, delta=2 / render.FPS + 1e-6)
+        self.assertTrue(pasos.index("unir") < pasos.index("volumen") < pasos.index("subtitulos"))
+        with open(r["rutas"]["subtitulos"], encoding="utf-8") as f:
+            srt = f.read()
+        self.assertTrue(r["rutas"]["subtitulos"].endswith(f"{TITULO} v1.srt"))
+        self.assertIn(rotulos[0][0][2], srt)
+        with self.assertRaises(ValueError):
+            montaje.final(self.d, confirmado=True, salida_dir=salida_dir, volumen="a tope")
 
     def test_final_que_falla_tras_mover_el_1080p_avisa_de_lo_que_falta(self):
         salida_dir = tempfile.mkdtemp(dir=self.tmp, prefix="Montajes-fallo ")
@@ -715,7 +743,7 @@ class TestMontaje(unittest.TestCase):
             return original(origen, destino, *a, **k)
 
         err = io.StringIO()
-        with mock.patch.object(render, "pico_real_db", return_value=-3.0), \
+        with mock.patch.object(render, "medir_sonido", return_value={"lufs": -16.0, "lra": 5.0, "pico_db": -3.0}), \
                 mock.patch.object(montaje, "unir", union_falsa), \
                 mock.patch.object(montaje, "recodificar", recodificar), \
                 contextlib.redirect_stderr(err):
@@ -1385,7 +1413,7 @@ class TestFinalPerfil(unittest.TestCase):
             mock.patch.object(montaje, "unir", self.unir),
             mock.patch.object(montaje, "comprobar_espacio", lambda dirs, dur, alto: self.espacio.append(
                 (list(dirs), dur, alto))),
-            mock.patch.object(render, "pico_real_db", lambda r: -3.0),
+            mock.patch.object(render, "medir_sonido", lambda r: {"lufs": -16.0, "lra": 5.0, "pico_db": -3.0}),
             mock.patch.object(montaje, "recodificar", self.recodificar),
             mock.patch.object(render, "ffmpeg", self.ffmpeg),
             mock.patch.object(mlt, "escribir", lambda d, segs, ruta: open(ruta, "w").close()),
@@ -1986,7 +2014,7 @@ class TestCliFinalOpciones(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         with open(os.path.join(self.tmp, "proyecto.json"), "w", encoding="utf-8") as f:
             f.write("{}")
-        self.resultado = {"version": 1, "dur_s": 10.0, "pico_db": -1.5, "segmentos": [], "mlt_validado": True,
+        self.resultado = {"version": 1, "dur_s": 10.0, "pico_db": -1.5, "lufs": -16.0, "lra": 5.0, "segmentos": [], "mlt_validado": True,
                           "rutas": {"final": "/x/T v1.mp4"}, "extras": [], "perfil": "1080", "alcance": "todo"}
 
     def final(self, *argv):

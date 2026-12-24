@@ -105,6 +105,10 @@ try {
         <video id="lin-vb" playsinline preload="auto" muted hidden></video>
         <video id="lin-vm" class="previa-material" playsinline preload="auto" hidden></video>
         <img id="lin-foto" alt="" hidden>
+        <canvas id="lin-color" class="lin-color" aria-hidden="true" hidden></canvas>
+        <img id="lin-titulo-a" class="lin-titulo" alt="">
+        <img id="lin-titulo-b" class="lin-titulo" alt="">
+        <div class="lin-cuadro"><p id="lin-rotulo" class="lin-rotulo"></p></div>
         <div id="lin-negro" class="lin-negro" aria-hidden="true"></div>
       </div>
       <audio id="lin-audio" preload="auto"></audio>
@@ -174,6 +178,7 @@ try {
         </div>
         <div class="grupo">
           <label class="casilla"><input type="checkbox" id="tl-seguir" checked> <span class="rotulo">Seguir el cabezal</span></label>
+          <label class="casilla" title="Escribe sobre la imagen lo que se dice en los clips con voz, aquí y en el vídeo que se exporte"><input type="checkbox" id="tl-subtitulos"> <span class="rotulo">Subtítulos</span></label>
           <label id="tl-calidad-etq" class="casilla"><span class="rotulo">Calidad</span>
             <select id="tl-calidad" title="Calidad de la previsualización">
               <option value="normal">Normal</option>
@@ -412,7 +417,15 @@ try {
     <label class="casilla exp-op"><input type="checkbox" id="exp-extra-movil"><span>Versión para móvil</span></label>
     <label class="casilla exp-op"><input type="checkbox" id="exp-extra-previa"><span>Previa 540p</span></label>
     <label class="casilla exp-op"><input type="checkbox" id="exp-extra-mlt"><span>Proyecto de Shotcut</span></label>
+    <label class="casilla exp-op"><input type="checkbox" id="exp-extra-subtitulos"><span>Subtítulos en un fichero aparte (.srt)</span></label>
   </fieldset>
+  <label class="exp-fila exp-volumen"><span class="etq">Volumen</span>
+    <select id="exp-volumen" title="YouTube baja lo que suena más fuerte que −14 LUFS y no sube lo que suena más flojo; las televisiones europeas emiten a −23">
+      <option value="normal">Como sale de la mezcla</option>
+      <option value="youtube">Para YouTube (−14 LUFS)</option>
+      <option value="tv">Para televisión (−23 LUFS)</option>
+    </select>
+  </label>
   <p id="exp-estimacion" class="exp-estimacion"></p>
   <div class="exp-botones">
     <button id="exp-cancelar" type="button">Cancelar</button>
@@ -549,10 +562,13 @@ try {
 
 <script src="ordenes.js"></script>
 <script src="claude_panel.js"></script>
+<script src="color.js"></script>
 <script src="estudio.js"></script>
 <script src="compilar.js"></script>
 <script src="edicion_linea.js"></script>
 <script src="inspector.js"></script>
+<script src="correccion.js"></script>
+<script src="textos.js"></script>
 <script src="cajon.js"></script>
 <script src="banco.js"></script>
 </body>

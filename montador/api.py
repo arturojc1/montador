@@ -8,6 +8,11 @@ Operaciones (op: args):
   guardar_fotos: {sid, cuerpo} musica: {}                    ajustar: {cuerpo}          tramo: {sid, cuerpo}
   linea: {}                    vista_foto: {fid} -> {"ruta": "vistas/<fid>.jpg"} (relativa al proyecto)
   picos: {audio: "audio/<f>.mp3"} -> {"picos": "audio/<f>.picos"} (los genera si faltan; ver picos.py)
+  fotograma: {archivo, t_s?} -> {imagen: "data:image/jpeg;base64,…"}   (sin corregir; de un vídeo, en t_s del clip)
+  corregir: {archivo, entrada_s, salida_s, color?, audio?, optica?, velocidad?, ligero?} -> {ruta, desde_s}   (la copia corregida; ver corregidos.py)
+  titulo: {titulo} -> {imagen: "data:image/png;base64,…"}   (el texto sobre la imagen, transparente; ver titulos.py)
+  luts: {} -> {luts: [nombre]}; lut: {nombre} -> {nombre, tabla}; lut_anadir: {nombre, texto} -> {nombre, luts}   (LUT .cube del proyecto)
+            {archivo, color} -> {ruta}   (de una foto)
   banco_guardar: {corrida, nivel, datos} -> {ruta}   (el modo banco de la página; solo en un proyecto `banco: true`)
   estado: {} -> {ficheros: {rel: rev}, conjuntos: {musica, proyecto}}   (el sondeo del estudio web; no escribe)
 
@@ -24,18 +29,9 @@ import re
 import subprocess
 import threading
 
-from . import catalogo, elecciones, fotos as mod_fotos, musica, picos as mod_picos, propuesta, proxies, proyecto, revision, voces
+from . import catalogo, corregidos, elecciones, subtitulos, titulos, fotos as mod_fotos, musica, picos as mod_picos, propuesta, proxies, proyecto, revision, voces
 
 MAX_PUNTOS_ENERGIA = 400
-
-
-def _dimensiones_catalogo(e):
-    """(ancho, alto) de la entrada según su `resolucion` («5120x3840») y su rotación, o (None, None)."""
-    m = re.fullmatch(r"(\d+)x(\d+)", str(e.get("resolucion") or ""))
-    if not m:
-        return None, None
-    w, h = int(m.group(1)), int(m.group(2))
-    return (h, w) if abs(int(e.get("rotacion") or 0)) % 180 == 90 else (w, h)
 
 
 CAMBIADO_FUERA = "ha cambiado fuera del estudio"
@@ -46,7 +42,7 @@ REV_FRASES = ["frases.json"]
 OPS_CON_REV = ("guardar", "guardar_fotos", "frase", "tramo", "ajustar")   # aceptan rev_base y forzar
 
 ACCIONES_FOTOS = ("fotos_orden", "foto_estado", "foto_giro", "foto_final", "fotos_compases", "foto_zoom",
-                  "foto_fundido_imagen")
+                  "foto_fundido_imagen", "foto_color", "foto_titulo")
 
 
 class ErrorApi(Exception):
@@ -482,11 +478,13 @@ class Api:
         """Estado y límites de una frase, retocados por el autor, en frases.json (bajo el cerrojo). Los límites
         quedan en inicio_s/fin_s (y en inicio_autor_s/fin_autor_s, que catalogar conserva); los primeros límites
         automáticos, en inicio_auto_s/fin_auto_s."""
-        campos = {"estado", "inicio_s", "fin_s"}
+        campos = {"estado", "inicio_s", "fin_s", "texto"}
         if not cuerpo or set(cuerpo) - campos:
-            return 400, {"errores": ["el cuerpo debe ser {\"estado\", \"inicio_s\", \"fin_s\"} (alguno de ellos)"]}
+            return 400, {"errores": ["el cuerpo debe ser {\"estado\", \"inicio_s\", \"fin_s\", \"texto\"} (alguno de ellos)"]}
         if "estado" in cuerpo and cuerpo["estado"] not in voces.ESTADOS_FRASE:
             return 400, {"errores": [f"«estado» debe ser {', '.join(voces.ESTADOS_FRASE)}"]}
+        if "texto" in cuerpo and not (isinstance(cuerpo["texto"], str) and len(cuerpo["texto"]) <= 1000):
+            return 400, {"errores": ["«texto» debe ser un texto de 1000 letras como mucho"]}
         for k in ("inicio_s", "fin_s"):
             if k in cuerpo and not _num(cuerpo[k]):
                 return 400, {"errores": [f"«{k}» debe ser un número"]}
@@ -516,6 +514,9 @@ class Api:
                 f.setdefault("fin_auto_s", f.get("fin_s"))
                 f["inicio_s"] = f[voces.INICIO_AUTOR] = ini
                 f["fin_s"] = f[voces.FIN_AUTOR] = fin
+            if "texto" in cuerpo:
+                f.setdefault("texto_auto", f.get("texto", ""))
+                f["texto"] = f[voces.TEXTO_AUTOR] = " ".join(cuerpo["texto"].split()) or f["texto_auto"]
             self._con_lote(["frases.json"], lambda: voces.guardar_frases(self.d, lista))
             rev = self._rev(REV_FRASES)
         return 200, {"rev": rev, "frase": {k: f.get(k) for k in ("id", "archivo", "entrada", "texto", "estado", "inicio_s",
@@ -585,12 +586,15 @@ class Api:
                     x["apertura_s"] = r.get("apertura_s", 0.0)
                     for tm in r["tomas"]:
                         c = idx.get(tm["archivo"]) or {}
-                        w, h = _dimensiones_catalogo(c)
+                        w, h = proxies.dimensiones(c)
                         x["tomas"].append({**SONIDO_POR_DEFECTO, **EFECTOS_POR_DEFECTO, **tm,
                                            "sonido": elecciones.sonido_de(tm), "proxy": elecciones._proxy(self.d, c),
                                            "proxy_ligero": proxies.ruta_ligero(self.d, c) if c else None,
+                                           **({"corregido": corregidos.estado(self.d, c, tm)}
+                                              if c and (tm.get("color") or tm.get("audio") or tm.get("optica") or tm.get("velocidad")) else {}),
                                            "aspecto": (w / h if w and h else None), "hoja": self._hoja(c),
                                            "duracion_clip_s": c.get("duracion_s"),
+                                           **({"rotulos": subs} if (subs := subtitulos.de_toma(tm)) else {}),
                                            "descripcion": c.get("descripcion", "")})
                     if r["falta_s"] or r["sobra_s"]:
                         x["errores"].append(("falta" if r["falta_s"] else "sobra") +
@@ -607,6 +611,8 @@ class Api:
                                            "dur_s": f["dur_s"], "giro": f.get("giro", 0),
                                            **EFECTOS_FOTO_POR_DEFECTO, **{k: f[k] for k in elecciones.IMAGEN if k in f},
                                            "final": f["archivo"] == datos.get("final"),
+                                           **({"corregida": corregidos.estado_foto(self.d, c["id"], f["color"])}
+                                              if f.get("color") and c.get("id") else {}),
                                            "descripcion": c.get("descripcion", ""),
                                            "hoja": cel["hoja"] if cel else None,
                                            "celda": ({k: cel[k] for k in ("col", "fila", "cols", "filas")} if cel else None)})
@@ -615,7 +621,87 @@ class Api:
             x["duracion_s"] = round((fr or 0) / render.FPS, 3)
             t_f += fr or 0
             res.append(x)
-        return {"titulo": p.get("titulo", ""), "duracion_s": round(t_f / render.FPS, 3), "segmentos": res}
+        return {"titulo": p.get("titulo", ""), "duracion_s": round(t_f / render.FPS, 3), "subtitulos": p.get("subtitulos") is True,
+                "segmentos": res}
+
+    # --- corrección de color y sonido ---
+    def _del_catalogo(self, archivo):
+        e = elecciones.indice(catalogo.cargar(self.d)).get(archivo) if isinstance(archivo, str) else None
+        if e is None:
+            raise NoEncontrado("ese archivo no está en el catálogo")
+        return e
+
+    def imagen_titulo(self, a):
+        """Op `titulo`: el título dibujado como saldrá en el montaje, en una imagen transparente para la vista previa."""
+        t = a.get("titulo")
+        error = titulos.invalido(t)
+        if error:
+            raise ErrorApi(error)
+        try:
+            return {"imagen": titulos.png_datos(t)}
+        except (RuntimeError, OSError) as x:
+            raise ErrorApi(str(x), 422) from None
+
+    def fotograma(self, a):
+        """Op `fotograma`: la imagen que se está ajustando, sin corregir."""
+        e = self._del_catalogo(a.get("archivo"))
+        try:
+            if e.get("tipo") == "foto":
+                return {"imagen": corregidos.fotograma(os.path.join(self.d, "vistas", self.vista_foto(e["id"])))}
+            if not _num(a.get("t_s")) or a["t_s"] < 0:
+                raise ErrorApi("falta «t_s», el instante del clip")
+            rel = elecciones._proxy(self.d, e)
+            if not rel:
+                raise NoEncontrado("el clip no tiene proxy")
+            return {"imagen": corregidos.fotograma(os.path.join(self.d, rel), a["t_s"])}
+        except (RuntimeError, OSError) as x:
+            raise ErrorApi(str(x), 422) from None
+
+    def corregir(self, a):
+        """Op `corregir`: hace (si falta) la copia corregida de una toma o de una foto y dice cuál es."""
+        from . import audio as mod_audio, color as mod_color, optica as mod_optica, velocidad as mod_velocidad
+        e = self._del_catalogo(a.get("archivo"))
+        mods = {"color": mod_color, "audio": mod_audio, "optica": mod_optica}
+        t = {k: a[k] for k in mods if a.get(k)}
+        malo = next((m for k in t if (m := mods[k].invalido(t[k]))), None)
+        if not malo and a.get("velocidad") is not None:
+            malo = mod_velocidad.invalida(a["velocidad"])
+            t["velocidad"] = a["velocidad"]
+        if malo:
+            raise ErrorApi(malo)
+        try:
+            if e.get("tipo") == "foto":
+                self.vista_foto(e["id"])
+                r = corregidos.hacer_foto(self.d, e["id"], t.get("color"))
+            else:
+                if not (_num(a.get("entrada_s")) and _num(a.get("salida_s")) and 0 <= a["entrada_s"] < a["salida_s"]):
+                    raise ErrorApi("entrada_s y salida_s deben ser el rango de la toma")
+                r = corregidos.hacer(self.d, e, dict(t, entrada_s=a["entrada_s"], salida_s=a["salida_s"]), ligero=bool(a.get("ligero")))
+        except (RuntimeError, OSError, ValueError) as x:
+            raise ErrorApi(f"no se pudo preparar la copia corregida: {x}", 422) from None
+        if r is None:
+            raise ErrorApi("no hay nada que corregir")
+        return r
+
+    def lut(self, a):
+        """Op `lut`: la tabla de una LUT del proyecto, para enseñar el ajuste en la página."""
+        from . import color as mod_color
+        try:
+            t = mod_color.leer_lut(mod_color.ruta_lut(self.d, a.get("nombre")))
+        except (ValueError, OSError) as x:
+            raise NoEncontrado(str(x)) from None
+        return {"nombre": a["nombre"], "tabla": [round(x, 4) for x in t]}
+
+    def lut_anadir(self, a):
+        """Op `lut_anadir`: guarda en el proyecto una LUT elegida en la página."""
+        from . import color as mod_color
+        if not (isinstance(a.get("nombre"), str) and isinstance(a.get("texto"), str)):
+            raise ErrorApi("faltan «nombre» y «texto»")
+        try:
+            n = mod_color.anadir_lut(self.d, a["nombre"], a["texto"])
+        except (ValueError, OSError) as x:
+            raise ErrorApi(str(x)) from None
+        return {"nombre": n, "luts": mod_color.luts(self.d)}
 
     VISTA_LADO = 1600
 
@@ -882,6 +968,26 @@ class Api:
             r = edicion.zoom(self.d, refs, a.get("modo"), pct=a.get("pct"))
         elif accion == "fundido_imagen":
             r = edicion.fundido_imagen(self.d, refs, entrada_s=a.get("entrada_s"), salida_s=a.get("salida_s"))
+        elif accion == "color":
+            r = edicion.color(self.d, refs, **self._args_color(a))
+        elif accion == "titulo":
+            r = edicion.titulo(self.d, refs, cambios=a.get("cambios"), quitar=bool(a.get("quitar")))
+        elif accion == "frase":
+            r = edicion.frase(self.d, a.get("id"), a.get("texto"))
+        elif accion == "subtitulos":
+            r = edicion.subtitulos(self.d, a.get("on"))
+        elif accion == "optica":
+            r = edicion.optica(self.d, refs, cambios=a.get("cambios"), quitar=bool(a.get("quitar")))
+        elif accion == "velocidad":
+            r = edicion.velocidad(self.d, refs, a.get("v"), rango=bool(a.get("rango")))
+        elif accion == "deslizar":
+            r = edicion.deslizar(self.d, refs, a.get("delta_s"))
+        elif accion == "rodar":
+            if len(refs) != 2:
+                return 400, {"errores": ["rodar: da las refs de los dos clips del corte"]}
+            r = edicion.rodar(self.d, refs[0], refs[1], a.get("compases"))
+        elif accion == "audio":
+            r = edicion.audio(self.d, refs, cambios=a.get("cambios"), quitar=bool(a.get("quitar")), preset=a.get("preset"))
         elif accion in ("ancla", "comentario"):
             if ref is None:
                 return 400, {"errores": [f"{accion}: da exactamente una ref"]}
@@ -892,6 +998,10 @@ class Api:
         else:
             return 400, {"errores": [f"acción de edición desconocida: {accion!r}"]}
         return 200, r
+
+    @staticmethod
+    def _args_color(a):
+        return {"cambios": a.get("cambios"), "quitar": bool(a.get("quitar")), "auto": bool(a.get("auto")), "igualar": a.get("igualar")}
 
     def _editar_fotos(self, edicion, accion, refs, a):
         """Las acciones de fotos nombran el segmento (`sid`) y la foto (`archivo`), o una ref `<sid>/<archivo>`."""
@@ -912,7 +1022,7 @@ class Api:
             return edicion.foto_estado(self.d, sid, archivo, a["elegida"])
         if accion == "foto_giro":
             return edicion.foto_girar(self.d, sid, archivo, a.get("grados"))
-        if accion in ("foto_zoom", "foto_fundido_imagen"):
+        if accion in ("foto_zoom", "foto_fundido_imagen", "foto_color", "foto_titulo"):
             # varias fotos del mismo segmento en un solo cambio: `archivos`, o todas las refs <sid>/<archivo>
             archivos = a.get("archivos")
             if archivos is None and len(refs) > 1:
@@ -924,6 +1034,10 @@ class Api:
                 archivos = archivo
             if accion == "foto_zoom":
                 return edicion.foto_zoom(self.d, sid, archivos, a.get("modo"), pct=a.get("pct"))
+            if accion == "foto_titulo":
+                return edicion.foto_titulo(self.d, sid, archivos, cambios=a.get("cambios"), quitar=bool(a.get("quitar")))
+            if accion == "foto_color":
+                return edicion.foto_color(self.d, sid, archivos, **self._args_color(a))
             return edicion.foto_fundido_imagen(self.d, sid, archivos, entrada_s=a.get("entrada_s"),
                                                salida_s=a.get("salida_s"))
         return edicion.foto_final(self.d, sid, archivo)
@@ -1073,6 +1187,8 @@ class Api:
             return 200, self.api_musica()
         if op == "linea":
             return 200, self.api_linea()
+        if op == "titulo":
+            return 200, self.imagen_titulo(a)
         if op == "frases":
             if not a.get("segmento"):
                 return 400, {"errores": ["falta ?segmento=<id>"]}
@@ -1089,6 +1205,17 @@ class Api:
             return 200, {"ruta": "vistas/" + self.vista_foto(a.get("fid"))}
         if op == "vista_mini":
             return 200, {"ruta": "vistas/" + self.vista_mini(a.get("fid"))}
+        if op == "fotograma":
+            return 200, self.fotograma(a)
+        if op == "corregir":
+            return 200, self.corregir(a)
+        if op == "luts":
+            from . import color as mod_color
+            return 200, {"luts": mod_color.luts(self.d)}
+        if op == "lut":
+            return 200, self.lut(a)
+        if op == "lut_anadir":
+            return 200, self.lut_anadir(a)
         if op == "picos":
             return 200, self.picos((a or {}).get("audio"))
         if op == "vista":

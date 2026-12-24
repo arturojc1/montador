@@ -1753,7 +1753,7 @@ const linea = (orden, extraA = {}) => {
     { id: "d1", tipo: "clips", titulo: "Día 1", inicio_s: 0, duracion_s: 12, apertura_s: 0, musica: mus(6), tomas: d1, fotos: [], errores: [] },
     { id: "d2", tipo: "clips", titulo: "Día 2", inicio_s: 12, duracion_s: 4, apertura_s: 0, musica: mus(2), tomas: [T.D], fotos: [], errores: [] }] };
 };
-const cargar = async orden => { datosLinea = linea(orden); await run(`cargarLinea(null, st.seqNav)`); await pausa(); };
+const cargar = async (orden, extraA) => { datosLinea = linea(orden, extraA); await run(`cargarLinea(null, st.seqNav)`); await pausa(); };
 const clips = {};
 const clip = clave => clips[clave] || (clips[clave] = Object.assign(new El(), { dataset: { clave } }));
 const X = t => 100 + t * 10;
@@ -4636,6 +4636,7 @@ class El {
   append(...c) { this.children.push(...c); }
   addEventListener(t, f) { this.oy[t] = f; }
   setAttribute() {}
+  contains() { return false; }
   remove() { this.quitado = true; }
   scrollIntoView() { this.visto = true; }
 }
@@ -5119,16 +5120,16 @@ class TestInspector(unittest.TestCase):
     def test_sin_sonido_oculta_controles(self):
         s = self.r["sinsonido"]
         self.assertEqual(s["etq"], ["Entrada", "Salida", "Duración", "En el montaje", "Con voz",
-                                    "Sonido del clip", "Zoom", "Entra desde negro", "Sale a negro", "Estado", "Ancla", "Posición", "Comentario"])
+                                    "Sonido del clip", "Velocidad", "Zoom", "Entra desde negro", "Sale a negro", "Estado", "Ancla", "Posición", "Comentario"])
         # Sonido del clip, Zoom, Estado y Ancla; y los dos fundidos de imagen: ni volumen, fundidos de sonido ni música
-        self.assertEqual((s["rangos"], s["selects"]), (2, 4))
+        self.assertEqual((s["rangos"], s["selects"]), (2, 5))
         self.assertEqual(s["nota"], ["Este clip no lleva sonido"])
         self.assertEqual(self.r["apertura_suena"], [True, True])       # la apertura suena aunque no sea «voz»
         self.assertEqual(self.r["con_sonido"], [True, True, True, 0])
 
     def test_efectos_valores_y_controles(self):
         r = self.r
-        self.assertEqual(r["ef_etq"], ["Sonido del clip", "Nivel del ambiente", "Zoom", "Cantidad de zoom", "Entra desde negro", "Sale a negro"])
+        self.assertEqual(r["ef_etq"], ["Sonido del clip", "Nivel del ambiente", "Velocidad", "Zoom", "Cantidad de zoom", "Entra desde negro", "Sale a negro"])
         v = r["ef_valores"]
         self.assertEqual((v["sonido"], v["zoom"]), ("ambiente", "acercar"))
         self.assertEqual((v["nivel"], v["pct"], v["entra"], v["sale"]), ("−6 dB", "12 %", "0,5 s", "Sin fundido"))
@@ -6461,6 +6462,30 @@ const tecla = k => { let pv = false; for (const f of teclas) f({ key: k, ctrlKey
   abajo("d1#0", X(3)); res.rec_der_gesto = run(`[EDL.gesto.tipo, EDL.gesto.lado]`);
   mover(X(3) + 25); fotograma(); await soltar(X(3) + 25);
   res.rec_der = editar();
+  // Recorte: el tercio del centro desliza el contenido (tirar a la derecha enseña lo de antes) y el corte entre dos clips se mueve
+  await cargar(["A", "B", "C"], { duracion_clip_s: 36, velocidad: 2 }); fetches.length = 0;
+  respEditar = { status: 200, d: { lote: "L4", cambios: [{ ref_antes: A, ref: "d1/A.mp4@18.0" }] } };
+  const va = els["#lin-va"], vb = els["#lin-vb"];
+  abajo("d1#0", X(2)); res.des_gesto = run(`EDL.gesto.tipo`);
+  mover(X(2) + 10); fotograma();
+  res.des_limites = run(`[EDL.gesto.min, EDL.gesto.max]`);
+  res.des_etq = run(`EDL.capa.etq.textContent`);
+  await soltar(X(2) + 10); res.des = editar();
+  await cargar(["A", "B", "C"], { duracion_clip_s: 30 }); fetches.length = 0;
+  respEditar = { status: 200, d: { lote: "L5", cambios: [] } };
+  abajo("d1#0", X(4) - 1, "der"); res.rod_gesto = run(`EDL.gesto.tipo`);
+  mover(X(4) - 1 - 17); fotograma();
+  res.rod_cortes = run(`EDL.gesto.cortes`);
+  await soltar(X(4) - 1 - 17); res.rod = editar();
+  // el último clip no tiene vecino: su borde recorta
+  await cargar(["A", "B", "C"]); abajo("d1#2", run(`100 + x_(L.items[2].fin)`) - 1, "der"); res.rod_ultimo = run(`EDL.gesto.tipo`);
+  run(`edicionCancelar(); L.arrastrando = false`);
+  // el tiempo del clip a otra velocidad
+  res.tiempos = run(`[segundoDe({ ini: 10, toma: { entrada_s: 5, velocidad: 2 } }, 11.5), largoDe({ entrada_s: 1, salida_s: 5, velocidad: 0.5 }),
+    tiempoVideo({ currentTime: 3, _vel: 2, _desde: 4 }), tiempoVideo({ currentTime: 3, _desde: 4 })]`);
+  res.ritmo = run(`(() => { const v = { currentTime: 0, playbackRate: 1, _vel: 1, _desde: 0 }; ponerRitmo(v, { velocidad: 2 }); const a = v.playbackRate;
+    v._vel = 2; ponerRitmo(v, { velocidad: 2 }); llevarVideo(v, 9); return [a, v.playbackRate, v.currentTime]; })()`);
+  res.fundido_rapido = run(`volumenToma({ ancla: "apertura", entrada_s: 0, salida_s: 8, velocidad: 2, fundido_entrada_s: 1 }, 1)`);
   // Selección: la mitad izquierda sin asa mueve, no recorta
   tecla("v"); await cargar(["A", "B", "C"]); fetches.length = 0;
   abajo("d1#0", X(1)); res.sel_gesto = run(`EDL.gesto.tipo`); run(`edicionCancelar(); L.arrastrando = false`);
@@ -6566,6 +6591,27 @@ class TestHerramientas(unittest.TestCase):
         self.assertEqual(r["rec_der_gesto"], ["borde", "der"])
         self.assertEqual(r["rec_der"], [{"accion": "ajustar", "refs": ["d1/A.mp4@20.0"], "duracion": 6.05, "anclar": "inicio"}])
         self.assertEqual(r["sel_gesto"], "mover")                      # en Selección, el cuerpo del clip sigue moviendo
+
+    def test_recorte_desliza_el_contenido(self):
+        r = self.r
+        self.assertEqual(r["des_gesto"], "deslizar")
+        self.assertEqual(r["des_limites"], [-20, 6])                   # hasta el principio y el final del vídeo
+        self.assertEqual(r["des_etq"], "−2,0 s de vídeo")              # 1 s de línea a doble velocidad
+        self.assertEqual(r["des"], [{"accion": "deslizar", "refs": ["d1/A.mp4@20.0"], "delta_s": -2}])
+
+    def test_recorte_mueve_el_corte(self):
+        r = self.r
+        self.assertEqual(r["rod_gesto"], "rodar")
+        self.assertEqual(r["rod_cortes"], [{"n": -1, "t": 2}, {"n": 0, "t": 4}])       # B solo tiene un compás: no puede ceder
+        self.assertEqual(r["rod"][0]["accion"], "rodar")
+        self.assertEqual((r["rod"][0]["refs"][0], len(r["rod"][0]["refs"]), r["rod"][0]["compases"]), ("d1/A.mp4@20.0", 2, -1))
+        self.assertEqual(r["rod_ultimo"], "borde")
+
+    def test_el_tiempo_a_otra_velocidad(self):
+        r = self.r
+        self.assertEqual(r["tiempos"], [8, 8, 10, 7])
+        self.assertEqual(r["ritmo"], [2, 1, 4.5])                      # el proxy corre al doble; la copia ya va a su velocidad
+        self.assertEqual(r["fundido_rapido"], 0.5)                     # 1 s del original son 0,5 s: a mitad del fundido
 
     def test_cuchilla_llama_dividir_con_en_s_ajustado(self):
         r = self.r

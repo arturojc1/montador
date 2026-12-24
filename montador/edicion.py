@@ -30,7 +30,7 @@ import tempfile
 import time
 
 from . import catalogo as cat
-from . import elecciones, propuesta
+from . import audio as mod_audio, color as mod_color, corregidos, elecciones, optica as mod_optica, titulos as mod_titulos, velocidad as mod_velocidad, propuesta, proyecto, voces
 from .api import Api, ErrorApi
 from .revision import con_cerrojo
 
@@ -785,13 +785,14 @@ def ajustar(d, refs, entrada=None, salida=None, duracion=None, anclar="inicio"):
         e = float(entrada) if entrada is not None else t["entrada_s"]
         s = float(salida) if salida is not None else t["salida_s"]
         if duracion is not None:
+            largo = duracion * mod_velocidad.de(t)          # la duración es la del montaje
             if anclar == "inicio":
-                s = e + duracion
+                s = e + largo
             elif anclar == "fin":
-                e = s - duracion
+                e = s - largo
             else:
                 m = (e + s) / 2
-                e, s = m - duracion / 2, m + duracion / 2
+                e, s = m - largo / 2, m + largo / 2
         nombre = ref_de(ctx[k][0], antes_t)
         total = (idx.get(t["archivo"]) or {}).get("duracion_s")
         antes = (e, s)
@@ -805,6 +806,102 @@ def ajustar(d, refs, entrada=None, salida=None, duracion=None, anclar="inicio"):
             raise ErrorEdicion(f"{nombre}: la salida ({s:g}) debe ser mayor que la entrada ({e:g})")
         return {"entrada_s": round(e, 3), "salida_s": round(s, 3)}
 
+    return _editar(d, refs, mutar)
+
+
+def deslizar(d, refs, delta_s):
+    """Cambia qué parte del vídeo se ve sin tocar cuánto dura ni dónde va: el rango entero se corre `delta_s` s por el original
+    (hasta donde dé)."""
+    delta = _num(delta_s, "delta_s")
+    idx = elecciones.indice(cat.cargar(d))
+
+    def mutar(k, t, ctx, avisos):
+        largo = t["salida_s"] - t["entrada_s"]
+        total = (idx.get(t["archivo"]) or {}).get("duracion_s")
+        e = max(t["entrada_s"] + delta, 0.0)
+        if total:
+            e = max(min(e, float(total) - largo), 0.0)
+        if abs(e - t["entrada_s"] - delta) > elecciones.EPS:
+            avisos.append(f"{ref_de(ctx[k][0], t)}: el vídeo no da para más ({'empieza' if delta < 0 else 'acaba'} ahí)")
+        if abs(e - t["entrada_s"]) < elecciones.EPS:
+            return None
+        return {"entrada_s": round(e, 3), "salida_s": round(e + largo, 3)}
+    return _editar(d, refs, mutar)
+
+
+def rodar(d, ref_a, ref_b, compases):
+    """Mueve el corte entre dos clips seguidos `compases` compases (negativo: hacia atrás): lo que gana uno lo pierde el otro, y lo
+    demás no se mueve. El principio del primero y el final del segundo se quedan como están."""
+    if isinstance(compases, bool) or not isinstance(compases, int) or not compases:
+        raise ErrorEdicion("rodar: compases debe ser un número entero distinto de 0")
+    sid = _partir(ref_a)[0]
+    if _partir(ref_b)[0] != sid:
+        raise ErrorEdicion("rodar: los dos clips deben ser del mismo segmento")
+    trozos, api = _trozos(d, sid), Api(d)
+    tomas, tramo = _vista_sin_lanzar(api, sid, trozos).get("tomas", ()), api._tramo(sid)[0]
+
+    def sitio(ref):
+        t = trozos[_buscar(trozos, ref, *_partir(ref))]
+        k = next((k for k, tm in enumerate(tomas) if tm["archivo"] == t["archivo"]
+                  and abs(tm.get("trozo_entrada_s", tm["entrada_s"]) - t["entrada_s"]) <= EXACTA_S), None)
+        if k is None:
+            raise ErrorEdicion(f"{ref}: no está en el montaje")
+        if tomas[k].get("ancla") == "apertura":
+            raise ErrorEdicion(f"{ref}: la apertura va antes de la música; recórtala por su borde")
+        return k
+    a, b = sitio(ref_a), sitio(ref_b)
+    if b != a + 1:
+        raise ErrorEdicion("rodar: el segundo clip debe ir justo detrás del primero")
+    n = (tomas[a]["compases"] + compases, tomas[b]["compases"] - compases)
+    if min(n) < 1:
+        raise ErrorEdicion("rodar: cada clip debe quedarse con un compás al menos")
+    idx = elecciones.indice(cat.cargar(d))
+    # los que el montaje ya recortaba para que cupiera todo se quedan con lo que enseñan: si no, al cambiar los rangos el recorte
+    # podría caer en otros clips y se moverían cortes que nadie ha tocado
+    puestos, refs = [a, b], [ref_a, ref_b]
+    for k, tm in enumerate(tomas):
+        if k in (a, b) or tm.get("ancla") == "apertura":
+            continue
+        t = next((t for t in trozos if t["archivo"] == tm["archivo"] and t.get("estado") == "elegido"
+                  and abs(tm["trozo_entrada_s"] - t["entrada_s"]) <= EXACTA_S and abs(tm["trozo_salida_s"] - t["salida_s"]) <= EXACTA_S), None)
+        if t is not None and elecciones.cuadrar(t, tramo)["compases"] > tm["compases"]:
+            puestos.append(k)
+            refs.append(ref_de(sid, t))
+    n += tuple(tomas[k]["compases"] for k in puestos[2:])
+
+    def mutar(k, t, ctx, avisos):
+        tm, v = tomas[puestos[k]], mod_velocidad.de(t)
+        largo, minimo = _largo_compases(tramo, n[k])[0] * v, elecciones._max_tramo(tramo, n[k]) * v
+        total = float((idx.get(t["archivo"]) or {}).get("duracion_s") or float("inf"))
+        e, s = (tm["entrada_s"], min(tm["entrada_s"] + largo, total)) if k != 1 else (max(tm["salida_s"] - largo, 0.0), tm["salida_s"])
+        if s - e < minimo - elecciones.EPS:
+            raise ErrorEdicion(f"{ref_de(sid, t)}: al vídeo no le queda material para tanto")
+        return {"entrada_s": round(e, 3), "salida_s": round(s, 3)}
+    return _editar(d, refs, mutar)
+
+
+def velocidad(d, refs, v, rango=False):
+    """La velocidad de uno o varios clips (1 la normal, 2 el doble, 0.5 cámara lenta). El clip sigue durando lo mismo en el montaje y
+    enseña más o menos trozo de vídeo desde su entrada; los de voz y la apertura, y todos con `rango`, conservan su trozo de vídeo
+    y son ellos los que se acortan o se alargan."""
+    v = round(_num(v, "velocidad"), 3)
+    error = mod_velocidad.invalida(v)
+    if error:
+        raise ErrorEdicion(error)
+    idx = elecciones.indice(cat.cargar(d))
+
+    def mutar(k, t, ctx, avisos):
+        if abs(v - mod_velocidad.de(t)) < 1e-6:
+            return None
+        cambio = {"velocidad": v if v != 1 else None}
+        if rango or t.get("voz") or t.get("ancla") == "apertura":
+            return cambio
+        s, total = t["entrada_s"] + mod_velocidad.largo(t) * v, (idx.get(t["archivo"]) or {}).get("duracion_s")
+        if total and s > float(total) + elecciones.EPS:
+            s = float(total)
+            avisos.append(f"{ref_de(ctx[k][0], t)}: a esa velocidad el vídeo se acaba antes; el clip queda más corto")
+        cambio["salida_s"] = round(s, 3)
+        return cambio
     return _editar(d, refs, mutar)
 
 
@@ -829,7 +926,7 @@ def dividir(d, ref, en_s):
         if not t["entrada_s"] < en_s < t["salida_s"]:
             raise ErrorEdicion(f"{nombre}: el corte ({en_s:g}) debe estar dentro del trozo "
                                f"({t['entrada_s']:g}–{t['salida_s']:g})")
-        if minimo is not None and min(en_s - t["entrada_s"], t["salida_s"] - en_s) < minimo - elecciones.EPS:
+        if minimo is not None and min(en_s - t["entrada_s"], t["salida_s"] - en_s) / mod_velocidad.de(t) < minimo - elecciones.EPS:
             raise ErrorEdicion(f"{nombre}: cada mitad necesita al menos {_arriba(minimo)}")
         cambio = {"salida_s": en_s}
         for c in ("fundido_salida_s", "fundido_img_salida_s"):
@@ -850,7 +947,7 @@ def dividir(d, ref, en_s):
         if not original.get("ancla"):      # un trozo con ancla no entra en el orden por `tras`
             nuevo["tras"] = {"archivo": primera["archivo"], "entrada_s": primera["entrada_s"]}
         for c in ("origen", "volumen_db", "duck_db", "fundido_salida_s", "sonido", "nivel_db", "zoom", "zoom_pct",
-                  "fundido_img_salida_s"):
+                  "fundido_img_salida_s", "color", "audio", "optica", "velocidad"):
             if c in original:
                 nuevo[c] = original[c]
         return nuevo
@@ -1010,12 +1107,12 @@ def sustituir(d, ref, por_ref=None, por_archivo=None, entrada_s=None):
     trozos = _trozos(d, sid)
     k = _buscar(trozos, ref, sid, archivo, entrada)
     viejo = trozos[k]
-    largo = viejo["salida_s"] - viejo["entrada_s"]
+    largo = mod_velocidad.largo(viejo)          # lo que ocupa en el montaje
     deps = _dependientes(trozos, k)
     idx_cat = elecciones.indice(cat.cargar(d))
     avisos = []
 
-    def tope(clave, entrada_n):
+    def tope(clave, entrada_n, largo=largo):
         """Salida de lo nuevo: entrada + largo, sin pasar del final del vídeo (con aviso si recorta)."""
         total = (idx_cat.get(clave) or {}).get("duracion_s")
         salida = entrada_n + largo
@@ -1026,7 +1123,9 @@ def sustituir(d, ref, por_ref=None, por_archivo=None, entrada_s=None):
         return round(salida, 3)
 
     def heredado(nuevo_t):
-        """Lo del sitio: el ancla y el `tras` del viejo."""
+        """Lo del sitio: el ancla, el `tras` y el título del viejo."""
+        if viejo.get("titulo") and not nuevo_t.get("titulo"):
+            nuevo_t["titulo"] = json.loads(json.dumps(viejo["titulo"]))
         nuevo_t["ancla"] = viejo.get("ancla")
         nuevo_t.pop("tras", None)
         tr = viejo.get("tras")
@@ -1046,7 +1145,7 @@ def sustituir(d, ref, por_ref=None, por_archivo=None, entrada_s=None):
         otro = trozos[k2]
         if otro.get("estado") == "elegido":
             raise ErrorEdicion(f"{por_ref}: ya está elegido; para cambiarlo de sitio usa mover")
-        salida = tope(otro["archivo"], otro["entrada_s"])
+        salida = tope(otro["archivo"], otro["entrada_s"], largo * mod_velocidad.de(otro))
         _solapa(sid, trozos, otro["archivo"], otro["entrada_s"], salida, ignorar=(k, k2))
         nueva_clave = {"archivo": otro["archivo"], "entrada_s": otro["entrada_s"]}
         refs = [ref, por_ref]
@@ -1059,6 +1158,8 @@ def sustituir(d, ref, por_ref=None, por_archivo=None, entrada_s=None):
             heredado(hecho)
             cambio["ancla"] = hecho["ancla"]
             cambio["tras"] = hecho.get("tras")
+            if hecho.get("titulo") != t.get("titulo"):
+                cambio["titulo"] = hecho["titulo"]
             av.extend(avisos)
             return cambio
 
@@ -1299,6 +1400,230 @@ def fundido_imagen(d, refs, entrada_s=None, salida_s=None):
     return _editar(d, refs, lambda k, t, c, a: dict(nuevos))
 
 
+# --- corrección de color y de sonido -------------------------------------------------------------------------------
+
+def _pixeles_de(d, idx, archivo, rango=None, giro=False):
+    """Los píxeles, en pequeño, de un clip (los de su proxy entre `rango`) o de una foto, para medir su color."""
+    e = idx.get(archivo)
+    if e is None:
+        raise ErrorEdicion(f"«{archivo}» no está en el catálogo")
+    try:
+        if e.get("tipo") == "foto":
+            return corregidos.pixeles(e["ruta"])
+        rel = elecciones._proxy(d, e)
+        if not rel:
+            raise ErrorEdicion(f"«{archivo}» no tiene proxy: no se puede medir su color")
+        return corregidos.pixeles(os.path.join(d, rel), rango[0], rango[1])
+    except (RuntimeError, OSError) as x:
+        raise ErrorEdicion(f"«{archivo}»: {x}") from None
+
+
+def _medida_de(d, idx, ref):
+    """La estadística de color del clip o de la foto de `ref`, con su propia corrección puesta: a la que se igualan otros."""
+    if "@" in ref:
+        sid, archivo, entrada = _partir(ref)
+        ts = _trozos(d, sid)
+        t = ts[_buscar(ts, ref, sid, archivo, entrada)]
+        px, c = _pixeles_de(d, idx, t["archivo"], (t["entrada_s"], t["salida_s"])), t.get("color")
+    else:
+        sid, _, archivo = ref.partition("/")
+        if not archivo:
+            raise ErrorEdicion(f"ref no válida: {ref!r}")
+        try:
+            c = (Api(d).api_fotos(sid)["efectos"].get(archivo) or {}).get("color")
+        except ErrorApi as x:
+            raise ErrorEdicion(str(x)) from None
+        px = _pixeles_de(d, idx, archivo)
+    try:
+        m = mod_color.medir(px, mod_color.con_lut(d, c))
+    except (ValueError, OSError) as x:
+        raise ErrorEdicion(str(x)) from None
+    if m is None:
+        raise ErrorEdicion(f"{ref}: es casi todo negro y no se puede medir su color")
+    return m
+
+
+SIN_BALANCE = ("look", "look_pct", "lut", "lut_pct") + mod_color.FUERA_DE_LUT
+
+
+def _color_nuevo(d, cambios, quitar, auto, igualar):
+    """Comprueba que se pide una sola cosa y devuelve `nuevo(actual, pixeles) -> corrección`; `pixeles` es una función."""
+    if sum((cambios is not None, bool(quitar), bool(auto), igualar is not None)) != 1:
+        raise ErrorEdicion("color: da una sola cosa: cambios, quitar, auto o igualar")
+    if quitar:
+        return lambda actual, pixeles: {}
+    if cambios is not None:
+        if not isinstance(cambios, dict) or not cambios:
+            raise ErrorEdicion("color: los cambios deben ser un objeto {campo: valor}, no vacío")
+        if cambios.get("lut") is not None:
+            try:
+                mod_color.leer_lut(mod_color.ruta_lut(d, cambios["lut"]))
+            except (ValueError, OSError) as x:
+                raise ErrorEdicion(str(x)) from None
+
+        def fundir(actual, pixeles):
+            try:
+                return mod_color.fundir(actual, cambios)
+            except ValueError as x:
+                raise ErrorEdicion(str(x)) from None
+        return fundir
+    idx = elecciones.indice(cat.cargar(d))
+    ref = _medida_de(d, idx, igualar) if igualar is not None else None
+
+    def medido(actual, pixeles):
+        px = pixeles(idx)
+        if ref is not None:
+            c = mod_color.igualar(px, ref)
+        else:
+            m = mod_color.medir(px)
+            if m is None:
+                raise ErrorEdicion("es casi todo negro: no hay nada que ajustar")
+            c = mod_color.auto(m)
+        # lo que no es balance (aspecto, LUT, viñeta, nitidez…) lo eligió Arturo: se queda
+        return mod_color.limpio({**{k: v for k, v in (actual or {}).items() if k in SIN_BALANCE}, **c})
+    return medido
+
+
+def color(d, refs, cambios=None, quitar=False, auto=False, igualar=None):
+    """Corrección de color de uno o varios clips (ver color.py). `cambios`: {campo: valor, o None para quitarlo}, encima de lo que
+    tuviera cada uno; `quitar`: todo fuera; `auto`: exposición, contraste y blancos medidos en el propio clip; `igualar`: la
+    ref de otro clip o foto a cuyo color se acercan."""
+    nuevo = _color_nuevo(d, cambios, quitar, auto, igualar)
+
+    def mutar(k, t, ctx, avisos):
+        c = nuevo(t.get("color"), lambda idx: _pixeles_de(d, idx, t["archivo"], (t["entrada_s"], t["salida_s"])))
+        return {"color": c or None} if c or "color" in t else None
+    return _editar(d, refs, mutar)
+
+
+def foto_color(d, sid, archivos, cambios=None, quitar=False, auto=False, igualar=None):
+    """Como `color`, para una o varias fotos del segmento."""
+    nuevo = _color_nuevo(d, cambios, quitar, auto, igualar)
+
+    def mutar(datos, idx):
+        for a in _fotos_de(d, sid, archivos, idx):
+            actual = dict(datos["efectos"].get(a) or {})
+            c = nuevo(actual.get("color"), lambda i, a=a: _pixeles_de(d, i, a))
+            c.pop("grano", None)                   # solo de los clips (ver color.filtros_foto)
+            actual.pop("color", None)
+            datos["efectos"][a] = {**actual, "color": c} if c else actual
+    return _editar_fotos(d, sid, mutar)
+
+
+def _titulo_nuevo(actual, cambios, quitar):
+    """El título que queda al poner `cambios` ({campo: valor, o None para quitarlo}) sobre `actual`; None si no queda texto."""
+    if (cambios is None) == (not quitar):
+        raise ErrorEdicion("título: da una sola cosa: cambios o quitar")
+    if quitar:
+        return None
+    if not (isinstance(cambios, dict) and cambios):
+        raise ErrorEdicion("título: los cambios deben ser un objeto {campo: valor}, no vacío")
+    t = {k: v for k, v in {**(actual or {}), **cambios}.items() if v is not None}
+    if not str(t.get("texto") or "").strip():
+        if "texto" in cambios:
+            return None
+        raise ErrorEdicion("título: falta el texto")
+    error = mod_titulos.invalido(t)
+    if error:
+        raise ErrorEdicion(error)
+    return mod_titulos.limpio(t) or None
+
+
+def titulo(d, refs, cambios=None, quitar=False):
+    """El texto sobre la imagen de uno o varios clips (ver titulos.py). `cambios`: {campo: valor, o None para quitarlo}, encima de lo
+    que tuviera cada uno (sin texto, se quita entero); `quitar`: fuera."""
+    def mutar(k, t, ctx, avisos):
+        n = _titulo_nuevo(t.get("titulo"), cambios, quitar)
+        return {"titulo": n} if n or "titulo" in t else None
+    return _editar(d, refs, mutar)
+
+
+def foto_titulo(d, sid, archivos, cambios=None, quitar=False):
+    """Como `titulo`, para una o varias fotos del segmento."""
+    def mutar(datos, idx):
+        for a in _fotos_de(d, sid, archivos, idx):
+            actual = dict(datos["efectos"].get(a) or {})
+            n = _titulo_nuevo(actual.pop("titulo", None), cambios, quitar)
+            datos["efectos"][a] = {**actual, "titulo": n} if n else actual
+    return _editar_fotos(d, sid, mutar)
+
+
+def frase(d, fid, texto):
+    """Corrige lo que se dice en una frase (lo que sale en los subtítulos). Un texto vacío vuelve al de la transcripción."""
+    if not isinstance(fid, str) or not isinstance(texto, str):
+        raise ErrorEdicion("frase: hacen falta su id y el texto")
+    api, lote = Api(d), lote_actual()
+    api.lotes = False
+    antes = next((f for f in voces.cargar_frases(d) if f.get("id") == fid), None)
+    if antes is None:
+        raise ErrorEdicion(f"no hay ninguna frase «{fid}»")
+
+    def hacer():
+        estado, r = api.guardar_frase(fid, {"texto": texto})
+        if estado != 200:
+            raise ErrorEdicion(r.get("errores") or [f"error {estado}"])
+        return r["frase"]["texto"]
+    nuevo = con_lote(d, ["frases.json"], hacer, lote=lote)
+    cambio = {"ref_antes": fid, "ref": fid, "campos": {"texto": {"antes": antes.get("texto", ""), "despues": nuevo}}}
+    return {"lote": lote, "cambios": [cambio] if nuevo != antes.get("texto", "") else [], "avisos": []}
+
+
+def subtitulos(d, on):
+    """Pone o quita los subtítulos de las voces sobre la imagen, en todo el montaje (`subtitulos` en proyecto.json)."""
+    if not isinstance(on, bool):
+        raise ErrorEdicion("subtítulos: di si se ponen o se quitan")
+    lote, antes = lote_actual(), proyecto.cargar(d).get("subtitulos") is True
+
+    def hacer():
+        p = proyecto.cargar(d)
+        p.pop("subtitulos", None)
+        if on:
+            p["subtitulos"] = True
+        proyecto.guardar(d, p)
+    if on != antes:
+        con_lote(d, ["proyecto.json"], hacer, lote=lote)
+    return {"lote": lote, "cambios": [{"ref_antes": "subtitulos", "ref": "subtitulos", "campos": {"subtitulos": {"antes": antes, "despues": on}}}]
+            if on != antes else [], "avisos": []}
+
+
+def optica(d, refs, cambios=None, quitar=False):
+    """Estabilizar y enderezar el gran angular de uno o varios clips (ver optica.py). `cambios`: {campo: valor, o None para
+    quitarlo}; `quitar`: todo fuera."""
+    if (cambios is None) == (not quitar):
+        raise ErrorEdicion("optica: da una sola cosa: cambios o quitar")
+    if cambios is not None and not (isinstance(cambios, dict) and cambios):
+        raise ErrorEdicion("optica: los cambios deben ser un objeto {campo: valor}, no vacío")
+
+    def mutar(k, t, ctx, avisos):
+        try:
+            o = {} if quitar else mod_optica.fundir(t.get("optica"), cambios)
+        except ValueError as x:
+            raise ErrorEdicion(str(x)) from None
+        return {"optica": o or None} if o or "optica" in t else None
+    return _editar(d, refs, mutar)
+
+
+def audio(d, refs, cambios=None, quitar=False, preset=None):
+    """Corrección del sonido propio de uno o varios clips (ver audio.py). `cambios`: {campo: valor, o None para quitarlo};
+    `preset`: uno de audio.PRESETS (sustituye lo que hubiera); `quitar`: todo fuera."""
+    if sum((cambios is not None, bool(quitar), preset is not None)) != 1:
+        raise ErrorEdicion("audio: da una sola cosa: cambios, preset o quitar")
+    if preset is not None and preset not in mod_audio.PRESETS:
+        raise ErrorEdicion(f"audio: no existe el ajuste {preset!r} (hay {', '.join(mod_audio.PRESETS)})")
+    if cambios is not None and not (isinstance(cambios, dict) and cambios):
+        raise ErrorEdicion("audio: los cambios deben ser un objeto {campo: valor}, no vacío")
+
+    def mutar(k, t, ctx, avisos):
+        try:
+            a = {} if quitar else dict(mod_audio.PRESETS[preset]["audio"]) if preset else mod_audio.fundir(t.get("audio"), cambios)
+        except ValueError as x:
+            raise ErrorEdicion(str(x)) from None
+        if a and elecciones.sonido_de(t) == "mudo" and t.get("ancla") != "apertura":
+            avisos.append(f"{ref_de(ctx[k][0], t)}: el clip va mudo; la corrección se oirá cuando lleve voz o ambiente")
+        return {"audio": a or None} if a or "audio" in t else None
+    return _editar(d, refs, mutar)
+
+
 # --- consulta ------------------------------------------------------------------------------------------------------
 
 def _ref_toma(sid, tm):
@@ -1325,9 +1650,11 @@ def _efectos_visibles(x, foto=False):
             res["zoom_pct"] = x.get("zoom_pct", elecciones.ZOOM_PCT_DEFECTO)
     if x.get("sonido") == "ambiente":
         res["nivel_db"] = x.get("nivel_db", elecciones.NIVEL_DEFECTO_DB)
-    for k in ("fundido_img_entrada_s", "fundido_img_salida_s"):
+    for k in ("fundido_img_entrada_s", "fundido_img_salida_s", "color", "audio", "optica", "velocidad", "titulo"):
         if x.get(k):
             res[k] = x[k]
+    if x.get("voz_frases"):
+        res["frases"] = [{"id": f[3], "texto": f[2]} for f in x["voz_frases"]]
     return res
 
 
@@ -1356,7 +1683,9 @@ def resumen_linea(d):
                            **_efectos_visibles(f, foto=True), "descripcion": _descripcion_corta(idx, f["archivo"])}
                           for f in s.get("fotos", ())]
         segmentos.append(x)
-    return {"titulo": cuerpo.get("titulo", ""), "duracion_s": cuerpo.get("duracion_s"), "segmentos": segmentos}
+    luts = mod_color.luts(d)
+    return {"titulo": cuerpo.get("titulo", ""), "duracion_s": cuerpo.get("duracion_s"), "segmentos": segmentos,
+            **({"subtitulos": True} if cuerpo.get("subtitulos") else {}), **({"luts": luts} if luts else {})}
 
 
 def ver_trozos(d, refs):

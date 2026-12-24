@@ -25,17 +25,23 @@ pub type PedirVista = Arc<dyn Fn(&str, bool) + Send + Sync>;
 
 /// Carpetas que se sirven y la extensión que se admite en cada una.
 /// En `audio/` van la copia ligera (`mp3`) y sus picos de onda (`picos`, binario).
-const CARPETAS: [(&str, &[&str]); 5] = [
+const CARPETAS: [(&str, &[&str]); 6] = [
     ("proxies", &["mp4"]),
     ("proxies-240", &["mp4"]),
+    ("corregidos", &["mp4", "jpg"]),
     ("hojas", &["jpg"]),
     ("audio", &["mp3", "picos"]),
     ("vistas", &["jpg"]),
 ];
 
-/// Carpeta real (relativa al proyecto) de una carpeta de la URL: los proxies ligeros viven en `.cache/`.
+/// Carpeta real (relativa al proyecto) de una carpeta de la URL: los proxies ligeros y las copias corregidas viven en
+/// `.cache/`.
 fn carpeta_real(carpeta: &str) -> &str {
-    if carpeta == "proxies-240" { ".cache/proxies-240" } else { carpeta }
+    match carpeta {
+        "proxies-240" => ".cache/proxies-240",
+        "corregidos" => ".cache/corregidos",
+        _ => carpeta,
+    }
 }
 
 /// Por qué no se sirve una ruta. Las dos acaban en 404; `NoExiste` deja pedir una vista al motor.
@@ -415,6 +421,12 @@ mod tests {
         let canon = raiz.canonicalize().unwrap();
         assert_eq!(resolver(&raiz, "proxies-240/GX011137.mp4"), Ok(canon.join(".cache/proxies-240/GX011137.mp4")));
         assert_eq!(resolver(&raiz, "proxies-240/otro.mp4"), Err(Rechazo::NoExiste));
+        // las copias corregidas (vídeo y foto), igual
+        fs::create_dir_all(raiz.join(".cache/corregidos")).unwrap();
+        fs::write(raiz.join(".cache/corregidos/ab12.mp4"), b"cor").unwrap();
+        assert_eq!(resolver(&raiz, "corregidos/ab12.mp4"), Ok(canon.join(".cache/corregidos/ab12.mp4")));
+        assert_eq!(resolver(&raiz, "corregidos/ab12.jpg"), Err(Rechazo::NoExiste));
+        assert_eq!(resolver(&raiz, "corregidos/ab12.json"), Err(Rechazo::Prohibida));
         assert_eq!(resolver(&raiz, ".cache/proxies-240/GX011137.mp4"), Err(Rechazo::Prohibida));
     }
 

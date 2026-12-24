@@ -179,7 +179,7 @@ class TestCrear(Base):
     def test_por_defecto_todos_los_niveles(self):
         self.crear()
         ids = [s["id"] for s in _leer(self.destino, "proyecto.json")["segmentos"]]
-        self.assertEqual(ids, ["N0", "N1", "N2", "N3", "N4", "N5", "N6", "F0", "F1"])
+        self.assertEqual(ids, ["N0", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9", "F0", "F1"])
 
     def test_niveles_en_orden_y_sin_repetir(self):
         self.crear(niveles=["F0", "N0", "N0"])
@@ -187,8 +187,8 @@ class TestCrear(Base):
         self.assertEqual(ids, ["N0", "F0"])
 
     def test_nivel_desconocido(self):
-        with self.assertRaisesRegex(ValueError, "N9"):
-            self.crear(niveles=["N0", "N9"])
+        with self.assertRaisesRegex(ValueError, "N99"):
+            self.crear(niveles=["N0", "N99"])
         self.assertFalse(os.path.exists(self.destino))
 
     def test_no_pisa_un_proyecto_ni_escribe_dentro_del_origen(self):
@@ -326,9 +326,9 @@ class TestCli(Base):
 
     def test_banco_crear_error_da_codigo_1(self):
         with mock.patch("sys.stderr", io.StringIO()) as err:
-            codigo = main(["banco", "crear", "--desde", self.origen, "--destino", self.destino, "--niveles", "N9"])
+            codigo = main(["banco", "crear", "--desde", self.origen, "--destino", self.destino, "--niveles", "N99"])
         self.assertEqual(codigo, 1)
-        self.assertIn("N9", err.getvalue())
+        self.assertIn("N99", err.getvalue())
 
     def test_exige_desde_y_destino(self):
         with self.assertRaises(SystemExit), mock.patch("sys.stderr", io.StringIO()):

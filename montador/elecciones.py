@@ -25,6 +25,9 @@ y, opcionales (OPCIONALES):
   zoom                 "ninguno" | "acercar" | "alejar": zoom lento de la imagen a lo largo de la toma (sin campo: ninguno)
   zoom_pct             de 2 a 20: cuánto cambia la escala entre el principio y el final de la toma (sin campo: 8)
   fundido_img_entrada_s, fundido_img_salida_s   fundido de la imagen desde y hacia negro, de 0 a 1 s (sin campo: 0)
+  color                corrección de color: {exposicion, contraste, ruedas, curva, look...} (ver color.py)
+  audio                corrección del sonido propio: {graves_hz, ruido, compresor...} (ver audio.py)
+  optica               estabilizar y enderezar el gran angular: {estabilizar, lente} (ver optica.py)
   tras                 dónde va, fuera del orden cronológico: "inicio" (abre el segmento) o {archivo, entrada_s} (justo
                        después de ese trozo elegido; se busca el del mismo archivo con la entrada más cercana). Sin él,
                        o si ese trozo ya no está elegido, va en su hora. No se aplica a los anclados.
@@ -43,6 +46,8 @@ import os
 import re
 import tempfile
 
+from . import audio as mod_audio, color as mod_color, optica as mod_optica, titulos as mod_titulos, velocidad as mod_velocidad
+
 LEAD_VOZ = 0.25          # s de imagen antes de que empiece la frase en la toma de voz
 COLA_VOZ = 0.25          # s mínimos de imagen tras el final de la frase (caben la rampa del ducking y el fundido)
 MIN_FINAL = 8            # pulsos: la toma con ancla «final» dura al menos esto
@@ -50,9 +55,9 @@ TIEMPOS_COMPAS = 4       # pulsos por compás si el tramo no lo dice
 
 Trozo = dict
 CAMPOS = ("archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen")
-SONIDO = ("volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s", "sonido", "nivel_db")   # el sonido propio del clip
-IMAGEN = ("zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s")   # zoom y fundidos de la imagen
-EFECTOS = SONIDO + IMAGEN
+SONIDO = ("volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s", "sonido", "nivel_db", "audio")   # el sonido propio del clip
+IMAGEN = ("zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "color", "titulo")   # zoom, fundidos, color y texto
+EFECTOS = SONIDO + IMAGEN + ("optica", "velocidad")      # la óptica (estabilizar, gran angular) y la velocidad son solo de los clips
 OPCIONALES = ("comentario", "tras") + EFECTOS
 SONIDOS = ("mudo", "ambiente", "voz")   # qué se oye del clip
 NIVEL_DEFECTO_DB = -12.0   # nivel del sonido «ambiente» (respecto a la música) si el trozo no dice otro
@@ -206,7 +211,7 @@ def cuadrar(trozo, tramo):
     algún punto de la rejilla) y `entrada_c`/`salida_c`: esos compases, a su duración media en el tramo y sin pasar
     del rango, centrados en él. La duración exacta depende de dónde caiga la toma: componer la mide allí y, si no
     cabe, le quita un compás. ValueError si no cabe un compás, o si es el `final` y no llega a MIN_FINAL pulsos."""
-    largo = trozo["salida_s"] - trozo["entrada_s"]
+    largo = mod_velocidad.largo(trozo)
     n = _n_compases(largo, tramo)
     if n == 0:
         falta = _min_tramo(tramo, 1) - largo
@@ -221,7 +226,9 @@ def cuadrar(trozo, tramo):
 
 
 def _centrar(c, dur, frase=None):
-    """entrada_c/salida_c: `dur` s centrados en el rango; con `frase` (a, b), desplazados lo justo para contenerla."""
+    """entrada_c/salida_c: lo que se ve en `dur` s de montaje, centrado en el rango; con `frase` (a, b), desplazado lo justo para
+    contenerla."""
+    dur = dur * mod_velocidad.de(c)
     a0, b0 = c["entrada_s"], c["salida_s"]
     ent = (a0 + b0) / 2 - dur / 2
     if frase:
@@ -244,6 +251,11 @@ def _frase(trozo, voces, segmento=None):
     return (min(v["inicio_s"] - v.get("lead_s", LEAD_VOZ) for v in vs), max(v["fin_s"] + COLA_VOZ for v in vs)), vs
 
 
+def _frases_de(vs):
+    """[[inicio, fin, texto, id]] de unas frases, en orden, para los subtítulos."""
+    return [[v["inicio_s"], v["fin_s"], v.get("texto", ""), v.get("id")] for v in sorted(vs, key=lambda v: v["inicio_s"])]
+
+
 def _archivo_valido(a):
     return (isinstance(a, str) and a and not a.startswith("/") and "\\" not in a and "\0" not in a
             and ".." not in a.split("/"))
@@ -263,10 +275,11 @@ def sonido_de(t):
 
 def efectos_de(t, voz=None):
     """Los campos de efectos de un trozo que valen para el montaje: los de `EFECTOS` que tiene, salvo `sonido` y
-    `nivel_db` si su sonido efectivo no es «ambiente» (`voz` true manda, y sin ambiente el nivel no cuenta).
+    `nivel_db` si su sonido efectivo no es «ambiente» (`voz` true manda, y sin ambiente el nivel no cuenta) y `audio` si va mudo.
     `voz`: para forzar el valor de `voz` (la apertura suena siempre entera, con su sonido)."""
-    ambiente = sonido_de(t if voz is None else dict(t, voz=voz)) == "ambiente"
-    return {k: t[k] for k in EFECTOS if k in t and (ambiente or k not in ("sonido", "nivel_db"))}
+    sonido = sonido_de(t if voz is None else dict(t, voz=voz))
+    fuera = () if sonido == "ambiente" else ("sonido", "nivel_db") if sonido == "voz" else ("sonido", "nivel_db", "audio")
+    return {k: t[k] for k in EFECTOS if k in t and k not in fuera}
 
 
 def normalizar_sonido(t):
@@ -290,7 +303,9 @@ def _imagen_invalida(t):
     for k in ("fundido_img_entrada_s", "fundido_img_salida_s"):
         if k in t and not (_num_finito(t[k]) and 0 <= t[k] <= FUNDIDO_IMG_MAX_S):
             return f"{k}: el fundido de imagen debe ser un número entre 0 y {FUNDIDO_IMG_MAX_S:g} s"
-    return None
+    if "titulo" in t and (error := mod_titulos.invalido(t["titulo"])):
+        return error
+    return mod_color.invalido(t["color"]) if "color" in t else None
 
 
 def _sonido_invalido(t):
@@ -306,7 +321,8 @@ def _sonido_invalido(t):
     for k in ("fundido_entrada_s", "fundido_salida_s"):
         if k in t and not (_num_finito(t[k]) and 0 <= t[k] <= FUNDIDO_MAX_S):
             return f"{k}: el fundido debe ser un número entre 0 y {FUNDIDO_MAX_S:g} s"
-    return _imagen_invalida(t)
+    return ((mod_velocidad.invalida(t["velocidad"]) if "velocidad" in t else None) or (mod_audio.invalido(t["audio"]) if "audio" in t else None) or (mod_optica.invalido(t["optica"]) if "optica" in t else None)
+            or _imagen_invalida(t))
 
 
 def validar(trozos, tramo, voces=()):
@@ -356,7 +372,7 @@ def validar(trozos, tramo, voces=()):
                 errores.append(f"{n}: ancla «estribillo» en un tramo sin estribillo (estribillo_s es null)")
         if t["estado"] != "elegido": continue
         if t["ancla"] == "apertura":                   # no va a compás: dura lo que dure su rango
-            if s - e < 1.0: errores.append(f"{n}: la apertura debe durar al menos 1 s")
+            if mod_velocidad.largo(t) < 1.0: errores.append(f"{n}: la apertura debe durar al menos 1 s")
             continue
         try: cuadrar(t, tramo)
         except ValueError as x: errores.append(f"{n}: {x}")
@@ -474,6 +490,11 @@ def limpiar(trozos):
         for k in EFECTOS:
             if k in t:
                 x[k] = t[k]
+        for k, mod in (("color", mod_color), ("audio", mod_audio), ("optica", mod_optica), ("titulo", mod_titulos)):
+            if k in x:
+                x[k] = mod.limpio(x[k])
+                if not x[k]:
+                    del x[k]
         if t.get("tras") == "inicio":
             x["tras"] = "inicio"
         elif isinstance(t.get("tras"), dict):
@@ -549,7 +570,7 @@ def validar_fotos(datos):
     if efectos is not None:
         if not (isinstance(efectos, dict) and all(_archivo_valido(k) and isinstance(v, dict)
                                                   for k, v in efectos.items())):
-            errores.append("«efectos» debe ser {foto: {zoom, zoom_pct, fundido_img_entrada_s, fundido_img_salida_s}}")
+            errores.append("«efectos» debe ser {foto: {zoom, zoom_pct, fundido_img_entrada_s, fundido_img_salida_s, color}}")
         else:
             for k, v in efectos.items():
                 if set(v) - set(IMAGEN):
@@ -580,7 +601,10 @@ def efectos_limpios(datos):
                 continue
             if k.startswith("fundido_img") and not v[k]:
                 continue
-            x[k] = v[k]
+            limpio = {"color": mod_color.limpio, "titulo": mod_titulos.limpio}.get(k)
+            x[k] = limpio(v[k]) if limpio else v[k]
+            if limpio and not x[k]:
+                del x[k]
         if x:
             res[foto] = x
     return res
@@ -589,7 +613,7 @@ def efectos_limpios(datos):
 def guardar_fotos(d, segmento_id, datos):
     """Valida y escribe estudio/<id>.json de un segmento `fotos`: {"fotos": [...], "final", "compases_por_foto"} y,
     si hay alguna girada, "giros" ({foto: grados}; también de fotos aún no elegidas) y, si alguna tiene efectos de
-    imagen, "efectos" ({foto: {zoom, zoom_pct, fundido_img_entrada_s, fundido_img_salida_s}})."""
+    imagen, "efectos" ({foto: {zoom, zoom_pct, fundido_img_entrada_s, fundido_img_salida_s, color}})."""
     errores = validar_fotos(datos)
     if errores: raise ValueError("; ".join(errores))
     res = {"segmento": segmento_id, "fotos": list(datos["fotos"]), "final": datos.get("final"),
@@ -696,7 +720,7 @@ def componer(trozos, tramo, catalogo, voces):
         colocados, falta, sobra = _colocar(cs, tramo)
         # la rejilla no es regular: si en su sitio los compases no caben en el rango, el trozo pierde uno
         largos = [c for c, k, m in colocados
-                  if _t(tramo, k + m) - _t(tramo, k) > c["salida_s"] - c["entrada_s"] + EPS]
+                  if _t(tramo, k + m) - _t(tramo, k) > mod_velocidad.largo(c) + EPS]
         if not largos: break
         for c in largos:
             c["compases"] -= 1
@@ -709,7 +733,7 @@ def componer(trozos, tramo, catalogo, voces):
         dur = _t(tramo, k + m) - _t(tramo, k)
         f = _frase(c, voces, tramo.get("segmento")) if c["voz"] else None
         q = _centrar(dict(c), dur, f[0] if f else None)
-        toma = {"archivo": c["archivo"], "entrada_s": q["entrada_c"], "salida_s": round(q["entrada_c"] + dur, 3),
+        toma = {"archivo": c["archivo"], "entrada_s": q["entrada_c"], "salida_s": round(q["entrada_c"] + dur * mod_velocidad.de(c), 3),
                 "t_segmento_s": round(_t(tramo, k), 3), "voz": bool(c["voz"]), "ancla": c.get("ancla"),
                 "compases": m, "trozo_entrada_s": round(c["entrada_s"], 3),
                 "trozo_salida_s": round(c["salida_s"], 3)}
@@ -720,6 +744,7 @@ def componer(trozos, tramo, catalogo, voces):
         toma.update(efectos_de(c))
         if f:
             vs = f[1]
+            toma["voz_frases"] = _frases_de(vs)
             # la voz nunca sale de la toma: si la toma corta la frase, se oye solo lo que cae dentro
             vi = max(min(v["inicio_s"] for v in vs), toma["entrada_s"])
             vf = min(max(v["fin_s"] for v in vs), toma["salida_s"])
@@ -742,16 +767,18 @@ def componer(trozos, tramo, catalogo, voces):
         if c is None: raise ValueError(f"{_nombre(i, t)}: el archivo no está en el catálogo")
         if t["salida_s"] > (c.get("duracion_s") or 0) + 0.05:
             raise ValueError(f"{_nombre(i, t)}: acaba después del final del clip ({c.get('duracion_s')} s)")
+        f = _frase(t, voces, tramo.get("segmento"))
         # fotogramas enteros, sin pasar del rango que marcó el autor
-        apertura_s = round(math.floor((t["salida_s"] - t["entrada_s"]) * FPS_APERTURA + 1e-6) / FPS_APERTURA, 3)
+        apertura_s = round(math.floor(mod_velocidad.largo(t) * FPS_APERTURA + 1e-6) / FPS_APERTURA, 3)
         for x in tomas:
             x["t_segmento_s"] = round(x["t_segmento_s"] + apertura_s, 3)
         tomas.insert(0, {"archivo": t["archivo"], "entrada_s": round(t["entrada_s"], 3),
-                         "salida_s": round(t["entrada_s"] + apertura_s, 3), "t_segmento_s": 0.0, "voz": True,
+                         "salida_s": round(t["entrada_s"] + apertura_s * mod_velocidad.de(t), 3), "t_segmento_s": 0.0, "voz": True,
                          "ancla": "apertura", "compases": 0,
                          "trozo_entrada_s": round(t["entrada_s"], 3),
                          "trozo_salida_s": round(t["salida_s"], 3),
                          **({"comentario": t["comentario"]} if t.get("comentario") else {}),
+                         **({"voz_frases": _frases_de(f[1])} if f else {}),
                          **efectos_de(t, voz=True)})
     return {"tomas": tomas, "avisos": avisos, "falta_s": falta, "sobra_s": sobra, "apertura_s": apertura_s}
 

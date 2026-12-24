@@ -14,7 +14,7 @@ import os
 import sys
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-NIVELES = ("N0", "N1", "N2", "N3", "N4", "N5", "N6", "F0", "F1")
+NIVELES = ("N0", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9", "F0", "F1")
 FRACCION_CABE = 0.10          # un efecto «cabe» si cada métrica sube menos de este tanto de su umbral
 
 # Cada métrica: (clave, etiqueta, umbral, estricto). El valor sale de `metricas()`. «Cumple» es valor <= umbral
@@ -48,15 +48,18 @@ INFORMATIVAS = (          # se muestran, pero no entran en el veredicto
 COMPARACIONES = (
     ("N1", "N0", "fundidos de imagen"), ("N2", "N0", "zoom"), ("N3", "N0", "sonido ambiente"),
     ("N4", "N0", "los tres efectos a la vez"), ("N5", "N4", "cortes densos (clips de ~1 s)"),
-    ("N6", "N5", "interfaz cargada"), ("F1", "F0", "zoom y fundidos en las fotos"),
+    ("N6", "N5", "interfaz cargada"), ("N7", "N0", "corrección de color"),
+    ("N8", "N5", "corrección de color y de sonido"), ("N9", "N5", "textos y subtítulos"), ("F1", "F0", "zoom y fundidos en las fotos"),
 )
 EFECTOS_ESPERADOS = {   # lo que debe haber aplicado el nivel (segmento.efectos de cada JSON) para que valga como medida
     "N1": ("fundido_img",), "N2": ("zoom",), "N3": ("ambiente",), "N4": ("fundido_img", "zoom", "ambiente"),
     "N5": ("fundido_img", "zoom", "ambiente"), "N6": ("fundido_img", "zoom", "ambiente"),
-    "F1": ("fotos_con_efecto",)}
+    "N7": ("color",), "N8": ("fundido_img", "zoom", "ambiente", "color", "audio"),
+    "N9": ("fundido_img", "zoom", "ambiente", "texto"), "F1": ("fotos_con_efecto",)}
 DESCRIPCION = {
     "N0": "base (cortes de 3 a 6 s)", "N1": "fundidos de imagen", "N2": "zoom", "N3": "sonido ambiente",
-    "N4": "todo a la vez", "N5": "todo, clips de 1 s", "N6": "N5 + interfaz cargada", "F0": "fotos sin efecto",
+    "N4": "todo a la vez", "N5": "todo, clips de 1 s", "N6": "N5 + interfaz cargada", "N7": "color corregido",
+    "N8": "N5 + color y sonido corregidos", "N9": "N5 + textos y subtítulos", "F0": "fotos sin efecto",
     "F1": "fotos con zoom y fundidos"}
 
 
@@ -300,7 +303,8 @@ def informe_corrida(id_, c, banco):
         l.append(f"Fallan {', '.join(fallan)}. Pasan: {', '.join(n for n in medidos if n not in fallan) or 'ninguno'}. "
                  "El primer nivel que falla marca qué lo provoca: " +
                  {"N1": "los fundidos de imagen", "N2": "el zoom", "N3": "el sonido ambiente", "N4": "la suma de los efectos",
-                  "N5": "la densidad de cortes", "N6": "la interfaz cargada", "F1": "los efectos en las fotos",
+                  "N5": "la densidad de cortes", "N6": "la interfaz cargada", "N7": "la corrección de color",
+                  "N8": "la corrección de color y de sonido", "N9": "los textos y los subtítulos", "F1": "los efectos en las fotos",
                   "F0": "las fotos"}.get(next(n for n in NIVELES if n in fallan), "?") +
                  ". Alternativas: aplicarlo solo al pausar, pre-renderizar los proxies con el efecto, bajar su resolución en la vista previa "
                  "o pausar repintados de onda y cajón mientras reproduce.")

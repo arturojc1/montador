@@ -12,6 +12,9 @@ Diseño: docs/superpowers/specs/2026-12-21-banco-de-fluidez-design.md.
   N4  todo a la vez (fundidos + zoom + ambiente)
   N5  N4 con cortes densos: clips de 1 compás de 2 pulsos (~1 s, el peor caso de cruces por minuto)
   N6  N5 con la interfaz cargada (la marca `interfaz_cargada` del segmento; la aplica la página, banco.js)
+  N7  N0 con el color corregido en todos los clips (suena y se ve desde las copias corregidas)
+  N8  N5 con todo corregido en todos los clips: color, viñeta, grano, sonido, estabilizar y ojo de pez
+  N9  N5 con un texto distinto en cada clip y subtítulos que cambian dos veces por clip (los pone la página, banco.js)
   F0  fotos sin efecto (como hoy)
   F1  fotos con zoom y fundidos explícitos
 
@@ -30,7 +33,7 @@ import shutil
 
 from . import catalogo, elecciones, fotos as mod_fotos, musica, proyecto
 
-NIVELES = ("N0", "N1", "N2", "N3", "N4", "N5", "N6", "F0", "F1")
+NIVELES = ("N0", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9", "F0", "F1")
 DESCRIPCION = {
     "N0": "línea base: cortes de 3 a 6 s, sin efectos",
     "N1": "solo fundidos de imagen (0,5 s)",
@@ -39,13 +42,18 @@ DESCRIPCION = {
     "N4": "todos los efectos a la vez",
     "N5": "todos los efectos con cortes de ~1 s",
     "N6": "como N5 con la interfaz cargada",
+    "N7": "color corregido en todos los clips",
+    "N8": "como N5 con color, grano, sonido y estabilizado",
+    "N9": "como N5 con texto en todos los clips y subtítulos",
     "F0": "fotos sin efecto (como hoy)",
     "F1": "fotos con zoom y fundidos",
 }
 EFECTOS_DEL_NIVEL = {"N1": ("fundido",), "N2": ("zoom",), "N3": ("ambiente",),
                      "N4": ("fundido", "zoom", "ambiente"), "N5": ("fundido", "zoom", "ambiente"),
-                     "N6": ("fundido", "zoom", "ambiente"), "F1": ("fundido", "zoom")}
-DENSOS = ("N5", "N6")             # los niveles de cortes de ~1 s
+                     "N6": ("fundido", "zoom", "ambiente"), "N7": ("color",),
+                     "N8": ("fundido", "zoom", "ambiente", "color", "audio", "optica"),
+                     "N9": ("fundido", "zoom", "ambiente", "texto"), "F1": ("fundido", "zoom")}
+DENSOS = ("N5", "N6", "N8", "N9")          # los niveles de cortes de ~1 s
 PROXIES = ("normal", "240", "540")   # 540 es otro nombre de «normal» (los proxies de proxies/); 240 añade los ligeros
 DURACION_S = 60.0
 INICIO_S = 20.0                   # el tramo empieza en el compás más cercano a este instante de la canción
@@ -54,6 +62,8 @@ COMPASES_N0 = (2, 3, 2, 2, 3)     # compases de 4 pulsos por clip (3 a 6 s a 100
 CPF_FOTOS = 2                     # compases por foto
 FUNDIDO_IMG_S = 0.5
 ZOOM_PCT = 8
+COLORES = ({"look": "cine", "contraste": 10}, {"exposicion": 0.3, "temperatura": 20, "curva": [[0, 0], [0.3, 0.25], [1, 1]]},
+           {"look": "pelicula", "saturacion": 10, "ruedas": {"sombras": [0.1, -0.1, 0]}})
 HUECO_S = 0.5                     # separación entre dos tomas del mismo clip
 MARGEN_S = 0.5                    # lo que se deja libre al principio y al final de cada clip
 MIN_FOTOS = 6
@@ -70,7 +80,7 @@ def efectos_disponibles():
     op = getattr(elecciones, "OPCIONALES", ())
     return {"fundido": "fundido_img_entrada_s" in op and "fundido_img_salida_s" in op,
             "zoom": "zoom" in op and "zoom_pct" in op,
-            "ambiente": "sonido" in op,
+            "ambiente": "sonido" in op, "color": "color" in op, "audio": "audio" in op, "optica": "optica" in op, "texto": "titulo" in op,
             "fotos": hasattr(elecciones, "IMAGEN")}
 
 
@@ -83,6 +93,15 @@ def _campos_del_clip(efectos, i):
         c.update(zoom="acercar" if i % 2 == 0 else "alejar", zoom_pct=ZOOM_PCT)
     if "ambiente" in efectos:
         c["sonido"] = "ambiente"
+    if "color" in efectos:
+        c["color"] = COLORES[i % len(COLORES)]
+    if "optica" in efectos:
+        c["optica"] = {"estabilizar": 40, "lente": 30}
+        c["color"] = dict(c.get("color") or {}, vineta=30, grano=40)       # el grano es lo que más pesa en la copia
+    if "texto" in efectos:
+        c["titulo"] = {"texto": f"Clip número {i + 1}\nBanco de fluidez", "estilo": ("grande", "rotulo", "cine")[i % 3]}
+    if "audio" in efectos:
+        c["audio"] = {"graves_hz": 80, "ruido": 30, "compresor": 30}
     return c
 
 
@@ -258,7 +277,7 @@ def crear(desde, destino, niveles=None, proxies="normal", avisar=print):
     tramo4 = musica.tramo(base, t_ini, t_fin)
     n_c4 = (len(tramo4["pulsos"]) - 1) // 4
     rangos_n0 = _asignar(videos, [_largo_de(tramo4, n) for n in _compases_n0(n_c4)]) if any(
-        n in ("N0", "N1", "N2", "N3", "N4") for n in niveles) else []
+        n.startswith("N") and n not in DENSOS for n in niveles) else []
     rangos_denso = []
     if var is not None:
         tramo2 = musica.tramo(var, t_ini, t_fin)

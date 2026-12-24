@@ -9,7 +9,7 @@
 
 const CAMPOS = ["archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen", "comentario", "tras",
   "volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s",
-  "sonido", "nivel_db", "zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s"];     // lo que guarda el autoguardado de Escenas: lo que no esté aquí se borraría
+  "sonido", "nivel_db", "zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "color", "audio", "optica", "velocidad", "titulo"];     // lo que guarda el autoguardado de Escenas: lo que no esté aquí se borraría
 const RETARDO_VISTA = 350;   // ms tras el último cambio antes de pedir /vista
 const EPS = 0.005;
 const MARGEN_2C = 0.05;      // s de holgura al dimensionar n compases (como elecciones.MARGEN_2C)
@@ -120,9 +120,11 @@ function rutaAOp(metodo, ruta, cuerpo) {
     if (get && area === "previa") return { op: "previa_al_dia", args: {} };
     if (get && area === "tiempos_render") return { op: "tiempos_render", args: {} };
     if (get && area === "estado") return { op: "estado", args: {} };
+    if (get && area === "luts") return { op: "luts", args: {} };
     if (post && area === "editar") return { op: "editar", args: c };
     if (post && area === "deshacer") return { op: "deshacer", args: c };
     if (post && area === "rehacer") return { op: "rehacer", args: c };
+    if (post && ["fotograma", "corregir", "lut", "lut_anadir", "titulo"].includes(area)) return { op: area, args: c };
     if (get && area === "picos") {
       const audio = new URLSearchParams(consulta).get("audio");
       return audio == null ? null : { op: "picos", args: { audio } };
@@ -690,6 +692,13 @@ function pintarListaEscenas() {
 }
 
 function vocesDe(archivo) { return (E.datos.voces || []).filter(v => v.archivo === archivo); }
+/** La velocidad de un trozo o una toma (1 la normal), lo que dura en el montaje y el segundo del original que toca en el instante
+ * `t` de la Línea. Sus `entrada_s` y `salida_s` son siempre segundos del original. Como velocidad.py. */
+function velDe(o) { return o.velocidad || 1; }
+function largoDe(o) { return (o.salida_s - o.entrada_s) / velDe(o); }
+function segundoDe(x, t) { return x.toma.entrada_s + (t - x.ini) * velDe(x.toma); }
+function textoVelocidad(v) { return `${String(v).replace(".", ",")}×`; }
+
 function duracionClip(tz) { return tz.duracion_clip_s || Math.max(tz.salida_s + 5, 10); }
 
 /** Lo que enseña la barra de tiempo: el rango con un margen de max(3 s, la mitad del rango) por lado, dentro del clip. */
@@ -871,7 +880,7 @@ function pintar(tz, i = E.trozos.indexOf(tz)) {
     b.disabled = !activo;
     b.title = activo ? "Toma el punto actual del vídeo" : "Pulsa «Ver» para usar el punto del vídeo";
   }
-  $(".largo", el).textContent = `Rango ${seg(tz.salida_s - tz.entrada_s)}`;
+  $(".largo", el).textContent = `Rango ${seg(largoDe(tz))}${tz.velocidad ? ` a ${textoVelocidad(tz.velocidad)}` : ""}`;
   dibujarBarra(tz);
   aplicarFiltro(tz);
 }
@@ -970,7 +979,7 @@ function pintarContador(v) {
     return;
   }
   const conMusica = v.tomas.filter(t => t.ancla !== "apertura");
-  const total = conMusica.reduce((s, t) => s + (t.salida_s - t.entrada_s), 0);
+  const total = conMusica.reduce((s, t) => s + largoDe(t), 0);
   const n = E.trozos.filter(t => t.estado === "elegido").length;
   suma.textContent = `Elegidos (${n}), cuadrados: ${seg(total)} / tramo ${seg(tramo)}`
     + (v.apertura_s ? ` · antes, apertura sin música de ${seg(v.apertura_s)}` : "");
@@ -992,8 +1001,8 @@ function pintarTomas(tomas) {
     const t = libres.splice(j, 1)[0];
     tz._toma = t;
     res.textContent = t.ancla === "apertura"
-      ? `Abre el segmento antes de la música: ${seg(t.salida_s - t.entrada_s, 2)} con su sonido; la canción empieza al acabar`
-      : `Entra: ${plural(t.compases, "compás", "compases")} (${seg(t.salida_s - t.entrada_s, 2)}), `
+      ? `Abre el segmento antes de la música: ${seg(largoDe(t), 2)} con su sonido; la canción empieza al acabar`
+      : `Entra: ${plural(t.compases, "compás", "compases")} (${seg(largoDe(t), 2)}), `
       + `usa ${num(t.entrada_s, 2)}–${num(t.salida_s, 2)} s del clip, a los ${seg(t.t_segmento_s)} del segmento`
       + (t.ancla && t.ancla !== "apertura" ? ` · ancla ${t.ancla}` : "");
     dibujarBarra(tz);
@@ -1917,11 +1926,11 @@ function volumenToma(tm, desde) {
   const ap = tm.ancla === "apertura";
   const a = ap || tm.voz_inicio_s == null ? tm.entrada_s : tm.voz_inicio_s;
   const b = ap || tm.voz_fin_s == null ? tm.salida_s : tm.voz_fin_s;
-  const dur = b - a;
+  const vel = velDe(tm), dur = (b - a) / vel;
   if (!(dur > 0)) return tm._g;
   const fe = Math.min(tm.fundido_entrada_s > 0 ? tm.fundido_entrada_s : ap ? 0.1 : 0.05, dur);
   const fs = Math.min(tm.fundido_salida_s > 0 ? tm.fundido_salida_s : ap ? 0.4 : 0.05, dur);
-  return tm._g * Math.min(1, Math.max(0, (desde - a) / fe), Math.max(0, (b - desde) / fs));
+  return tm._g * Math.min(1, Math.max(0, (desde - a) / vel / fe), Math.max(0, (b - desde) / vel / fs));
 }
 
 /** Cuánto baja la música mientras habla esta toma: su duck_db (−14 por defecto, como el render). */
@@ -2272,6 +2281,8 @@ async function cargarLinea(sid, nav) {
   pintarListaSegmentos();
   lanzarLigeros();
   refrescarPila();
+  if (typeof corLanzar === "function") corLanzar();
+  if (typeof txtAlCargar === "function") txtAlCargar();
   if (typeof invalidarCajon === "function") invalidarCajon();
   // sonando no se busca nada: el reloj sigue y el repintado pone lo que haya ahora bajo el cabezal (si es el mismo clip no se
   // toca ni el vídeo ni la música; si la edición lo ha movido, la música no salta y la imagen cambia sin parpadeo)
@@ -2576,6 +2587,8 @@ function pintarPista() {
       const tm = x.toma, ap = tm.ancla === "apertura";
       const b = bloque("tl-clip" + (ap ? " apertura" : "") + (tm.voz ? " con-voz" : ""), x.ini, x.fin,
         `${tm.archivo} · ${num(tm.entrada_s, 2)}–${num(tm.salida_s, 2)} s del clip · ${seg(x.fin - x.ini, 2)}`
+        + (tm.velocidad ? ` a ${textoVelocidad(tm.velocidad)}` : "")
+        + (tm.titulo ? `\nTexto: ${tm.titulo.texto.replace(/\n/g, " · ")}` : "")
         + (ap ? "\nApertura: antes de la música, con su sonido" : "") + (tm.ancla === "final" ? "\nAncla: final" : "")
         + (tm.descripcion ? `\n${tm.descripcion}` : ""));
       tiraVideo(b, x, ancho);
@@ -2583,8 +2596,8 @@ function pintarPista() {
       if (asas) b.classList.add(asas);                           // estrecho: asas de 4 px; mínimo: sin asas (queda zona para mover)
       b.dataset.clave = x.clave;
       marcarSel(b, nums);
-      const marcas = (ap ? "♪̸ " : "") + (tm.ancla === "final" ? "⚑ " : "");
-      etiqueta(b, marcas + tm.archivo.replace(/\.[^.]+$/, ""), seg(x.fin - x.ini, 1));
+      const marcas = (ap ? "♪̸ " : "") + (tm.ancla === "final" ? "⚑ " : "") + (tm.titulo ? "T " : "");
+      etiqueta(b, marcas + (tm.velocidad ? `${textoVelocidad(tm.velocidad)} ` : "") + tm.archivo.replace(/\.[^.]+$/, ""), seg(x.fin - x.ini, 1));
       b.dataset.clave = x.clave;
       if (!ap && anchoAsa(ancho) > 0) for (const lado of ["izq", "der"]) {            // asas de recorte (cursor ↔; 10 px, 4 si es estrecho)
         const a = document.createElement("div"); a.className = `tl-asa ${lado}`; a.dataset.lado = lado; b.append(a);
@@ -2593,7 +2606,7 @@ function pintarPista() {
       // voces
       if (ap) pVoz.append(Object.assign(bloque("tl-voz apertura", x.ini, x.fin, "Sonido de la apertura"), {}));
       else if (tm.voz && tm.voz_inicio_s != null) {
-        const a = x.ini + (tm.voz_inicio_s - tm.entrada_s), z = x.ini + (tm.voz_fin_s - tm.entrada_s);
+        const a = x.ini + (tm.voz_inicio_s - tm.entrada_s) / velDe(tm), z = x.ini + (tm.voz_fin_s - tm.entrada_s) / velDe(tm);
         const vb = bloque("tl-voz", a, z, tm.voz_texto ? `«${tm.voz_texto}»` : "Voz");
         if (tm.voz_texto) etiqueta(vb, tm.voz_texto);
         pVoz.append(vb);
@@ -2774,8 +2787,8 @@ function dibujarOndaLinea(cv, s) {
   const voces = [];
   for (const x of L.items) {
     if (x.seg !== s || x.tipo !== "video" || !x.toma.voz || x.toma.voz_inicio_s == null) continue;
-    const a = x.ini - s.inicio_s - s.apertura_s + (x.toma.voz_inicio_s - x.toma.entrada_s);
-    voces.push([a, a + (x.toma.voz_fin_s - x.toma.voz_inicio_s), Math.min(1, duckToma(x.toma) * 2.2)]);
+    const a = x.ini - s.inicio_s - s.apertura_s + (x.toma.voz_inicio_s - x.toma.entrada_s) / velDe(x.toma);
+    voces.push([a, a + (x.toma.voz_fin_s - x.toma.voz_inicio_s) / velDe(x.toma), Math.min(1, duckToma(x.toma) * 2.2)]);
   }
   const env = t => Math.max(0, Math.min(1, t / FUNDIDO_ENTRADA, (m.duracion_s - t) / FUNDIDO_SALIDA))
     * (voces.find(([a, b]) => t >= a && t <= b) || [0, 0, 1])[2];
@@ -2860,8 +2873,35 @@ const CAL = { actual: "normal", generando: false, intentado: false, instalado: f
 /** El proxy que se reproduce de una toma: el ligero si la calidad es «ligera» y existe; si no, el normal. */
 function proxyDe(tm) { return (CAL.actual === "ligera" && tm.proxy_ligero) || tm.proxy; }
 
-/** Los ligeros viven en `.cache/proxies-240/` pero se sirven como `proxies-240/` (no se expone `.cache`). */
-function rutaMedio(ruta) { return String(ruta).replace(/^\.cache\/proxies-240\//, "proxies-240/"); }
+/** Los ligeros viven en `.cache/proxies-240/` pero se sirven como `proxies-240/`, y las copias corregidas de
+ * `.cache/corregidos/` como `corregidos/` (no se expone `.cache`). */
+function rutaMedio(ruta) { return String(ruta).replace(/^\.cache\/(proxies-240|corregidos)\//, "$1/"); }
+
+/** Lo que se reproduce de una toma: su copia con el color y el sonido corregidos si ya está hecha, o su proxy. La copia es
+ * solo un trozo del clip: empieza en su segundo `desde` y ya va a su velocidad (`vel`: segundos del clip por cada uno suyo). `falta`: tiene correcciones y la copia aún no está. */
+function medioDe(tm) {
+  const c = tm.corregido, r = c && (CAL.actual === "ligera" ? c.ligera || c.normal : c.normal || c.ligera);
+  return r ? { ruta: r, desde: c.desde_s, vel: velDe(c), falta: false } : { ruta: proxyDe(tm), desde: 0, vel: 1, falta: !!c };
+}
+
+/** El segundo del clip original en el que empieza el fichero que tiene `v`, y por dónde va, en segundos del clip. */
+function desdeDe(v) { return v._desde || 0; }
+function tiempoVideo(v) { return v.currentTime * (v._vel || 1) + desdeDe(v); }
+function llevarVideo(v, s) { v.currentTime = Math.max(0, (s - desdeDe(v)) / (v._vel || 1)); }
+
+/** El ritmo al que tiene que correr `v` para el clip `tm`: 1 con su copia; con el proxy (la copia aún no está), su velocidad. */
+function ponerRitmo(v, tm) {
+  const r = velDe(tm) / (v._vel || 1);
+  if (v.playbackRate !== undefined && Math.abs(v.playbackRate - r) > 1e-6) { v.defaultPlaybackRate = r; v.playbackRate = r; }
+}
+
+/** Si el vídeo de delante, con el clip `tm` en el segundo `t`, debe pasar a otra copia: porque la suya no llega a `t` o porque
+ * hay una corrección distinta ya lista (`libre`: en pausa o en un salto, que no corta nada). Un cambio de calidad no cuenta. */
+function copiaVieja(v, tm, t, libre) {
+  const tiene = v.dataset.src || "", m = medioDe(tm), src = url(rutaMedio(m.ruta)), corregida = s => s.includes("corregidos/");
+  if (tiene === src || !(corregida(tiene) || corregida(src))) return false;
+  return (libre && !m.falta) || t < desdeDe(v) || t > desdeDe(v) + v.duration * (v._vel || 1) + 0.1;
+}
 
 function faltanLigeros() { return L.items.some(x => x.tipo === "video" && x.toma.proxy && !x.toma.proxy_ligero); }
 
@@ -2940,14 +2980,15 @@ function instalarCalidad(estado) {
 
 /** Carga en `v` el proxy de `x` en su entrada (si no lo tiene ya), o `antes` segundos antes de ella. */
 function cargarEn(v, x, antes = 0) {
-  const src = url(rutaMedio(proxyDe(x.toma)));
+  const m = medioDe(x.toma), src = url(rutaMedio(m.ruta));
   // el de delante sigue con lo que tiene aunque cambie la calidad (no se corta); un precargado se recarga si cambió
   if (L.cargado.get(v) === x.clave && (v === L.delante || v.dataset.src === src)) return;
   L.cargado.set(v, x.clave);
-  if (v.dataset.src !== src) { v.dataset.src = src; v.src = src; }
+  if (v.dataset.src !== src) { v.dataset.src = src; v._desde = m.desde; v._vel = m.vel; v.src = src; }
+  ponerRitmo(v, x.toma);
   const fijar = () => {
     if (L.cargado.get(v) !== x.clave || (L.cambio && L.cambio.v === v && L.cambio.alineado)) return;      // ya colocado en su sitio por un salto
-    v.currentTime = Math.max(0, x.toma.entrada_s - antes);
+    llevarVideo(v, x.toma.entrada_s - antes * velDe(x.toma));
   };
   if (v.readyState >= 1) fijar(); else v.addEventListener("loadedmetadata", fijar, { once: true });
 }
@@ -3050,6 +3091,9 @@ function pintarLinea() {
     // mientras el saliente sigue delante con su imagen; solo cuando el entrante ya ha presentado un fotograma pasa
     // delante, y entonces se para el saliente. Ningún <video> se mueve (seek) por deriva mientras arranca.
     let v;
+    const desde = segundoDe(x, t), vel = velDe(x.toma);
+    // otra copia del mismo clip (con su corrección nueva) entra como un clip más: por el vídeo de detrás, sin negro
+    if (L.delante && !L.cambio && L.cargado.get(L.delante) === x.clave && copiaVieja(L.delante, x.toma, desde, !L.jugando || forzar)) L.cargado.delete(L.delante);
     if (L.delante && L.cargado.get(L.delante) === x.clave) { v = L.delante; if (L.cambio) abandonarCambio(); }
     else if (L.cambio && L.cambio.clave === x.clave) v = L.cambio.v;
     else {
@@ -3077,7 +3121,6 @@ function pintarLinea() {
       }
     }
     const cambio = L.cambio && L.cambio.v === v ? L.cambio : null;
-    const desde = x.toma.entrada_s + (t - x.ini);
     v.hidden = false;
     const ef = efectoImagen(x, t);
     prepararCapa(v, L.jugando && !!ef);
@@ -3088,15 +3131,15 @@ function pintarLinea() {
         cambio.alineado = true;
         // en pausa, el cabezal manda con precisión (no el fotograma de la entrada, que puede estar a casi 0,5 s)
         const tol = L.jugando ? DERIVA_VIDEO : 0.05;
-        if (Math.abs(v.currentTime - desde) > tol) { v.currentTime = desde; reiniciarCambio(cambio); }
+        if (Math.abs(tiempoVideo(v) - desde) / vel > tol) { llevarVideo(v, desde); reiniciarCambio(cambio); }
       }
     } else if (v.readyState >= 1) {
       // deriva en mitad de la toma: no durante el arranque (su latencia no es deriva), ni si ya está buscando; un
       // salto explícito (buscarLinea / scrub) siempre busca, y en pausa se sigue al cabezal con precisión
       const arrancando = L.jugando && !forzar && ahora < L.gracia;
       const tolerancia = L.jugando && !forzar ? DERIVA_VIDEO : 0.05;
-      if (!arrancando && (forzar || !v.seeking) && Math.abs(v.currentTime - desde) > tolerancia) {
-        v.currentTime = desde; L.gracia = ahora + GRACIA_MS;
+      if (!arrancando && (forzar || !v.seeking) && Math.abs(tiempoVideo(v) - desde) / vel > tolerancia) {
+        llevarVideo(v, desde); L.gracia = ahora + GRACIA_MS;
       }
     }
     // tras un salto dentro del clip que se ve, mientras busca sigue en pantalla el fotograma de antes: ni se baja el velo
@@ -3167,7 +3210,7 @@ function pintarLinea() {
         if (natural && antes.tipo === "foto") img.style.transform = transformFoto(antes, antes.fin, efectoImagen(antes, antes.fin));
       }
       L.xDelante = x;
-      const src = url(`vistas/${x.foto.id}.jpg`);
+      const src = url(x.foto.corregida ? rutaMedio(x.foto.corregida) : `vistas/${x.foto.id}.jpg`);
       if (img.dataset.src !== src) {
         img.dataset.src = src; img.src = src;
         img.onload = img.onerror = () => { if (!L.jugando) pintarLinea(); };
@@ -3186,6 +3229,8 @@ function pintarLinea() {
   moverCabezalLinea(t);
   if (typeof actualizarCajon === "function") actualizarCajon(x);     // cajon.js carga después
   iconoPlayLinea();
+  if (typeof corAlPintar === "function") corAlPintar(x, t);         // correccion.js carga después
+  if (typeof txtAlPintar === "function") txtAlPintar(x, t);         // textos.js, también
   // en pausa, un cambio de toma pendiente (seek del entrante sin acabar) se resuelve en los fotogramas siguientes; si no,
   // el visor se quedaría con la toma anterior hasta el siguiente gesto. Acaba al resolverse o al vencer CAMBIO_MAX_MS.
   // (lo mismo con un salto que aún busca, para acabar pintando su efecto)
@@ -3248,6 +3293,8 @@ function pausarLinea() {
   if (L.cambio) reiniciarCambio(L.cambio);
   $("#lin-audio").pause();
   pintarLinea();
+  if (typeof corLanzar === "function") corLanzar();
+  if (typeof txtLanzar === "function") txtLanzar();
 }
 
 function pararLinea() { if (L.jugando) pausarLinea(); }
@@ -3437,12 +3484,13 @@ function contextoSeleccion() {
   const fragmentos = itemsSeleccionados().map((x, i) => {
     const base = { sid: x.seg.id, duracion_linea_s: r3(x.fin - x.ini), inicio_linea_s: r3(x.ini), fin_linea_s: r3(x.fin) };
     if (x.tipo === "foto") {
-      return { n: i + 1, ref: refDe(x), sid: base.sid, archivo: x.foto.archivo, ...base, descripcion: x.foto.descripcion || "", tipo: "foto" };
+      return { n: i + 1, ref: refDe(x), sid: base.sid, archivo: x.foto.archivo, ...base, descripcion: x.foto.descripcion || "", ...(x.foto.titulo ? { titulo: x.foto.titulo } : {}), tipo: "foto" };
     }
     const tm = x.toma;
     return { n: i + 1, ref: refDe(x), sid: base.sid, archivo: tm.archivo,
-             entrada_s: tm.entrada_s, salida_s: tm.salida_s, ...base, voz: !!tm.voz, ancla: tm.ancla || null,
-             tras: tm.tras || null, descripcion: tm.descripcion || "", tipo: "video" };
+             entrada_s: tm.entrada_s, salida_s: tm.salida_s, ...(tm.velocidad ? { velocidad: tm.velocidad } : {}), ...base, voz: !!tm.voz, ancla: tm.ancla || null,
+             tras: tm.tras || null, descripcion: tm.descripcion || "", ...(tm.titulo ? { titulo: tm.titulo } : {}),
+             ...(tm.voz_frases && tm.voz_frases.length ? { frases: tm.voz_frases.map(([, , texto, id]) => ({ id, texto })) } : {}), tipo: "video" };
   });
   const ctx = { proyecto: { titulo: st.proyecto ? st.proyecto.titulo : null }, cabezal_s: r3(tiempoLinea()),
                 deshecho: CL.deshecho, fragmentos };

@@ -13,6 +13,8 @@ const INS = {
   cadena: Promise.resolve(),   // las ediciones del inspector van de una en una
   pinturas: 0,                 // veces que se ha repintado (lo comprueban los tests)
   ESPERA_MS: 400,
+  pulsado: false,              // con el ratón apretado en el inspector: ni se guarda ni se repinta (se perdería lo que se arrastra)
+  porPintar: false,
 };
 
 // --- construir el DOM --------------------------------------------------------------------------------------------
@@ -34,29 +36,32 @@ function insFila(etiqueta, ...controles) {
 
 // --- secciones plegables que recuerdan su estado ----------------------------------------------------------------------
 
-const INS_CLAVE = "estudio.ins.secciones";     // {clave: false} por cada sección plegada; las demás están abiertas
+const INS_CLAVE = "estudio.ins.secciones";     // {clave: abierta} de las que no están como salen de partida
 
 function insLeerSecciones() {
   try { const e = JSON.parse(localStorage.getItem(INS_CLAVE)); return e && typeof e === "object" ? e : {}; } catch (e) { return {}; }
 }
 
-/** Abre o pliega un `<details>` según lo guardado y guarda lo que haga quien lo use. */
-function insRecordar(det, clave) {
-  det.open = insLeerSecciones()[clave] !== false;
+/** Abre o pliega un `<details>` según lo guardado y guarda lo que haga quien lo use. De partida está abierto, o `plegada`. */
+function insRecordar(det, clave, plegada = false) {
+  const abierta = e => typeof e[clave] === "boolean" ? e[clave] : !plegada;
+  det.open = abierta(insLeerSecciones());
   det.addEventListener("toggle", () => {
     const e = insLeerSecciones();
-    if ((e[clave] !== false) === !!det.open) return;
-    if (det.open) delete e[clave]; else e[clave] = false;
+    if (abierta(e) === !!det.open) return;
+    if (det.open === !plegada) delete e[clave]; else e[clave] = !!det.open;
     try { localStorage.setItem(INS_CLAVE, JSON.stringify(e)); } catch (err) { /* sin almacenamiento */ }
   });
 }
 
-/** Una sección plegable del inspector. */
-function insSeccion(clave, titulo, ...hijos) {
+/** Una sección plegable del inspector (`insSubseccion`: dentro de otra y plegada de partida). */
+function insSeccion(clave, titulo, ...hijos) { return insPlegable(clave, titulo, false, hijos); }
+function insSubseccion(clave, titulo, ...hijos) { return insPlegable(clave, titulo, true, hijos); }
+function insPlegable(clave, titulo, plegada, hijos) {
   const d = ins("details", "ins-sec"), cuerpo = ins("div", "ins-sec-cuerpo");
   cuerpo.append(...hijos);
   d.append(ins("summary", "", titulo), cuerpo);
-  insRecordar(d, clave);
+  insRecordar(d, clave, plegada);
   return d;
 }
 
@@ -150,6 +155,7 @@ function insProgramar(campo, valor, refs, construir, restaurar) {
 async function insEnviar(campo) {
   const f = INS.campos[campo];
   f.timer = 0;
+  if (INS.pulsado) { f.timer = setTimeout(() => insEnviar(campo), INS.ESPERA_MS); return; }
   if (f.volando) return;                    // al terminar mira si llegó otro valor
   while (f.sucio && !f.timer) {
     f.sucio = false; f.volando = true;
@@ -256,6 +262,7 @@ function insSonido(xs, refs, unico) {
 
 // --- Efectos: sonido, zoom y fundidos de imagen ------------------------------------------------------------------------
 
+const INS_VELOCIDADES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8];
 const INS_ZOOMS = [["ninguno", "Ninguno"], ["acercar", "Acercar"], ["alejar", "Alejar"]];
 const INS_SONIDOS = [["mudo", "Mudo"], ["ambiente", "Ambiente"], ["voz", "Voz"]];
 
@@ -319,6 +326,13 @@ function insEfectos(xs, refs) {
       caja.append(insFila("Nivel del ambiente", rn, tn));
     }
   }
+  if (clips.length) {
+    const vel = insComun(clips, x => String(velDe(x.toma))), extra = clips.map(x => velDe(x.toma)).filter(v => !INS_VELOCIDADES.includes(v));
+    const sv = insSelectComun([...new Set([...INS_VELOCIDADES, ...extra])].sort((a, b) => a - b).map(v => [v, v === 1 ? "Normal" : textoVelocidad(v)]), vel,
+      v => insAplicarSelect([{ accion: "velocidad", refs: clips.map(refDe), v: Number(v) }], refs));
+    sv.title = "Cámara rápida o lenta. El clip sigue durando lo mismo y enseña más o menos trozo de vídeo; los que llevan voz conservan la frase entera y cambia lo que duran";
+    caja.append(insFila("Velocidad", sv));
+  }
   // zoom: «Predeterminado» (el lento de siempre) solo existe en las fotos
   const soloFotos = !clips.length;
   const modoDe = x => { const z = insDe(x).zoom; return z || (x.tipo === "foto" ? "predeterminado" : "ninguno"); };
@@ -351,6 +365,11 @@ function insEfectos(xs, refs) {
     caja.append(insFila(etq, rf, tf));
   }
   return caja;
+}
+
+/** Las secciones de texto (textos.js) y de corrección de color y de sonido (correccion.js), que cargan después. */
+function insCorrecciones(xs, refs) {
+  return [...(typeof txtSecciones === "function" ? txtSecciones(xs, refs) : []), ...(typeof corSecciones === "function" ? corSecciones(xs, refs) : [])];
 }
 
 /** Un campo de segundos (entrada o salida): Intro aplica, Esc deshace lo tecleado. */
@@ -395,13 +414,13 @@ function insPanelClip(x) {
   caja.append(insSeccion("clip", "Clip", cab,
     insFila("Entrada", insCampoTiempo(x, "entrada", ref), ins("span", "ins-unidad", "s")),
     insFila("Salida", insCampoTiempo(x, "salida", ref), ins("span", "ins-unidad", "s")),
-    insFila("Duración", ins("span", "ins-valor", seg(sal - ent))),
+    insFila("Duración", ins("span", "ins-valor", seg((sal - ent) / velDe(tm)))),
     insFila("En el montaje", ins("span", "ins-valor", seg(x.fin - x.ini)))));
   const voz = ins("input"); voz.type = "checkbox"; voz.checked = !!tm.voz;
   voz.addEventListener("change", () => insEditar({ accion: "voz", refs, on: voz.checked }, refs));
   const lv = ins("label", "casilla"); lv.append(voz);
   caja.append(insSeccion("sonido", "Sonido", insFila("Con voz", lv), insSonido([x], refs, true)));
-  caja.append(insSeccion("efectos", "Efectos", insEfectos([x], refs)));
+  caja.append(insSeccion("efectos", "Efectos", insEfectos([x], refs)), ...insCorrecciones([x], refs));
   const pos = ins("span", "ins-valor", insPosicion(x.toma));
   pos.title = pos.textContent;
   const com = ins("textarea", "ins-comentario"); com.rows = 2; com.value = tm.comentario || "";
@@ -459,7 +478,7 @@ function insPanelFoto(xs) {
     hijos.push(cab, insFila("En el montaje", ins("span", "ins-valor", seg(x.fin - x.ini))));
   } else hijos.push(ins("div", "ins-cuenta", `${xs.length} fotos elegidas`));
   hijos.push(insAccionesFotos(xs));
-  caja.append(insSeccion("foto", "Foto", ...hijos), insSeccion("efectos", "Efectos", insEfectos(xs, refs)),
+  caja.append(insSeccion("foto", "Foto", ...hijos), insSeccion("efectos", "Efectos", insEfectos(xs, refs)), ...insCorrecciones(xs, refs),
     insSeccion("segmento", "Segmento", insCompasesPorFoto(xs[0].seg, refs)));
   return caja;
 }
@@ -470,7 +489,7 @@ function insPanelVarios(xs) {
   if (xs.some(x => x.tipo === "foto")) {
     caja.append(ins("div", "ins-cuenta", `${xs.length} elegidos`),
       ins("p", "ins-ayuda", "Hay clips y fotos mezclados: aquí solo se pueden cambiar los efectos; lo demás, eligiendo solo clips o solo fotos."),
-      insSeccion("efectos", "Efectos", insEfectos(xs, xs.map(refDe))));
+      insSeccion("efectos", "Efectos", insEfectos(xs, xs.map(refDe))), ...insCorrecciones(xs, xs.map(refDe)));
     return caja;
   }
   const refs = xs.map(refDe);
@@ -480,7 +499,7 @@ function insPanelVarios(xs) {
     botones("Voz", [["Con voz", () => insEditar({ accion: "voz", refs, on: true }, refs)],
       ["Sin voz", () => insEditar({ accion: "voz", refs, on: false }, refs)]]),
     insSonido(xs, refs, false)));
-  caja.append(insSeccion("efectos", "Efectos", insEfectos(xs, refs)));
+  caja.append(insSeccion("efectos", "Efectos", insEfectos(xs, refs)), ...insCorrecciones(xs, refs));
   caja.append(insSeccion("montaje", "Montaje",
     botones("Estado", [["Elegidos", () => insEditar({ accion: "estado", refs, estado: "elegido" }, refs)],
       ["Descartados", () => insEditar({ accion: "estado", refs, estado: "descartado" }, refs)]]),
@@ -513,15 +532,42 @@ async function insVerEnEscenas(x) {
 function pintarInspector() {
   const cont = $("#inspector");
   if (!cont) return;
+  if (INS.pulsado) { INS.porPintar = true; return; }
+  INS.porPintar = false;
   insVolcar();
   INS.pinturas++;
-  const xs = itemsSeleccionados();
+  const xs = itemsSeleccionados(), dejar = insSitio(cont);
+  if (!xs.length && EDL.porElegir) return;        // recargando tras una edición: enseguida se vuelve a elegir lo mismo
   cont.textContent = "";
   if (!xs.length) cont.append(insAyuda());
   else if (xs.length > 1) cont.append(insPanelVarios(xs));
   else cont.append(xs[0].tipo === "foto" ? insPanelFoto(xs) : insPanelClip(xs[0]));
+  dejar();
 }
 
+/** Por dónde iba el inspector (desplazamiento y control con el foco): la función que lo devuelve ahí tras repintar. Cada
+ * ajuste guardado repinta, y sin esto se volvería arriba en mitad de una corrección. */
+function insSitio(cont) {
+  const caja = $(".lin-lateral");
+  const y = caja ? caja.scrollTop : 0, act = document.activeElement;
+  const etq = act && act !== cont && cont.contains(act) && typeof act.getAttribute === "function" ? act.getAttribute("aria-label") : null;
+  return () => {
+    if (caja && y) caja.scrollTop = y;
+    const e = etq && [...cont.querySelectorAll("[aria-label]")].find(x => x.getAttribute("aria-label") === etq);
+    if (e) e.focus({ preventScroll: true });
+  };
+}
+
+// mientras se arrastra un control no se repinta el inspector: al soltar, lo que quedara pendiente
+{ const cont = $("#inspector");
+  if (cont) {
+    cont.addEventListener("pointerdown", () => { INS.pulsado = true; });
+    for (const ev of ["pointerup", "pointercancel", "blur"]) window.addEventListener(ev, () => {
+      if (!INS.pulsado) return;
+      INS.pulsado = false;
+      if (INS.porPintar) setTimeout(() => { if (INS.porPintar) pintarInspector(); }, 0);     // después del «input» y del «click»
+    });
+  } }
 // la sección «Segmentos» es fija (está en index.html): solo hay que engancharle la memoria del estado
 { const sec = $("#sec-segs"); if (sec) insRecordar(sec, "segmentos"); }
 pintarInspector();

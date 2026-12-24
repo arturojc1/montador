@@ -1,0 +1,567 @@
+"""Corrección de color de un clip o de una foto: los parámetros, su fórmula y la LUT que la lleva a ffmpeg.
+
+Todo lo que cambia el color se resume en una función r,g,b -> r,g,b que se muestrea en una LUT 3D (`lut3d` de ffmpeg).
+La página (estudio_web/color.js) tiene la misma función para enseñar el ajuste al momento: si se toca aquí, se toca allí
+(tests/test_color.py compara las dos).
+
+El campo `color` de un trozo o de una foto es un dict con solo lo que no es neutro:
+  exposicion           −2 a 2 (pasos de diafragma)
+  contraste, luces, sombras, temperatura, tinte, saturacion, intensidad   −100 a 100
+  ruedas               {sombras | medios | luces: [x, y, nivel]} de −1 a 1 (x, y: el punto dentro de la rueda)
+  curva                [[x, y], ...] de 2 a 8 puntos de 0 a 1, con x creciente (curva maestra)
+  curvas               {rojo | verde | azul: puntos como los de `curva`}: una curva para cada canal, después de la maestra
+  look, look_pct       un aspecto de LOOKS y su intensidad (0 a 100; sin campo, 100)
+  lut, lut_pct         el nombre de una LUT del proyecto (luts/<nombre>.cube) y su intensidad; va la última
+  vineta               0 a 100: oscurece los bordes (no va en la LUT: depende del sitio)
+  nitidez, ruido, grano   0 a 100: enfoque, reducción de ruido y grano de película (no van en la LUT)
+
+Para aplicar una corrección con `lut` hay que saber dónde está el fichero: `con_lut(d, c)` añade su ruta en `lut_ruta`, un campo
+que nunca se guarda.
+"""
+import atexit
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import tempfile
+
+RANGOS = {"exposicion": (-2.0, 2.0), "contraste": (-100.0, 100.0), "luces": (-100.0, 100.0),
+          "sombras": (-100.0, 100.0), "temperatura": (-100.0, 100.0), "tinte": (-100.0, 100.0),
+          "saturacion": (-100.0, 100.0), "intensidad": (-100.0, 100.0), "nitidez": (0.0, 100.0), "ruido": (0.0, 100.0),
+          "vineta": (0.0, 100.0), "grano": (0.0, 100.0)}
+RUEDAS = ("sombras", "medios", "luces")
+CANALES = ("rojo", "verde", "azul")
+MAX_PUNTOS = 8
+LOOK_PCT_DEFECTO = 100
+# los aspectos son correcciones ya hechas, con los mismos parámetros
+LOOKS = {
+    "cine": {"nombre": "Cine", "color": {"contraste": 14, "saturacion": -8, "luces": -12, "ruedas": {
+        "sombras": [0.18, -0.16, 0.0], "luces": [-0.14, 0.12, 0.0]}}},
+    "calido": {"nombre": "Cálido", "color": {"temperatura": 28, "contraste": 6, "intensidad": 15}},
+    "frio": {"nombre": "Frío", "color": {"temperatura": -28, "contraste": 8, "saturacion": -6}},
+    "vivo": {"nombre": "Vivo", "color": {"contraste": 16, "saturacion": 14, "intensidad": 30}},
+    "pelicula": {"nombre": "Película", "color": {"saturacion": -18, "temperatura": 8, "curva": [
+        [0, 0.07], [0.25, 0.25], [0.75, 0.79], [1, 0.95]]}},
+    "atardecer": {"nombre": "Atardecer", "color": {"temperatura": 38, "tinte": 12, "intensidad": 20, "luces": -15}},
+    "noche": {"nombre": "Noche", "color": {"exposicion": -0.35, "temperatura": -40, "saturacion": -20, "contraste": 12}},
+    "bn": {"nombre": "Blanco y negro", "color": {"saturacion": -100, "contraste": 18}},
+}
+CAMPOS = tuple(RANGOS) + ("ruedas", "curva", "curvas", "look", "look_pct", "lut", "lut_pct")
+FUERA_DE_LUT = ("nitidez", "ruido", "vineta", "grano")
+CARPETA_LUTS = "luts"
+MAX_LUT = 65              # el lado de la tabla más grande que se admite
+TAMANO_LUT = 33
+PIVOTE = 0.435            # el gris del que se separan (o al que se acercan) claros y oscuros con el contraste
+LR, LG, LB = 0.2126, 0.7152, 0.0722       # luma bt709
+
+
+def _num(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
+# --- validar y limpiar ----------------------------------------------------------------------------------------------
+
+def _puntos_validos(p):
+    return (isinstance(p, (list, tuple)) and 2 <= len(p) <= MAX_PUNTOS
+            and all(isinstance(q, (list, tuple)) and len(q) == 2 and all(_num(x) and 0 <= x <= 1 for x in q) for q in p)
+            and all(b[0] - a[0] >= 0.01 - 1e-9 for a, b in zip(p, p[1:])))
+
+
+def nombre_lut_valido(n):
+    return isinstance(n, str) and 0 < len(n) <= 80 and n == n.strip() and not n.startswith(".") and not re.search(r"[/\\\x00-\x1f]", n)
+
+
+def invalido(c):
+    """Texto del error si la corrección `c` no vale, o None."""
+    if not isinstance(c, dict):
+        return "color debe ser un objeto con las correcciones"
+    raros = sorted(set(map(str, c)) - set(CAMPOS))
+    if raros:
+        return f"color: no existe {', '.join(raros)} (hay {', '.join(CAMPOS)})"
+    for k, (a, b) in RANGOS.items():
+        if k in c and not (_num(c[k]) and a <= c[k] <= b):
+            return f"color: {k} debe ser un número entre {a:g} y {b:g}"
+    if "ruedas" in c:
+        r = c["ruedas"]
+        if not isinstance(r, dict) or set(r) - set(RUEDAS):
+            return f"color: ruedas debe ser un objeto con {', '.join(RUEDAS)}"
+        for k, v in r.items():
+            if not (isinstance(v, (list, tuple)) and len(v) == 3 and all(_num(x) and -1 <= x <= 1 for x in v)):
+                return f"color: la rueda de {k} debe ser [x, y, nivel], cada uno de −1 a 1"
+    if "curva" in c:
+        if not _puntos_validos(c["curva"]):
+            return PUNTOS_MAL.format("la curva")
+    if "curvas" in c:
+        r = c["curvas"]
+        if not isinstance(r, dict) or set(r) - set(CANALES):
+            return f"color: curvas debe ser un objeto con {', '.join(CANALES)}"
+        for k, v in r.items():
+            if not _puntos_validos(v):
+                return PUNTOS_MAL.format(f"la curva del {k}")
+    if "look" in c and not (isinstance(c["look"], str) and c["look"] in LOOKS):
+        return f"color: el aspecto debe ser uno de {', '.join(LOOKS)}"
+    if "look_pct" in c and not (_num(c["look_pct"]) and 0 <= c["look_pct"] <= 100):
+        return "color: look_pct debe ser un número entre 0 y 100"
+    if "lut" in c and not nombre_lut_valido(c["lut"]):
+        return "color: lut debe ser el nombre de una LUT del proyecto"
+    if "lut_pct" in c and not (_num(c["lut_pct"]) and 0 <= c["lut_pct"] <= 100):
+        return "color: lut_pct debe ser un número entre 0 y 100"
+    return None
+
+
+PUNTOS_MAL = f"color: {{}} son de 2 a {MAX_PUNTOS} puntos [x, y] de 0 a 1, con x creciente (al menos 0,01 entre puntos)"
+
+
+def _curva_limpia(c):
+    """Los puntos redondeados, o None si es la recta: todos en la diagonal y de un extremo al otro."""
+    p = [[_corto(x), _corto(y)] for x, y in c]
+    return None if all(abs(x - y) < 1e-9 for x, y in p) and p[0][0] == 0 and p[-1][0] == 1 else p
+
+
+def _corto(x, n=3):
+    x = round(float(x), n)
+    return int(x) if x == int(x) else x
+
+
+def limpio(c):
+    """La corrección sin lo neutro (deslizadores a 0, ruedas centradas, curva recta); {} si no queda nada."""
+    res = {}
+    for k in RANGOS:
+        if k in c and _corto(c[k]) != 0:
+            res[k] = _corto(c[k])
+    ruedas = {k: [_corto(x) for x in c["ruedas"][k]] for k in RUEDAS if k in (c.get("ruedas") or {})}
+    ruedas = {k: v for k, v in ruedas.items() if any(v)}
+    if ruedas:
+        res["ruedas"] = ruedas
+    if c.get("curva") and (p := _curva_limpia(c["curva"])):
+        res["curva"] = p
+    curvas = {k: p for k in CANALES if (c.get("curvas") or {}).get(k) and (p := _curva_limpia(c["curvas"][k]))}
+    if curvas:
+        res["curvas"] = curvas
+    for k in ("look", "lut"):
+        pct = c.get(k + "_pct", LOOK_PCT_DEFECTO)
+        if c.get(k) and pct != 0:
+            res[k] = c[k]
+            if _corto(pct) != LOOK_PCT_DEFECTO:
+                res[k + "_pct"] = _corto(pct)
+    return res
+
+
+def fundir(actual, cambios):
+    """`actual` con `cambios` encima (None quita el campo; en `ruedas` y `curvas`, una a una), limpio."""
+    res = dict(actual or {})
+    for k, v in cambios.items():
+        if v is None:
+            res.pop(k, None)
+            if k in ("look", "lut"):
+                res.pop(k + "_pct", None)
+        elif k in ("ruedas", "curvas") and isinstance(v, dict):
+            r = dict(res.get(k) or {})
+            for kk, vv in v.items():
+                if vv is None:
+                    r.pop(kk, None)
+                else:
+                    r[kk] = vv
+            res[k] = r
+        else:
+            res[k] = v
+    error = invalido(res)
+    if error:
+        raise ValueError(error)
+    return limpio(res)
+
+
+# --- la fórmula (la misma que color.js) -------------------------------------------------------------------------------
+
+def _pendientes(p):
+    """Pendientes de Fritsch-Carlson: la curva pasa por los puntos sin ondular entre ellos."""
+    n = len(p)
+    d = [(p[i + 1][1] - p[i][1]) / (p[i + 1][0] - p[i][0]) for i in range(n - 1)]
+    m = [d[0]] + [0.0 if d[i - 1] * d[i] <= 0 else (d[i - 1] + d[i]) / 2 for i in range(1, n - 1)] + [d[-1]]
+    for i in range(n - 1):
+        if d[i] == 0:
+            m[i] = m[i + 1] = 0.0
+            continue
+        a, b = m[i] / d[i], m[i + 1] / d[i]
+        s = a * a + b * b
+        if s > 9:
+            t = 3 / math.sqrt(s)
+            m[i], m[i + 1] = t * a * d[i], t * b * d[i]
+    return m
+
+
+def _curva(p, m, x):
+    if x <= p[0][0]:
+        return p[0][1]
+    if x >= p[-1][0]:
+        return p[-1][1]
+    i = 0
+    while x > p[i + 1][0]:
+        i += 1
+    h = p[i + 1][0] - p[i][0]
+    t = (x - p[i][0]) / h
+    t2, t3 = t * t, t * t * t
+    return ((2 * t3 - 3 * t2 + 1) * p[i][1] + (t3 - 2 * t2 + t) * h * m[i]
+            + (-2 * t3 + 3 * t2) * p[i + 1][1] + (t3 - t2) * h * m[i + 1])
+
+
+def _rgb_rueda(v):
+    """El desplazamiento de cada canal del punto de una rueda: rojo arriba, verde abajo a la izquierda, azul abajo a la
+    derecha (suman 0: la rueda tiñe, el nivel aclara)."""
+    x, y = v[0], v[1]
+    return (y, -0.8660254 * x - 0.5 * y, 0.8660254 * x - 0.5 * y)
+
+
+def funcion(c):
+    """La función (r, g, b) -> (r, g, b), de 0 a 1, de la corrección `c` (sin nitidez ni ruido)."""
+    ev = c.get("exposicion", 0)
+    te, ti = c.get("temperatura", 0) / 100, c.get("tinte", 0) / 100
+    gr, gg, gb = 2 ** (0.35 * te), 2 ** (-0.25 * ti), 2 ** (-0.35 * te)
+    y = LR * gr + LG * gg + LB * gb                    # cambiar el tono no aclara ni oscurece
+    k = (2 ** ev) / y
+    mul = [(g * k) ** (1 / 2.2) for g in (gr, gg, gb)]  # ganancias en luz lineal, ya pasadas a gamma
+    ruedas = c.get("ruedas") or {}
+    so, me, lu = (ruedas.get(n) or (0, 0, 0) for n in RUEDAS)
+    lift = [0.25 * o + 0.25 * so[2] for o in _rgb_rueda(so)]
+    gama = [2 ** -(0.5 * o + me[2]) for o in _rgb_rueda(me)]
+    gain = [1 + 0.5 * o + 0.5 * lu[2] for o in _rgb_rueda(lu)]
+    con = 2 ** (c.get("contraste", 0) / 100)
+    hl, sh = 0.9 * c.get("luces", 0) / 100, 0.9 * c.get("sombras", 0) / 100
+    puntos = c.get("curva")
+    pend = _pendientes(puntos) if puntos else None
+    sat, viva = 1 + c.get("saturacion", 0) / 100, c.get("intensidad", 0) / 100
+    canales = [(q, _pendientes(q)) if (q := (c.get("curvas") or {}).get(n)) else None for n in CANALES]
+    look = funcion(LOOKS[c["look"]]["color"]) if c.get("look") else None
+    mezcla = c.get("look_pct", LOOK_PCT_DEFECTO) / 100
+    if c.get("lut") and not c.get("lut_ruta"):
+        raise ValueError(f"color: falta dónde está la LUT «{c['lut']}» (con_lut)")
+    tabla = leer_lut(c["lut_ruta"]) if c.get("lut") else None
+    mezcla_lut = c.get("lut_pct", LOOK_PCT_DEFECTO) / 100
+
+    def f(r, g, b):
+        v = [r, g, b]
+        for i in range(3):
+            x = v[i] * mul[i]
+            x = x * gain[i] + lift[i] * (1 - x)
+            x = x ** gama[i] if x > 0 else 0.0
+            v[i] = PIVOTE + (x - PIVOTE) * con
+        r, g, b = v
+        if hl or sh:
+            y = min(max(LR * r + LG * g + LB * b, 0.0), 1.0)
+            q = 1 + sh * (1 - y) ** 3 + hl * (1 - y) * y * y
+            r, g, b = r * q, g * q, b * q
+        if puntos:
+            r, g, b = _curva(puntos, pend, r), _curva(puntos, pend, g), _curva(puntos, pend, b)
+        r, g, b = (_curva(*q, x) if q else x for q, x in zip(canales, (r, g, b)))
+        y = LR * r + LG * g + LB * b
+        s = sat
+        if viva:
+            s *= 1 + viva * (1 - min(max(max(r, g, b) - min(r, g, b), 0.0), 1.0))
+        r, g, b = y + (r - y) * s, y + (g - y) * s, y + (b - y) * s
+        r, g, b = min(max(r, 0.0), 1.0), min(max(g, 0.0), 1.0), min(max(b, 0.0), 1.0)
+        if look:
+            lr, lg, lb = look(r, g, b)
+            r, g, b = r + (lr - r) * mezcla, g + (lg - g) * mezcla, b + (lb - b) * mezcla
+        if tabla:
+            lr, lg, lb = _en_tabla(TAMANO_LUT, tabla, r, g, b)
+            r, g, b = r + (lr - r) * mezcla_lut, g + (lg - g) * mezcla_lut, b + (lb - b) * mezcla_lut
+        return r, g, b
+    return f
+
+
+# --- LUT del proyecto -------------------------------------------------------------------------------------------------
+
+def _en_tabla(n, t, r, g, b):
+    """El valor de la tabla plana `t` (n³ × rgb, el rojo cambia más deprisa) en (r, g, b), con interpolación tetraédrica."""
+    r, g, b = r * (n - 1), g * (n - 1), b * (n - 1)
+    i, j, k = min(int(r), n - 2), min(int(g), n - 2), min(int(b), n - 2)
+    pasos = sorted(((r - i, 3), (g - j, 3 * n), (b - k, 3 * n * n)), key=lambda x: -x[0])
+    p = 3 * (i + n * (j + n * k))
+    res, antes = [0.0, 0.0, 0.0], 1.0
+    for f, paso in (*pasos, (0.0, 0)):
+        w = antes - f
+        for q in range(3):
+            res[q] += w * t[p + q]
+        antes, p = f, p + paso
+    return res
+
+
+def interpretar_lut(texto):
+    """La tabla de un .cube (3D, o 1D convertida) en TAMANO_LUT³ × rgb. ValueError si no se entiende."""
+    n, uno, a, b, v = None, False, [0.0] * 3, [1.0] * 3, []
+    for linea in texto.lstrip("\ufeff").splitlines():
+        p = linea.split("#", 1)[0].split()
+        if not p:
+            continue
+        try:
+            if p[0] in ("LUT_3D_SIZE", "LUT_1D_SIZE"):
+                n, uno = int(p[1]), p[0] == "LUT_1D_SIZE"
+            elif p[0] in ("DOMAIN_MIN", "DOMAIN_MAX"):
+                q = [float(x) for x in p[1:4]]
+                a, b = (q, b) if p[0] == "DOMAIN_MIN" else (a, q)
+            elif p[0] in ("LUT_3D_INPUT_RANGE", "LUT_1D_INPUT_RANGE"):
+                a, b = [float(p[1])] * 3, [float(p[2])] * 3
+            elif p[0][0].isalpha():
+                continue                          # TITLE y otras palabras que no cambian la tabla
+            else:
+                q = [float(x) for x in p]
+                if len(q) != 3 or not all(math.isfinite(x) for x in q):
+                    raise ValueError
+                v += q
+        except (ValueError, IndexError):
+            raise ValueError(f"la LUT no se entiende: «{linea.strip()[:60]}»") from None
+    if n is None:
+        raise ValueError("no es una LUT .cube: no dice su tamaño (LUT_3D_SIZE)")
+    if not 2 <= n <= (65536 if uno else MAX_LUT) or len(v) != 3 * (n if uno else n ** 3):
+        raise ValueError(f"la LUT no está completa o es demasiado grande (hasta {MAX_LUT} de lado)")
+    if len(a) != 3 or len(b) != 3 or any(y <= x for x, y in zip(a, b)):
+        raise ValueError("la LUT dice un rango de entrada que no vale")
+    N = TAMANO_LUT
+    ejes = [[min(max((i / (N - 1) - a[q]) / (b[q] - a[q]), 0.0), 1.0) for i in range(N)] for q in range(3)]
+    if uno:
+        def canal(q, x):
+            i = min(int(x * (n - 1)), n - 2)
+            f = x * (n - 1) - i
+            return v[3 * i + q] * (1 - f) + v[3 * (i + 1) + q] * f
+        eje = [[canal(q, x) for x in ejes[q]] for q in range(3)]
+        t = [eje[q][m[q]] for k in range(N) for j in range(N) for i in range(N) for m in ((i, j, k),) for q in range(3)]
+    elif n == N and a == [0.0] * 3 and b == [1.0] * 3:
+        t = v
+    else:
+        t = [x for k in range(N) for j in range(N) for i in range(N) for x in _en_tabla(n, v, ejes[0][i], ejes[1][j], ejes[2][k])]
+    return [min(max(x, 0.0), 1.0) for x in t]
+
+
+_TABLAS = {}
+
+
+def leer_lut(ruta):
+    """La tabla (como `interpretar_lut`) del fichero, leída una vez mientras no cambie."""
+    st = os.stat(ruta)
+    clave = (ruta, st.st_mtime_ns, st.st_size)
+    if clave not in _TABLAS:
+        with open(ruta, encoding="utf-8", errors="replace") as f:
+            _TABLAS[clave] = interpretar_lut(f.read())
+    return _TABLAS[clave]
+
+
+def ruta_lut(d, nombre):
+    """El fichero de la LUT `nombre` del proyecto `d`; ValueError si no está."""
+    ruta = os.path.join(d, CARPETA_LUTS, f"{nombre}.cube") if nombre_lut_valido(nombre) else ""
+    if not os.path.isfile(ruta):
+        raise ValueError(f"no encuentro la LUT «{nombre}»: tiene que estar en la carpeta {CARPETA_LUTS}/ del proyecto")
+    return ruta
+
+
+def con_lut(d, c):
+    """La corrección con la ruta de su LUT, lista para `funcion`, `lut` y `filtros`. Sin LUT, la misma."""
+    return {**c, "lut_ruta": ruta_lut(d, c["lut"])} if c and c.get("lut") else c
+
+
+def luts(d):
+    """Los nombres de las LUT del proyecto, en orden."""
+    try:
+        return sorted((f[:-5] for f in os.listdir(os.path.join(d, CARPETA_LUTS)) if f.endswith(".cube") and nombre_lut_valido(f[:-5])),
+                      key=str.casefold)
+    except FileNotFoundError:
+        return []
+
+
+def anadir_lut(d, nombre, texto):
+    """Guarda una LUT en el proyecto, comprobada, y devuelve su nombre. Si ya hay otra distinta con ese nombre, la nueva lleva un
+    número: la que esté puesta en un clip no cambia."""
+    interpretar_lut(texto)
+    base = re.sub(r"[/\\\x00-\x1f]", " ", re.sub(r"\.cube$", "", nombre, flags=re.I)).lstrip(". ")[:70].strip() or "LUT"
+    carpeta = os.path.join(d, CARPETA_LUTS)
+    os.makedirs(carpeta, exist_ok=True)
+    for k in range(1, 1000):
+        n = base if k == 1 else f"{base} {k}"
+        ruta = os.path.join(carpeta, n + ".cube")
+        try:
+            with open(ruta, "x", encoding="utf-8", newline="") as f:
+                f.write(texto)
+            return n
+        except FileExistsError:
+            with open(ruta, encoding="utf-8", errors="replace", newline="") as f:
+                if f.read() == texto:
+                    return n
+    raise ValueError("hay demasiadas LUT con ese nombre")
+
+
+# --- ffmpeg -----------------------------------------------------------------------------------------------------------
+
+_LUTS = {}
+_CARPETA = None
+
+
+def solo_lut(c):
+    return {k: v for k, v in (c or {}).items() if k not in FUERA_DE_LUT}
+
+
+def _clave(c):
+    c = solo_lut(c)
+    if c.get("lut_ruta"):
+        c["lut_ruta"] = [c["lut_ruta"], os.stat(c["lut_ruta"]).st_mtime_ns]
+    return hashlib.sha256(json.dumps(c, sort_keys=True).encode()).hexdigest()[:24]
+
+
+def _carpeta():
+    global _CARPETA
+    if _CARPETA is None or not os.path.isdir(_CARPETA):
+        _CARPETA = tempfile.mkdtemp(prefix="montador_luts_")
+        atexit.register(shutil.rmtree, _CARPETA, True)
+    return _CARPETA
+
+
+def lut(c):
+    """Ruta del .cube de la corrección `c`: en una carpeta temporal del proceso, una vez por corrección."""
+    clave = _clave(c)
+    ruta = _LUTS.get(clave)
+    if ruta and os.path.isfile(ruta):
+        return ruta
+    f, n = funcion(c), TAMANO_LUT - 1
+    lineas = [f"LUT_3D_SIZE {TAMANO_LUT}"]
+    for b in range(TAMANO_LUT):
+        for g in range(TAMANO_LUT):
+            for r in range(TAMANO_LUT):
+                lineas.append("%.6f %.6f %.6f" % f(r / n, g / n, b / n))
+    ruta = os.path.join(_carpeta(), clave + ".cube")
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(ruta))
+    with os.fdopen(fd, "w") as sal:
+        sal.write("\n".join(lineas) + "\n")
+    os.replace(tmp, ruta)
+    _LUTS[clave] = ruta
+    return ruta
+
+
+def angulo_vineta(pct):
+    """El ángulo del filtro `vignette`: la luz cae con cos⁴(ángulo · distancia al centro), con 1 en la esquina."""
+    return 0.9 * math.sqrt(pct / 100)
+
+
+def _vineta(c, esquina):
+    return f"vignette=angle={min(angulo_vineta(c['vineta']) * esquina, math.pi / 2):.5f}"
+
+
+ALTO_GRANO = 540          # el grano se hace a este tamaño y se amplía: se ve igual de grueso a cualquier resolución
+
+
+def _grano(c, alto):
+    ruido = f"noise=c0s={round(2 + 16 * c['grano'] / 100)}:c0f=t"
+    if alto <= ALTO_GRANO:
+        return [ruido]
+    a, b, r, g, h = (f"[g{x}]" for x in "abrgh")
+    return [f"split=3{a}{b}{r};{b}scale=-2:{ALTO_GRANO}:flags=neighbor,lutyuv=y=128:u=128:v=128,{ruido}{g};"
+            f"{g}{r}scale=w=rw:h=rh:flags=bicubic{h};{a}{h}blend=c0_mode=grainmerge:c1_mode=normal:c2_mode=normal"]
+
+
+def filtros(c, alto, esquina=1.0):
+    """Los filtros de ffmpeg de la corrección para un cuadro yuv bt709 de rango limitado de `alto` líneas, en orden:
+    ruido, color, viñeta, nitidez y grano. [] sin corrección. El paso por RGB va a 10 bits (a 8 se pierden un par de niveles).
+    `esquina`: la diagonal de esta imagen partida por la de lo que se acabará viendo de ella (la viñeta es del cuadro que se ve).
+    El grano a más de ALTO_GRANO lleva etiquetas propias: cabe una sola corrección por grafo."""
+    c = c or {}
+    res = []
+    if c.get("ruido"):
+        k = c["ruido"] / 100
+        res.append(f"hqdn3d={6 * k:.2f}:{4.5 * k:.2f}:{8 * k:.2f}:{6 * k:.2f}")
+    if solo_lut(c) or c.get("vineta"):
+        res += ["scale=in_color_matrix=bt709:in_range=tv:out_range=pc", "format=gbrp10le",
+                *([f"lut3d=file='{lut(c)}':interp=tetrahedral"] if solo_lut(c) else []),
+                *(["format=rgb24", _vineta(c, esquina)] if c.get("vineta") else []),
+                "scale=out_color_matrix=bt709:out_range=tv", "format=yuv420p"]
+    if c.get("nitidez"):
+        lado = min(max(int(alto / 270) // 2 * 2 + 3, 3), 13)      # el mismo detalle a cualquier resolución
+        res.append(f"unsharp={lado}:{lado}:{1.5 * c['nitidez'] / 100:.3f}")
+    if c.get("grano"):
+        res += _grano(c, alto)
+    return res
+
+
+def filtros_foto(c, alto):
+    """Como `filtros`, para una imagen que ya va en RGB plano (gbrp), como las fotos del montaje. Sin grano: la foto se corrige una
+    vez y se repite, y un grano parado parece suciedad."""
+    c = c or {}
+    res = []
+    if c.get("ruido"):
+        k = c["ruido"] / 100
+        res += [f"hqdn3d={6 * k:.2f}:{4.5 * k:.2f}:0:0"]
+    if solo_lut(c):
+        res += ["format=gbrp", f"lut3d=file='{lut(c)}':interp=tetrahedral"]
+    if c.get("vineta"):
+        res += ["format=rgb24", _vineta(c, 1.0)]
+    if c.get("nitidez"):
+        lado = min(max(int(alto / 270) // 2 * 2 + 3, 3), 13)
+        res.append(f"unsharp={lado}:{lado}:{1.5 * c['nitidez'] / 100:.3f}")
+    return res
+
+
+# --- automático e igualar ---------------------------------------------------------------------------------------------
+
+def medir(pixeles, c=None):
+    """Estadística de una lista de píxeles (r, g, b) de 0 a 1 (con la corrección `c` puesta, si se da): percentiles de luma,
+    medias por canal y saturación. None si no hay imagen (todo negro)."""
+    f = funcion(c) if c and solo_lut(c) else None
+    lumas, sr, sg, sb, sat, n = [], 0.0, 0.0, 0.0, 0.0, 0
+    for r, g, b in pixeles:
+        if max(r, g, b) <= 0.012:          # bandas negras y negro puro: no dicen nada
+            continue
+        if f:
+            r, g, b = f(r, g, b)
+        y = LR * r + LG * g + LB * b
+        lumas.append(y)
+        if 0.08 < y < 0.92:                # lo quemado y lo hundido no tienen color fiable
+            sr += r; sg += g; sb += b
+            sat += max(r, g, b) - min(r, g, b)
+            n += 1
+    if len(lumas) < 50 or not n:
+        return None
+    lumas.sort()
+    q = lambda p: lumas[min(int(p * len(lumas)), len(lumas) - 1)]
+    return {"p2": q(0.02), "p50": q(0.5), "p98": q(0.98), "r": sr / n, "g": sg / n, "b": sb / n, "sat": sat / n}
+
+
+def _lim(x, a, b):
+    return min(max(x, a), b)
+
+
+def _tono(m, ref, fuerza):
+    """(temperatura, tinte) que llevan las medias de `m` hacia las de `ref`."""
+    log = lambda a, b: 2.2 * math.log2(max(a, 1e-3) / max(b, 1e-3))
+    te = (log(ref["r"], ref["b"]) - log(m["r"], m["b"])) / 0.7
+    medio = lambda x: math.sqrt(max(x["r"], 1e-3) * max(x["b"], 1e-3))
+    ti = -(log(ref["g"], medio(ref)) - log(m["g"], medio(m))) / 0.25
+    return te * 100 * fuerza, ti * 100 * fuerza
+
+
+def auto(m):
+    """El balance automático a partir de `medir`: exposición, contraste y blancos, con mesura."""
+    ev = _lim(2.2 * math.log2(0.44 / max(m["p50"], 0.02)) * 0.5, -1.0, 1.0)
+    # que los claros no se quemen al subir
+    ev = min(ev, max(2.2 * math.log2(0.98 / max(m["p98"], 0.02)), 0.0)) if ev > 0 else ev
+    k = 2 ** (ev / 2.2)
+    rango = max((m["p98"] - m["p2"]) * k, 0.05)
+    con = _lim(100 * math.log2(0.9 / rango), 0, 30)
+    te, ti = _tono(m, {"r": 1, "g": 1, "b": 1}, 0.45)
+    return limpio({"exposicion": round(ev, 2), "contraste": round(con), "temperatura": round(_lim(te, -30, 30)),
+                   "tinte": round(_lim(ti, -20, 20)), "intensidad": 8})
+
+
+def igualar(pixeles, ref, pasadas=4):
+    """La corrección que acerca una toma (sus `pixeles`) a la estadística `ref` de otra. Cada pasada mide el resultado de la
+    anterior y corrige lo que falta: los controles se influyen entre sí. {} si no hay nada que medir."""
+    p = {"exposicion": 0.0, "contraste": 0.0, "temperatura": 0.0, "tinte": 0.0, "saturacion": 0.0}
+    for _ in range(pasadas):
+        m = medir(pixeles, limpio(p))
+        if m is None:
+            return {}
+        ev = 2.2 * math.log2(max(ref["p50"], 0.02) / max(m["p50"], 0.02))
+        con = 100 * math.log2(max(ref["p98"] - ref["p2"], 0.05) / max(m["p98"] - m["p2"], 0.05))
+        te, ti = _tono(m, ref, 1)
+        sat = 100 * (max(ref["sat"], 0.01) / max(m["sat"], 0.01) - 1)
+        for k, v, tope in (("exposicion", ev, 1.5), ("contraste", con, 40), ("temperatura", te, 100), ("tinte", ti, 60),
+                           ("saturacion", sat, 40)):
+            p[k] = _lim(p[k] + 0.7 * v, -tope, tope)
+    return limpio({k: round(v, 2 if k == "exposicion" else 0) for k, v in p.items()})

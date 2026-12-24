@@ -7,8 +7,8 @@ import subprocess
 import sys
 import time
 
-from . import (banco, catalogo, edicion, elecciones, estudio, montaje, musica, propuesta, proxies, proyecto, render, rpc,
-               voces)
+from . import (audio, banco, catalogo, color, edicion, elecciones, estudio, montaje, musica, optica, propuesta, proxies, proyecto, render, rpc,
+               voces, titulos, velocidad)
 
 
 def cmd_nuevo(args):
@@ -221,6 +221,8 @@ def _opciones_final(args):
         malos = [e for e in extras if e not in montaje.EXTRAS]
         if malos:
             raise ValueError(f"extra no válido: {', '.join(malos)} (valen {', '.join(montaje.EXTRAS)})")
+    if args.volumen is not None and args.volumen not in montaje.VOLUMENES:
+        raise ValueError(f"volumen no válido: {args.volumen!r} (vale {', '.join(montaje.VOLUMENES)})")
     return args.perfil, alcance, extras
 
 
@@ -232,7 +234,7 @@ def cmd_final(args):
     def lanzar(progreso=None):
         perfil, alcance, extras = _opciones_final(args)
         return montaje.final(_dir_proyecto(args), confirmado=True, progreso=progreso, perfil=perfil,
-                             alcance=alcance, extras=extras)
+                             alcance=alcance, extras=extras, volumen=args.volumen)
     if args.progreso:
         return _con_progreso(args, lanzar)
     d = _dir_proyecto(args)
@@ -240,7 +242,7 @@ def cmd_final(args):
     print("Segmentos y unión; puede tardar…", flush=True)
     r = lanzar()
     _lineas_segmentos(d, r["segmentos"])
-    print(f"Versión final v{r['version']} ({_seg(r['dur_s'])}), pico real {_db(r['pico_db'])}:")
+    print(f"Versión final v{r['version']} ({_seg(r['dur_s'])}), volumen {montaje.texto_volumen(r)}:")
     for ruta in r["rutas"].values():
         for una in ruta if isinstance(ruta, list) else [ruta]:
             print(f"  {una}")
@@ -304,6 +306,8 @@ def _editar(args, funcion):
 
 
 def cmd_linea(args):
+    if args.subtitulos:
+        return _editar(args, lambda d: edicion.subtitulos(d, args.subtitulos == "on"))
     r = edicion.resumen_linea(_dir_proyecto(args))
     lineas = [f"{r['titulo']} ({_s(r['duracion_s'])})"]
     for s in r["segmentos"]:
@@ -312,7 +316,7 @@ def cmd_linea(args):
         lineas += [f"  {t['ref']}  {_s(t['salida_s'])}  ERROR: {t['error']}" if t.get("error") else f"  {t['ref']}"
                    for t in s.get("trozos", ())]
         for t in s.get("tomas", ()):
-            lineas.append(f"  {t['ref']}  {_s(t['salida_s'] - t['entrada_s'])}"
+            lineas.append(f"  {t['ref']}  {_s(velocidad.largo(t))}"
                           + ("  con voz" if t["voz"] else "") + (f"  ancla {t['ancla']}" if t.get("ancla") else ""))
         for f in s.get("fotos", ()):
             lineas.append(f"  {f['ref']}  {_s(f['dur_s'])}")
@@ -418,6 +422,136 @@ def cmd_trozo_zoom(args):
 
 def cmd_trozo_fundido_imagen(args):
     _editar(args, lambda d: edicion.fundido_imagen(d, args.refs, entrada_s=args.entrada, salida_s=args.salida))
+
+
+def _opciones_color(q):
+    """Las opciones de `trozo color` y `foto color`."""
+    for k, (a, b) in color.RANGOS.items():
+        q.add_argument("--" + k, type=float, metavar="N", help=f"de {a:g} a {b:g} (0 lo quita)")
+    q.add_argument("--rueda", action="append", nargs=4, metavar=("CUAL", "X", "Y", "NIVEL"),
+                   help="sombras, medios o luces: el punto de la rueda (X, Y: rojo arriba, verde abajo a la izquierda, azul abajo a "
+                        "la derecha) y su nivel, de -1 a 1 (0 0 0 la quita)")
+    q.add_argument("--curva", metavar="PUNTOS", help='de 2 a 8 puntos «x,y» de 0 a 1: "0,0 0.25,0.2 0.75,0.8 1,1" (o «ninguna»)')
+    q.add_argument("--curva-canal", action="append", nargs=2, metavar=("CANAL", "PUNTOS"),
+                   help="la curva de un solo canal (rojo, verde o azul), con puntos como los de --curva (o «ninguna»)")
+    q.add_argument("--lut", metavar="NOMBRE", help="una LUT del proyecto (ver `montador lut`), o «ninguna»")
+    q.add_argument("--lut-pct", type=float, metavar="N", help="su intensidad, de 0 a 100")
+    q.add_argument("--look", choices=[*color.LOOKS, "ninguno"], help="un aspecto ya hecho")
+    q.add_argument("--look-pct", type=float, metavar="N", help="su intensidad, de 0 a 100")
+    g = q.add_mutually_exclusive_group()
+    g.add_argument("--auto", action="store_true", help="balance automático: mide la imagen")
+    g.add_argument("--igualar", metavar="REF", help="acerca el color al de este otro clip o foto")
+    g.add_argument("--quitar", action="store_true", help="quita toda la corrección")
+
+
+def _args_color(args):
+    """Lo que piden las opciones de color, como argumentos de edicion.color."""
+    cambios = {k: v or None for k in color.RANGOS if (v := getattr(args, k)) is not None}
+    puntos = lambda x: None if x.strip() == "ninguna" else [[float(v) for v in p.split(",")] for p in x.split()]
+    try:
+        if args.rueda:
+            cambios["ruedas"] = {k: [float(x) for x in v] for k, *v in args.rueda}
+        if args.curva is not None:
+            cambios["curva"] = puntos(args.curva)
+        if args.curva_canal:
+            cambios["curvas"] = {k: puntos(v) for k, v in args.curva_canal}
+    except ValueError:
+        raise edicion.ErrorEdicion("--rueda y --curva llevan números (con punto decimal)") from None
+    if args.look is not None:
+        cambios["look"] = None if args.look == "ninguno" else args.look
+    if args.look_pct is not None:
+        cambios["look_pct"] = args.look_pct
+    if args.lut is not None:
+        cambios["lut"] = None if args.lut == "ninguna" else args.lut
+    if args.lut_pct is not None:
+        cambios["lut_pct"] = args.lut_pct
+    r = {"cambios": cambios or None, "quitar": args.quitar, "auto": args.auto, "igualar": args.igualar}
+    if not any(r.values()):
+        raise edicion.ErrorEdicion("di qué cambiar: un control, --look, --lut, --auto, --igualar o --quitar")
+    return r
+
+
+def cmd_trozo_color(args):
+    _editar(args, lambda d: edicion.color(d, args.refs, **_args_color(args)))
+
+
+def cmd_foto_color(args):
+    sid, archivos = _fotos_de_refs(args.refs)
+    _editar(args, lambda d: edicion.foto_color(d, sid, archivos, **_args_color(args)))
+
+
+def cmd_trozo_optica(args):
+    cambios = {k: v or None for k in optica.CAMPOS if (v := getattr(args, k)) is not None}
+    if not (cambios or args.quitar):
+        raise edicion.ErrorEdicion("di qué cambiar: --estabilizar, --lente o --quitar")
+    _editar(args, lambda d: edicion.optica(d, args.refs, cambios=cambios or None, quitar=args.quitar))
+
+
+def _args_titulo(args):
+    cambios = {k: v for k, v in (("texto", args.texto and args.texto.replace("\\n", "\n")), ("estilo", args.estilo), ("posicion", args.posicion),
+                                 ("tam", args.tam), ("color", args.color and "#" + args.color.lstrip("#")), ("desde_s", args.desde), ("dura_s", args.dura)) if v is not None}
+    if bool(cambios) == args.quitar:
+        raise edicion.ErrorEdicion("di qué texto poner (--texto) o qué cambiarle, o --quitar")
+    return {"cambios": cambios or None, "quitar": args.quitar}
+
+
+def _opciones_titulo(q):
+    q.add_argument("refs", nargs="+", metavar="REF")
+    q.add_argument("--texto", metavar="T", help="lo que dice; \\n separa las líneas (la primera va más grande)")
+    q.add_argument("--estilo", choices=titulos.ESTILOS)
+    q.add_argument("--posicion", choices=tuple(titulos.POSICIONES))
+    q.add_argument("--tam", type=float, metavar="PCT", help=f"tamaño, de {titulos.TAM_MIN} a {titulos.TAM_MAX} %% (100)")
+    q.add_argument("--color", metavar="RRGGBB", help="el de las letras, p. ej. ffcc00")
+    q.add_argument("--desde", type=float, metavar="S", help="segundos desde que empieza el clip (0)")
+    q.add_argument("--dura", type=float, metavar="S", help="segundos que se ve (sin esto, hasta el final del clip)")
+    q.add_argument("--quitar", action="store_true", help="quita el texto")
+
+
+def cmd_trozo_titulo(args):
+    _editar(args, lambda d: edicion.titulo(d, args.refs, **_args_titulo(args)))
+
+
+def cmd_foto_titulo(args):
+    sid, archivos = _fotos_de_refs(args.refs)
+    _editar(args, lambda d: edicion.foto_titulo(d, sid, archivos, **_args_titulo(args)))
+
+
+def cmd_trozo_frase(args):
+    _editar(args, lambda d: edicion.frase(d, args.id, args.texto))
+
+
+def cmd_trozo_velocidad(args):
+    _editar(args, lambda d: edicion.velocidad(d, args.refs, args.a, rango=args.rango))
+
+
+def cmd_trozo_deslizar(args):
+    _editar(args, lambda d: edicion.deslizar(d, args.refs, args.s))
+
+
+def cmd_trozo_rodar(args):
+    _editar(args, lambda d: edicion.rodar(d, args.ref_a, args.ref_b, args.compases))
+
+
+def cmd_lut(args):
+    d = _dir_proyecto(args)
+    if args.ficheros and os.environ.get("MONTADOR_PROYECTO_FIJO"):
+        raise edicion.ErrorEdicion("desde aquí no se añaden LUT: se añaden en el estudio, en Color")
+    nuevas = []
+    for f in args.ficheros:
+        try:
+            with open(f, encoding="utf-8", errors="replace", newline="") as x:
+                nuevas.append(color.anadir_lut(d, os.path.basename(f), x.read()))
+        except (OSError, ValueError) as err:
+            raise edicion.ErrorEdicion(f"{f}: {err}") from None
+    r = {"luts": color.luts(d), **({"nuevas": nuevas} if nuevas else {})}
+    _salida(args, r, "\n".join([f"Añadida: {n}" for n in nuevas] or r["luts"] or ["El proyecto no tiene ninguna LUT."]))
+
+
+def cmd_trozo_audio(args):
+    cambios = {k: v or None for k in audio.CAMPOS if (v := getattr(args, k)) is not None}
+    if not (cambios or args.preset or args.quitar):
+        raise edicion.ErrorEdicion("di qué cambiar: un control, --preset o --quitar")
+    _editar(args, lambda d: edicion.audio(d, args.refs, cambios=cambios or None, preset=args.preset, quitar=args.quitar))
 
 
 def cmd_segmento_comprobar(args):
@@ -586,6 +720,7 @@ def construir_parser():
     p.add_argument("--extras", metavar="a,b,…",
                    help="salidas además del máster: " + ", ".join(montaje.EXTRAS) +
                         " (sustituye a las de por defecto; «» = ninguna)")
+    p.add_argument("--volumen", metavar="V", help="normal (como sale de la mezcla), youtube (−14 LUFS) o tv (−23 LUFS)")
     p.add_argument("--progreso", action="store_true", help="una línea JSON por evento en stdout y, al final, el resultado")
     p.set_defaults(func=cmd_final)
 
@@ -602,7 +737,12 @@ def construir_parser():
         return q
 
     p = comun(sub.add_parser("linea", help="resumen del montaje: segmentos y tomas con su ref"))
+    p.add_argument("--subtitulos", choices=("on", "off"), help="pone o quita los subtítulos de las voces sobre la imagen, en todo el montaje")
     p.set_defaults(func=cmd_linea)
+
+    p = comun(sub.add_parser("lut", help="las LUT .cube del proyecto; con ficheros, los añade"))
+    p.add_argument("ficheros", nargs="*", metavar="FICHERO.cube")
+    p.set_defaults(func=cmd_lut)
 
     p = sub.add_parser("trozo", help="ver y editar trozos por ref (<sid>/<archivo>@<entrada>)")
     st = p.add_subparsers(dest="accion", required=True, metavar="accion")
@@ -690,6 +830,47 @@ def construir_parser():
     q.add_argument("--entrada", type=float, metavar="S")
     q.add_argument("--salida", type=float, metavar="S")
     q.set_defaults(func=cmd_trozo_fundido_imagen)
+    q = comun(st.add_parser("color", help="corrección de color, enfoque y ruido de la imagen"))
+    q.add_argument("refs", nargs="+", metavar="REF")
+    _opciones_color(q)
+    q.set_defaults(func=cmd_trozo_color)
+    q = comun(st.add_parser("optica", help="estabilizar la imagen y enderezar el gran angular (ojo de pez)"))
+    q.add_argument("refs", nargs="+", metavar="REF")
+    q.add_argument("--estabilizar", type=float, metavar="N", help="de 0 a 100 (0 lo quita): recorta un poco los bordes")
+    q.add_argument("--lente", type=float, metavar="N", help="de 0 a 100 (0 lo quita): endereza la curvatura del gran angular")
+    q.add_argument("--quitar", action="store_true", help="quita las dos cosas")
+    q.set_defaults(func=cmd_trozo_optica)
+    q = comun(st.add_parser("titulo", help="un texto sobre la imagen del clip"))
+    _opciones_titulo(q)
+    q.set_defaults(func=cmd_trozo_titulo)
+    q = comun(st.add_parser("frase", help="corregir lo que se dice en una frase (lo que sale en los subtítulos)"))
+    q.add_argument("id", metavar="ID", help="el de la frase (`linea --json`, en `frases`)")
+    q.add_argument("--texto", required=True, metavar="T", help="lo que se dice («»: el de la transcripción)")
+    q.set_defaults(func=cmd_trozo_frase)
+    q = comun(st.add_parser("velocidad", help="cámara rápida o lenta"))
+    q.add_argument("refs", nargs="+", metavar="REF")
+    q.add_argument("--a", type=float, required=True, metavar="N", help="de 0.25 a 8: 2 es el doble de rápido, 0.5 cámara lenta, 1 lo normal")
+    q.add_argument("--rango", action="store_true", help="conserva el trozo de vídeo y cambia lo que dura el clip (sin esto, dura lo mismo)")
+    q.set_defaults(func=cmd_trozo_velocidad)
+    q = comun(st.add_parser("deslizar", help="enseñar otra parte del vídeo sin cambiar la duración ni el sitio del clip"))
+    q.add_argument("refs", nargs="+", metavar="REF")
+    q.add_argument("--s", type=float, required=True, metavar="S", help="segundos del original: positivo, más adelante")
+    q.set_defaults(func=cmd_trozo_deslizar)
+    q = comun(st.add_parser("rodar", help="mover el corte entre dos clips seguidos sin mover lo demás"))
+    q.add_argument("ref_a", metavar="REF_A")
+    q.add_argument("ref_b", metavar="REF_B")
+    q.add_argument("--compases", type=int, required=True, metavar="N", help="positivo, el corte va más tarde; negativo, antes")
+    q.set_defaults(func=cmd_trozo_rodar)
+    q = comun(st.add_parser("audio", help="corrección del sonido propio: ruido, ecualizador, compresor…"))
+    q.add_argument("refs", nargs="+", metavar="REF")
+    q.add_argument("--graves-hz", type=float, metavar="HZ", help="corte de graves, de 40 a 300 Hz (0 lo quita): viento, golpes")
+    q.add_argument("--zumbido", type=int, choices=audio.ZUMBIDOS, help="quita el zumbido eléctrico de 50 o 60 Hz")
+    for k, (a, b) in audio.RANGOS.items():
+        q.add_argument("--" + k.replace("_", "-"), type=float, metavar="N", help=f"de {a:g} a {b:g} (0 lo quita)")
+    g = q.add_mutually_exclusive_group()
+    g.add_argument("--preset", choices=list(audio.PRESETS), help="un ajuste ya hecho (sustituye lo que hubiera)")
+    g.add_argument("--quitar", action="store_true", help="quita toda la corrección")
+    q.set_defaults(func=cmd_trozo_audio)
 
     p = sub.add_parser("foto", help="editar las fotos de un segmento de fotos (ref <sid>/<archivo>)")
     st = p.add_subparsers(dest="accion", required=True, metavar="accion")
@@ -714,6 +895,13 @@ def construir_parser():
     q.add_argument("--entrada", type=float, metavar="S")
     q.add_argument("--salida", type=float, metavar="S")
     q.set_defaults(func=cmd_foto_fundido_imagen)
+    q = comun(st.add_parser("color", help="corrección de color de una o varias fotos del mismo segmento"))
+    q.add_argument("refs", nargs="+", metavar="REF")
+    _opciones_color(q)
+    q.set_defaults(func=cmd_foto_color)
+    q = comun(st.add_parser("titulo", help="un texto sobre la foto"))
+    _opciones_titulo(q)
+    q.set_defaults(func=cmd_foto_titulo)
     q = comun(st.add_parser("final", help="la foto del cierre"))
     q.add_argument("ref", metavar="REF")
     q.set_defaults(func=cmd_foto_final)
