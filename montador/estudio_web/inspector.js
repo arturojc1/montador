@@ -373,7 +373,7 @@ function insEfectos(xs, refs) {
         (sid, archivos) => ({ accion: "foto_fundido_imagen", sid, archivos, encadenado_s: v })),
       local: insLocal(enc, "encadenado_s") });
     re.title = "La imagen aparece poco a poco sobre la del anterior, desde el corte. Sustituye al fundido desde negro; no cambia lo que dura nada";
-    caja.append(insFila("Encadena con el anterior", re, te));
+    caja.append(insFila("Encadenado", re, te));
   }
   return caja;
 }

@@ -5,10 +5,10 @@
 const COLOR = {
   RANGOS: { exposicion: [-2, 2], contraste: [-100, 100], luces: [-100, 100], sombras: [-100, 100], temperatura: [-100, 100],
     tinte: [-100, 100], saturacion: [-100, 100], intensidad: [-100, 100], nitidez: [0, 100], ruido: [0, 100],
-    vineta: [0, 100], grano: [0, 100] },
+    vineta: [0, 100], grano: [0, 100], parpadeo: [0, 100] },
   RUEDAS: ["sombras", "medios", "luces"],
   CANALES: ["rojo", "verde", "azul"],
-  FUERA_DE_LUT: ["nitidez", "ruido", "vineta", "grano"],
+  FUERA_DE_LUT: ["nitidez", "ruido", "vineta", "grano", "parpadeo"],
   MAX_PUNTOS: 8,
   CURVAS_TONO: ["tono", "saturacion", "luz"],
   GIRO_CURVA: 60,

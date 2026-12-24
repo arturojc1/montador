@@ -221,6 +221,8 @@ def _filtros_video(d, e, cor, entrada, ligero, borrar):
     o = cor.get("optica") or {}
     v = cor.get("velocidad", 1)
     ritmo = [x for y in velocidad.filtros_video(v, render.FPS, render.FPS) for x in y] if v != 1 else []
+    if color.mira_delante(cor.get("color")) and not ritmo:
+        ritmo = [f"fps={render.FPS}"]
     antes = recorte + ritmo + optica.filtros_lente(o)
     vf = list(antes)
     if o.get("estabilizar"):

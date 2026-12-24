@@ -18,6 +18,7 @@ El campo `color` de un trozo o de una foto es un dict con solo lo que no es neut
   lut, lut_pct         el nombre de una LUT del proyecto (luts/<nombre>.cube) y su intensidad; va la última
   vineta               0 a 100: oscurece los bordes (no va en la LUT: depende del sitio)
   nitidez, ruido, grano   0 a 100: enfoque, reducción de ruido y grano de película (no van en la LUT)
+  parpadeo             0 a 100: iguala la luz de cada fotograma con la de los siguientes, para los timelapses que parpadean (no va en la LUT)
 
 Para aplicar una corrección con `lut` hay que saber dónde está el fichero: `con_lut(d, c)` añade su ruta en `lut_ruta`, un campo
 que nunca se guarda.
@@ -34,7 +35,7 @@ import tempfile
 RANGOS = {"exposicion": (-2.0, 2.0), "contraste": (-100.0, 100.0), "luces": (-100.0, 100.0),
           "sombras": (-100.0, 100.0), "temperatura": (-100.0, 100.0), "tinte": (-100.0, 100.0),
           "saturacion": (-100.0, 100.0), "intensidad": (-100.0, 100.0), "nitidez": (0.0, 100.0), "ruido": (0.0, 100.0),
-          "vineta": (0.0, 100.0), "grano": (0.0, 100.0)}
+          "vineta": (0.0, 100.0), "grano": (0.0, 100.0), "parpadeo": (0.0, 100.0)}
 RUEDAS = ("sombras", "medios", "luces")
 CANALES = ("rojo", "verde", "azul")
 MAX_PUNTOS = 8
@@ -63,7 +64,7 @@ LOOKS = {
     "bn": {"nombre": "Blanco y negro", "color": {"saturacion": -100, "contraste": 18}},
 }
 CAMPOS = tuple(RANGOS) + ("ruedas", "curva", "curvas", "tonos", "colores", "look", "look_pct", "lut", "lut_pct")
-FUERA_DE_LUT = ("nitidez", "ruido", "vineta", "grano")
+FUERA_DE_LUT = ("nitidez", "ruido", "vineta", "grano", "parpadeo")
 CARPETA_LUTS = "luts"
 MAX_LUT = 65              # el lado de la tabla más grande que se admite
 TAMANO_LUT = 33
@@ -590,13 +591,20 @@ def _grano(c, alto):
             f"{g}{r}scale=w=rw:h=rh:flags=bicubic{h};{a}{h}blend=c0_mode=grainmerge:c1_mode=normal:c2_mode=normal"]
 
 
+def mira_delante(c):
+    """Los fotogramas que mira por delante de cada uno el antiparpadeo de la corrección (0 sin él). Hacen falta también después del
+    último que se va a ver, o la imagen volvería a parpadear al final del clip."""
+    k = (c or {}).get("parpadeo") or 0
+    return round(3 + 22 * k / 100) if k else 0
+
+
 def filtros(c, alto, esquina=1.0):
     """Los filtros de ffmpeg de la corrección para un cuadro yuv bt709 de rango limitado de `alto` líneas, en orden:
-    ruido, color, viñeta, nitidez y grano. [] sin corrección. El paso por RGB va a 10 bits (a 8 se pierden un par de niveles).
+    parpadeo (cuenta con 25 fotogramas por segundo), ruido, color, viñeta, nitidez y grano. [] sin corrección. El paso por RGB va a 10 bits (a 8 se pierden un par de niveles).
     `esquina`: la diagonal de esta imagen partida por la de lo que se acabará viendo de ella (la viñeta es del cuadro que se ve).
     El grano a más de ALTO_GRANO lleva etiquetas propias: cabe una sola corrección por grafo."""
     c = c or {}
-    res = []
+    res = [f"deflicker=size={mira_delante(c)}"] if c.get("parpadeo") else []
     if c.get("ruido"):
         k = c["ruido"] / 100
         res.append(f"hqdn3d={6 * k:.2f}:{4.5 * k:.2f}:{8 * k:.2f}:{6 * k:.2f}")
@@ -614,8 +622,8 @@ def filtros(c, alto, esquina=1.0):
 
 
 def filtros_foto(c, alto):
-    """Como `filtros`, para una imagen que ya va en RGB plano (gbrp), como las fotos del montaje. Sin grano: la foto se corrige una
-    vez y se repite, y un grano parado parece suciedad."""
+    """Como `filtros`, para una imagen que ya va en RGB plano (gbrp), como las fotos del montaje. Sin parpadeo ni grano: la foto se
+    corrige una vez y se repite, y un grano parado parece suciedad."""
     c = c or {}
     res = []
     if c.get("ruido"):

@@ -638,13 +638,15 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
     `cola`: los fotogramas de más que se dejan al final para que la siguiente se funda con ella. `previa`: (fichero, fotogramas) de la
     anterior, si esta se funde con ella: su cola va por debajo de los textos y de los fundidos a negro."""
     todos, n_enc = frames + cola, encadenado.fotogramas(c, frames, FPS) if previa else 0
+    # el antiparpadeo mira los fotogramas de después: se le dan, y `-frames:v` los corta
+    leidos = todos + color.mira_delante(c.get("color"))
     ruta = c["ruta"]
     w, h = dimensiones(ruta)
     hilos = HILOS_TOMA.get(alto, {})
     v = velocidad.de(c)
     ritmo = velocidad.filtros_video(v, _fps(ruta) if v < 1 else None, FPS)
     entrada = [*(["-threads", str(hilos["entrada"])] if hilos else []),
-               "-ss", f"{c['entrada_s']:.3f}", "-t", f"{(todos / FPS + 0.5) * v:.3f}", "-i", ruta]
+               "-ss", f"{c['entrada_s']:.3f}", "-t", f"{(leidos / FPS + 0.5) * v:.3f}", "-i", ruta]
     o = optica.limpio(c.get("optica") or {})
     trf, desde = None, 0
     if o.get("estabilizar"):
@@ -657,7 +659,7 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
     try:
         ancho = W if w / h >= HORIZONTAL_MIN else round(H * w / h)
         zoom, resto = zoom_de(c, frames, cola), sobre_imagen(c, frames, destino + ".ass")
-        cad = _cadena_video(0, w, h, todos, W, H, c.get("corregir_luz"), c.get("realce_cara"),
+        cad = _cadena_video(0, w, h, leidos, W, H, c.get("corregir_luz"), c.get("realce_cara"),
                             ([zoom] if zoom else []) + ([] if n_enc else resto), c.get("color"), optica.filtros_lente(o),
                             optica.filtro_mover(o, trf, ancho, FPS) if trf else None, desde, ritmo)
         if n_enc:

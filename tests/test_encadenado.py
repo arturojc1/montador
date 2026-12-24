@@ -180,8 +180,8 @@ const res = {};
 (async () => {
   await pausa(); await cargar(); timers.length = 0; fetches.length = 0;
   res.items = run(`L.items.map(x => x.clave)`);
-  sel("d1#0"); res.primero = !!fila("Encadena con el anterior");
-  sel("d1#1"); const r = fila("Encadena con el anterior").children[1];
+  sel("d1#0"); res.primero = !!fila("Encadenado");
+  sel("d1#1"); const r = fila("Encadenado").children[1];
   r.value = "0.5"; r.oy.input(); await disparar(); res.enviado = editar();
   // la copia que falta se pide con la toma anterior
   run(`Object.assign(L.items[1].toma, { encadenado_s: 0.5, zoom: "alejar", zoom_pct: 6, previo: { archivo: "A.mp4", entrada_s: 1, salida_s: 2 }, proxy: "p.mp4", corregido: { normal: null, ligera: null, desde_s: 0 } })`);

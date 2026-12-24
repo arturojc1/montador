@@ -289,6 +289,7 @@ const COR_AYUDAS = {
   tinte: "De verde a magenta", intensidad: "Satura más lo apagado que lo que ya es vivo: no quema las pieles ni los cielos",
   nitidez: "Marca los bordes. Se ve al acabar de preparar la copia", ruido: "Limpia el grano de las tomas con poca luz. Se ve al acabar de preparar la copia",
   vineta: "Oscurece los bordes para llevar la mirada al centro", grano: "Grano de película, solo en los clips. Se ve al acabar de preparar la copia",
+  parpadeo: "Iguala la luz de un fotograma a otro: para los timelapses que parpadean. Se ve al acabar de preparar la copia",
 };
 
 /** Un deslizador que parte de cero (doble clic: vuelve a él). */
@@ -361,7 +362,7 @@ function corPanelColor(xs, refs) {
   caja.append(insSubseccion("color_ruedas", "Ruedas de color", ruedas), insSubseccion("color_curva", "Curva", corCurva(xs, refs)),
     insSubseccion("color_uno", "Un solo color", corUnColor(xs, refs)), insSubseccion("color_tonos", "Curvas por tonos", corCurvaTonos(xs, refs)),
     insSubseccion("color_detalle", "Detalle y película", ...[["nitidez", "Nitidez"], ["ruido", "Reducir ruido"], ["vineta", "Viñeta"],
-      ...(xs.some(x => x.tipo !== "foto") ? [["grano", "Grano"]] : [])].map(([k, etq]) =>
+      ...(xs.some(x => x.tipo !== "foto") ? [["grano", "Grano"], ["parpadeo", "Quitar parpadeo"]] : [])].map(([k, etq]) =>
       corRango("color", xs, refs, k, etq, { min: 0, max: 100, paso: 1, texto: String, ayuda: COR_AYUDAS[k] }))));
   corPedirPintado();
   return caja;

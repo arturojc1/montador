@@ -1515,7 +1515,8 @@ def foto_color(d, sid, archivos, cambios=None, quitar=False, auto=False, igualar
         for a in _fotos_de(d, sid, archivos, idx):
             actual = dict(datos["efectos"].get(a) or {})
             c = nuevo(actual.get("color"), lambda i, a=a: _pixeles_de(d, i, a))
-            c.pop("grano", None)                   # solo de los clips (ver color.filtros_foto)
+            for k in ("grano", "parpadeo"):        # solo de los clips (ver color.filtros_foto)
+                c.pop(k, None)
             actual.pop("color", None)
             datos["efectos"][a] = {**actual, "color": c} if c else actual
     return _editar_fotos(d, sid, mutar)

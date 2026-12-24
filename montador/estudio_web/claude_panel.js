@@ -95,7 +95,7 @@ function nombreCorto(ref) {
 }
 
 const NOMBRES_COLOR = { exposicion: "exposición", contraste: "contraste", luces: "luces", sombras: "sombras", temperatura: "temperatura",
-  tinte: "tinte", saturacion: "saturación", intensidad: "intensidad", nitidez: "nitidez", ruido: "menos ruido", vineta: "viñeta", grano: "grano" };
+  tinte: "tinte", saturacion: "saturación", intensidad: "intensidad", nitidez: "nitidez", ruido: "menos ruido", vineta: "viñeta", grano: "grano", parpadeo: "sin parpadeo" };
 const NOMBRES_LOOK = { cine: "cine", calido: "cálido", frio: "frío", vivo: "vivo", pelicula: "película", atardecer: "atardecer", noche: "noche", bn: "blanco y negro" };
 const NOMBRES_SONIDO = { graves_hz: "corte de graves", zumbido: "sin zumbido", ruido: "menos ruido", eq_graves: "graves", eq_medios: "medios",
   eq_agudos: "agudos", sibilancia: "eses más suaves", compresor: "volumen igualado" };

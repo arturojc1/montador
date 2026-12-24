@@ -184,7 +184,7 @@ class Edicion(Base):
 
     def test_la_foto_no_lleva_grano(self):
         te.escribir(self.fichero("fotos"), {"segmento": "fotos", "fotos": ["F1.jpg"], "final": "F1.jpg", "compases_por_foto": 2})
-        edicion.foto_color(self.d, "fotos", ["F1.jpg"], cambios={"grano": 40, "vineta": 20})
+        edicion.foto_color(self.d, "fotos", ["F1.jpg"], cambios={"grano": 40, "parpadeo": 50, "vineta": 20})
         self.assertEqual(self.leer("estudio/fotos.json")["efectos"]["F1.jpg"], {"color": {"vineta": 20}})
 
 
@@ -278,6 +278,31 @@ class CopiasCorregidas(Base):
         self.addCleanup(setattr, corregidos, "TOPE_BYTES", tope)
         corregidos._podar(carpeta, rutas[0])
         self.assertEqual(sorted(os.listdir(carpeta)), ["0.mp4", "3.mp4"])
+
+
+class Parpadeo(Base):
+    def luces(self, ruta, a, b):
+        """La luz media de los fotogramas `a` a `b` de un vídeo."""
+        x = ff("-i", ruta, "-vf", f"trim=start_frame={a}:end_frame={b},scale=2:2:flags=area,format=gray", "-f", "rawvideo", "-")
+        return [sum(x[i:i + 4]) / 4 for i in range(0, len(x), 4)]
+
+    def test_un_timelapse_que_parpadea(self):
+        """La luz salta de un fotograma a otro; corregido, casi no, tampoco en los últimos antes del corte. Igual en la copia."""
+        orig = os.path.join(self.d, "proxies", "A.mp4")
+        os.makedirs(os.path.dirname(orig), exist_ok=True)
+        ff("-f", "lavfi", "-i", "nullsrc=s=192x108:r=25:d=20", "-vf", "geq=lum='if(mod(N,2),95,130)':cb=128:cr=128,scale=768:432,format=yuv420p", "-c:v", "libx264",
+           "-preset", "ultrafast", "-crf", "5", orig)
+        salto = lambda xs: max(abs(x - y) for x, y in zip(xs, xs[1:]))
+        t = {"archivo": "A.MP4", "ruta": orig, "entrada_s": 10, "salida_s": 12}
+        ruta = os.path.join(self.d, "t.mp4")
+        for c, bien in (({}, lambda x: x > 25), ({"parpadeo": 60}, lambda x: x < 5)):
+            render._toma_intermedia(0, dict(t, color=c), 50, 960, 540, 540, ruta, "t")
+            xs = self.luces(ruta, 0, 99)
+            self.assertEqual(len(xs), 50)
+            self.assertTrue(bien(salto(xs)), (c, salto(xs)))
+        r = corregidos.hacer(self.d, self.a._del_catalogo("A.MP4"), dict(t, color={"parpadeo": 60}))
+        f = round((10 - r["desde_s"]) * 25)
+        self.assertLess(salto(self.luces(os.path.join(self.d, r["ruta"]), f, f + 50)), 5)
 
 
 class Sonido(unittest.TestCase):
