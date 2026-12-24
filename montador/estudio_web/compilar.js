@@ -358,6 +358,8 @@ function archivosEscritos(r) {
 const CLAVE_EXPORTAR = "estudio.exportar";
 /** En el orden en que el motor los hace; los marcados se envían siempre como lista explícita. */
 const EXTRAS_EXPORTAR = ["copia1080", "previa", "movil", "mlt", "capitulos", "subtitulos", "miniaturas"];
+const EXTRAS_SONIDO = ["capitulos", "subtitulos"];               // los que no necesitan la imagen (como montaje.EXTRAS_SONIDO)
+const PERFILES_EXPORTAR = ["4k", "1080", "sonido"];
 const EXTRAS_EXPORTAR_DEFECTO = ["copia1080", "capitulos", "miniaturas"];
 /** Lo elegido en el diálogo. `segmentos` y `total` salen de la Línea; `tiempos` de /api/tiempos_render. */
 const VOLUMENES_EXPORTAR = ["normal", "youtube", "tv"];          // como montaje.VOLUMENES
@@ -368,7 +370,7 @@ function recordadoExportar() {
   let g = null;
   try { g = JSON.parse(localStorage.getItem(CLAVE_EXPORTAR)); } catch (e) { /* sin guardar o roto */ }
   const vale = g && typeof g === "object";
-  EXP.perfil = vale && (g.perfil === "4k" || g.perfil === "1080") ? g.perfil : "4k";
+  EXP.perfil = vale && PERFILES_EXPORTAR.includes(g.perfil) ? g.perfil : "4k";
   EXP.volumen = vale && VOLUMENES_EXPORTAR.includes(g.volumen) ? g.volumen : "normal";
   EXP.extras = new Set(vale && Array.isArray(g.extras) ? g.extras.filter(x => EXTRAS_EXPORTAR.includes(x)) : EXTRAS_EXPORTAR_DEFECTO);
 }
@@ -412,6 +414,11 @@ function alcanceExportar() {
   return (EXP.alcance === "segmento" && !d.segmento) || (EXP.alcance === "tramo" && !d.tramo) ? "todo" : EXP.alcance;
 }
 
+/** Si el extra `x` se puede pedir con lo elegido. */
+function extraDisponible(x, d = disponibleExportar()) {
+  return (x !== "copia1080" || d.copia1080) && (x !== "capitulos" || d.capitulos) && (EXP.perfil !== "sonido" || EXTRAS_SONIDO.includes(x));
+}
+
 /** Lo que `compilar` espera en `opciones`; los extras desactivados no se envían. */
 function opcionesExportar() {
   const alcance = alcanceExportar(), d = disponibleExportar();
@@ -419,7 +426,7 @@ function opcionesExportar() {
   if (EXP.volumen !== "normal") o.volumen = EXP.volumen;
   if (alcance === "segmento") o.segmento = EXP.segmento;
   if (alcance === "tramo") { const m = marcasExportar(); o.desde = m.a; o.hasta = m.b; }
-  o.extras = EXTRAS_EXPORTAR.filter(x => EXP.extras.has(x) && (x !== "copia1080" || d.copia1080) && (x !== "capitulos" || d.capitulos));
+  o.extras = EXTRAS_EXPORTAR.filter(x => EXP.extras.has(x) && extraDisponible(x, d));
   return o;
 }
 
@@ -435,6 +442,7 @@ function textoEstimacion() {
   const partes = [];
   if (dur > 0) partes.push(`Duración: ${minutosSegundos(dur)}`);
   if (dur > 0 && typeof f === "number" && f > 0) partes.push(`el render tardará ${tiempoAproximado(dur * f)} (según el último)`);
+  else if (EXP.perfil === "sonido") partes.push("tarda poco si ya has hecho la previa");
   else partes.push("4K tarda unas 3-4 veces más que 1080p");
   return partes.join(" · ");
 }
@@ -443,6 +451,7 @@ function pintarExportar() {
   const d = disponibleExportar(), alcance = alcanceExportar(), m = marcasExportar();
   $("#exp-perfil-4k").checked = EXP.perfil === "4k";
   $("#exp-perfil-1080").checked = EXP.perfil === "1080";
+  $("#exp-perfil-sonido").checked = EXP.perfil === "sonido";
   $("#exp-alcance-todo").checked = alcance === "todo";
   $("#exp-alcance-segmento").checked = alcance === "segmento";
   $("#exp-alcance-segmento").disabled = !d.segmento;
@@ -450,10 +459,8 @@ function pintarExportar() {
   $("#exp-alcance-tramo").disabled = !d.tramo;
   $("#exp-segmento").disabled = alcance !== "segmento";
   $("#exp-tramo-texto").textContent = m ? `Entre las marcas (${minutosSegundos(m.a)}–${minutosSegundos(m.b)})` : "Entre las marcas (pon una entrada y una salida)";
-  for (const x of EXTRAS_EXPORTAR) $("#exp-extra-" + x).checked = EXP.extras.has(x);
+  for (const x of EXTRAS_EXPORTAR) { const c = $("#exp-extra-" + x); c.checked = EXP.extras.has(x); c.disabled = !extraDisponible(x, d); }
   $("#exp-volumen").value = EXP.volumen;
-  $("#exp-extra-copia1080").disabled = !d.copia1080;
-  $("#exp-extra-capitulos").disabled = !d.capitulos;
   $("#exp-estimacion").textContent = textoEstimacion();
   $("#exp-ok").textContent = COMP.enCurso ? "Añadir a la cola" : "Exportar";
 }
@@ -529,6 +536,7 @@ function enlazarExportar(id, aplicar) {
 function instalarExportar() {
   enlazarExportar("#exp-perfil-4k", el => { if (el.checked) EXP.perfil = "4k"; });
   enlazarExportar("#exp-perfil-1080", el => { if (el.checked) EXP.perfil = "1080"; });
+  enlazarExportar("#exp-perfil-sonido", el => { if (el.checked) EXP.perfil = "sonido"; });
   enlazarExportar("#exp-alcance-todo", el => { if (el.checked) EXP.alcance = "todo"; });
   enlazarExportar("#exp-alcance-segmento", el => { if (el.checked) EXP.alcance = "segmento"; });
   enlazarExportar("#exp-alcance-tramo", el => { if (el.checked) EXP.alcance = "tramo"; });

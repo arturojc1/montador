@@ -727,6 +727,23 @@ class TestMontaje(unittest.TestCase):
         with self.assertRaises(ValueError):
             montaje.final(self.d, confirmado=True, salida_dir=salida_dir, volumen="a tope")
 
+    def test_final_solo_el_sonido(self):
+        """Un .m4a que suena igual que la versión en baja, sin renderizar nada que ya esté hecho en ella ni dejar vídeos."""
+        salida_dir = tempfile.mkdtemp(dir=self.tmp, prefix="Montajes-sonido ")
+        montaje.montar(self.d)
+        r = montaje.final(self.d, confirmado=True, salida_dir=salida_dir, perfil="sonido", extras=["capitulos", "miniaturas", "previa"])
+        self.assertTrue(r["rutas"]["final"].endswith(f"{TITULO} v1.m4a"))
+        self.assertEqual(sorted(os.listdir(os.path.dirname(r["rutas"]["final"]))), [f"{TITULO} v1 – capítulos.txt", f"{TITULO} v1.m4a"])
+        self.assertTrue(all(s["reutilizado"] for s in r["segmentos"].values()), r["segmentos"])
+        tipos = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", r["rutas"]["final"]], capture_output=True, text=True).stdout.split()
+        self.assertEqual(tipos, ["audio"])
+        self.assertAlmostEqual(render.duracion(r["rutas"]["final"]), 20.5, delta=0.1)
+        self.assertAlmostEqual(render.medir_sonido(r["rutas"]["final"])["lufs"], r["lufs"], delta=0.05)
+        self.assertEqual(proyecto.siguiente_version(salida_dir, TITULO), 2)
+        r = montaje.final(self.d, confirmado=True, salida_dir=salida_dir, perfil="sonido", alcance={"tipo": "tramo", "desde": 2, "hasta": 6})
+        self.assertAlmostEqual(render.duracion(r["rutas"]["final"]), 4, delta=0.1)
+        self.assertFalse([x for x in os.listdir(os.path.dirname(r["rutas"]["final"])) if x.endswith(".mp4")])
+
     def test_final_que_falla_tras_mover_el_1080p_avisa_de_lo_que_falta(self):
         salida_dir = tempfile.mkdtemp(dir=self.tmp, prefix="Montajes-fallo ")
 

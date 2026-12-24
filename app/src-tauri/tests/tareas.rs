@@ -613,6 +613,14 @@ fn confirmacion_nombra_perfil_alcance_y_extras() {
         t(&OpcionesExportar { extras: vec!["movil".into(), "previa".into(), "mlt".into()], ..segmento("dia1") }),
         "Vas a exportar en 1080p el segmento «dia1», con previsualización 540p, versión de móvil y proyecto de Shotcut, en Montajes/Picos/. Tarda bastante. ¿Seguro?"
     );
+    assert_eq!(
+        t(&op("sonido", "todo", &["capitulos"])),
+        "Vas a exportar solo el sonido de todo el montaje, con capítulos, en Montajes/Picos/. Tarda poco si ya has hecho la previa. ¿Seguro?"
+    );
+    let suelto = OpcionesExportar { perfil: "sonido".into(), ..segmento("dia1") };
+    assert!(t(&suelto).starts_with("Vas a exportar solo el sonido del segmento «dia1», en"));
+    assert!(tareas::validar_opciones(&suelto).is_ok());
+    assert_eq!(tareas::texto_de_tarea("final", Some(&suelto)), "Exportación del sonido · segmento «dia1»");
     assert!(t(&op("1080", "todo", &[])).contains("todo el montaje, en Montajes/"));
     assert!(!t(&op("1080", "todo", &[])).contains("con "));
     assert!(t(&op("1080", "todo", &["mlt"])).contains("con proyecto de Shotcut,"));

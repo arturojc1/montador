@@ -179,7 +179,7 @@ class TestCrear(Base):
     def test_por_defecto_todos_los_niveles(self):
         self.crear()
         ids = [s["id"] for s in _leer(self.destino, "proyecto.json")["segmentos"]]
-        self.assertEqual(ids, ["N0", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9", "F0", "F1"])
+        self.assertEqual(ids, ["N0", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9", "N10", "F0", "F1", "F2"])
 
     def test_niveles_en_orden_y_sin_repetir(self):
         self.crear(niveles=["F0", "N0", "N0"])
@@ -258,6 +258,14 @@ class TestEfectos(Base):
         self.assertEqual(set(f1["efectos"]), set(f1["fotos"]))
         e = next(iter(f1["efectos"].values()))
         self.assertEqual(set(e), {"zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s"})
+
+    def test_niveles_con_encadenado(self):
+        r = self.crear(niveles=["N10", "F2"])
+        self.assertEqual([r["niveles"][n]["efectos_pendientes"] for n in ("N10", "F2")], [[], []])
+        cs = [t.get("encadenado_s") for t in elecciones.cargar(self.destino, "N10")]
+        self.assertEqual((cs[0], set(cs[1:])), (None, {0.5}))            # todos menos el primero, que no tiene con quién
+        f2 = elecciones.cargar_estudio(self.destino, "F2")
+        self.assertEqual([f2["efectos"][f].get("encadenado_s") for f in f2["fotos"]], [None] + [0.5] * (len(f2["fotos"]) - 1))
 
     def test_con_efectos_a_medias_solo_se_avisa_de_los_que_faltan(self):
         with mock.patch.object(elecciones, "OPCIONALES", SIN_EFECTOS + ("zoom", "zoom_pct")):

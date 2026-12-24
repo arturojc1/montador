@@ -8,7 +8,7 @@ Tres piezas:
 
 | Pieza | Qué hace | Dónde |
 |---|---|---|
-| Generador | Escribe un proyecto de prueba con un segmento de ~60 s por nivel (N0 base … N6 interfaz cargada, N7 = N0 con el color corregido, N8 = N5 con color, viñeta, grano, sonido, estabilizado y ojo de pez, N9 = N5 con texto en todos los clips y subtítulos, F0/F1 fotos) | `montador/banco.py`, `montador banco crear` |
+| Generador | Escribe un proyecto de prueba con un segmento de ~60 s por nivel (N0 base … N6 interfaz cargada, N7 = N0 con el color corregido, N8 = N5 con color, viñeta, grano, sonido, estabilizado y ojo de pez, N9 = N5 con texto en todos los clips y subtítulos, N10 = clips de 1 s con color y un encadenado en cada corte, F0/F1/F2 fotos: sin efectos, con zoom y fundidos, encadenadas) | `montador/banco.py`, `montador banco crear` |
 | Modo banco de la página | Reproduce cada nivel de principio a fin y mide; guarda un JSON por nivel | `montador/estudio_web/banco.js`, op `banco_guardar` |
 | Ejecutor e informe | Lanza la app con el banco, muestrea CPU y memoria desde fuera y escribe el informe | `tools/banco/ejecutar.sh`, `muestrear.py`, `informe.py` |
 

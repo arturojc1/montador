@@ -15,8 +15,10 @@ Diseño: docs/superpowers/specs/2026-12-21-banco-de-fluidez-design.md.
   N7  N0 con el color corregido en todos los clips (suena y se ve desde las copias corregidas)
   N8  N5 con todo corregido en todos los clips: color, viñeta, grano, sonido, estabilizar y ojo de pez
   N9  N5 con un texto distinto en cada clip y subtítulos que cambian dos veces por clip (los pone la página, banco.js)
+  N10 clips de ~1 s con zoom, ambiente, color y un fundido encadenado en cada corte (horneado en la copia corregida)
   F0  fotos sin efecto (como hoy)
   F1  fotos con zoom y fundidos explícitos
+  F2  fotos con zoom y encadenadas (las dos fotos a la vez en pantalla)
 
 Los campos de efecto (sonido, zoom, fundidos de imagen) solo se escriben si `elecciones` los tiene (rama `efectos`); si no,
 los niveles con efectos salen sin ellos y se avisa. Cada nivel es un segmento con el id del nivel: la página (banco.js)
@@ -33,7 +35,7 @@ import shutil
 
 from . import catalogo, elecciones, fotos as mod_fotos, musica, proyecto
 
-NIVELES = ("N0", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9", "F0", "F1")
+NIVELES = ("N0", "N1", "N2", "N3", "N4", "N5", "N6", "N7", "N8", "N9", "N10", "F0", "F1", "F2")
 DESCRIPCION = {
     "N0": "línea base: cortes de 3 a 6 s, sin efectos",
     "N1": "solo fundidos de imagen (0,5 s)",
@@ -46,14 +48,17 @@ DESCRIPCION = {
     "N8": "como N5 con color, grano, sonido y estabilizado",
     "N9": "como N5 con texto en todos los clips y subtítulos",
     "F0": "fotos sin efecto (como hoy)",
+    "N10": "cortes de ~1 s con color y encadenados",
     "F1": "fotos con zoom y fundidos",
+    "F2": "fotos con zoom y encadenadas",
 }
 EFECTOS_DEL_NIVEL = {"N1": ("fundido",), "N2": ("zoom",), "N3": ("ambiente",),
                      "N4": ("fundido", "zoom", "ambiente"), "N5": ("fundido", "zoom", "ambiente"),
                      "N6": ("fundido", "zoom", "ambiente"), "N7": ("color",),
                      "N8": ("fundido", "zoom", "ambiente", "color", "audio", "optica"),
-                     "N9": ("fundido", "zoom", "ambiente", "texto"), "F1": ("fundido", "zoom")}
-DENSOS = ("N5", "N6", "N8", "N9")          # los niveles de cortes de ~1 s
+                     "N9": ("fundido", "zoom", "ambiente", "texto"), "N10": ("zoom", "ambiente", "color", "encadenado"),
+                     "F1": ("fundido", "zoom"), "F2": ("zoom", "encadenado")}
+DENSOS = ("N5", "N6", "N8", "N9", "N10")          # los niveles de cortes de ~1 s
 PROXIES = ("normal", "240", "540")   # 540 es otro nombre de «normal» (los proxies de proxies/); 240 añade los ligeros
 DURACION_S = 60.0
 INICIO_S = 20.0                   # el tramo empieza en el compás más cercano a este instante de la canción
@@ -81,6 +86,7 @@ def efectos_disponibles():
     return {"fundido": "fundido_img_entrada_s" in op and "fundido_img_salida_s" in op,
             "zoom": "zoom" in op and "zoom_pct" in op,
             "ambiente": "sonido" in op, "color": "color" in op, "audio": "audio" in op, "optica": "optica" in op, "texto": "titulo" in op,
+            "encadenado": "encadenado_s" in op,
             "fotos": hasattr(elecciones, "IMAGEN")}
 
 
@@ -100,6 +106,8 @@ def _campos_del_clip(efectos, i):
         c["color"] = dict(c.get("color") or {}, vineta=30, grano=40)       # el grano es lo que más pesa en la copia
     if "texto" in efectos:
         c["titulo"] = {"texto": f"Clip número {i + 1}\nBanco de fluidez", "estilo": ("grande", "rotulo", "cine")[i % 3]}
+    if "encadenado" in efectos and i:                 # el primero no tiene con quién
+        c["encadenado_s"] = FUNDIDO_IMG_S
     if "audio" in efectos:
         c["audio"] = {"graves_hz": 80, "ruido": 30, "compresor": 30}
     return c
@@ -294,7 +302,7 @@ def crear(desde, destino, niveles=None, proxies="normal", avisar=print):
     for nivel in niveles:
         efs = EFECTOS_DEL_NIVEL.get(nivel, ())
         # las fotos llevan sus efectos en «efectos» del fichero de fotos: hace falta además que `elecciones` los acepte
-        aplicados = [e for e in efs if disp[e] and (nivel != "F1" or disp["fotos"])]
+        aplicados = [e for e in efs if disp[e] and (nivel not in ("F1", "F2") or disp["fotos"])]
         pendientes = [e for e in efs if e not in aplicados]
         resumen[nivel] = {"descripcion": DESCRIPCION[nivel], "efectos": list(efs), "efectos_aplicados": aplicados,
                           "efectos_pendientes": pendientes, "interfaz_cargada": nivel == "N6"}

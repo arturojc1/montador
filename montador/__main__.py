@@ -209,7 +209,7 @@ def _opciones_final(args):
     if (args.desde is None) != (args.hasta is None):
         raise ValueError("un tramo necesita --desde y --hasta a la vez")
     if args.perfil is not None and args.perfil not in montaje.PERFILES:
-        raise ValueError(f"perfil no válido: {args.perfil!r} (vale {' o '.join(montaje.PERFILES)})")
+        raise ValueError(f"perfil no válido: {args.perfil!r} (vale {', '.join(montaje.PERFILES)})")
     alcance = None
     if args.segmento is not None:
         alcance = {"tipo": "segmento", "id": args.segmento}
@@ -452,7 +452,13 @@ def _opciones_color(q):
 
 
 def _un_color(tono, *campos):
-    res = {"tono": color.NOMBRES_TONO[tono] if tono in color.NOMBRES_TONO else float(tono)}
+    if tono in color.NOMBRES_TONO:
+        res = {"tono": color.NOMBRES_TONO[tono]}
+    else:
+        try:
+            res = {"tono": float(tono)}
+        except ValueError:
+            raise edicion.ErrorEdicion(f"--un-color: no conozco el color «{tono}» (hay {', '.join(color.NOMBRES_TONO)}, o su tono de 0 a 360)") from None
     for x in campos:
         k, _, v = x.partition("=")
         res[k] = float(v)
@@ -731,8 +737,8 @@ def construir_parser():
     p.add_argument("--proyecto", help="carpeta del proyecto (montaje/); por defecto, la actual")
     p.add_argument("--confirmado", action="store_true",
                    help="el autor ha visto la versión en baja y ha dado el visto bueno al render en alta")
-    p.add_argument("--perfil", metavar="4k|1080",
-                   help="alto del máster (por defecto 1080; con 4k, sin --extras: copia1080,capitulos,miniaturas)")
+    p.add_argument("--perfil", metavar="4k|1080|sonido",
+                   help="alto del máster (por defecto 1080; con 4k, sin --extras: copia1080,capitulos,miniaturas), o solo el sonido, en un .m4a")
     p.add_argument("--segmento", metavar="ID", help="exporta solo ese segmento")
     p.add_argument("--desde", type=float, metavar="S", help="inicio del tramo (s de la Línea); pide --hasta")
     p.add_argument("--hasta", type=float, metavar="S", help="fin del tramo (s de la Línea); pide --desde")

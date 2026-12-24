@@ -104,6 +104,10 @@ class Validacion(unittest.TestCase):
                   {"ruedas": {"grises": [0, 0, 0]}}, {"ruedas": {"luces": [0, 0]}}, {"ruedas": {"luces": [0, 0, 2]}},
                   {"curva": [[0, 0]]}, {"curva": [[0.5, 0], [0.5, 1]]}, {"curva": [[0, 0], [1, 1.2]]}, {"look": "sepia"},
                   {"curvas": {"cian": [[0, 0], [1, 1]]}}, {"curvas": {"rojo": [[0, 0]]}}, {"curvas": []}, {"vineta": -1}, {"grano": 101},
+                  {"tonos": {"brillo": [[0, 1]]}}, {"tonos": {"luz": []}}, {"tonos": {"luz": [[1, 0.5]]}}, {"tonos": {"luz": [[0.2, 1.5]]}},
+                  {"tonos": {"luz": [[0.5, 0], [0.2, 0]]}}, {"tonos": {"luz": [[0, 0], [0.995, 0]]}}, {"tonos": []}, {"parpadeo": 101},
+                  {"colores": {}}, {"colores": [{"giro": 10}]}, {"colores": [{"tono": 400}]}, {"colores": [{"tono": 10, "nada": 1}]},
+                  {"colores": [{"tono": 10, "luz_min": 60, "luz_max": 40}]}, {"colores": [{"tono": 10}] * 4}, {"colores": [10]},
                   {"lut": ""}, {"lut": "../x"}, {"lut": "a/b"}, {"lut": ".oculta"}, {"lut": 3}, {"lut": "x", "lut_pct": 101}, {"lut_ruta": "/etc/passwd"},
                   {"look": ["cine"]}, {"look": "cine", "look_pct": 120}):
             self.assertIsNotNone(color.invalido(c), c)
