@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 
-from . import (audio, banco, catalogo, color, edicion, elecciones, encuadre, estudio, montaje, musica, narracion, optica, propuesta, proxies, proyecto, recuadro, render, revelado, rpc,
+from . import (audio, banco, biblioteca, catalogo, color, edicion, elecciones, encuadre, estudio, montaje, musica, narracion, optica, propuesta, proxies, proyecto, recuadro, render, revelado, rpc,
                voces, titulos, velocidad)
 
 
@@ -445,7 +445,8 @@ def _opciones_color(q):
     q.add_argument("--por-tonos", action="append", nargs=2, metavar=("QUÉ", "PUNTOS"),
                    help='cambia el tono, la saturacion o la luz de cada color según su tono: puntos «x,v» con x de 0 a 1 (rojo 0, verde '
                         '0.33, azul 0.67) y v de -1 a 1: saturacion "0.33,0 0.6,0.5 0.8,0" (o «ninguna»)')
-    q.add_argument("--lut", metavar="NOMBRE", help="una LUT del proyecto (ver `montador lut`), o «ninguna»")
+    q.add_argument("--aspecto", metavar="NOMBRE", help="un aspecto guardado (ver `montador aspecto`), en lugar de la corrección que tenga")
+    q.add_argument("--lut", metavar="NOMBRE", help="una LUT (ver `montador lut`), o «ninguna»")
     q.add_argument("--lut-pct", type=float, metavar="N", help="su intensidad, de 0 a 100")
     q.add_argument("--look", choices=[*color.LOOKS, "ninguno"], help="un aspecto ya hecho")
     q.add_argument("--look-pct", type=float, metavar="N", help="su intensidad, de 0 a 100")
@@ -510,9 +511,15 @@ def _args_color(args):
         cambios["lut"] = None if args.lut == "ninguna" else args.lut
     if args.lut_pct is not None:
         cambios["lut_pct"] = args.lut_pct
+    if args.aspecto:
+        if cambios:
+            raise edicion.ErrorEdicion("--aspecto pone la corrección entera: va solo; ajústala después con otro comando")
+        if not (cambios := biblioteca.aspectos().get(args.aspecto)):
+            raise edicion.ErrorEdicion(f"no hay ningún aspecto que se llame «{args.aspecto}»: míralos con «montador aspecto»")
+        cambios = color.completa(cambios)
     r = {"cambios": cambios or None, "quitar": args.quitar, "auto": args.auto, "igualar": args.igualar}
     if not any(r.values()):
-        raise edicion.ErrorEdicion("di qué cambiar: un control, --un-color, --zona, --look, --lut, --auto, --igualar o --quitar")
+        raise edicion.ErrorEdicion("di qué cambiar: un control, --un-color, --zona, --look, --lut, --aspecto, --auto, --igualar o --quitar")
     return r
 
 
@@ -668,6 +675,17 @@ def cmd_trozo_rodar(args):
 
 
 def cmd_lut(args):
+    if args.para_todos:
+        if not args.ficheros or os.environ.get("MONTADOR_PROYECTO_FIJO"):
+            raise edicion.ErrorEdicion("di qué ficheros .cube se añaden" if not args.ficheros else "desde aquí no se añaden LUT: se añaden en el estudio, en Color")
+        nuevas = []
+        for f in args.ficheros:
+            try:
+                nuevas.append(color.anadir_a_la_biblioteca(f))
+            except (OSError, ValueError) as err:
+                raise edicion.ErrorEdicion(f"{f}: {err}") from None
+        _salida(args, {"nuevas": nuevas}, "\n".join(f"Añadida para todos los proyectos: {n}" for n in nuevas))
+        return
     d = _dir_proyecto(args)
     if args.ficheros and os.environ.get("MONTADOR_PROYECTO_FIJO"):
         raise edicion.ErrorEdicion("desde aquí no se añaden LUT: se añaden en el estudio, en Color")
@@ -679,7 +697,7 @@ def cmd_lut(args):
         except (OSError, ValueError) as err:
             raise edicion.ErrorEdicion(f"{f}: {err}") from None
     r = {"luts": color.luts(d), **({"nuevas": nuevas} if nuevas else {})}
-    _salida(args, r, "\n".join([f"Añadida: {n}" for n in nuevas] or r["luts"] or ["El proyecto no tiene ninguna LUT."]))
+    _salida(args, r, "\n".join([f"Añadida: {n}" for n in nuevas] or r["luts"] or ["No hay ninguna LUT."]))
 
 
 def cmd_revelar(args):
@@ -704,6 +722,24 @@ def cmd_revelar(args):
             raise edicion.ErrorEdicion(f"{a}: {err}") from None
         hechos.append({"archivo": e["archivo"], "revelado": e["revelado"]})
     _salida(args, {"hechos": hechos}, "\n".join(f"{h['archivo']}: {revelado.nombre(h['revelado']['perfil'])}" for h in hechos))
+
+
+def cmd_aspecto(args):
+    if args.guardar or args.quitar:
+        try:
+            if args.quitar:
+                biblioteca.quitar_aspecto(args.quitar)
+            else:
+                if not args.de:
+                    raise edicion.ErrorEdicion("di de qué clip o foto se toma: --de REF")
+                d = _dir_proyecto(args)
+                biblioteca.guardar_aspecto(d, args.guardar, edicion.color_de(d, args.de), sustituir=args.sustituir)
+        except FileExistsError as x:
+            raise edicion.ErrorEdicion(f"{x}; con --sustituir se cambia") from None
+        except (ValueError, OSError) as x:
+            raise edicion.ErrorEdicion(str(x)) from None
+    todos = biblioteca.aspectos()
+    _salida(args, {"aspectos": todos}, "\n".join(f"{n}: {', '.join(c)}" for n, c in todos.items()) or "No hay ningún aspecto guardado.")
 
 
 def cmd_trozo_audio(args):
@@ -903,9 +939,18 @@ def construir_parser():
     p.add_argument("--subtitulos", choices=("on", "off"), help="pone o quita los subtítulos de las voces sobre la imagen, en todo el montaje")
     p.set_defaults(func=cmd_linea)
 
-    p = comun(sub.add_parser("lut", help="las LUT .cube del proyecto; con ficheros, los añade"))
+    p = comun(sub.add_parser("lut", help="las LUT .cube que se pueden usar; con ficheros, los añade al proyecto y a los demás"))
     p.add_argument("ficheros", nargs="*", metavar="FICHERO.cube")
+    p.add_argument("--para-todos", action="store_true", help="las guarda para todos los proyectos sin estar en ninguno")
     p.set_defaults(func=cmd_lut)
+
+    p = comun(sub.add_parser("aspecto", help="los aspectos de color guardados con nombre, para cualquier proyecto; se ponen con «trozo color --aspecto»"))
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--guardar", metavar="NOMBRE", help="guarda la corrección de color de --de")
+    g.add_argument("--quitar", metavar="NOMBRE", help="lo borra; los clips que lo llevan no cambian")
+    p.add_argument("--de", metavar="REF", help="el clip o la foto de donde se toma")
+    p.add_argument("--sustituir", action="store_true", help="si ya hay uno con ese nombre, lo cambia")
+    p.set_defaults(func=cmd_aspecto)
 
     p = comun(sub.add_parser("revelar", help="pasar a color normal los vídeos logarítmicos o HDR; sin archivos, dice cuáles lo llevan y qué perfiles hay"))
     p.add_argument("archivos", nargs="*", metavar="ARCHIVO")

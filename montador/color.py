@@ -33,6 +33,8 @@ import re
 import shutil
 import tempfile
 
+from . import biblioteca
+
 RANGOS = {"exposicion": (-2.0, 2.0), "contraste": (-100.0, 100.0), "luces": (-100.0, 100.0),
           "sombras": (-100.0, 100.0), "temperatura": (-100.0, 100.0), "tinte": (-100.0, 100.0),
           "saturacion": (-100.0, 100.0), "intensidad": (-100.0, 100.0), "nitidez": (0.0, 100.0), "ruido": (0.0, 100.0),
@@ -521,11 +523,31 @@ def leer_lut(ruta):
 
 
 def ruta_lut(d, nombre):
-    """El fichero de la LUT `nombre` del proyecto `d`; ValueError si no está."""
-    ruta = os.path.join(d, CARPETA_LUTS, f"{nombre}.cube") if nombre_lut_valido(nombre) else ""
-    if not os.path.isfile(ruta):
-        raise ValueError(f"no encuentro la LUT «{nombre}»: tiene que estar en la carpeta {CARPETA_LUTS}/ del proyecto")
-    return ruta
+    """El fichero de la LUT `nombre`: la del proyecto `d` o, si no la tiene, la de la biblioteca. ValueError si no está."""
+    for carpeta in (os.path.join(d, CARPETA_LUTS), biblioteca.carpeta_luts()) if nombre_lut_valido(nombre) else ():
+        ruta = os.path.join(carpeta, f"{nombre}.cube")
+        if os.path.isfile(ruta):
+            return ruta
+    raise ValueError(f"no encuentro la LUT «{nombre}»: tiene que estar en la carpeta {CARPETA_LUTS}/ del proyecto")
+
+
+def traer_lut(d, nombre):
+    """La ruta de la LUT `nombre` en el proyecto `d`, copiada de la biblioteca si hace falta: lo que usa un proyecto va dentro de él.
+    ValueError si no está o no se entiende."""
+    ruta, suya = ruta_lut(d, nombre), os.path.join(d, CARPETA_LUTS, f"{nombre}.cube")
+    leer_lut(ruta)
+    if ruta != suya:
+        os.makedirs(os.path.dirname(suya), exist_ok=True)
+        tmp = suya + ".tmp"
+        shutil.copy2(ruta, tmp)                 # con su fecha: lo que se hubiera preparado con ella sigue valiendo
+        os.replace(tmp, suya)
+    return suya
+
+
+def completa(c):
+    """La corrección `c` como cambios que sustituyen a todo lo que hubiera (ver `fundir`)."""
+    return {**dict.fromkeys(("curva", "look", "lut", "colores", "zonas", *RANGOS)), **{k: v for k, v in c.items() if k not in ("ruedas", "curvas", "tonos")},
+            **{k: {**dict.fromkeys(claves), **(c.get(k) or {})} for k, claves in (("ruedas", RUEDAS), ("curvas", CANALES), ("tonos", CURVAS_TONO))}}
 
 
 def con_lut(d, c):
@@ -533,34 +555,68 @@ def con_lut(d, c):
     return {**c, "lut_ruta": ruta_lut(d, c["lut"])} if c and c.get("lut") else c
 
 
-def luts(d):
-    """Los nombres de las LUT del proyecto, en orden."""
+def _luts_en(carpeta):
     try:
-        return sorted((f[:-5] for f in os.listdir(os.path.join(d, CARPETA_LUTS)) if f.endswith(".cube") and nombre_lut_valido(f[:-5])),
-                      key=str.casefold)
+        return {f[:-5] for f in os.listdir(carpeta) if f.endswith(".cube") and nombre_lut_valido(f[:-5])}
+    except OSError:
+        return set()
+
+
+def luts(d):
+    """Los nombres de las LUT que se pueden usar en el proyecto (las suyas y las de la biblioteca), en orden."""
+    return sorted(_luts_en(os.path.join(d, CARPETA_LUTS)) | _luts_en(biblioteca.carpeta_luts()), key=str.casefold)
+
+
+def _texto_lut(ruta):
+    try:
+        with open(ruta, encoding="utf-8", errors="replace", newline="") as f:
+            return f.read()
     except FileNotFoundError:
-        return []
+        return None
+
+
+def _guardar_lut(carpetas, nombre, texto):
+    """La deja en todas las `carpetas` con el mismo nombre. Si en alguna hay otra distinta que se llama así, lleva un número: la que
+    esté puesta en un clip no cambia."""
+    base = re.sub(r"[/\\\x00-\x1f]", " ", re.sub(r"\.cube$", "", nombre, flags=re.I)).lstrip(". ")[:70].strip() or "LUT"
+    for k in range(1, 1000):
+        n = base if k == 1 else f"{base} {k}"
+        rutas = [os.path.join(c, n + ".cube") for c in carpetas]
+        hay = [_texto_lut(r) for r in rutas]
+        if any(x not in (None, texto) for x in hay):
+            continue
+        for r, x in zip(rutas, hay):
+            if x is None:
+                os.makedirs(os.path.dirname(r), exist_ok=True)
+                with open(r, "x", encoding="utf-8", newline="") as f:
+                    f.write(texto)
+        return n
+    raise ValueError("hay demasiadas LUT con ese nombre")
 
 
 def anadir_lut(d, nombre, texto):
-    """Guarda una LUT en el proyecto, comprobada, y devuelve su nombre. Si ya hay otra distinta con ese nombre, la nueva lleva un
-    número: la que esté puesta en un clip no cambia."""
+    """Guarda una LUT, comprobada, en el proyecto y en la biblioteca (para los demás proyectos), y devuelve su nombre."""
     interpretar_lut(texto)
-    base = re.sub(r"[/\\\x00-\x1f]", " ", re.sub(r"\.cube$", "", nombre, flags=re.I)).lstrip(". ")[:70].strip() or "LUT"
-    carpeta = os.path.join(d, CARPETA_LUTS)
-    os.makedirs(carpeta, exist_ok=True)
-    for k in range(1, 1000):
-        n = base if k == 1 else f"{base} {k}"
-        ruta = os.path.join(carpeta, n + ".cube")
-        try:
-            with open(ruta, "x", encoding="utf-8", newline="") as f:
-                f.write(texto)
-            return n
-        except FileExistsError:
-            with open(ruta, encoding="utf-8", errors="replace", newline="") as f:
-                if f.read() == texto:
-                    return n
-    raise ValueError("hay demasiadas LUT con ese nombre")
+    suya = os.path.join(d, CARPETA_LUTS)
+    try:
+        os.makedirs(biblioteca.carpeta_luts(), exist_ok=True)
+        return _guardar_lut([suya, biblioteca.carpeta_luts()], nombre, texto)
+    except OSError:                             # sin biblioteca se trabaja igual
+        return _guardar_lut([suya], nombre, texto)
+
+
+def anadir_a_la_biblioteca(ruta):
+    """Guarda el fichero .cube `ruta` para todos los proyectos y devuelve su nombre."""
+    texto = _texto_lut(ruta)
+    if texto is None:
+        raise ValueError("no existe")
+    interpretar_lut(texto)
+    return _guardar_lut([biblioteca.carpeta_luts()], os.path.basename(ruta), texto)
+
+
+def llevar_a_la_biblioteca(d, nombre):
+    """Deja en la biblioteca la LUT `nombre` del proyecto y devuelve cómo se llama allí."""
+    return _guardar_lut([biblioteca.carpeta_luts()], nombre, _texto_lut(ruta_lut(d, nombre)))
 
 
 # --- ffmpeg -----------------------------------------------------------------------------------------------------------

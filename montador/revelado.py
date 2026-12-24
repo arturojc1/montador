@@ -18,6 +18,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import subprocess
 import tempfile
 
@@ -280,6 +281,19 @@ def filtros(ruta, r, rango_de_entrada=None):
 
 DE_TRANSFERENCIA = {"arib-std-b67": "hlg", "smpte2084": "pq"}
 _SONY = {b"s-log3-cine": "slog3", b"s-log3": "slog3g", b"s-log2": "slog2"}
+
+
+def sugerido(e, luts):
+    """La LUT de `luts` que parece hecha para el vídeo `e` del catálogo, como «lut:<nombre>», o None. Solo para proponerla: un vídeo de
+    10 bits de un dron de DJI puede estar en D-Log M o en color normal, y el fichero no lo dice."""
+    from . import catalogo
+    camara = str(e.get("camara") or "")
+    if catalogo.DIEZ_BITS not in (e.get("problemas") or ()) or not camara.upper().startswith("DJI"):
+        return None
+    suyas = [n for n in luts if re.search(r"d-?log[ _-]?m", n, re.I)]
+    modelo = re.sub(r"[^a-z0-9]", "", camara.lower().removeprefix("dji"))
+    del_modelo = [n for n in suyas if modelo and modelo in re.sub(r"[^a-z0-9]", "", n.lower())]
+    return f"lut:{(del_modelo or suyas)[0]}" if suyas else None
 
 
 def fotograma(ruta, t, r, ancho=480):

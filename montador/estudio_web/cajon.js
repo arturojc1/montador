@@ -3,7 +3,7 @@
 // el vídeo entero y sus rangos pintados por estado. Cerrado no cuesta nada (no pide, no pinta); abierto, solo trabaja
 // cuando el cabezal cambia de segmento o la lista se desplaza. Carga tras estudio.js (usa $, url, pedirSeguro, L…).
 
-const ALTO_FICHA_MINI = 36;      // alto de la miniatura de una ficha (px)
+const ALTO_FICHA_MINI = 52;      // alto de la miniatura de una ficha (px)
 const CLAVE_CAJON = "montador.cajon";
 const FICHA_ANCHO = 132, FICHA_HUECO = 6, FICHA_PASO = FICHA_ANCHO + FICHA_HUECO, FICHA_MARGEN = 3;   // fichas de colchón a cada lado
 const CJ = {
@@ -11,7 +11,8 @@ const CJ = {
   cache: new Map(),          // sid -> { estado: "cargando" | "listo" | "error", fichas: [...], error }
   els: new Map(),            // índice de ficha -> su elemento (solo las del tramo visible)
   previa: null,              // el archivo (clave de la ficha) que se previsualiza en el monitor, o null
-  resaltadas: new Set(),     // archivos resaltados como alternativas (Tarea 3)
+  filtro: "todos",           // qué vídeos se enseñan: todos, libres (nada en el montaje) o montaje
+  resaltadas: new Set(),     // archivos resaltados como alternativas
   peticiones: 0,
   finArrastre: -1e9,         // cuándo acabó el último arrastre de una ficha (para que su clic no previsualice)
   clipClave: null,           // el clip elegido de la Línea del que se resaltan alternativas
@@ -50,7 +51,7 @@ function actualizarCajon(x) {
   CJ.sid = s.id;
   CJ.segmento = s;
   $("#cajon-lista").scrollLeft = 0;           // otro segmento: la lista empieza por el principio
-  $("#cajon-titulo").textContent = `Material · ${s.titulo || s.id}`;
+  $("#cajon-titulo").textContent = `Material de «${s.titulo || s.id}»`;
   if (s.tipo !== "clips") { vaciarCajon("Segmento de fotos: sin vídeos."); return; }
   const c = CJ.cache.get(s.id);
   if (c && c.estado !== "error") { pintarCajon(); return; }
@@ -106,6 +107,23 @@ function fichasActuales() {
   return c && c.estado !== "error" ? c.fichas : [];
 }
 
+/** Las fichas que pasan el filtro. La que se está viendo no desaparece aunque deje de pasarlo. */
+function fichasVistas() {
+  const pasa = CJ.filtro === "libres" ? v => !enMontaje(v) : CJ.filtro === "montaje" ? enMontaje : null;
+  return pasa ? fichasActuales().filter(v => pasa(v) || v.archivo === CJ.previa) : fichasActuales();
+}
+
+function filtrarCajon(filtro) {
+  CJ.filtro = filtro;
+  for (const b of $("#cajon-filtro").children) {
+    const si = b.dataset.filtro === filtro;
+    b.classList.toggle("activo", si); b.setAttribute("aria-pressed", String(si));
+  }
+  $("#cajon-lista").scrollLeft = 0;
+  CJ.pintadoDe = null;
+  pintarCajon();
+}
+
 /** Pinta el estado del segmento actual y las fichas del tramo visible. */
 function pintarCajon() {
   const c = CJ.cache.get(CJ.sid);
@@ -118,9 +136,10 @@ function pintarCajon() {
   if (c.estado === "cargando") $("#cajon-estado").textContent = "Actualizando…";
   if (c.estado === "error") return vaciarCajon(`No se pudo cargar el material: ${c.error}`);
   if (!c.fichas.length) return vaciarCajon("Este segmento no tiene vídeos.");
-  if (CJ.pintadoDe !== c.fichas) { for (const e of CJ.els.values()) e.remove(); CJ.els.clear(); CJ.pintadoDe = c.fichas; }   // otra lista (otro segmento o recién llegada): fichas nuevas
-  if (c.estado === "listo") $("#cajon-estado").textContent = `${c.fichas.length} vídeo${c.fichas.length === 1 ? "" : "s"}`;
-  $("#cajon-lienzo").style.width = `${c.fichas.length * FICHA_PASO}px`;
+  const vistas = fichasVistas(), firma = vistas.map(v => v.archivo).join("|");
+  if (CJ.pintadoDe !== c.fichas || CJ.firma !== firma) { for (const e of CJ.els.values()) e.remove(); CJ.els.clear(); CJ.pintadoDe = c.fichas; CJ.firma = firma; }   // otra lista (otro segmento o recién llegada): fichas nuevas
+  if (c.estado === "listo") $("#cajon-estado").textContent = vistas.length === c.fichas.length ? `${vistas.length} vídeo${vistas.length === 1 ? "" : "s"}` : `${vistas.length} de ${c.fichas.length} vídeos`;
+  $("#cajon-lienzo").style.width = `${vistas.length * FICHA_PASO}px`;
   pintarFichasVisibles();
   alternativasCajon();
   if (CJ.previa !== null) pintarFragmento();        // llegó material nuevo (tras una edición, por ejemplo): el panel lo enseña
@@ -128,7 +147,7 @@ function pintarCajon() {
 
 /** Virtualizado: solo hay en el DOM las fichas del tramo visible más un colchón; el resto no existe. */
 function pintarFichasVisibles() {
-  const fichas = fichasActuales(), lista = $("#cajon-lista"), lienzo = $("#cajon-lienzo");
+  const fichas = fichasVistas(), lista = $("#cajon-lista"), lienzo = $("#cajon-lienzo");
   const ancho = Number(lista.clientWidth) || 800, izq = Number(lista.scrollLeft) || 0;
   const desde = Math.max(0, Math.floor(izq / FICHA_PASO) - FICHA_MARGEN);
   const hasta = Math.min(fichas.length - 1, Math.ceil((izq + ancho) / FICHA_PASO) + FICHA_MARGEN);
@@ -150,7 +169,6 @@ function duracionFicha(s) {
 /** Cuánto del vídeo está elegido en el montaje (s). */
 function usoDeFicha(v) { return (v.rangos || []).filter(r => r.estado === "elegido").reduce((a, r) => a + (r.salida_s - r.entrada_s), 0); }
 function enMontaje(v) { return (v.rangos || []).some(r => r.estado === "elegido"); }
-function sinUsar(v) { return !(v.rangos || []).length; }
 
 function crearFicha(v, i) {
   const b = document.createElement("div");       // no es un botón: dentro lleva dos (abrir y Probar) y no se anidan
@@ -182,7 +200,7 @@ function crearFicha(v, i) {
     vid.src = `${url(v.proxy)}#t=0.1`;
     m.append(vid);
   } else m.textContent = "sin proxy";
-  if (sinUsar(v)) { const t = document.createElement("span"); t.className = "ficha-marca"; t.textContent = "sin usar"; m.append(t); }
+  if (enMontaje(v)) { const t = document.createElement("span"); t.className = "ficha-marca"; t.textContent = "✓"; t.title = "Está en el montaje"; m.append(t); }
   b.append(m);
   const datos = document.createElement("div");
   datos.className = "ficha-datos";
@@ -255,9 +273,7 @@ function previsualizarFicha(v, desde = null, prueba = null) {
   if (vm.readyState >= 1) ir(); else vm.addEventListener("loadedmetadata", ir, { once: true });
   vm.hidden = false;
   const a = $("#lin-aviso");
-  if (a) { a.textContent = v.archivo; a.title = `Material: ${v.archivo}`; a.hidden = false; }
-  const t = $("#cajon-titulo");
-  if (t) t.textContent = `${prueba ? "Probando" : "Material"} · ${v.archivo}`;            // el nombre entero, aunque el aviso del monitor se recorte
+  if (a) { a.textContent = ""; a.hidden = true; }                 // el nombre ya se lee debajo del visor
   mostrarUsar();
   if (prueba) ocultarFragmento(); else abrirFragmento(v);       // probar es solo mirar: sin panel; elegir una ficha lo abre
 }
@@ -272,7 +288,6 @@ function cerrarPrevia() {
   detenerPrueba();
   const vm = videoPrevia();
   vm.pause(); vm.hidden = true;
-  if (CJ.segmento) $("#cajon-titulo").textContent = `Material · ${CJ.segmento.titulo || CJ.segmento.id}`;
   const a = $("#lin-aviso");
   if (a) { a.textContent = ""; a.hidden = true; }
   marcarActiva();
@@ -312,7 +327,7 @@ function ponerProbar(e, si) {
   b.title = "Reproduce esta ficha en el monitor, en bucle, con el largo del clip elegido";
   b.addEventListener("click", ev => {
     if (typeof ev.stopPropagation === "function") ev.stopPropagation();
-    const v = fichasActuales()[Number(e.dataset.i)];
+    const v = fichaDe(e.dataset.archivo);
     if (v) probarFicha(v);
   });
   mini.append(b);
@@ -411,9 +426,14 @@ function armarBucle(p) {
   }, p.dur * 1000);
 }
 
-/** El botón «Usar aquí» de la cabecera: solo con una prueba en marcha. */
+/** La barra de la prueba, debajo del visor: solo con una en marcha. */
 function mostrarUsar() {
-  const u = $("#cajon-usar"), q = $("#cajon-parar");
+  const u = $("#cajon-usar"), q = $("#cajon-parar"), p = $("#prueba");
+  if (p) {
+    const x = CJ.prueba && L.items.find(i => i.clave === CJ.prueba.clave);
+    p.hidden = !CJ.prueba;
+    $("#prueba-texto").textContent = x ? `Probando ${nombreSinExt(CJ.prueba.archivo)} en lugar de ${nombreSinExt(x.toma.archivo)}` : "";
+  }
   if (u) u.hidden = !CJ.prueba;
   if (q) q.hidden = !CJ.prueba;
 }
@@ -571,15 +591,17 @@ function fichaSoltar(g, ev) {
 
 // --- el panel «Fragmento»: edita el trozo del vídeo que se previsualiza ---------------------------------------------------------
 // Al elegir una ficha aparece a la derecha de las fichas, con los mismos controles y textos que la tarjeta de Escenas: la barra
-// del vídeo entero con asas de inicio y fin, estado, voz, orden («Después de…») y comentario. Todo va por la op `editar` (un
-// gesto = una edición, deshacible con ↶). Si el vídeo tiene varios trozos, un selector elige cuál; si no tiene ninguno, el
+// del vídeo entero con asas de inicio y fin y el botón de añadir o quitar, debajo del visor (#frag); y en el inspector (#frag-mas),
+// sus fragmentos, y el estado, la voz, el sitio y la nota del que se edita. Todo va por la op `editar` (un
+// gesto = una edición, deshacible con ↶). Una lista dice qué fragmento se edita; si no hay ninguno, o con «Nuevo fragmento», el
 // panel define un rango (borrador, solo en memoria) y «Añadir al montaje» lo manda como `nuevo`. Durante un arrastre solo se
 // mueve la barra y el monitor, una vez por fotograma; el motor se llama una vez, al soltar.
 
 const FRAG_MIN_S = 0.2;                         // lo más corto de un trozo cuando el segmento no tiene rejilla de compases
 const FRAG_PASO_S = 0.1, FRAG_PASO_GRANDE_S = 1;
 const FRAG_ESTADOS = ["elegido", "descartado", "propuesto"];
-const FRAG_SIN_DATOS = "Solo se edita aquí lo que está elegido: pulsa «Elegir»";
+const FRAG_SIN_DATOS = "Disponible cuando está en el montaje";
+const FRAG_AYUDAS = { elegido: "Está en el montaje", propuesto: "Montador lo propone, pero no está en el montaje", descartado: "No está en el montaje" };
 
 function trozosDe(v) { return (v.rangos || []).slice().sort((a, b) => a.entrada_s - b.entrada_s); }
 
@@ -604,12 +626,23 @@ function minimoFragmento(dur) {
   return dur ? Math.min(min, dur) : min;
 }
 
+/** El primer hueco del vídeo sin fragmentos en el que cabe uno: [inicio, fin]. null si no queda ninguno. */
+function huecoLibre(v, min) {
+  let cursor = 0;
+  for (const r of [...trozosDe(v), { entrada_s: v.duracion_s || 0, salida_s: 0 }]) {
+    if (r.entrada_s - cursor >= Math.max(min, 0.5)) return [cursor, r.entrada_s];
+    cursor = Math.max(cursor, r.salida_s);
+  }
+  return null;
+}
+
 /** El rango con el que empieza «Añadir al montaje»: dos compases (como al soltar una ficha en la Línea) desde su primer hueco libre. */
 function borradorInicial(v) {
   const dur = v.duracion_s || 0, t = tramoDeCompases(CJ.segmento);
   const m = t ? maxCompasesDe(t, 2) : 0, largo = m > 0 ? m + MARGEN_2C : 4, min = minimoFragmento(dur);
-  let e = inicioDePrevia(v);
-  const s = dur ? Math.min(dur, e + largo) : e + largo;
+  const libre = trozosDe(v).length ? huecoLibre(v, min) : null;       // «Nuevo fragmento»: que no pise los que ya hay
+  let e = libre ? libre[0] : inicioDePrevia(v);
+  const s = libre ? Math.min(libre[1], e + largo) : dur ? Math.min(dur, e + largo) : e + largo;
   if (dur && s - e < min) e = Math.max(0, s - min);
   return { entrada_s: redondear(e), salida_s: redondear(s), voz: false, tras: "" };
 }
@@ -621,7 +654,7 @@ function estadoFragmento() {
   if (!v) return null;
   const rs = trozosDe(v), dur = v.duracion_s || 0;
   let r = null;
-  if (rs.length) {
+  if (rs.length && !f.nuevo) {
     if (f.entrada == null) f.entrada = trozoInicial(v).entrada_s;
     r = rs.reduce((a, b) => Math.abs(b.entrada_s - f.entrada) < Math.abs(a.entrada_s - f.entrada) ? b : a);
     f.borrador = null;
@@ -640,7 +673,7 @@ function datosDelTrozo(r) {
 function abrirFragmento(v) {
   cambiarComentarioFragmento();                  // un comentario tecleado y sin confirmar no se pierde al cambiar de ficha
   const r = trozoInicial(v);
-  CJ.frag = { archivo: v.archivo, entrada: r ? r.entrada_s : null, borrador: null, otros: [] };
+  CJ.frag = { archivo: v.archivo, entrada: r ? r.entrada_s : null, borrador: null, nuevo: false, otros: [] };
   pintarFragmento();
 }
 
@@ -648,8 +681,13 @@ function ocultarFragmento() {
   cancelarAsa();
   cambiarComentarioFragmento();                  // ni al cerrar el panel (mover el cabezal cierra antes de que el campo pierda el foco)
   CJ.frag = null;
-  const p = $("#frag");
-  if (p) p.hidden = true;
+  verFragmento(false);
+}
+
+/** Enseña u oculta las dos partes del panel; con él, el inspector deja su sitio a los fragmentos. */
+function verFragmento(si) {
+  for (const id of ["#frag", "#frag-mas"]) { const p = $(id); if (p) p.hidden = !si; }
+  for (const id of ["#inspector", "#sec-segs"]) { const p = $(id); if (p) p.hidden = si; }
 }
 
 function pct(x, dur) { return `${(dur ? limitar(x / dur * 100, 0, 100) : 0).toFixed(2)}%`; }
@@ -664,7 +702,7 @@ function situarFragmento(entrada, salida, dur) {
     a.setAttribute("aria-valuemin", "0"); a.setAttribute("aria-valuemax", String(dur));
     a.setAttribute("aria-valuenow", String(v)); a.setAttribute("aria-valuetext", seg(v, 2));
   }
-  $("#frag-tiempos").textContent = `${num(entrada, 2)} – ${num(salida, 2)} s · Rango ${seg(salida - entrada, 2)}`;
+  $("#frag-tiempos").textContent = `De ${num(entrada, 2)} a ${num(salida, 2)} s · dura ${seg(salida - entrada, 2)}`;
 }
 
 function opcion(valor, texto) {
@@ -700,24 +738,49 @@ function opcionesTrasFragmento(e, datos) {
   sel.title = e.r && sel.disabled ? "Solo un trozo elegido tiene sitio en el montaje" : "Dónde va en el montaje: en su hora (orden cronológico) o fuera de orden";
 }
 
+/** Una fila de la lista de fragmentos: su estado, de dónde a dónde va y lo que dura. */
+function filaFragmento(z, elegida) {
+  const b = document.createElement("button"), nombre = { elegido: "Elegido", propuesto: "Propuesto", descartado: "Descartado", borrador: "Sin añadir" }[z.estado];
+  b.type = "button"; b.className = `frag-item${elegida ? " activo" : ""}`; b.dataset.ref = z.ref || "";
+  b.setAttribute("role", "option"); b.setAttribute("aria-selected", String(elegida));
+  for (const [clase, texto] of [[`punto ${z.estado}`, ""], ["rango-s", `${num(z.entrada_s, 1)} – ${num(z.salida_s, 1)} s`], ["dura", seg(z.salida_s - z.entrada_s, 1)], ["que", nombre]]) {
+    const s = document.createElement("span"); s.className = clase; s.textContent = texto; b.append(s);
+  }
+  if (z.ref) b.addEventListener("click", () => elegirTrozoFragmento(z.ref));
+  return b;
+}
+
+/** «Nuevo fragmento»: un rango por añadir de un vídeo que ya tiene otros. */
+function nuevoFragmento() {
+  const e = estadoFragmento();
+  if (!e || !e.r) return;
+  cambiarComentarioFragmento();
+  CJ.frag.nuevo = true; CJ.frag.borrador = borradorInicial(e.v);
+  irEnMonitor(CJ.frag.borrador.entrada_s, true);
+  pintarFragmento();
+}
+
 /** Repinta el panel con el trozo que toca (o el borrador). Solo corre al elegir una ficha, al cambiar de trozo y al llegar material. */
 function pintarFragmento() {
   const p = $("#frag");
   if (!p) return;
   const e = CJ.previa === null ? null : estadoFragmento();
-  if (!e) { p.hidden = true; return; }
-  p.hidden = false;
+  if (!e) { verFragmento(false); return; }
+  verFragmento(true);
   const f = CJ.frag, c = CJ.cache.get(CJ.sid), { r, rs, dur } = e;
-  p.classList.toggle("ocupado", (typeof EDL !== "undefined" && EDL.ocupado) || !!(c && c.estado === "cargando"));
+  const ocupado = (typeof EDL !== "undefined" && EDL.ocupado) || !!(c && c.estado === "cargando");
+  p.classList.toggle("ocupado", ocupado); $("#frag-mas").classList.toggle("ocupado", ocupado);
+  $("#frag-nombre").textContent = $("#frag-archivo").textContent = nombreSinExt(e.v.archivo);
+  $("#frag-nombre").title = $("#frag-archivo").title = e.v.archivo;
+  $("#frag-ficha").textContent = [e.v.hora, duracionFicha(dur), e.v.descripcion].filter(Boolean).join(" · ");
+  $("#frag-ficha").title = e.v.descripcion || "";
   const datos = r ? datosDelTrozo(r) : null;
-  // qué trozo: un selector si el vídeo tiene varios
-  const sel = $("#frag-trozo");
-  sel.hidden = rs.length < 2;
-  if (rs.length > 1) {
-    sel.textContent = "";
-    rs.forEach((z, k) => sel.append(opcion(z.ref, `${k + 1}. ${num(z.entrada_s, 1)}–${num(z.salida_s, 1)} s · ${z.estado}`)));
-    sel.value = r.ref;
-  }
+  // qué fragmento: los del vídeo y, si se está marcando otro, el nuevo
+  const lista = $("#frag-trozo");
+  lista.textContent = "";
+  for (const z of rs) lista.append(filaFragmento(z, z === r));
+  if (!r) lista.append(filaFragmento({ entrada_s: e.entrada, salida_s: e.salida, estado: "borrador" }, true));
+  $("#frag-nuevo").disabled = !dur || !r;
   // la barra: el trozo que se edita y, más tenues, los demás del mismo vídeo
   const barra = $("#frag-barra"), rango = $("#frag-rango");
   barra.classList.toggle("sin-duracion", !dur);
@@ -729,6 +792,8 @@ function pintarFragmento() {
       const i = document.createElement("i");
       i.className = `frag-otro ${z.estado}`;
       i.style.left = pct(z.entrada_s, dur); i.style.width = pct(z.salida_s - z.entrada_s, dur);
+      i.title = `Otro fragmento (${z.estado}): clic para editarlo`;
+      i.addEventListener("click", ev => { ev.stopPropagation(); if (performance.now() - CJ.finAsa > 150) elegirTrozoFragmento(z.ref); });
       barra.append(i); f.otros.push(i);
     }
   }
@@ -736,14 +801,22 @@ function pintarFragmento() {
   rango.title = r ? `${r.ref} · ${r.estado}` : "Rango por añadir al montaje";
   situarFragmento(e.entrada, e.salida, dur);
   // los controles
-  $("#frag-anadir").hidden = !!r;
-  $("#frag-anadir").disabled = !dur;
+  const puesto = !!r && r.estado === "elegido", poner = $("#frag-anadir");
+  poner.textContent = puesto ? "Quitar del montaje" : "Añadir al montaje";
+  poner.title = puesto ? "Lo saca del montaje (queda descartado; se puede volver a añadir)" : r ? "Lo pone en el montaje, en su sitio" : "Pone este trozo en el montaje, en el sitio elegido";
+  poner.classList.toggle("primario", !puesto);
+  poner.disabled = !dur;
+  const clip = clipElegidoDelCajon(), hayClip = itemsSeleccionados().length === 1 && itemsSeleccionados()[0].tipo !== "foto";
+  $("#frag-probar").disabled = !clip; $("#frag-encima").disabled = !hayClip || !dur;
+  $("#frag-probar").title = "Reproduce este vídeo en bucle con el largo del clip elegido y su música, sin cambiar nada todavía";
+  $("#frag-encima").title = "Lo pone en pequeño, desde el inicio del fragmento, sobre el clip elegido (imagen dentro de imagen)";
+  $("#frag-clip").textContent = clip ? `Elegido: ${nombreSinExt(clip.toma.archivo)}` : hayClip ? "El clip elegido es de otro segmento: solo se puede poner encima." : "Elige antes un clip en la línea de tiempo.";
   for (const est of FRAG_ESTADOS) {
     const b = $(`#frag-estado-${est}`);
     b.classList.toggle("activo", !!r && r.estado === est);
     b.setAttribute("aria-pressed", String(!!r && r.estado === est));
     b.disabled = !r;
-    b.title = r ? "" : "Añade el rango al montaje para darle un estado";
+    b.title = r ? FRAG_AYUDAS[est] : "Añádelo antes al montaje";
   }
   const voz = $("#frag-voz"), com = $("#frag-comentario");
   voz.checked = r ? datos.voz : f.borrador.voz;
@@ -760,14 +833,15 @@ function pintarFragmento() {
 async function editarFragmento(cuerpo, entrada = null) {
   const f = CJ.frag;
   if (!f || (typeof EDL !== "undefined" && EDL.ocupado)) return false;
-  const antes = f.entrada;
+  const antes = f.entrada, nuevo = f.nuevo;
+  if (cuerpo.accion === "nuevo") f.nuevo = false;
   if (entrada != null) f.entrada = entrada;          // por adelantado: el material nuevo puede llegar enseguida y ha de encontrar el trozo; si el motor no acepta, vuelve
   CJ.conservar = true;
   $("#frag").classList.add("ocupado");
   let ok = false;
   try { ok = await aplicarEdicion(cuerpo, cuerpo.refs || []); }
   finally { CJ.conservar = false; }
-  if (!ok && entrada != null && CJ.frag === f) f.entrada = antes;
+  if (!ok && CJ.frag === f) { f.nuevo = nuevo; if (entrada != null) f.entrada = antes; }
   if (CJ.frag) pintarFragmento();          // rechazado: lo de antes; aceptado: lo de antes hasta que llegue el material nuevo
   return ok;
 }
@@ -782,7 +856,7 @@ function irEnMonitor(t, reproducir = false) {
 function elegirTrozoFragmento(ref) {
   const e = estadoFragmento(), z = e && e.rs.find(x => x.ref === ref);
   if (!z) return;
-  CJ.frag.entrada = z.entrada_s;
+  CJ.frag.entrada = z.entrada_s; CJ.frag.nuevo = false;
   irEnMonitor(z.entrada_s, true);
   pintarFragmento();
 }
@@ -819,9 +893,11 @@ function cambiarComentarioFragmento() {
   return editarFragmento({ accion: "comentario", refs: [e.r.ref], texto });
 }
 
+/** El botón principal: añade lo que no está en el montaje y quita lo que está. */
 function anadirFragmento() {
   const e = estadoFragmento();
-  if (!e || e.r || !e.dur) return false;
+  if (!e || !e.dur) return false;
+  if (e.r) return cambiarEstadoFragmento(e.r.estado === "elegido" ? "descartado" : "elegido");
   const b = CJ.frag.borrador, cuerpo = { accion: "nuevo", sid: CJ.sid, archivo: e.v.archivo, entrada_s: b.entrada_s, salida_s: b.salida_s };
   if (b.voz) cuerpo.voz = true;
   if (b.tras === "inicio") cuerpo.inicio = true; else if (b.tras) cuerpo.tras = b.tras;
@@ -968,7 +1044,10 @@ function iniciarFragmento() {
   ap("#frag-voz", "change", cambiarVozFragmento);
   ap("#frag-tras", "change", cambiarTrasFragmento);
   ap("#frag-comentario", "change", cambiarComentarioFragmento);
-  ap("#frag-trozo", "change", () => elegirTrozoFragmento($("#frag-trozo").value));
+  ap("#frag-nuevo", "click", nuevoFragmento);
+  ap("#frag-cerrar", "click", () => cerrarPrevia());
+  ap("#frag-play", "click", () => { const vm = videoPrevia(); if (vm.paused) vm.play().catch(() => {}); else vm.pause(); });
+  ap("#frag-probar", "click", () => { const e = estadoFragmento(); if (e) probarFicha(e.v); });
   ap("#frag-anadir", "click", anadirFragmento);
   ap("#frag-barra", "click", clicBarraFragmento);
   for (const lado of ["entrada", "salida"]) {
@@ -984,6 +1063,8 @@ function iniciarCajon() {
   const usar = $("#cajon-usar"), parar = $("#cajon-parar");
   if (usar) usar.addEventListener("click", () => usarAqui());
   if (parar) parar.addEventListener("click", () => cerrarPrevia());
+  const filtro = $("#cajon-filtro");
+  if (filtro) for (const x of Array.from(filtro.children)) x.addEventListener("click", () => filtrarCajon(x.dataset.filtro));
   const repintar = () => {                    // un solo repintado por fotograma, aunque lleguen muchos eventos
     if (!CJ.abierto || CJ.raf) return;
     CJ.raf = requestAnimationFrame(() => { CJ.raf = 0; if (CJ.abierto) pintarFichasVisibles(); });

@@ -1484,22 +1484,31 @@ def _pixeles_de(d, idx, archivo, rango=None, giro=False):
         raise ErrorEdicion(f"«{archivo}»: {x}") from None
 
 
-def _medida_de(d, idx, ref):
-    """La estadística de color del clip o de la foto de `ref`, con su propia corrección puesta: a la que se igualan otros."""
+def _color_y_rango(d, ref):
+    """(archivo, (entrada, salida) o None si es una foto, corrección de color o None) de `ref`."""
     if "@" in ref:
         sid, archivo, entrada = _partir(ref)
         ts = _trozos(d, sid)
         t = ts[_buscar(ts, ref, sid, archivo, entrada)]
-        px, c = _pixeles_de(d, idx, t["archivo"], (t["entrada_s"], t["salida_s"])), t.get("color")
-    else:
-        sid, _, archivo = ref.partition("/")
-        if not archivo:
-            raise ErrorEdicion(f"ref no válida: {ref!r}")
-        try:
-            c = (Api(d).api_fotos(sid)["efectos"].get(archivo) or {}).get("color")
-        except ErrorApi as x:
-            raise ErrorEdicion(str(x)) from None
-        px = _pixeles_de(d, idx, archivo)
+        return t["archivo"], (t["entrada_s"], t["salida_s"]), t.get("color")
+    sid, _, archivo = ref.partition("/")
+    if not archivo:
+        raise ErrorEdicion(f"ref no válida: {ref!r}")
+    try:
+        return archivo, None, (Api(d).api_fotos(sid)["efectos"].get(archivo) or {}).get("color")
+    except ErrorApi as x:
+        raise ErrorEdicion(str(x)) from None
+
+
+def color_de(d, ref):
+    """La corrección de color del clip o de la foto de `ref` ({} sin ella)."""
+    return _color_y_rango(d, ref)[2] or {}
+
+
+def _medida_de(d, idx, ref):
+    """La estadística de color del clip o de la foto de `ref`, con su propia corrección puesta: a la que se igualan otros."""
+    archivo, rango, c = _color_y_rango(d, ref)
+    px = _pixeles_de(d, idx, archivo, rango)
     try:
         m = mod_color.medir(px, mod_color.con_lut(d, c))
     except (ValueError, OSError) as x:
@@ -1523,7 +1532,7 @@ def _color_nuevo(d, cambios, quitar, auto, igualar):
             raise ErrorEdicion("color: los cambios deben ser un objeto {campo: valor}, no vacío")
         if cambios.get("lut") is not None:
             try:
-                mod_color.leer_lut(mod_color.ruta_lut(d, cambios["lut"]))
+                mod_color.traer_lut(d, cambios["lut"])
             except (ValueError, OSError) as x:
                 raise ErrorEdicion(str(x)) from None
 

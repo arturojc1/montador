@@ -107,6 +107,11 @@ function revSecciones(xs) {
     img.hidden = !cambia && revDe(tm).perfil === REV.NINGUNO;
     if (!img.hidden) revProbar(x, img);
   };
+  if (datos.sugerido && r.perfil === REV.NINGUNO) {
+    const n = datos.sugerido.slice(4), b = insBoton("Probarla", () => { revElegir(x, { perfil: datos.sugerido }); pintarInspector(); }, { titulo: "Enseña cómo queda, sin aplicarla todavía", desactivado: ocupado });
+    const f = ins("div", "ins-botones"); f.append(b);
+    hijos.push(ins("p", "ins-ayuda", `Es un vídeo de 10 bits de un dron de DJI. Si se ve gris y apagado, está en D-Log M: su LUT es «${n}».`), f);
+  }
   const uno = insBoton("Aplicar", () => revAplicar([tm.archivo], revDe(tm)), { titulo: "Rehace la copia de este vídeo con esa curva: tarda unos segundos por minuto grabado" });
   const todos = insBoton(`Aplicar a los ${iguales.length + 1} de esta cámara`, () => revAplicar([tm.archivo, ...iguales], revDe(tm)),
     { titulo: "Todos los vídeos de la misma cámara y carpeta, también los que no están en el montaje" });
@@ -126,7 +131,7 @@ function revSecciones(xs) {
   if (iguales.length) botones.append(todos);
   hijos.push(img, botones);
   if (ocupado) hijos.push(ins("p", "ins-ayuda", `Revelando ${Math.min(REV.haciendo.hechos + 1, REV.haciendo.total)} de ${REV.haciendo.total}…`));
-  else hijos.push(ins("p", "ins-ayuda", r.perfil === REV.NINGUNO ? "Para vídeos grabados en logarítmico o en HDR, que se ven grises y apagados. Vale para el vídeo entero."
+  else hijos.push(ins("p", "ins-ayuda", r.perfil === REV.NINGUNO && datos.sugerido ? "Vale para el vídeo entero." : r.perfil === REV.NINGUNO ? "Para vídeos grabados en logarítmico o en HDR, que se ven grises y apagados. Vale para el vídeo entero."
     : "Va antes que cualquier corrección: después se corrige como un vídeo normal."));
   poner();
   return [insSubseccion("revelado", "Revelado (log y HDR)", ...hijos)];

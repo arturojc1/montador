@@ -448,8 +448,8 @@ function entradasMenuFoto(x) {
   const ref = refDe(x);
   return [
     { texto: "Quitar del montaje", cuerpo: { accion: "foto_estado", refs: [ref], elegida: false } },
-    { texto: "Girar ↺", cuerpo: { accion: "foto_giro", refs: [ref], grados: -90 } },
-    { texto: "Girar ↻", cuerpo: { accion: "foto_giro", refs: [ref], grados: 90 } },
+    { texto: "Girar a la izquierda", cuerpo: { accion: "foto_giro", refs: [ref], grados: -90 } },
+    { texto: "Girar a la derecha", cuerpo: { accion: "foto_giro", refs: [ref], grados: 90 } },
     { texto: "Foto del cierre", cuerpo: { accion: "foto_final", refs: [ref] } },
   ];
 }

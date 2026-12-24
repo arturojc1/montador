@@ -121,11 +121,11 @@ function rutaAOp(metodo, ruta, cuerpo) {
     if (get && area === "tiempos_render") return { op: "tiempos_render", args: {} };
     if (get && area === "estado") return { op: "estado", args: {} };
     if (get && area === "archivos") return { op: "archivos", args: {} };
-    if (get && area === "luts") return { op: "luts", args: {} };
+    if (get && (area === "luts" || area === "aspectos")) return { op: area, args: {} };
     if (post && area === "editar") return { op: "editar", args: c };
     if (post && area === "deshacer") return { op: "deshacer", args: c };
     if (post && area === "rehacer") return { op: "rehacer", args: c };
-    if (post && ["fotograma", "corregir", "lut", "lut_anadir", "revelado", "revelar", "seguir", "titulo", "grabar", "narracion_anadir"].includes(area)) return { op: area, args: c };
+    if (post && ["fotograma", "corregir", "lut", "lut_anadir", "aspecto_guardar", "aspecto_quitar", "revelado", "revelar", "seguir", "titulo", "grabar", "narracion_anadir"].includes(area)) return { op: area, args: c };
     if (get && area === "picos") {
       const audio = new URLSearchParams(consulta).get("audio");
       return audio == null ? null : { op: "picos", args: { audio } };
@@ -800,7 +800,15 @@ function crearTarjeta(tz) {
   $(".desc", el).textContent = tz.descripcion || "";
   $(".momento", el).textContent = tz.momento ? `Momento: ${tz.momento}` : "";
   const voces = vocesDe(tz.archivo);
-  $(".frase", el).textContent = voces.map(v => `Voz ${num(v.inicio_s)}–${num(v.fin_s)} s: «${v.texto}»`).join("  ·  ");
+  const dicho = $(".frase", el);
+  dicho.hidden = !voces.length;
+  $("summary", dicho).textContent = voces.length === 1 ? `Se oye: «${voces[0].texto}»` : `Se oyen ${voces.length} frases`;
+  if (voces.length > 1) for (const v of voces) {
+    const li = document.createElement("li"), t = document.createElement("span");
+    t.textContent = `${num(v.inicio_s)}–${num(v.fin_s)} s`;
+    li.append(t, `«${v.texto}»`);
+    $("ul", dicho).append(li);
+  }
 
   pintarReposo(tz, $(".reproductor", el));
 
@@ -878,7 +886,7 @@ function pintarReposo(tz, cont) {
   cont.classList.toggle("sin-proxy", !tz.proxy);
   if (!tz.proxy) { cont.textContent = "sin proxy"; return; }
   const b = document.createElement("button");
-  b.type = "button"; b.className = "ver"; b.textContent = "▶ Ver en bucle";
+  b.type = "button"; b.className = "ver con-ico"; b.append(icono("play"), rotulo("Ver en bucle"));
   b.addEventListener("click", () => activarTrozo(tz));
   cont.append(b);
 }
@@ -1322,7 +1330,7 @@ function reposoFrase(f, cont) {
   cont.classList.toggle("sin-proxy", !f.proxy);
   if (!f.proxy) { cont.textContent = "sin proxy"; return; }
   const b = document.createElement("button");
-  b.type = "button"; b.className = "ver"; b.textContent = "▶ Escuchar";
+  b.type = "button"; b.className = "ver con-ico"; b.append(icono("play"), rotulo("Escuchar"));
   b.addEventListener("click", () => escucharFrase(f));
   cont.append(b);
 }
@@ -1714,21 +1722,38 @@ function girar(nombre, paso) {
   if (P.zoom === nombre) pintarZoom();
 }
 
-/** Botones 🔍 ⟲ ⟳ de una tarjeta de foto (no la añaden ni la arrastran). */
+/** El nombre de un archivo sin carpeta ni extensión. */
+function nombreSinExt(a) { return String(a).split("/").pop().replace(/\.[^.]+$/, ""); }
+
+/** Un icono de estudio.css (`.ico.<nombre>`), del color del texto. */
+function icono(nombre) {
+  const i = document.createElement("span");
+  i.className = `ico ${nombre}`;
+  return i;
+}
+
+/** El texto que acompaña a un icono: suelto dentro de un botón flex no se podría centrar (véase `.rotulo` en estudio.css). */
+function rotulo(texto) {
+  const s = document.createElement("span");
+  s.className = "rotulo"; s.textContent = texto;
+  return s;
+}
+
+/** Los botones de verla en grande y girarla de una tarjeta de foto (no la añaden ni la arrastran). */
 function botonesVista(nombre, c) {
   const caja = document.createElement("div");
-  caja.className = "botones-vista";
-  const b = (texto, titulo, accion, desactivado) => {
+  caja.className = "botones-foto";
+  const b = (dibujo, titulo, accion, desactivado) => {
     const x = document.createElement("button");
-    x.type = "button"; x.textContent = texto; x.title = titulo; x.disabled = !!desactivado;
+    x.type = "button"; x.className = "ico-btn"; x.append(icono(dibujo)); x.title = titulo; x.setAttribute("aria-label", titulo); x.disabled = !!desactivado;
     x.addEventListener("click", ev => { ev.stopPropagation(); accion(); });
     x.addEventListener("keydown", ev => ev.stopPropagation());
     x.draggable = false;
     caja.append(x);
   };
-  b("🔍", "Verla en grande", () => abrirZoom(nombre), !(c && c.id && c.en_catalogo !== false));
-  b("⟲", "Girar 90° a la izquierda", () => girar(nombre, -90));
-  b("⟳", "Girar 90° a la derecha", () => girar(nombre, 90));
+  b("lupa", "Verla en grande", () => abrirZoom(nombre), !(c && c.id && c.en_catalogo !== false));
+  b("girar-izq", "Girar 90° a la izquierda", () => girar(nombre, -90));
+  b("girar-der", "Girar 90° a la derecha", () => girar(nombre, 90));
   return caja;
 }
 
@@ -1787,11 +1812,12 @@ function tarjetaFoto(nombre, i, caben) {
   pie.append(nom, cuando);
   el.append(pie);
   if (c.descripcion) { const p = document.createElement("p"); p.className = "desc"; p.textContent = c.descripcion; el.append(p); }
-  el.append(botonesVista(nombre, c));
+  const botones = botonesVista(nombre, c);
   const problemas = [];
   if (c.en_catalogo === false) problemas.push("no está en el catálogo");
   else if (c.en_material === false) problemas.push("ya no está en el material del segmento");
   if (problemas.length) { const p = document.createElement("p"); p.className = "problema"; p.textContent = problemas.join("; "); el.append(p); }
+  el.append(botones);
   if (i === null) {
     el.classList.add("libre");
     el.title = "Clic: añadirla a las elegidas";
@@ -1809,24 +1835,23 @@ function tarjetaFoto(nombre, i, caben) {
     const e = document.createElement("span"); e.className = "etiqueta-cierre"; e.textContent = "De cierre";
     $(".miniatura", el).append(e);
   }
-  const botones = document.createElement("div");
-  botones.className = "botones-foto";
-  const boton = (texto, titulo, accion, desactivado) => {
+  const boton = (texto, titulo, accion, desactivado, dibujo) => {
     const b = document.createElement("button");
-    b.type = "button"; b.textContent = texto; b.title = titulo; b.disabled = !!desactivado;
+    if (dibujo) { b.className = "ico-btn"; b.append(icono(dibujo)); b.setAttribute("aria-label", texto); } else b.textContent = texto;
+    b.type = "button"; b.title = titulo; b.disabled = !!desactivado;
     b.addEventListener("click", ev => { ev.stopPropagation(); accion(); });
     botones.append(b);
   };
   const ultimaMovible = P.fotos.length - 2;           // la de cierre no se mueve
-  boton("◀", "Antes", () => mover(i, i - 1), esFinal || i === 0);
-  boton("▶", "Después", () => mover(i, i + 1), esFinal || i >= ultimaMovible);
-  boton(esFinal ? "Es la de cierre" : "De cierre", "La que se mantiene al final (~12 s)", () => { P.final = nombre; tocadoFotos(); }, esFinal);
+  boton("Antes", "Ponerla antes", () => mover(i, i - 1), esFinal || i === 0, "izquierda");
+  boton("Después", "Ponerla después", () => mover(i, i + 1), esFinal || i >= ultimaMovible, "derecha");
+  const hueco = document.createElement("span"); hueco.className = "hueco"; botones.append(hueco);
+  if (!esFinal) boton("De cierre", "La que se mantiene al final (~12 s)", () => { P.final = nombre; tocadoFotos(); }, esFinal);
   boton("Quitar", "Quitarla de las elegidas", () => {
     P.fotos = P.fotos.filter(n => n !== nombre);
     if (P.final === nombre) P.final = null;
     tocadoFotos();
-  });
-  el.append(botones);
+  }, false, "cerrar");
   // arrastrar para ordenar (la de cierre se queda la última)
   el.draggable = !esFinal;
   el.dataset.i = i;
@@ -2479,7 +2504,7 @@ function pintarListaSegmentos() {
     const n = document.createElement("span"), d = document.createElement("b");
     li.dataset.sid = s.id; b.type = "button";
     n.className = "n"; n.textContent = s.titulo || s.id;
-    d.textContent = mmss(s.duracion_s).replace(",", ".");
+    d.textContent = mmss(s.duracion_s);
     b.title = `${s.titulo || s.id}${s.musica && s.musica.cancion ? ` · ${s.musica.cancion}` : ""}`;
     b.append(n, d); li.append(b); ul.append(li);
     b.addEventListener("click", () => buscarLinea(s.inicio_s));
@@ -3696,7 +3721,7 @@ function bloqueEncargo(m, e, fichas, peticion, ultimo) {
     }
   }
   if (ultimo && conLote && !deshecho) {
-    const b = elemento("button", "claude-previa", "Compilar previa 540p");
+    const b = elemento("button", "claude-previa", "Exportar previa 540p");
     b.type = "button"; b.title = "Compila la previsualización en baja (o la añade a la cola)";
     b.addEventListener("click", () => { if (typeof compilarPrevia === "function") compilarPrevia(); });
     caja.append(b);

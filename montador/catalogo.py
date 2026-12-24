@@ -13,7 +13,7 @@ import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from . import revelado
+from . import color, revelado
 
 EXT_VIDEO = {".mp4", ".mov", ".m4v", ".mkv", ".avi", ".mts", ".m2ts", ".3gp", ".webm", ".mpg", ".mpeg"}
 EXT_FOTO = {".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp", ".tif", ".tiff"}
@@ -229,6 +229,10 @@ def _sondear(ruta, tipo):
     datos["_local"] = _de_metadatos(ftags.get("com.apple.quicktime.creationdate"))
     datos["camara"] = (ftags.get("com.apple.quicktime.model") or ftags.get("com.android.model")
                        or ftags.get("model") or None)
+    if not datos["camara"] and str(ftags.get("encoder", "")).upper().startswith("DJI"):
+        datos["camara"] = ftags["encoder"].strip()           # «DJI Mini5 Pro»
+    if not datos["camara"] and re.match(r"DJI_\d", os.path.basename(ruta), re.I):
+        datos["camara"] = "DJI"
     if not datos["camara"] and v is not None:
         handler = (v.get("tags", {}).get("handler_name") or "")
         if "gopro" in handler.lower():
@@ -774,7 +778,8 @@ def revelar(d, archivo, rev):
         raise ValueError(f"«{archivo}» no es un vídeo que se pueda leer")
     e = dict(e, revelado=revelado.limpio(rev) or {"perfil": revelado.NINGUNO}, problemas=[])
     viejo = e.get("proxy")
-    revelado.con_lut(d, e["revelado"])                       # ValueError si falta su LUT
+    if e["revelado"]["perfil"].startswith("lut:"):
+        color.traer_lut(d, e["revelado"]["perfil"][4:])      # ValueError si falta
     proxies(d, [e])
     if not e["proxy"]:
         raise RuntimeError("; ".join(e["problemas"]) or "no se pudo hacer la copia")

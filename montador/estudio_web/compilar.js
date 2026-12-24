@@ -1,4 +1,4 @@
-// Compilar desde la app: botón «Compilar ▾» en la cabecera (previa 540p o final), barra de progreso, cancelar y aviso
+// Compilar desde la app: botón «Exportar ▾» en la cabecera (previa 540p o final), barra de progreso, cancelar y aviso
 // de fin con «Abrir carpeta». «Exportar…» abre el diálogo de perfil, alcance y extras (`#exportar`). Solo existe en la app (EN_APP): en la web no hace nada. Va después de estudio.js y usa
 // sus globales (EN_APP, pedir, st, $).
 // Eventos de Rust: `tarea-progreso` {tipo, evento: {paso, i, n, id} | {hecho_s, total_s}} y
@@ -28,7 +28,7 @@ function invocarCompilar(nombre, args) { return window.__TAURI__.core.invoke(nom
 function carpetaDe(ruta) { const i = String(ruta || "").lastIndexOf("/"); return i > 0 ? ruta.slice(0, i) : null; }
 function nombreDe(ruta) { return String(ruta || "").split("/").pop(); }
 
-/** «Compilando: segmento 2 de 4 · 38 %» y el porcentaje global de la barra (0–100) según el tipo, el paso y su avance. */
+/** «Exportando: segmento 2 de 4 · 38 %» y el porcentaje global de la barra (0–100) según el tipo, el paso y su avance. */
 function textoProgreso(paso, hecho, tipo) {
   const frac = limitar(hecho || 0, 0, 1);
   const tramos = TRAMOS_COMPILAR[tipo] || TRAMOS_COMPILAR.previa;
@@ -40,7 +40,7 @@ function textoProgreso(paso, hecho, tipo) {
     if (t) { pct = t[0] + (t[1] - t[0]) * parte; conPct = true; }
   }
   const p = Math.round(pct);
-  return { texto: `Compilando: ${etq}${conPct ? ` · ${p} %` : ""}`, pct: p };
+  return { texto: `Exportando: ${etq}${conPct ? ` · ${p} %` : ""}`, pct: p };
 }
 
 // --- el registro de la tarea en curso ---------------------------------------------------------------------------------
@@ -284,9 +284,9 @@ function finCompilar(carga) {
       mostrarFinCompilar(`Exportación lista: ${nombreDe(lista[0])}`, { carpeta: carpetaDe(lista[0]), detalle: detalle || null });
     } else mostrarFinCompilar(`Previa lista: ${nombreDe(r.salida)}`, { carpeta: carpetaDe(r.salida) });
   } else if (carga.error === "cancelado") {
-    mostrarFinCompilar("Compilación cancelada", { detalle: carga.incompleta || null, carpeta: carpetaDeAviso(carga.incompleta) });
+    mostrarFinCompilar("Exportación cancelada", { detalle: carga.incompleta || null, carpeta: carpetaDeAviso(carga.incompleta) });
   } else {
-    mostrarFinCompilar(`No se pudo compilar: ${carga.error}`,
+    mostrarFinCompilar(`No se pudo exportar: ${carga.error}`,
       { error: true, detalle: carga.incompleta || null, carpeta: carpetaDeAviso(carga.incompleta) });
   }
 }
@@ -323,7 +323,7 @@ async function lanzarCompilar(tipo, args) {
   COMP.vaciando = true;
   let motivo;
   try { motivo = await vaciarPendiente(); } finally { COMP.vaciando = false; }   // lo pendiente va a disco antes de compilar
-  if (motivo) { mostrarFinCompilar(`No se pudo compilar: ${motivo}`, { error: true }); return; }
+  if (motivo) { mostrarFinCompilar(`No se pudo exportar: ${motivo}`, { error: true }); return; }
   // con una tarea en curso Rust la encola (la cola muestra el resultado vía `tarea-cola`); sin ella esta pasa a ser la actual
   const eraLibre = !COMP.enCurso;
   if (eraLibre) {
@@ -339,7 +339,7 @@ async function lanzarCompilar(tipo, args) {
   } catch (e) {
     // si Rust no la ha lanzado no hay `tarea-fin`: se vuelve al reposo aquí
     if (eraLibre && COMP.enCurso === tipo && !COMP.paso) { COMP.enCurso = null; COMP.registro = null; pintarCompilar(); }
-    if (String(e) !== FINAL_NO_CONFIRMADA) mostrarFinCompilar(`No se pudo compilar: ${e}`, { error: true });
+    if (String(e) !== FINAL_NO_CONFIRMADA) mostrarFinCompilar(`No se pudo exportar: ${e}`, { error: true });
   }
 }
 
@@ -528,7 +528,7 @@ async function exportarAhora(opciones) {
   let avisoPrevia = true;
   try {
     const motivo = await vaciarPendiente();          // `previa_al_dia` se consulta con todo ya en disco
-    if (motivo) { mostrarFinCompilar(`No se pudo compilar: ${motivo}`, { error: true }); return; }
+    if (motivo) { mostrarFinCompilar(`No se pudo exportar: ${motivo}`, { error: true }); return; }
     const r = await pedirSeguro("GET", "/api/previa");
     avisoPrevia = !(r.status === 200 && r.d && r.d.al_dia !== false);
   } catch (e) { avisoPrevia = true;   // sin saberlo, el diálogo avisa

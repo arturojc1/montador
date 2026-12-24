@@ -550,14 +550,14 @@ fn ejecutar(app: &AppHandle, accion: Accion) {
         if tareas.en_curso().is_some() {
             let en_cola = tareas.cola().len();
             let texto = if en_cola == 0 {
-                "Hay una compilación en curso: ¿cancelarla y salir?".to_string()
+                "Hay una exportación en curso: ¿cancelarla y salir?".to_string()
             } else {
-                format!("Hay una compilación en curso y {en_cola} en cola: ¿cancelarla y salir?")
+                format!("Hay una exportación en curso y {en_cola} en cola: ¿cancelarla y salir?")
             };
             let mut d = app
                 .dialog()
                 .message(texto)
-                .title("Compilación en curso")
+                .title("Exportación en curso")
                 .kind(MessageDialogKind::Warning)
                 .buttons(MessageDialogButtons::OkCancelCustom("Sí".into(), "No".into()));
             if let Some(w) = ventana(app) {

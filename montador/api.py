@@ -12,9 +12,10 @@ Operaciones (op: args):
   seguir: {archivo, entrada_s, salida_s, t_s, zona, optica?, velocidad?} -> {sigue: [[s, x, y]…], perdido}   (el recorrido de una zona de color; ver seguir.py)
   corregir: {archivo, entrada_s, salida_s, color?, audio?, optica?, velocidad?, rampa?, recuadro?, encuadre?, ligero?} -> {ruta, desde_s}   (la copia corregida; ver corregidos.py)
   titulo: {titulo} -> {imagen: "data:image/png;base64,…"}   (el texto sobre la imagen, transparente; ver titulos.py)
-  luts: {} -> {luts: [nombre]}; lut: {nombre} -> {nombre, tabla}; lut_anadir: {nombre, texto} -> {nombre, luts}   (LUT .cube del proyecto)
+  luts: {} -> {luts: [nombre]}; lut: {nombre} -> {nombre, tabla}; lut_anadir: {nombre, texto} -> {nombre, luts}   (LUT .cube; ver biblioteca.py)
+  aspectos: {} -> {aspectos: {nombre: color}}; aspecto_guardar: {nombre, color, sustituir?} y aspecto_quitar: {nombre} -> {aspectos}   (de todos los proyectos)
             {archivo, color} -> {ruta}   (de una foto)
-  revelado: {archivo, t_s?, revelado?} -> {perfiles: [[clave, nombre]], luts, revelado, misma_camara, imagen?}   (cómo quedaría; ver revelado.py)
+  revelado: {archivo, t_s?, revelado?} -> {perfiles: [[clave, nombre]], luts, revelado, misma_camara, sugerido?, imagen?}   (cómo quedaría; ver revelado.py)
   revelar: {archivo, revelado} -> {archivo, revelado, proxy}   (rehace la copia de la vista previa: tarda lo que un proxy)
   banco_guardar: {corrida, nivel, datos} -> {ruta}   (el modo banco de la página; solo en un proyecto `banco: true`)
   estado: {} -> {ficheros: {rel: rev}, conjuntos: {musica, proyecto}}   (el sondeo del estudio web; no escribe)
@@ -752,6 +753,8 @@ class Api:
              "revelado": e.get("revelado") or {"perfil": mod_revelado.NINGUNO},
              "misma_camara": [x["archivo"] for x in catalogo.cargar(self.d) if x.get("tipo") == "video" and not x.get("ausente")
                               and (x.get("camara"), x.get("grupo")) == (e.get("camara"), e.get("grupo"))]}
+        if not e.get("revelado") and (s := mod_revelado.sugerido(e, r["luts"])):
+            r["sugerido"] = s
         if a.get("t_s") is not None:
             if not _num(a["t_s"]) or a["t_s"] < 0:
                 raise ErrorApi("«t_s» debe ser el instante del clip")
@@ -782,8 +785,24 @@ class Api:
             raise NoEncontrado(str(x)) from None
         return {"nombre": a["nombre"], "tabla": [round(x, 4) for x in t]}
 
+    def aspectos(self, op, a):
+        """Los aspectos de color guardados con nombre, que valen para todos los proyectos."""
+        from . import biblioteca
+        try:
+            if op == "aspecto_guardar":
+                biblioteca.guardar_aspecto(self.d, a.get("nombre"), a.get("color"), sustituir=a.get("sustituir") is True)
+            elif op == "aspecto_quitar":
+                biblioteca.quitar_aspecto(a.get("nombre"))
+        except FileExistsError as x:
+            raise ErrorApi(str(x), 409) from None
+        except ValueError as x:
+            raise ErrorApi(str(x)) from None
+        except OSError as x:
+            raise ErrorApi(f"no se pudo guardar: {x}", 422) from None
+        return {"aspectos": biblioteca.aspectos()}
+
     def lut_anadir(self, a):
-        """Op `lut_anadir`: guarda en el proyecto una LUT elegida en la página."""
+        """Op `lut_anadir`: guarda en el proyecto y en la biblioteca una LUT elegida en la página."""
         from . import color as mod_color
         if not (isinstance(a.get("nombre"), str) and isinstance(a.get("texto"), str)):
             raise ErrorApi("faltan «nombre» y «texto»")
@@ -1356,6 +1375,8 @@ class Api:
             return 200, {"luts": mod_color.luts(self.d)}
         if op == "lut":
             return 200, self.lut(a)
+        if op in ("aspectos", "aspecto_guardar", "aspecto_quitar"):
+            return 200, self.aspectos(op, a)
         if op == "lut_anadir":
             return 200, self.lut_anadir(a)
         if op == "revelado":

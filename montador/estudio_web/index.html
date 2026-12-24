@@ -30,7 +30,7 @@ try {
     </label>
     <div id="compilar" class="compilar" hidden>
       <div id="compilar-barra" class="compilar-barra" hidden>
-        <div id="compilar-pista" class="compilar-pista" role="progressbar" aria-label="Progreso de la compilación" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="compilar-relleno" class="compilar-relleno"></div></div>
+        <div id="compilar-pista" class="compilar-pista" role="progressbar" aria-label="Progreso de la exportación" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="compilar-relleno" class="compilar-relleno"></div></div>
         <button id="compilar-texto" class="compilar-texto" type="button" aria-expanded="false" aria-controls="compilar-registro"></button>
       </div>
       <div id="compilar-registro" class="compilar-registro" hidden>
@@ -45,9 +45,9 @@ try {
         <button id="compilar-cancelar-no" type="button">No</button>
       </span>
       <div class="compilar-selector">
-        <button id="compilar-boton" type="button" aria-haspopup="true">Compilar ▾</button>
+        <button id="compilar-boton" type="button" aria-haspopup="true">Exportar ▾</button>
         <div id="compilar-menu" class="compilar-menu" hidden>
-          <button id="compilar-previa" type="button">Previa (540p)</button>
+          <button id="compilar-previa" type="button"title="Un vídeo pequeño y rápido para ver cómo va quedando">Previa 540p</button>
           <button id="compilar-exportar" type="button">Exportar…</button>
         </div>
       </div>
@@ -92,6 +92,28 @@ try {
   </div>
   <div class="lin-d1">
     <aside class="lin-lateral">
+      <section id="frag-mas" class="inspector frag-mas" aria-label="Fragmentos del vídeo de Material" hidden>
+        <div class="frag-titulo"><b id="frag-archivo" class="ins-archivo"></b><span id="frag-ficha" class="ins-desc"></span></div>
+        <h3 class="ins-titulo">Fragmentos</h3>
+        <div id="frag-trozo" class="frag-lista" role="listbox" aria-label="Fragmentos de este vídeo"></div>
+        <button id="frag-nuevo" type="button" title="Marca otro trozo de este mismo vídeo, sin tocar los que ya hay">Nuevo fragmento</button>
+        <h3 class="ins-titulo">Fragmento elegido</h3>
+        <div class="ins-fila"><span class="ins-etq">Estado</span>
+          <span id="frag-estado" class="segmentado estado" role="group" aria-label="Estado">
+            <button id="frag-estado-elegido" type="button" data-estado="elegido">Elegido</button>
+            <button id="frag-estado-propuesto" type="button" data-estado="propuesto">Propuesto</button>
+            <button id="frag-estado-descartado" type="button" data-estado="descartado">Descartado</button>
+          </span></div>
+        <label class="ins-fila"><span class="ins-etq">Con voz</span><input type="checkbox" id="frag-voz"></label>
+        <label class="ins-fila"><span class="ins-etq">Sitio</span><select id="frag-tras" title="Dónde va en el montaje: en su hora (orden cronológico) o fuera de orden"></select></label>
+        <label class="ins-fila"><span class="ins-etq">Nota</span><textarea id="frag-comentario" class="ins-comentario" rows="2" maxlength="2000" title="Nota sobre este fragmento (no cambia el montaje)"></textarea></label>
+        <h3 class="ins-titulo">Con el clip elegido en la línea</h3>
+        <div class="ins-botones">
+          <button id="frag-probar" type="button">Probar en su lugar</button>
+          <button id="frag-encima" type="button">Poner encima</button>
+        </div>
+        <p id="frag-clip" class="ins-ayuda"></p>
+      </section>
       <div id="inspector" class="inspector"></div>
       <details id="sec-segs" class="ins-sec">
         <summary>Segmentos</summary>
@@ -118,6 +140,25 @@ try {
           <circle data-asa="mover" r="7"><title>Arrastra para mover la zona</title></circle><circle data-asa="ancho" r="6"><title>Arrastra para cambiar el ancho</title></circle>
           <circle data-asa="alto" r="6"><title>Arrastra para cambiar el alto</title></circle><circle data-asa="giro" class="giro" r="6"><title>Arrastra para girar la zona</title></circle>
         </svg>
+      </div>
+      <section id="frag" class="frag" aria-label="Fragmento del vídeo de Material" hidden>
+        <div class="frag-cab">
+          <button id="frag-play" class="ico-btn" type="button" title="Reproduce o para el vídeo de Material" aria-label="Reproducir el vídeo de Material"><span class="ico play"></span></button>
+          <b id="frag-nombre" class="frag-nombre"></b>
+          <span id="frag-tiempos" class="frag-tiempos"></span>
+          <button id="frag-anadir" type="button" class="primario">Añadir al montaje</button>
+          <button id="frag-cerrar" type="button" title="Deja de ver este vídeo y vuelve a la línea de tiempo">Cerrar</button>
+        </div>
+        <div id="frag-barra" class="frag-barra" title="El vídeo entero. Arrastra las asas para cambiar el inicio y el fin; clic: ir a ese punto; clic en otro fragmento: editarlo">
+          <div id="frag-rango" class="frag-rango"></div>
+          <div id="frag-asa-entrada" class="frag-asa entrada" role="slider" tabindex="0" aria-label="Inicio del fragmento" title="Inicio (← → ajustan 0,1 s; con Mayús, 1 s)"></div>
+          <div id="frag-asa-salida" class="frag-asa salida" role="slider" tabindex="0" aria-label="Fin del fragmento" title="Fin (← → ajustan 0,1 s; con Mayús, 1 s)"></div>
+        </div>
+      </section>
+      <div id="prueba" class="frag-cab prueba" hidden>
+        <b id="prueba-texto" class="frag-nombre"></b>
+        <button id="cajon-usar" type="button" class="primario" hidden title="Cambia el clip elegido por este vídeo">Usar en su lugar</button>
+        <button id="cajon-parar" type="button" hidden title="Deja de probar (Esc o mover el cabezal)">Dejar de probar</button>
       </div>
       <audio id="lin-audio" preload="auto"></audio>
       <audio id="lin-narracion" preload="auto"></audio>
@@ -174,19 +215,15 @@ try {
     <div class="tl">
       <div class="tl-herramientas">
         <div class="grupo">
-          <button id="tl-menos" type="button" title="Alejar (Ctrl + rueda)">−</button>
-          <span id="tl-zoom" class="tl-zoom">Todo</span>
-          <button id="tl-mas" type="button" title="Acercar (Ctrl + rueda)">+</button>
-          <button id="tl-ajustar" type="button" title="Ver todo el montaje">Ajustar</button>
+          <button id="tl-cajon" class="con-ico" type="button" aria-pressed="false" title="Muestra los vídeos grabados del segmento en el que está el cabezal"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.8" y="3" width="12.4" height="10" rx="1"/><path d="M5 3v10M11 3v10M1.8 6.3H5M1.8 9.7H5M11 6.3h3.2M11 9.7h3.2"/></svg><span class="rotulo">Material</span></button>
         </div>
         <div class="grupo">
           <button id="lin-deshacer" class="ico-btn" type="button" title="Deshacer (Ctrl+Z)" aria-label="Deshacer (Ctrl+Z)"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 3 2.5 6l3 3"/><path d="M3 6h6.5a3.5 3.5 0 0 1 0 7H6"/></svg></button>
           <button id="lin-rehacer" class="ico-btn" type="button" title="Rehacer (Ctrl+Mayús+Z)" aria-label="Rehacer (Ctrl+Mayús+Z)" disabled><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m10.5 3 3 3-3 3"/><path d="M13 6H6.5a3.5 3.5 0 0 0 0 7H10"/></svg></button>
-          <button id="tl-cajon" type="button" aria-pressed="false" title="Muestra los vídeos grabados del segmento que suena">Material</button>
-          <button id="lin-recargar" type="button" title="Vuelve a leer lo guardado en las demás pestañas">Recargar</button>
+          <button id="lin-recargar" class="ico-btn" type="button" title="Volver a leer lo guardado en las demás pestañas" aria-label="Recargar la línea"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.2 8a5.2 5.2 0 1 1-1.6-3.7"/><path d="M13.4 2v3h-3"/></svg></button>
         </div>
-        <div class="grupo">
-          <label class="casilla"><input type="checkbox" id="tl-seguir" checked> <span class="rotulo">Seguir el cabezal</span></label>
+        <div class="grupo ver">
+          <label class="casilla" title="La línea se desplaza sola para que el cabezal no se pierda de vista"><input type="checkbox" id="tl-seguir" checked> <span class="rotulo">Seguir el cabezal</span></label>
           <label class="casilla" title="Escribe sobre la imagen lo que se dice en los clips con voz, aquí y en el vídeo que se exporte"><input type="checkbox" id="tl-subtitulos"> <span class="rotulo">Subtítulos</span></label>
           <label id="tl-calidad-etq" class="casilla"><span class="rotulo">Calidad</span>
             <select id="tl-calidad" title="Calidad de la previsualización">
@@ -196,36 +233,25 @@ try {
           </label>
           <span id="tl-calidad-estado" class="tl-calidad-estado" role="status" hidden></span>
         </div>
+        <div class="grupo">
+          <button id="tl-menos" class="ico-btn" type="button" title="Alejar (Ctrl + rueda)" aria-label="Alejar"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9"/></svg></button>
+          <span id="tl-zoom" class="tl-zoom">Todo</span>
+          <button id="tl-mas" class="ico-btn" type="button" title="Acercar (Ctrl + rueda)" aria-label="Acercar"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9M8 3.5v9"/></svg></button>
+          <button id="tl-ajustar" type="button" title="Ver todo el montaje">Ver todo</button>
+        </div>
       </div>
       <div id="cajon" class="cajon" hidden>
-        <div class="cajon-cab"><span id="cajon-titulo" class="rotulo">Material del segmento</span><span id="cajon-estado" class="cajon-estado" role="status"></span><button id="cajon-usar" type="button" class="primario" hidden title="Sustituye el clip elegido por lo que estás probando">Usar aquí</button><button id="cajon-parar" type="button" hidden title="Deja de probar (Esc o mover el cabezal)">Parar</button></div>
-        <div class="cajon-cuerpo">
-          <div id="cajon-lista" class="cajon-lista"><div id="cajon-lienzo" class="cajon-lienzo"></div></div>
-          <section id="frag" class="frag" aria-label="Fragmento" hidden>
-            <div class="frag-cab">
-              <span class="rotulo">Fragmento</span>
-              <select id="frag-trozo" class="frag-trozo" aria-label="Trozo de este vídeo que se edita" title="Este vídeo tiene varios trozos en el montaje: elige cuál se edita" hidden></select>
-              <span id="frag-tiempos" class="frag-tiempos"></span>
-              <button id="frag-anadir" type="button" class="primario" hidden title="Mete este rango en el montaje como un trozo nuevo, en su hora">Añadir al montaje</button>
-              <button id="frag-encima" type="button" title="Lo pone en pequeño, desde su inicio, sobre el clip elegido en la línea (imagen dentro de imagen)">Poner encima</button>
-            </div>
-            <div id="frag-barra" class="frag-barra" title="El vídeo entero. Arrastra las asas para cambiar el inicio y el fin; clic: ir a ese punto del vídeo">
-              <div id="frag-rango" class="frag-rango"></div>
-              <div id="frag-asa-entrada" class="frag-asa entrada" role="slider" tabindex="0" aria-label="Inicio del fragmento" title="Inicio (← → ajustan 0,1 s; con Mayús, 1 s)"></div>
-              <div id="frag-asa-salida" class="frag-asa salida" role="slider" tabindex="0" aria-label="Fin del fragmento" title="Fin (← → ajustan 0,1 s; con Mayús, 1 s)"></div>
-            </div>
-            <div class="frag-fila">
-              <div id="frag-estado" class="grupo estado" role="group" aria-label="Estado">
-                <button id="frag-estado-elegido" type="button" data-estado="elegido">Elegir</button>
-                <button id="frag-estado-descartado" type="button" data-estado="descartado">Descartar</button>
-                <button id="frag-estado-propuesto" type="button" data-estado="propuesto">Propuesto</button>
-              </div>
-              <label class="casilla"><input type="checkbox" id="frag-voz"> <span class="rotulo">Con voz</span></label>
-              <label class="frag-orden"><span class="etq">Orden</span> <select id="frag-tras" title="Dónde va en el montaje: en su hora (orden cronológico) o fuera de orden"></select></label>
-              <input id="frag-comentario" class="frag-comentario" type="text" maxlength="2000" aria-label="Comentario" title="Nota sobre este fragmento (no cambia el montaje)" placeholder="Comentario">
-            </div>
-          </section>
+        <div class="cajon-cab">
+          <span id="cajon-titulo" class="rotulo">Material</span>
+          <span id="cajon-filtro" class="segmentado" role="group" aria-label="Qué vídeos se enseñan">
+            <button type="button" data-filtro="todos" class="activo" aria-pressed="true">Todos</button>
+            <button type="button" data-filtro="libres" aria-pressed="false" title="Los que no tienen nada en el montaje">Sin usar</button>
+            <button type="button" data-filtro="montaje" aria-pressed="false" title="Los que tienen algún fragmento en el montaje">En el montaje</button>
+          </span>
+          <span id="cajon-estado" class="cajon-estado" role="status"></span>
+          <span class="cajon-leyenda" aria-hidden="true"><i class="elegido"></i>Elegido<i class="propuesto"></i>Propuesto<i class="descartado"></i>Descartado</span>
         </div>
+        <div id="cajon-lista" class="cajon-lista"><div id="cajon-lienzo" class="cajon-lienzo"></div></div>
       </div>
       <div class="tl-cuerpo">
         <div id="tl-herr" class="tl-herr" role="toolbar" aria-label="Herramientas de la línea" aria-orientation="vertical">
@@ -356,9 +382,9 @@ try {
       </label>
       <div id="mus-info" class="info-bloque"></div>
       <div class="acciones">
-        <button id="mus-escuchar" type="button">▶ Escuchar el tramo</button>
-        <button id="mus-metronomo" type="button">▶ Con metrónomo</button>
-        <button id="mus-parar" type="button">■ Parar</button>
+        <button id="mus-escuchar" type="button" class="con-ico"><span class="ico play"></span><span class="rotulo">Escuchar el tramo</span></button>
+        <button id="mus-metronomo" type="button" class="con-ico"><span class="ico play"></span><span class="rotulo">Con metrónomo</span></button>
+        <button id="mus-parar" type="button" class="con-ico"><span class="ico parar"></span><span class="rotulo">Parar</span></button>
       </div>
     </div>
     <div class="fila contador">
@@ -479,11 +505,11 @@ try {
       </div>
       <p class="desc"></p>
       <p class="momento"></p>
-      <p class="frase"></p>
+      <details class="frase" hidden><summary></summary><ul></ul></details>
       <div class="grupo estado" role="group" aria-label="Estado">
-        <button type="button" data-estado="elegido">Elegir</button>
-        <button type="button" data-estado="descartado">Descartar</button>
-        <button type="button" data-estado="propuesto">Propuesto</button>
+        <button type="button" data-estado="elegido" title="Está en el montaje">Elegido</button>
+        <button type="button" data-estado="propuesto" title="Montador lo propone, pero no está en el montaje">Propuesto</button>
+        <button type="button" data-estado="descartado" title="No está en el montaje">Descartado</button>
       </div>
       <div class="tiempos">
         <div class="tiempo">
@@ -506,18 +532,18 @@ try {
         </div>
       </div>
       <div class="fila-opciones">
+        <span class="etq">Ancla</span>
         <div class="grupo ancla" role="group" aria-label="Ancla">
-          <span class="etq">Ancla</span>
           <button type="button" data-ancla="">Ninguna</button>
           <button type="button" data-ancla="estribillo">Estribillo</button>
           <button type="button" data-ancla="final">Final</button>
           <button type="button" data-ancla="apertura" title="Abre el segmento antes de la música, entero y con su sonido; la canción empieza al acabar">Apertura (sin música)</button>
         </div>
         <label class="casilla"><input type="checkbox" class="voz"> <span class="rotulo">Con voz</span></label>
-        <label class="orden"><span class="etq">Orden</span> <select></select></label>
+        <label class="orden"><span class="etq">Sitio</span> <select></select></label>
         <span class="largo"></span>
       </div>
-      <label class="comentario"><span class="etq">Comentario</span>
+      <label class="comentario"><span class="etq">Nota</span>
         <textarea rows="1" maxlength="2000" placeholder="Nota sobre este fragmento (no cambia el montaje)"></textarea>
       </label>
       <p class="resultado"></p>
@@ -547,11 +573,13 @@ try {
       </div>
       <p class="texto-frase"></p>
       <p class="motivos"></p>
-      <div class="grupo estado" role="group" aria-label="Estado de la frase">
-        <button type="button" class="escuchar">▶ Escuchar</button>
-        <button type="button" data-estado="elegida">Elegir</button>
-        <button type="button" data-estado="descartada">Descartar</button>
-        <button type="button" data-estado="propuesta">Propuesta</button>
+      <div class="fila-acciones">
+        <div class="grupo estado" role="group" aria-label="Estado de la frase">
+          <button type="button" data-estado="elegida">Elegida</button>
+          <button type="button" data-estado="propuesta">Propuesta</button>
+          <button type="button" data-estado="descartada">Descartada</button>
+        </div>
+        <button type="button" class="escuchar con-ico"><span class="ico play"></span><span class="rotulo">Escuchar</span></button>
         <button type="button" class="llevar">Llevar a escena</button>
       </div>
       <div class="tiempos">

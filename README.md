@@ -118,7 +118,7 @@ fluidez de la Línea; la app lo mide con `MONTADOR_BANCO` puesto (ver [tools/ban
   directamente**: recortas una toma arrastrando su borde (con imán al compás), reordenas arrastrando, y el
   inspector del lateral izquierdo ajusta voz, volumen, estado y comentarios; todo se guarda solo y se deshace
   y se rehace (botones ↶ ↷, con Ctrl+Z, Ctrl+Mayús+Z y Ctrl+Y);
-- **Compilar ▾** en la cabecera: la previa (540p) o **Exportar…**, un diálogo con el perfil (4K, 1080p o solo el sonido), qué exportar (todo, un segmento o lo que hay entre las marcas) y los extras (copia 1080p, capítulos de YouTube, miniaturas, móvil, previa, Shotcut y subtítulos aparte) y el volumen (como sale, para YouTube o para televisión), en segundo plano y con
+- **Exportar ▾** en la cabecera: la previa (540p) o **Exportar…**, un diálogo con el perfil (4K, 1080p o solo el sonido), qué exportar (todo, un segmento o lo que hay entre las marcas) y los extras (copia 1080p, capítulos de YouTube, miniaturas, móvil, previa, Shotcut y subtítulos aparte) y el volumen (como sale, para YouTube o para televisión), en segundo plano y con
   prioridad baja, con barra de progreso y **Cancelar** (una previa cancelada no deja nada; una final a medias avisa
   de lo que haya quedado, sin borrar). Con una tarea en marcha las nuevas se ponen en cola (hasta 8) y arrancan
   solas; al pulsar la barra se abre el registro de la compilación (pasos, avisos, tiempo y memoria) con la cola;
@@ -138,7 +138,7 @@ aislamiento está en [`app/README.md`](app/README.md).
 ## Tests
 
 ```sh
-.venv/bin/python -m unittest discover -s tests     # Python y la interfaz (los de la interfaz piden node)
+.venv/bin/python -m unittest discover -s tests -t .     # Python y la interfaz (los de la interfaz piden node)
 cd app/src-tauri && cargo test                     # la app
 ```
 

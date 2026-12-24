@@ -89,7 +89,6 @@ function textoSegundos(v) { return String(Math.round(v * 100) / 100).replace("."
 function leerSegundos(t) { return Number(String(t).trim().replace(",", ".")); }
 function textoVolumen(db) { return db <= -30 ? "Silencio" : db === 0 ? "0 dB" : `${String(db).replace("-", "−")} dB`; }
 function textoFundido(s) { return s > 0 ? `${textoSegundos(s)} s` : "Automático"; }
-function nombreSinExt(a) { return String(a).split("/").pop().replace(/\.[^.]+$/, ""); }
 
 /** La miniatura: la celda de la hoja de contacto del vídeo (a la mitad del trozo) o `vistas/mini/<id>.jpg` de la foto.
  * Siempre un `img`: nada de `<video>`. */
@@ -486,8 +485,8 @@ function insAccionesFotos(xs) {
   const refs = xs.map(refDe), unica = xs.length === 1 ? xs[0] : null, caja = ins("div", "ins-botones");
   caja.append(
     insBoton("Quitar del montaje", () => insEditar({ accion: "foto_estado", refs, elegida: false }, refs)),
-    insBoton("Girar ↺", () => insEditar({ accion: "foto_giro", refs, grados: -90 }, refs)),
-    insBoton("Girar ↻", () => insEditar({ accion: "foto_giro", refs, grados: 90 }, refs)));
+    insBoton("Girar a la izquierda", () => insEditar({ accion: "foto_giro", refs, grados: -90 }, refs)),
+    insBoton("Girar a la derecha", () => insEditar({ accion: "foto_giro", refs, grados: 90 }, refs)));
   if (unica) {
     caja.append(insBoton(unica.foto.final ? "Es la foto del cierre" : "Foto del cierre",
       () => insEditar({ accion: "foto_final", refs }, refs), { desactivado: !!unica.foto.final, activo: !!unica.foto.final }));

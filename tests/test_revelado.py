@@ -157,7 +157,8 @@ class Videos(unittest.TestCase):
         e = self.entrada(revelado={"perfil": f"lut:{nombre}"})
         catalogo.proxies(self.d, [e])
         self.assertAlmostEqual(nivel(os.path.join(self.d, e["proxy"])), 1 - (420 - 64) / 876, delta=0.012)
-        os.unlink(color.ruta_lut(self.d, nombre))
+        for _ in range(2):                                  # la del proyecto y la de la biblioteca
+            os.unlink(color.ruta_lut(self.d, nombre))
         catalogo.proxies(self.d, [e])
         self.assertIsNone(e["proxy"])
         self.assertIn("no se pudo revelar", e["problemas"][-1])

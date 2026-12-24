@@ -12,7 +12,8 @@ const COR = {
   pidiendo: null, espera: 0, visto: null,            // id en vuelo · temporizador · {x, t, id} lo último que se pintó en pausa
   tabla: { clave: null, t: null },
   recta: { id: null, px: null },                     // el fotograma de `foto` con el gran angular ya enderezado
-  luts: null, pidiendoLut: new Set(),                // los nombres de las LUT del proyecto (null: sin pedir) · las que están en camino
+  luts: null, pidiendoLut: new Set(),                // los nombres de las LUT que se pueden usar (null: sin pedir) · las que están en camino
+  aspectos: null, guardando: null,                   // {nombre: corrección} guardadas por el usuario (null: sin pedir) · {nombre, existe} mientras se pone nombre a una
   canal: "todos",                                    // la curva que se está tocando: todos, rojo, verde o azul
   porTono: "saturacion",                             // la curva por tonos que se está tocando
   gotas: null,                                       // {xs, refs, hacer} mientras se elige un color con el cuentagotas en el visor
@@ -375,6 +376,7 @@ function corPanelColor(xs, refs) {
   caja.append(botones);
   const vecinos = corVecinos(xs);
   if (vecinos.length) caja.append(insFila("Igualar con", insSelect([["", "Elige un clip…"], ...vecinos], "", v => { if (v) aplicar({ igualar: v }); })));
+  caja.append(corFilaMisAspectos(xs, refs, aplicar));
   // aspecto
   const look = insComun(xs, x => (insDe(x).color || {}).look || "ninguno");
   caja.append(insFila("Aspecto", insSelectComun([["ninguno", "Ninguno"], ...Object.entries(COLOR.LOOKS).map(([k, l]) => [k, l.nombre])], look,
@@ -406,7 +408,70 @@ function corPanelOptica(xs, refs) {
   return caja;
 }
 
-/** El selector de la LUT del proyecto, con «Añadir…» para elegir un fichero .cube. */
+/** Los aspectos guardados con nombre: elegir uno pone su corrección entera; «Guardar» apunta la de este clip. Valen en todos los proyectos. */
+function corFilaMisAspectos(xs, refs, aplicar) {
+  if (COR.aspectos === null) { COR.aspectos = {}; corPedirAspectos(); }
+  const caja = ins("div", "ins-grupo"), nombres = Object.keys(COR.aspectos), color = xs.length === 1 && insDe(xs[0]).color;
+  const puesto = insComun(xs, x => corAspectoDe(insDe(x).color)), OTRO = "\t";
+  const sel = insSelectComun([...(puesto ? [] : [[OTRO, nombres.length ? "Elige uno…" : "Ninguno guardado"]]), ...nombres.map(n => [n, n])], puesto === undefined ? undefined : puesto || OTRO,
+    n => { if (n !== OTRO && COR.aspectos[n]) aplicar({ cambios: corCompleta(COR.aspectos[n]) }); });
+  sel.disabled = !nombres.length;
+  sel.setAttribute("aria-label", "Mis aspectos");
+  const fila = insFila("Mis aspectos", sel);
+  fila.title = "Correcciones de color que has guardado con un nombre. Sirven en todos tus proyectos";
+  const botones = ins("div", "ins-botones");
+  botones.append(insBoton("Guardar como…", () => { COR.guardando = COR.guardando ? null : { nombre: puesto || "", existe: false }; pintarInspector(); },
+    { titulo: "Guarda la corrección de color de este clip con un nombre", desactivado: !color, activo: !!(color && COR.guardando) }));
+  if (puesto) botones.append(insBoton("Borrar", () => corMandarAspecto("aspecto_quitar", { nombre: puesto }), { titulo: `Borra «${puesto}» de la lista. Los clips que lo llevan no cambian` }));
+  caja.append(fila, botones);
+  if (color && COR.guardando) caja.append(...corNombrarAspecto(xs[0]));
+  return caja;
+}
+
+/** El cuadro para dar nombre a la corrección de `x`. Con un nombre que ya existe, el mismo botón pasa a sustituirla. */
+function corNombrarAspecto(x) {
+  const g = COR.guardando, i = ins("input", "ins-texto"), b = ins("div", "ins-botones");
+  i.type = "text"; i.maxLength = 80; i.value = g.nombre; i.placeholder = "Atardecer cálido"; i.setAttribute("aria-label", "Nombre del aspecto");
+  const guardar = async () => {
+    const nombre = i.value.trim();
+    if (!nombre) { i.focus(); return; }
+    g.nombre = nombre;
+    if (COR.aspectos[nombre] && g.existe !== nombre) { g.existe = nombre; pintarInspector(); return; }
+    if (await corMandarAspecto("aspecto_guardar", { nombre, color: insDe(x).color, sustituir: g.existe === nombre })) { COR.guardando = null; pintarInspector(); }
+  };
+  i.addEventListener("input", () => { g.nombre = i.value; });
+  i.addEventListener("keydown", ev => {
+    ev.stopPropagation();
+    if (ev.key === "Enter") { ev.preventDefault(); guardar(); }
+    if (ev.key === "Escape") { ev.preventDefault(); COR.guardando = null; pintarInspector(); }
+  });
+  b.append(insBoton(g.existe ? "Sustituir" : "Guardar", guardar), insBoton("Cancelar", () => { COR.guardando = null; pintarInspector(); }));
+  return [insFila("Nombre", i), ...(g.existe ? [ins("p", "ins-ayuda", `Ya hay uno que se llama «${g.existe}».`)] : []), b];
+}
+
+/** El aspecto guardado que lleva puesto un clip, o "" (sin contar por dónde se mueven las zonas). */
+function corAspectoDe(c) {
+  if (!c || !COR.aspectos) return "";
+  const texto = v => JSON.stringify(v, (k, o) => o && typeof o === "object" && !Array.isArray(o) ? Object.fromEntries(Object.entries(o).sort(([a], [b]) => a < b ? -1 : 1)) : o);
+  const mio = texto(corSinSeguir(c));
+  return Object.keys(COR.aspectos).find(n => texto(COR.aspectos[n]) === mio) || "";
+}
+
+async function corMandarAspecto(op, cuerpo) {
+  const { status, d } = await pedirSeguro("POST", `/api/${op}`, cuerpo);
+  if (status !== 200) { estadoLinea(errores(d, status).join(" · "), true); return false; }
+  COR.aspectos = d.aspectos;
+  COR.luts = null;                              // guardar uno puede llevar su LUT a la biblioteca
+  pintarInspector();
+  return true;
+}
+
+async function corPedirAspectos() {
+  const { status, d } = await pedirSeguro("GET", "/api/aspectos");
+  if (status === 200 && d.aspectos && Object.keys(d.aspectos).length) { COR.aspectos = d.aspectos; pintarInspector(); }
+}
+
+/** El selector de la LUT, con «Añadir…» para elegir un fichero .cube. */
 function corFilaLut(xs, refs) {
   if (COR.luts === null) { COR.luts = []; corPedirLuts(); }
   const NINGUNA = "\t", OTRA = "\n";                     // ningún nombre de LUT puede llevarlos
@@ -426,7 +491,7 @@ function corFilaLut(xs, refs) {
     corCambiar("color", xs, refs, { lut: v === NINGUNA ? null : v }); insVolcar();
   });
   const fila = insFila("LUT", sel, fichero);
-  fila.title = "Un aspecto en un fichero .cube, como los de DaVinci Resolve. Se guarda en la carpeta luts del proyecto y va encima de todo lo demás";
+  fila.title = "Un aspecto en un fichero .cube, como los de DaVinci Resolve. Va encima de todo lo demás. Las que añadas sirven en todos tus proyectos";
   return fila;
 }
 

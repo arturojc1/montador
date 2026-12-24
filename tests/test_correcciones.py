@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_estudio as te  # noqa: E402
-from montador import catalogo, audio, corregidos, edicion, elecciones, fotos, montaje, optica, render  # noqa: E402
+from montador import biblioteca, catalogo, audio, corregidos, edicion, elecciones, fotos, montaje, optica, render  # noqa: E402
 from montador.api import Api  # noqa: E402
 from montador.edicion import ErrorEdicion  # noqa: E402
 
@@ -174,6 +174,8 @@ class Edicion(Base):
         self.assertEqual(self.llamar("revelado", archivo="A.MP4")["revelado"], {"perfil": "gplog2", "ev": 1})       # lo que falla no cambia nada
 
     def test_lut_del_proyecto(self):
+        for f in os.listdir(biblioteca.carpeta_luts()) if os.path.isdir(biblioteca.carpeta_luts()) else []:
+            os.remove(os.path.join(biblioteca.carpeta_luts(), f))            # la biblioteca de pruebas la comparten todas las clases
         with self.assertRaises(ErrorEdicion):
             edicion.color(self.d, [A], cambios={"lut": "rojiza"})
         r = self.llamar("lut_anadir", nombre="rojiza.cube", texto=ROJIZA)
@@ -194,6 +196,7 @@ class Edicion(Base):
             f.write(ROJIZA + "# cambiada\n")
         self.assertNotEqual(self.llamar("corregir", archivo="A.MP4", entrada_s=1, salida_s=3, color={"lut": "rojiza"})["ruta"], r["ruta"])
         os.unlink(os.path.join(self.d, "luts", "rojiza.cube"))
+        os.unlink(os.path.join(os.environ["MONTADOR_BIBLIOTECA"], "luts", "rojiza.cube"))
         e = self.llamar("corregir", 422, archivo="A.MP4", entrada_s=1, salida_s=3, color={"lut": "rojiza"})
         self.assertIn("rojiza", e["errores"][0])
         self.assertIsInstance(self.llamar("linea")["segmentos"], list)                       # la línea se abre igual

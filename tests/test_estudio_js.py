@@ -1231,7 +1231,7 @@ const textos = () => fichas().map(f => f.children[0].textContent);
     { rol: "claude", texto: "Listo", lote: "L2", deshecho: false, ok: true, acciones: [] },
     { rol: "claude", texto: "Nada", lote: null, ok: false, mensaje: "parado", acciones: [] }])`);
   const raiz = els["#claude-hist"];
-  const botones = buscar(raiz, e => e.oy && e.oy.click && ["Deshacer", "Compilar previa 540p", "Reintentar"].includes(e._t));
+  const botones = buscar(raiz, e => e.oy && e.oy.click && ["Deshacer", "Exportar previa 540p", "Reintentar"].includes(e._t));
   res.bloque_botones = botones.map(b => b._t);
   res.bloque_fila = buscar(raiz, e => e.className === "claude-fila").map(e => e.textContent);
   res.bloque_md = buscar(raiz, e => e.innerHTML !== undefined && /<strong>/.test(e.innerHTML)).length;
@@ -1320,7 +1320,7 @@ class TestContextoVisible(unittest.TestCase):
             cls.css = f.read()
 
     def test_bloque_del_encargo(self):
-        self.assertEqual(self.r["bloque_botones"], ["Deshacer", "Deshacer", "Compilar previa 540p", "Reintentar"])
+        self.assertEqual(self.r["bloque_botones"], ["Deshacer", "Deshacer", "Exportar previa 540p", "Reintentar"])
         self.assertEqual(self.r["bloque_fila"], ["1 · Asalida 0:05,0 → 0:04,0"])
         self.assertGreaterEqual(self.r["bloque_md"], 1)
         self.assertEqual(self.r["bloque_deshacer"], [{"forzar": False, "lote": "L1"}])
@@ -3816,11 +3816,11 @@ class TestCompilar(unittest.TestCase):
 
     def test_progreso_pinta_barra(self):
         a = self.app
-        self.assertEqual(a["progreso_paso"], "▸ Compilando: segmento 2 de 4 · 23 %")   # previa: segmentos 0-90 %
-        self.assertEqual(a["progreso"], "▸ Compilando: segmento 2 de 4 · 34 %")
+        self.assertEqual(a["progreso_paso"], "▸ Exportando: segmento 2 de 4 · 23 %")   # previa: segmentos 0-90 %
+        self.assertEqual(a["progreso"], "▸ Exportando: segmento 2 de 4 · 34 %")
         self.assertEqual(a["relleno"], "34%")
         self.assertTrue(a["barra_visible"])
-        self.assertEqual(a["progreso_unir"], "▸ Compilando: uniendo · 93 %")     # unir 90-100 %
+        self.assertEqual(a["progreso_unir"], "▸ Exportando: uniendo · 93 %")     # unir 90-100 %
 
     def test_fin_ok_muestra_abrir_carpeta(self):
         a = self.app
@@ -3833,10 +3833,10 @@ class TestCompilar(unittest.TestCase):
 
     def test_fin_error_muestra_mensaje_e_incompleta(self):
         a = self.app
-        self.assertEqual(a["error_texto"], "No se pudo compilar: pico real +0.4 dBTP")
+        self.assertEqual(a["error_texto"], "No se pudo exportar: pico real +0.4 dBTP")
         self.assertIn("AVISO: a medias", a["error_detalle"])
         self.assertEqual(a["error_carpeta"], "/v/Montajes/Picos")
-        self.assertEqual(a["cancelado_texto"], "Compilación cancelada")
+        self.assertEqual(a["cancelado_texto"], "Exportación cancelada")
 
     def test_cancelar_pregunta_en_la_pagina(self):
         a = self.app
@@ -3872,7 +3872,7 @@ class TestCompilar(unittest.TestCase):
         self.assertFalse(a["desactivado_en_curso"])
         self.assertTrue(a["cancelar_visible"])
         self.assertEqual(a["previa_doble"], 2)
-        self.assertEqual(a["rechazo_texto"], "No se pudo compilar: ya hay una tarea en curso")
+        self.assertEqual(a["rechazo_texto"], "No se pudo exportar: ya hay una tarea en curso")
         self.assertTrue(a["rechazo_activo"])
 
 
@@ -4129,7 +4129,7 @@ class TestRegistroYColaRonda1(unittest.TestCase):
         a = self.a
         self.assertTrue(a["estado_igual"])
         self.assertEqual(a["sigue_en_curso"], "previa")
-        self.assertEqual(a["error_encolando"], "No se pudo compilar: la cola está llena (8 tareas)")
+        self.assertEqual(a["error_encolando"], "No se pudo exportar: la cola está llena (8 tareas)")
 
     def test_fin_sin_avance_previo_no_mezcla_registros(self):
         a = self.a
@@ -4429,14 +4429,14 @@ class TestExportar(unittest.TestCase):
         self.assertGreaterEqual(self.r["pidio_tiempos"], 1)
 
     def test_progreso_de_los_pasos_nuevos_y_fin(self):
-        self.assertRegex(self.r["paso_copia"], r"^▸ Compilando: copia 1080p · \d+ %$")
-        self.assertRegex(self.r["paso_miniaturas"], r"^▸ Compilando: miniaturas · \d+ %$")
+        self.assertRegex(self.r["paso_copia"], r"^▸ Exportando: copia 1080p · \d+ %$")
+        self.assertRegex(self.r["paso_miniaturas"], r"^▸ Exportando: miniaturas · \d+ %$")
         self.assertEqual(self.r["fin_texto"], "Exportación lista: Picos v1.mp4")
         self.assertEqual(self.r["fin_detalle"], "Archivos escritos:\n  Picos v1.mp4\n  Picos v1 (1080p).mp4\n  Picos v1 – capítulos.txt\n"
                                                 "  Picos v1 – miniatura 1.jpg\n  Picos v1 – miniatura 2.jpg\n"
                                                 "Aviso: YouTube pide al menos 3 capítulos y hay 2: no los mostrará")
         self.assertEqual(self.r["fin_carpeta"], "/m/Picos")
-        self.assertEqual(self.r["fin_memoria"], "No se pudo compilar: La exportación se ha quedado sin memoria; "
+        self.assertEqual(self.r["fin_memoria"], "No se pudo exportar: La exportación se ha quedado sin memoria; "
                                                 "prueba con 1080p o cierra otras aplicaciones")
 
 
@@ -4638,7 +4638,7 @@ class TestFotosEnLinea(unittest.TestCase):
         self.assertFalse(r["menu_video"])
         self.assertFalse(r["menu_video_abierto"])
         self.assertTrue(r["menu_foto"])
-        self.assertEqual(r["menu_textos"], ["Quitar del montaje", "Girar ↺", "Girar ↻", "Foto del cierre"])
+        self.assertEqual(r["menu_textos"], ["Quitar del montaje", "Girar a la izquierda", "Girar a la derecha", "Foto del cierre"])
         self.assertEqual(r["menu_botones"], 4)
         self.assertEqual(r["menu_sel"], ["f1#2"])
         ref = ["f1/c.jpg"]
@@ -4959,7 +4959,7 @@ const A = "d1/A.mp4@20.0", B = "d1/B.mp4@20.0", C = "d1/C.mp4@20.0";
   const fi = hallar(insp(), e => e.tag === "img")[0];
   res.foto_img = [fi.src, fi.style.transform];
   res.foto_botones = hallar(insp(), e => e.tag === "button").map(b => [b.textContent, b.disabled]);
-  for (const t of ["Quitar del montaje", "Girar ↺", "Girar ↻", "Foto del cierre"]) { sel("f1#0"); boton(t).oy.click(); await pausa(); }
+  for (const t of ["Quitar del montaje", "Girar a la izquierda", "Girar a la derecha", "Foto del cierre"]) { sel("f1#0"); boton(t).oy.click(); await pausa(); }
   const cpf = fila("Compases por foto").children[1];
   res.cpf_valor = cpf.value;
   sel("f1#0"); const cpf2 = fila("Compases por foto").children[1]; cpf2.value = "4"; cpf2.oy.change(); await pausa();
@@ -5302,7 +5302,7 @@ class TestInspector(unittest.TestCase):
         self.assertIn("<summary>Segmentos</summary>", sec)
         self.assertIn('id="lin-segs"', sec)
         r = self.r
-        self.assertEqual(r["segs_filas"], [["Día 1", "0:12.0"], ["Fotos", "0:08.0"]])
+        self.assertEqual(r["segs_filas"], [["Día 1", "0:12,0"], ["Fotos", "0:08,0"]])
         self.assertIn("Día 1 · x", r["segs_titulos"][0])
         self.assertEqual(r["segs_clic"][0], 12)                       # el clic lleva el cabezal al principio del segmento
 
@@ -6221,11 +6221,12 @@ class TestDistribucionLinea(unittest.TestCase):
     def test_barra_linea_agrupada(self):
         herr = next(_buscar(self.linea, lambda n: "tl-herramientas" in _clases(n)))
         grupos = [h for h in herr["hijos"] if "grupo" in _clases(h)]
-        self.assertEqual(len(grupos), 3)
+        self.assertEqual(len(grupos), 4)
         ids = [[n["attrs"]["id"] for n in _buscar(g, lambda n: "id" in n["attrs"] and n["tag"] in ("button", "select", "input", "span"))]
                for g in grupos]
-        self.assertEqual(ids[0], ["tl-menos", "tl-zoom", "tl-mas", "tl-ajustar"])
-        self.assertEqual(ids[1], ["lin-deshacer", "lin-rehacer", "tl-cajon", "lin-recargar"])
+        self.assertEqual(ids[0], ["tl-cajon"])
+        self.assertEqual(ids[1], ["lin-deshacer", "lin-rehacer", "lin-recargar"])
+        self.assertEqual(ids[3], ["tl-menos", "tl-zoom", "tl-mas", "tl-ajustar"])
         self.assertEqual(ids[2][0], "tl-seguir")
         self.assertIn("tl-calidad", ids[2])
         barra = self._id("lin-barra")
@@ -7224,8 +7225,10 @@ const pedidosMaterial = [];
 let datosMaterial = {}, datosLinea2 = null;
 for (const id of ["#cajon", "#cajon-lista", "#cajon-lienzo", "#cajon-titulo", "#cajon-estado", "#tl-cajon", "#lin-vm", "#lin-aviso", "#cajon-usar", "#cajon-parar", "#lin-audio",
                   "#frag", "#frag-trozo", "#frag-tiempos", "#frag-anadir", "#frag-barra", "#frag-rango", "#frag-asa-entrada", "#frag-asa-salida", "#frag-estado-elegido",
-                  "#frag-estado-descartado", "#frag-estado-propuesto", "#frag-voz", "#frag-tras", "#frag-comentario"]) els[id] = new El();
-els["#cajon"].hidden = true; els["#frag"].hidden = true; els["#frag-trozo"].hidden = true; els["#frag-anadir"].hidden = true;
+                  "#frag-estado-descartado", "#frag-estado-propuesto", "#frag-voz", "#frag-tras", "#frag-comentario", "#frag-mas", "#frag-nombre", "#frag-archivo", "#frag-ficha",
+                  "#frag-nuevo", "#frag-probar", "#frag-encima", "#frag-clip", "#frag-play", "#frag-cerrar", "#cajon-filtro", "#prueba", "#prueba-texto", "#inspector", "#sec-segs"]) els[id] = new El();
+els["#cajon"].hidden = true; els["#frag"].hidden = true; els["#frag-mas"].hidden = true;
+for (const f of ["todos", "libres", "montaje"]) { const b = new El(); b.dataset.filtro = f; els["#cajon-filtro"].append(b); }
 els["#cajon-usar"].hidden = true; els["#cajon-parar"].hidden = true;
 els["#lin-audio"].paused = true; els["#lin-audio"].playes = 0;
 els["#lin-audio"].play = () => { els["#lin-audio"].paused = false; els["#lin-audio"].playes++; return Promise.resolve(); };
@@ -7530,7 +7533,7 @@ const res = {};
   probar(ficha("F.mp4")).oy.click({ stopPropagation() {} });
   const au = els["#lin-audio"];
   res.probar = { src: vm.src, t: vm.currentTime, oculto: vm.hidden, silenciado: vm.muted, audio_t: au.currentTime, audio_suena: !au.paused, audio_src: au.src,
-                 usar: els["#cajon-usar"].hidden, parar: els["#cajon-parar"].hidden, titulo: els["#cajon-titulo"].textContent, aviso: els["#lin-aviso"].textContent,
+                 usar: els["#cajon-usar"].hidden, parar: els["#cajon-parar"].hidden, texto: els["#prueba-texto"].textContent, barra: els["#prueba"].hidden,
                  timer_ms: timers[timers.length - 1].ms, editar: editar().length, activa: ficha("F.mp4").classList.contains("activa") };
   vm.currentTime = 3.9; au.currentTime = 99;
   timers[timers.length - 1].f();                                                 // vence el temporizador: vuelve al principio
@@ -7677,7 +7680,7 @@ class TestCajonGestos(unittest.TestCase):
         self.assertEqual((p["silenciado"], p["audio_suena"], p["audio_t"]), (True, True, 10))       # la música de la Línea desde su sitio (desde_s + 0)
         self.assertTrue(p["audio_src"].endswith("/musica/x.mp3"))
         self.assertEqual((p["usar"], p["parar"], p["activa"]), (False, False, True))
-        self.assertIn("F.mp4", p["titulo"]); self.assertEqual(p["aviso"], "F.mp4")
+        self.assertEqual((p["texto"], p["barra"]), ("Probando F en lugar de A", False))             # debajo del visor, qué se prueba y en lugar de qué
         self.assertEqual(r["vuelta"], {"t": 0, "audio_t": 10, "otro_timer": 2, "editar": 0})        # cada vuelta, al principio y rearmado
         self.assertEqual(r["probar_c"], {"src": "/proxies/C.mp4", "t": 5, "timer_ms": 4000})          # empieza en su propuesto
         for k in ("cierra_al_elegir", "parar"):
@@ -7739,7 +7742,7 @@ const arrastrar = async (lado, x0, x1) => {          // pulsa el asa, la mueve e
 const foto = () => ({
   visible: !E_("").hidden, tiempos: E_("tiempos").textContent, rango: [E_("rango").style.left, E_("rango").style.width, E_("rango").className],
   asas: [E_("asa-entrada").style.left, E_("asa-salida").style.left],
-  trozo_oculto: E_("trozo").hidden, anadir_oculto: E_("anadir").hidden,
+  trozos: E_("trozo").children.length, anadir: E_("anadir").textContent, inspector: els["#inspector"].hidden,
   estados: ["elegido", "descartado", "propuesto"].map(e => [e, E_("estado-" + e).classList.contains("activo"), E_("estado-" + e).disabled]),
   voz: [E_("voz").checked, E_("voz").disabled], tras: [E_("tras").value, E_("tras").disabled], comentario: [E_("comentario").value, E_("comentario").disabled],
   aria: [E_("asa-entrada").attrs, E_("asa-salida").attrs, ["elegido", "descartado", "propuesto"].map(e => (E_("estado-" + e).attrs || {})["aria-pressed"])],
@@ -7858,15 +7861,26 @@ const res = {};
   // --- varios trozos: el selector elige cuál se edita ---
   ficha("C.mp4").oy.click();
   res.c = foto(); res.c_t = vmEl.currentTime;
-  res.c_selector = E_("trozo").children.map(o => [o.value, o.textContent]); res.c_seleccionado = E_("trozo").value;
+  const filas = () => E_("trozo").children.map(o => [o.dataset.ref, o.className, ...o.children.slice(1).map(s => s.textContent)]), fila = ref => E_("trozo").children.find(o => o.dataset.ref === ref).oy.click();
+  res.c_lista = filas();
   res.c_otros = run(`CJ.frag.otros.length`);
-  E_("trozo").value = C40; E_("trozo").oy.change();
+  fila(C40);
   res.c2 = foto(); res.c2_t = vmEl.currentTime; res.c2_otros = run(`CJ.frag.otros.length`);
   fetches.length = 0; E_("estado-elegido").oy.click(); await pausa(); res.c2_estado = editar();
   fetches.length = 0; E_("asa-entrada").oy.pointerdown(ev(100)); moverA(110); await soltarEn(110); res.c2_asa = editar();       // 0,4 s por px: 40 + 4
-  E_("trozo").value = C5; E_("trozo").oy.change();
+  fila(C5);
   res.c_propuesto = foto();                                                             // un propuesto no enseña voz, orden ni comentario que no tiene
   fetches.length = 0; E_("estado-descartado").oy.click(); await pausa(); res.c1_estado = editar();
+
+  // --- otro fragmento de un vídeo que ya tiene, y los de la barra se eligen con un clic ---
+  E_("nuevo").oy.click();
+  res.nuevo = { lista: filas(), rango: foto().rango[2], anadir: foto().anadir, otros: run(`CJ.frag.otros.length`), boton: E_("nuevo").disabled };
+  fetches.length = 0; E_("anadir").oy.click(); await pausa(); res.nuevo_anade = editar();
+  await new Promise(r => setTimeout(r, 170));
+  run(`CJ.frag.nuevo = true; pintarFragmento()`); run(`CJ.frag.otros[1]`).oy.click({ stopPropagation() {} });
+  res.clic_en_otro = foto().tiempos;
+  // --- el botón principal quita lo que está puesto ---
+  ficha("A.mp4").oy.click(); fetches.length = 0; E_("anadir").oy.click(); await pausa(); res.quitar = editar();
 
   // --- sin trozos: rango + «Añadir al montaje» ---
   ficha("F.mp4").oy.click();
@@ -7940,10 +7954,11 @@ class TestCajonFragmento(unittest.TestCase):
         a = r["a"]
         self.assertTrue(a["visible"])
         self.assertEqual(r["a_t"], 20)                                                   # el monitor empieza en el trozo que edita el panel
-        self.assertEqual(a["tiempos"], "20,00 – 30,00 s · Rango 10,00 s")
+        self.assertEqual(a["tiempos"], "De 20,00 a 30,00 s · dura 10,00 s")
         self.assertEqual(a["rango"], ["20.00%", "10.00%", "frag-rango elegido"])         # sobre el vídeo entero (100 s)
         self.assertEqual(a["asas"], ["20.00%", "30.00%"])
-        self.assertTrue(a["trozo_oculto"] and a["anadir_oculto"])                        # un solo trozo: sin selector ni «Añadir»
+        self.assertEqual((a["trozos"], a["anadir"], a["inspector"]), (1, "Quitar del montaje", True))      # sus fragmentos ocupan el sitio del inspector
+        self.assertFalse(r["sin_ficha"]["inspector"])
         self.assertEqual(a["estados"], [["elegido", True, False], ["descartado", False, False], ["propuesto", False, False]])
         self.assertEqual((a["voz"], a["comentario"], a["tras"]), ([True, False], ["nota", False], ["", False]))   # los datos del clip en la Línea
 
@@ -7975,14 +7990,14 @@ class TestCajonFragmento(unittest.TestCase):
         self.assertEqual(r["mov"], {"llamadas": 0, "rafs": 1, "pausado": True, "oyentes": [1, 1, 1]})     # 40 movimientos: ni una llamada y un fotograma pendiente
         v = r["mov_visual"]
         self.assertEqual(v["t"], 50)                                                     # el monitor salta al punto del asa (30 s + 40 px · 0,5 s/px)
-        self.assertEqual((v["tiempos"], v["asa"], v["ancho"]), ("20,00 – 50,00 s · Rango 30,00 s", "50.00%", "30.00%"))
+        self.assertEqual((v["tiempos"], v["asa"], v["ancho"]), ("De 20,00 a 50,00 s · dura 30,00 s", "50.00%", "30.00%"))
 
     def test_soltar_manda_una_sola_edicion(self):
         r = self.r
         self.assertEqual(r["salida"], [{"accion": "ajustar", "refs": [REF_A], "salida": 50}])
         self.assertEqual(r["salida_recargas"], 1)
         self.assertEqual(r["salida_monitor"], {"t": 48.5, "pausado": False})            # enseña el último segundo y medio antes del fin y reproduce
-        self.assertEqual(r["salida_panel"]["tiempos"], "20,00 – 50,00 s · Rango 30,00 s")                # con el material nuevo
+        self.assertEqual(r["salida_panel"]["tiempos"], "De 20,00 a 50,00 s · dura 30,00 s")                # con el material nuevo
         self.assertEqual(r["salida_limpio"], {"gesto": None, "oyentes": [0, 0, 0]})
 
     def test_limites_del_video_y_minimo_de_un_compas(self):
@@ -8056,15 +8071,24 @@ class TestCajonFragmento(unittest.TestCase):
 
     def test_varios_trozos_el_selector_cambia_de_objetivo(self):
         r = self.r
-        self.assertEqual(r["c_selector"], [["d1/C.mp4@5.0", "1. 5,0–9,0 s · propuesto"], ["d1/C.mp4@40.0", "2. 40,0–50,0 s · descartado"]])
-        self.assertEqual((r["c_seleccionado"], r["c"]["trozo_oculto"], r["c_t"]), ("d1/C.mp4@5.0", False, 5))     # empieza por el propuesto
+        self.assertEqual(r["c_lista"], [["d1/C.mp4@5.0", "frag-item activo", "5,0 – 9,0 s", "4,0 s", "Propuesto"],       # empieza por el propuesto
+                                         ["d1/C.mp4@40.0", "frag-item", "40,0 – 50,0 s", "10,0 s", "Descartado"]])
+        self.assertEqual((r["c"]["anadir"], r["c_t"]), ("Añadir al montaje", 5))
         self.assertEqual(r["c"]["rango"][2], "frag-rango propuesto")
         self.assertEqual(r["c_otros"], 1)                                                # el otro trozo, tenue sobre la barra
-        self.assertEqual(r["c2"]["tiempos"], "40,00 – 50,00 s · Rango 10,00 s")
+        self.assertEqual(r["c2"]["tiempos"], "De 40,00 a 50,00 s · dura 10,00 s")
         self.assertEqual((r["c2_t"], r["c2"]["rango"][2], r["c2_otros"]), (40, "frag-rango descartado", 1))
         self.assertEqual(r["c2_estado"], [{"accion": "estado", "refs": ["d1/C.mp4@40.0"], "estado": "elegido"}])
         self.assertEqual(r["c2_asa"], [{"accion": "ajustar", "refs": ["d1/C.mp4@40.0"], "entrada": 44}])
         self.assertEqual(r["c1_estado"], [{"accion": "estado", "refs": ["d1/C.mp4@5.0"], "estado": "descartado"}])
+
+    def test_otro_fragmento_del_mismo_video_y_quitar(self):
+        n = self.r["nuevo"]
+        self.assertEqual([f[1:2] + f[-1:] for f in n["lista"]], [["frag-item", "Propuesto"], ["frag-item", "Descartado"], ["frag-item activo", "Sin añadir"]])
+        self.assertEqual((n["rango"], n["anadir"], n["otros"], n["boton"]), ("frag-rango borrador", "Añadir al montaje", 2, True))
+        self.assertEqual([(c["accion"], c["archivo"], c["entrada_s"], c["salida_s"]) for c in self.r["nuevo_anade"]], [("nuevo", "C.mp4", 0, 4.05)])     # desde el primer hueco libre
+        self.assertTrue(self.r["clic_en_otro"].startswith("De 40,00 a 50,00 s"))
+        self.assertEqual(self.r["quitar"], [{"accion": "estado", "refs": [REF_A], "estado": "descartado"}])
 
     def test_un_trozo_no_elegido_no_ensena_datos_que_no_tiene(self):
         c = self.r["c_propuesto"]
@@ -8075,16 +8099,16 @@ class TestCajonFragmento(unittest.TestCase):
         r = self.r
         f = r["f"]
         self.assertEqual(r["f_t"], 0)
-        self.assertTrue(f["tiempos"].startswith("0,00 – 4,05 s"))                        # dos compases (4 s + margen) desde su primer hueco
-        self.assertEqual((f["anadir_oculto"], f["trozo_oculto"], f["rango"][2]), (False, True, "frag-rango borrador"))
+        self.assertTrue(f["tiempos"].startswith("De 0,00 a 4,05 s"))                        # dos compases (4 s + margen) desde su primer hueco
+        self.assertEqual((f["anadir"], f["trozos"], f["rango"][2]), ("Añadir al montaje", 1, "frag-rango borrador"))
         self.assertTrue(all(e[1] is False and e[2] is True for e in f["estados"]))
         self.assertEqual((f["comentario"][1], f["voz"][1]), (True, False))
         self.assertEqual(r["f_asa"]["editar"], 0)                                        # el borrador solo cambia en memoria
-        self.assertTrue(r["f_asa"]["tiempos"].startswith("0,00 – 10,05 s"))
-        self.assertTrue(r["f_entrada"].startswith("1,50 – 10,05 s"))
+        self.assertTrue(r["f_asa"]["tiempos"].startswith("De 0,00 a 10,05 s"))
+        self.assertTrue(r["f_entrada"].startswith("De 1,50 a 10,05 s"))
         self.assertEqual(r["f_tras_opciones"], ["", "inicio", "d1/A.mp4@20.0", "d1/B.mp4@20.0"])
         self.assertEqual(r["f_nuevo"], [{"accion": "nuevo", "sid": "d1", "archivo": "F.mp4", "entrada_s": 1.5, "salida_s": 10.05, "voz": True, "inicio": True}])
-        self.assertEqual((r["f_despues"]["anadir_oculto"], r["f_despues"]["rango"][2]), (True, "frag-rango elegido"))   # al llegar el trozo nuevo, el panel lo edita
+        self.assertEqual((r["f_despues"]["anadir"], r["f_despues"]["rango"][2]), ("Quitar del montaje", "frag-rango elegido"))   # al llegar el trozo nuevo, el panel lo edita
         self.assertEqual(r["f_estado"], [{"accion": "estado", "refs": ["d1/F.mp4@1.5"], "estado": "descartado"}])
         self.assertEqual(r["f_nuevo_tras"], [{"accion": "nuevo", "sid": "d1", "archivo": "F.mp4", "entrada_s": 0, "salida_s": 4.05, "tras": "d1/B.mp4@20.0"}])
 
@@ -8101,9 +8125,8 @@ class TestCajonFragmento(unittest.TestCase):
             self.assertIn(f'id="{i}"', self.html)
         self.assertRegex(self.html, r'id="frag-asa-entrada"[^>]*role="slider"')
         self.assertRegex(self.css, r"\.frag-asa \{[^}]*touch-action: none")
-        tramo = self.css[self.css.index("el cuerpo del cajón"):self.css.index("arrastrar una ficha del cajón")]
+        tramo = self.css[self.css.index("el cajón de material"):self.css.index("arrastrar una ficha del cajón")]
         self.assertNotRegex(tramo, r"--acento")                                          # nada de bordes ni contornos del acento
-        self.assertNotRegex(tramo, r"outline")
 
 
 # --- el autoguardado de Escenas conserva los campos de efectos del trozo --------------------------------------------------------
@@ -8199,12 +8222,12 @@ console.log(JSON.stringify([vm.runInContext('rutaAOp("GET", "/api/material?sid=d
         self.assertEqual(b["dur"], "40 s")
         self.assertTrue(a["mini"].endswith("proxies/A.mp4#t=0.1"))       # sin hoja: el proxy
         self.assertEqual(b["hoja"], 'url("/hojas/B.jpg")')               # con hoja: su primer fotograma (sin usar: el 0)
-        self.assertEqual(b["pos"], "0px -19px")
+        self.assertEqual(b["pos"], "0px -11px")
 
-    def test_atenuada_si_esta_en_el_montaje_y_sin_usar_si_no_tiene_nada(self):
+    def test_marcada_si_esta_en_el_montaje(self):
         a, b, c, e = self.r["fichas"]
         self.assertEqual([x["montaje"] for x in self.r["fichas"]], [True, False, False, False])
-        self.assertEqual([x["marca"] for x in self.r["fichas"]], [False, True, False, False])
+        self.assertEqual([x["marca"] for x in self.r["fichas"]], [True, False, False, False])
 
     def test_barra_de_rangos_por_estado(self):
         a, b, c, e = self.r["fichas"]
@@ -8246,9 +8269,8 @@ console.log(JSON.stringify([vm.runInContext('rutaAOp("GET", "/api/material?sid=d
         self.assertFalse(p["oculto"])
         self.assertEqual(p["t"], 0)           # su propuesto empieza en 0
         self.assertTrue(p["activa"])
-        self.assertIn("C.mp4", p["aviso"])
         self.assertEqual(p["clave"], "C.mp4")                                  # la previa se guarda por archivo, no por referencia
-        self.assertIn("C.mp4", p["titulo"])                                    # y el nombre entero va en la cabecera del cajón
+        self.assertIn("Día 1", p["titulo"])                                    # la cabecera del cajón dice siempre de qué es la lista
         self.assertEqual(self.r["previa_a"], 10)                              # con un trozo elegido, el monitor empieza en él (lo que edita el panel), no en el hueco libre
 
     def test_mover_el_cabezal_o_reproducir_cierra_la_previa(self):
