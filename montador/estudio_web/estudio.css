@@ -823,6 +823,12 @@ button.claude-fila:hover { background: var(--boton); }
 .compilar[hidden], .compilar-registro[hidden], .registro-cola[hidden], .compilar-barra[hidden], .compilar-menu[hidden], .compilar-fin[hidden] { display: none; }
 .compilar:not([hidden]) + .selector-tema { margin-left: 12px; }
 .compilar-barra { width: 280px; }
+/* exportando en una ventana estrecha: la cabecera sigue cabiendo en una fila */
+@media (max-width: 1500px) {
+  .cabeza:has(.compilar-barra:not([hidden])) :is(.selector-tema, .seg-sel) > .rotulo { display: none; }
+  .cabeza:has(.compilar-barra:not([hidden])) .compilar-barra { width: 212px; }
+  .cabeza:has(.compilar-barra:not([hidden])) .seg-sel { min-width: 10em; }
+}
 .compilar-pista { height: 6px; border-radius: 3px; background: var(--boton); overflow: hidden; }
 .compilar-relleno { height: 100%; width: 0; background: var(--elegido); transition: width .3s; }
 .compilar-texto { display: block; margin: 2px 0 0; padding: 0; font: inherit; font-size: 12px; white-space: nowrap; text-align: left;
@@ -951,7 +957,8 @@ input[type=text] { padding-block: calc(3px + .145em) calc(3px - .145em); }
 .ico-btn { display: inline-flex; align-items: center; justify-content: center; text-box: normal; min-width: var(--ctl); height: var(--ctl); padding: 0 5px; }
 .ico-btn svg { display: block; }
 /* pregunta de «Cancelar» la compilación y de quitar una fila de la cola: en el sitio del botón, sin diálogo */
-.compilar-confirma { display: inline-flex; align-items: center; gap: 6px; }
+.compilar-confirma { position: absolute; right: 0; top: 100%; margin-top: 4px; z-index: 31; white-space: nowrap; display: inline-flex; align-items: center; gap: 8px; padding: 8px 10px;
+  background: var(--papel); border: 1px solid var(--borde); border-radius: var(--radio); box-shadow: var(--sombra); }
 .compilar-confirma[hidden] { display: none; }
 .registro-quitar-pregunta { display: inline-flex; align-items: center; gap: 4px; }
 .registro-quitar-si, .registro-quitar-no { padding-inline: 6px; border-color: transparent; background: transparent; }
