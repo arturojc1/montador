@@ -35,6 +35,7 @@ function corPeticion(x) {
   if (d.audio) p.audio = d.audio;
   if (d.optica) p.optica = d.optica;
   if (d.velocidad) p.velocidad = d.velocidad;
+  if (d.previo) Object.assign(p, { previo: d.previo, encadenado_s: d.encadenado_s, zoom: d.zoom, zoom_pct: d.zoom_pct });
   return p;
 }
 
@@ -242,7 +243,7 @@ function corLocal(campo, refs, cambios) {
     if (Object.keys(c).length) d[campo] = c; else delete d[campo];
     // la copia que hubiera ya no vale; la nueva se pide cuando esté guardado
     if (x.tipo === "foto") { delete d.corregida; d.local = true; }
-    else if (d.color || d.audio || d.optica || d.velocidad) d.corregido = { normal: null, ligera: null, desde_s: 0, local: true };
+    else if (d.color || d.audio || d.optica || d.velocidad || d.previo) d.corregido = { normal: null, ligera: null, desde_s: 0, local: true };
     else delete d.corregido;
   }
   if (!L.jugando) pintarLinea();

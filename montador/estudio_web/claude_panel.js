@@ -137,6 +137,7 @@ function textoCambio(campo, antes, despues) {
     case "zoom_pct": return `zoom ${numeroComa(despues == null ? 8 : despues, Number.isInteger(despues == null ? 8 : despues) ? 0 : 1)} %`;
     case "fundido_img_entrada_s": return despues ? `fundido de imagen de entrada ${numeroComa(despues)} s` : "sin fundido de imagen de entrada";
     case "fundido_img_salida_s": return despues ? `fundido de imagen de salida ${numeroComa(despues)} s` : "sin fundido de imagen de salida";
+    case "encadenado_s": return despues ? `encadenado con el anterior ${numeroComa(despues)} s` : "sin encadenar con el anterior";
     case "color": return despues ? `color: ${textoColor(despues)}` : "sin corrección de color";
     case "audio": return despues ? `sonido corregido: ${textoSonido(despues)}` : "sin corrección de sonido";
     case "velocidad": return despues ? `a velocidad ${textoVelocidad(despues)}` : "a velocidad normal";

@@ -364,6 +364,17 @@ function insEfectos(xs, refs) {
     rf.title = clave === "entrada" ? "La imagen aparece desde negro al empezar el clip" : "La imagen se funde a negro al acabar el clip";
     caja.append(insFila(etq, rf, tf));
   }
+  // fundido encadenado: solo los que tienen otro delante en su segmento
+  const enc = xs.filter(anteriorDe);
+  if (enc.length) {
+    const [re, te] = insRango("efecto_encadenado", { min: 0, max: EFECTOS_CONST.FUNDIDO_IMG_MAX_S, paso: 0.05, texto: textoFundidoImagen, refs,
+      valor: encadenadoDe(insDe(enc[0])), varios: insComun(enc, x => encadenadoDe(insDe(x))) === undefined,
+      cuerpo: v => insCuerpos(enc, r => ({ accion: "fundido_imagen", refs: r, encadenado_s: v }),
+        (sid, archivos) => ({ accion: "foto_fundido_imagen", sid, archivos, encadenado_s: v })),
+      local: insLocal(enc, "encadenado_s") });
+    re.title = "La imagen aparece poco a poco sobre la del anterior, desde el corte. Sustituye al fundido desde negro; no cambia lo que dura nada";
+    caja.append(insFila("Encadena con el anterior", re, te));
+  }
   return caja;
 }
 

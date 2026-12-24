@@ -421,7 +421,7 @@ def cmd_trozo_zoom(args):
 
 
 def cmd_trozo_fundido_imagen(args):
-    _editar(args, lambda d: edicion.fundido_imagen(d, args.refs, entrada_s=args.entrada, salida_s=args.salida))
+    _editar(args, lambda d: edicion.fundido_imagen(d, args.refs, entrada_s=args.entrada, salida_s=args.salida, encadenado_s=args.encadenado))
 
 
 def _opciones_color(q):
@@ -629,7 +629,7 @@ def cmd_foto_zoom(args):
 def cmd_foto_fundido_imagen(args):
     sid, archivos = _fotos_de_refs(args.refs)
     _editar(args, lambda d: edicion.foto_fundido_imagen(d, sid, archivos, entrada_s=args.entrada,
-                                                       salida_s=args.salida))
+                                                       salida_s=args.salida, encadenado_s=args.encadenado))
 
 
 def cmd_foto_final(args):
@@ -844,10 +844,11 @@ def construir_parser():
     q.add_argument("refs_y_valor", nargs="+", metavar="REF… ninguno|acercar|alejar")
     q.add_argument("--pct", type=float, metavar="N", help="de 2 a 20: cuánto cambia la escala en la toma (por defecto 8)")
     q.set_defaults(func=cmd_trozo_zoom)
-    q = comun(st.add_parser("fundido-imagen", help="fundido de la imagen desde y hacia negro (0 a 1 s)"))
+    q = comun(st.add_parser("fundido-imagen", help="fundido de la imagen desde y hacia negro, o encadenado con el clip anterior (0 a 1 s)"))
     q.add_argument("refs", nargs="+", metavar="REF")
     q.add_argument("--entrada", type=float, metavar="S")
     q.add_argument("--salida", type=float, metavar="S")
+    q.add_argument("--encadenado", type=float, metavar="S", help="aparece sobre el clip anterior, en vez de desde negro")
     q.set_defaults(func=cmd_trozo_fundido_imagen)
     q = comun(st.add_parser("color", help="corrección de color, enfoque y ruido de la imagen"))
     q.add_argument("refs", nargs="+", metavar="REF")
@@ -909,10 +910,11 @@ def construir_parser():
     q.add_argument("refs_y_valor", nargs="+", metavar="REF… ninguno|acercar|alejar|predeterminado")
     q.add_argument("--pct", type=float, metavar="N", help="de 2 a 20: cuánto cambia la escala (por defecto 8)")
     q.set_defaults(func=cmd_foto_zoom)
-    q = comun(st.add_parser("fundido-imagen", help="fundido de la foto desde y hacia negro (0 a 1 s)"))
+    q = comun(st.add_parser("fundido-imagen", help="fundido de la foto desde y hacia negro, o encadenado con la anterior (0 a 1 s)"))
     q.add_argument("refs", nargs="+", metavar="REF")
     q.add_argument("--entrada", type=float, metavar="S")
     q.add_argument("--salida", type=float, metavar="S")
+    q.add_argument("--encadenado", type=float, metavar="S", help="aparece sobre la foto anterior, en vez de desde negro")
     q.set_defaults(func=cmd_foto_fundido_imagen)
     q = comun(st.add_parser("color", help="corrección de color de una o varias fotos del mismo segmento"))
     q.add_argument("refs", nargs="+", metavar="REF")
