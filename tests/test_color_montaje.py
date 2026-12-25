@@ -156,6 +156,14 @@ const res = {}, corr = () => fetches.filter(f => f.ruta.includes("/api/corregir"
   ctx.ImageData = class { constructor(d, w, h) { this.data = d; this.width = w; this.height = h; } };
   ctx.px = new Uint8ClampedArray(32 * 18 * 4); for (let i = 0; i < ctx.px.length; i += 4) ctx.px.set([96, 64, 48, 255], i);
   res.centro = run(`["L.items[0]", 0, 1].map((_, k) => { const s = corCorregido({ data: px, width: 32, height: 18 }, { x: L.items[k], id: "q" + k }); const i = (9 * 32 + 16) * 4; return [...s.data.slice(i, i + 3)]; })`);
+  // la misma imagen con la misma corrección no se recalcula; con otra corrección, otro instante u otro fotograma, sí
+  res.guardada = run(`(() => {
+    const e = { data: px, width: 32, height: 18 }, v = { x: L.items[0], id: "g" }, a = corCorregido(e, v), r = [corCorregido(e, v) === a];
+    r.push(corCorregido(e, { ...v, id: "h" }) !== a); const b = corCorregido(e, v);
+    r.push(corCorregido({ ...e }, v) !== b); const c = corCorregido(e, v);
+    L.items[0].toma.color = { ...L.items[0].toma.color, exposicion: 1 }; r.push(corCorregido(e, v) !== c);
+    const d = corCorregido(e, v); L.datos.color = { ...L.datos.color, contraste: 40 }; r.push(corCorregido(e, v) !== d);
+    return r; })()`);
   run("L.datos.color = null"); res.sinNada = run("corCorregido(px, { x: L.items[1], id: 'z' }) === px");
   console.log(JSON.stringify(res)); process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });
@@ -171,6 +179,7 @@ class Pagina(unittest.TestCase):
         r = json.loads(p.stdout.strip().splitlines()[-1])
         local = {"normal": None, "ligera": None, "desde_s": 0, "local": True}
         self.assertEqual(r["faltan0"], 0)
+        self.assertEqual(r["guardada"], [True] * 5)
         self.assertEqual(r["alMomento"], [{"temperatura": 25}, local, local, 0])              # se ve ya; las copias, cuando esté guardado
         self.assertEqual(r["guarda"], [{"accion": "color_montaje", "refs": [], "cambios": {"temperatura": 25, "grano": 30}}])
         self.assertEqual(r["rechazado"], [None, "n.mp4"])

@@ -13,6 +13,7 @@ const INS = {
   cadena: Promise.resolve(),   // las ediciones del inspector van de una en una
   pinturas: 0,                 // veces que se ha repintado (lo comprueban los tests)
   ESPERA_MS: 400,
+  bajado: 0,                   // hasta dónde está desplazado (px)
   pulsado: false,              // con el ratón apretado en el inspector: ni se guarda ni se repinta (se perdería lo que se arrastra)
   porPintar: false,
 };
@@ -618,8 +619,7 @@ function pintarInspector() {
 /** Por dónde iba el inspector (desplazamiento y control con el foco): la función que lo devuelve ahí tras repintar. Cada
  * ajuste guardado repinta, y sin esto se volvería arriba en mitad de una corrección. */
 function insSitio(cont) {
-  const caja = $(".lin-lateral");
-  const y = caja ? caja.scrollTop : 0, act = document.activeElement;
+  const caja = $(".lin-lateral"), y = INS.bajado, act = document.activeElement;
   const etq = act && act !== cont && cont.contains(act) && typeof act.getAttribute === "function" ? act.getAttribute("aria-label") : null;
   return () => {
     if (caja && y) caja.scrollTop = y;
@@ -629,7 +629,9 @@ function insSitio(cont) {
 }
 
 // mientras se arrastra un control no se repinta el inspector: al soltar, lo que quedara pendiente
-{ const cont = $("#inspector");
+{ const cont = $("#inspector"), caja = $(".lin-lateral");
+  // por dónde va se apunta al moverse: preguntarlo al repintar obliga a recolocar antes toda la página
+  if (caja) caja.addEventListener("scroll", () => { INS.bajado = caja.scrollTop; }, { passive: true });
   if (cont) {
     cont.addEventListener("pointerdown", () => { INS.pulsado = true; });
     for (const ev of ["pointerup", "pointercancel", "blur"]) window.addEventListener(ev, () => {

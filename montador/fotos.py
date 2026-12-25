@@ -10,12 +10,11 @@ rectángulo centrado de tamaño W/z × H/z, con z = 1 + ZOOM_POR_S·t. No hay re
 Una foto con `zoom` propio (acercar, alejar o ninguno) usa ese en vez del zoom lento; sus fundidos de imagen van
 detrás (ver render.zoom_de y render.fundidos_imagen).
 """
-import functools
 import os
 import re
 import subprocess
 
-from . import color, encadenado, encuadre, mezcla, narracion, render, titulos
+from . import color, encadenado, encuadre, medidas as mod_medidas, mezcla, narracion, render, titulos
 from .render import FPS
 
 ZOOM_POR_S = 0.008          # el zoom crece lo mismo por segundo en todas: 2 compases a 120 bpm ≈ ×1,03; 12 s ≈ ×1,10
@@ -40,13 +39,12 @@ def orientacion_exif(ruta):
 def aspecto(ruta):
     """ancho/alto de la foto como se ve (con su orientación EXIF, sin el giro del autor); None si no se puede leer."""
     try:
-        return _aspecto(ruta, os.path.getmtime(ruta))
+        return mod_medidas.recordar("aspecto", ruta, lambda: _aspecto(ruta))
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
         return None
 
 
-@functools.lru_cache(maxsize=4096)
-def _aspecto(ruta, _mtime):
+def _aspecto(ruta):
     w, h = render.dimensiones(ruta)
     return h / w if orientacion_exif(ruta) >= 5 else w / h
 

@@ -2774,6 +2774,8 @@ function etiqueta(b, texto, sub) {
 
 function pintarPista() {
   const lienzo = $("#tl-lienzo");
+  // lo ya dibujado que siga valiendo se aprovecha: una edición no cambia las miniaturas ni la onda de los demás
+  const minis = new Map(MINIS_FOTO.filter(m => m.pintado).map(m => [m.pintado, m.cv])), ondas = new Map(ONDAS.map(o => [o.s.id, o.cv]));
   lienzo.textContent = "";
   if (!L.total) return;
   sincronizarMarcas();
@@ -2813,7 +2815,7 @@ function pintarPista() {
       const ini = s.inicio_s + s.apertura_s, m = s.musica;
       const mb = bloque(`tl-mus tono${k % 3}`, ini, ini + m.duracion_s, `«${m.cancion}» · ${seg(m.duracion_s)} desde ${mmss(m.desde_s)}`
         + ` · ${m.ganancia_db >= 0 ? "+" : ""}${num(m.ganancia_db, 1)} dB`);
-      const cv = document.createElement("canvas");
+      const cv = ondas.get(s.id) || document.createElement("canvas");
       mb.append(cv);
       etiqueta(mb, m.cancion);
       if (typeof volMusica === "function") volMusica(mb, s, cv);           // volumen.js carga después
@@ -2864,9 +2866,10 @@ function pintarPista() {
       const b = bloque("tl-clip foto", x.ini, x.fin, `${f.archivo} · ${seg(x.fin - x.ini, 2)}`
         + (f.giro ? ` · girada ${f.giro}°` : "") + (f.descripcion ? `\n${f.descripcion}` : ""));
       if (f.id) {                                       // la miniatura es la vista de la foto, pintada en un lienzo
-        const cv = document.createElement("canvas"); cv.className = "tl-foto-img";
+        const clave = claveMini(x), hecha = minis.get(clave), cv = hecha || document.createElement("canvas"); cv.className = "tl-foto-img";
+        minis.delete(clave);
         b.append(cv);
-        MINIS_FOTO.push({ cv, x, pintado: false });
+        MINIS_FOTO.push({ cv, x, pintado: hecha ? clave : false });
       }
       marcaEncadenado(b, x);
       const banda = document.createElement("div"); banda.className = "tl-banda-foto";   // la banda propia de las fotos
@@ -2900,7 +2903,9 @@ function marcaEncadenado(b, x) {
 
 // --- miniaturas de las fotos: un Image por foto (una sola carga), pintado solo si está a la vista ----------------------
 
-const MINIS_FOTO = [];                  // {cv, x, pintado} de la pista actual
+const MINIS_FOTO = [];                  // {cv, x, pintado: su claveMini, o false} de la pista actual
+/** Lo que decide cómo queda dibujada la miniatura de la foto `x`. */
+function claveMini(x) { return `${x.foto.id}|${x.foto.giro || 0}|${Math.max(Math.round(x_(x.fin) - x_(x.ini)), 1)}`; }
 const IMGS_FOTO = new Map();            // id de foto -> {img, listo}
 let rafMinis = 0;
 
@@ -2945,7 +2950,7 @@ function pintarFotosVisibles() {
     if (x_(x.fin) < a || x_(x.ini) > b) continue;
     const e = imagenFoto(x.foto.id);
     if (!e || !e.listo) continue;
-    m.pintado = dibujarMiniFoto(m.cv, e.img, ((x.foto.giro || 0) % 360 + 360) % 360, x_(x.fin) - x_(x.ini));
+    m.pintado = dibujarMiniFoto(m.cv, e.img, ((x.foto.giro || 0) % 360 + 360) % 360, x_(x.fin) - x_(x.ini)) && claveMini(x);
   }
 }
 
@@ -3024,26 +3029,8 @@ function programarOndas() {
   rafOndas = requestAnimationFrame(() => { rafOndas = 0; for (const o of ONDAS) dibujarOndaLinea(o.cv, o.s); });
 }
 
-/** Onda del tramo, compases, fundidos y bajadas bajo las voces, en el canvas de su bloque de música. El canvas solo cubre
- * la parte visible del bloque (más un margen): a mucho zoom el bloque mide miles de píxeles y no cabría en un canvas. */
-function dibujarOndaLinea(cv, s) {
-  const m = s.musica, h = cv.clientHeight;
-  const bw = m.duracion_s * L.pps, bx = x_(s.inicio_s + s.apertura_s);     // el bloque, en el lienzo
-  const sc = $("#tl-scroll"), vi = sc.scrollLeft || 0, vf = vi + (sc.clientWidth || bw);
-  const x0 = Math.max(bx, vi - MARGEN_ONDA), x1 = Math.min(bx + bw, vf + MARGEN_ONDA);
-  const off = Math.floor(x0 - bx), w = Math.ceil(x1 - bx) - off;
-  if (!h || w <= 0 || bw < 1) return;
-  const dpr = window.devicePixelRatio || 1;
-  cv.style.left = `${off}px`; cv.style.right = "auto"; cv.style.width = `${w}px`;
-  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
-  const g = cv.getContext("2d");
-  g.scale(dpr, dpr);
-  g.translate(-off, 0);                                                    // abajo, x es la del bloque entero
-  const px = t => t / m.duracion_s * bw;
-  // compases
-  g.fillStyle = colorVar("--compas");
-  for (const c of m.compases || []) { const x = Math.round(px(c)); if (x >= off && x < off + w) g.fillRect(x, 0, 1, h); }
-  // envolvente de volumen: fundidos y voces (en tiempo de la canción)
+/** Los rangos en los que baja la música de `s`, en tiempo de la canción: [desde, hasta, a cuánto]. */
+function vocesDeOnda(s) {
   const voces = [];
   for (const x of L.items) {
     if (x.seg !== s || x.tipo !== "video" || !x.toma.voz || x.toma.voz_inicio_s == null) continue;
@@ -3051,10 +3038,37 @@ function dibujarOndaLinea(cv, s) {
     voces.push([a, a + (x.toma.voz_fin_s - x.toma.voz_inicio_s) / velDe(x.toma), Math.min(1, duckToma(x.toma) * 2.2)]);
   }
   if (typeof narOndas === "function") voces.push(...narOndas(s));
+  return voces;
+}
+
+/** Onda del tramo, compases, fundidos y bajadas bajo las voces, en el canvas de su bloque de música. El canvas solo cubre
+ * la parte visible del bloque (más un margen): a mucho zoom el bloque mide miles de píxeles y no cabría en un canvas. Si ya tiene dibujado eso mismo, se queda. */
+function dibujarOndaLinea(cv, s) {
+  const m = s.musica, h = cv.clientHeight;
+  const bw = m.duracion_s * L.pps, bx = x_(s.inicio_s + s.apertura_s);     // el bloque, en el lienzo
+  const sc = $("#tl-scroll"), vi = sc.scrollLeft || 0, vf = vi + (sc.clientWidth || bw);
+  const x0 = Math.max(bx, vi - MARGEN_ONDA), x1 = Math.min(bx + bw, vf + MARGEN_ONDA);
+  const off = Math.floor(x0 - bx), w = Math.ceil(x1 - bx) - off;
+  if (!h || w <= 0 || bw < 1) return;
+  const dpr = window.devicePixelRatio || 1, voces = vocesDeOnda(s), pk = m.audio ? PICOS.get(m.audio) : null;
+  const tintas = [colorVar("--compas"), colorVar("--onda-tramo")];
+  const clave = JSON.stringify([off, w, bw, h, dpr, m.audio, m.desde_s, m.duracion_s, m.puntos, m.compases, voces, tintas, pk && pk.estado]);
+  if (cv._clave === clave) return;
+  cv._clave = clave;
+  cv.style.left = `${off}px`; cv.style.right = "auto"; cv.style.width = `${w}px`;
+  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  const g = cv.getContext("2d");
+  g.scale(dpr, dpr);
+  g.translate(-off, 0);                                                    // abajo, x es la del bloque entero
+  const px = t => t / m.duracion_s * bw;
+  // compases
+  g.fillStyle = tintas[0];
+  for (const c of m.compases || []) { const x = Math.round(px(c)); if (x >= off && x < off + w) g.fillRect(x, 0, 1, h); }
+  // envolvente de volumen: fundidos y voces (en tiempo de la canción)
   const env = t => Math.max(0, Math.min(1, t / FUNDIDO_ENTRADA, (m.duracion_s - t) / FUNDIDO_SALIDA))
     * voces.reduce((k, [a, b, g]) => t >= a && t <= b ? Math.min(k, g) : k, 1) * Math.sqrt(volPunto(m.puntos, t));       // la onda ya va en raíz
-  const mid = h / 2, alto = h / 2 - 3, pk = m.audio ? PICOS.get(m.audio) : null;
-  g.fillStyle = colorVar("--onda-tramo");
+  const mid = h / 2, alto = h / 2 - 3;
+  g.fillStyle = tintas[1];
   g.globalAlpha = 0.75;
   if (pk && pk.estado === "listo") {
     // por píxel, de mín a máx (realce raíz); la envolvente de volumen multiplica la amplitud
