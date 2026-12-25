@@ -375,7 +375,7 @@ function corRango(campo, xs, refs, clave, etiqueta, { min, max, paso, texto = te
 function corSecciones(xs, refs) {
   const res = [insSeccion("color", "Color", corPanelColor(xs, refs))], clips = xs.filter(x => x.tipo !== "foto");
   if (clips.length) res.push(insSubseccion("optica", "Estabilizar y objetivo", corPanelOptica(clips, clips.map(refDe))));
-  const suenan = xs.filter(x => x.tipo !== "foto" && (x.toma.ancla === "apertura" || insSonidoDe(x) !== "mudo"));
+  const suenan = xs.filter(x => x.tipo !== "foto" && (x.toma.ancla === "apertura" || sonidoDe(x) !== "mudo"));
   if (suenan.length) res.push(insSubseccion("audio", "Mejorar el sonido", corPanelSonido(suenan, refs)));
   return res;
 }

@@ -442,7 +442,7 @@ class Api:
         for t in trozos:
             por_archivo.setdefault(t["archivo"], []).append(
                 {"ref": ref_de(sid, t), "entrada_s": t["entrada_s"], "salida_s": t["salida_s"],
-                 "estado": t.get("estado"), "voz": bool(t.get("voz")), "tras": t.get("tras"),
+                 "estado": t.get("estado"), "voz": bool(t.get("voz")), "sonido": t.get("sonido"), "tras": t.get("tras"),
                  "comentario": t.get("comentario") or ""})
         dicho = {}
         for x in voces.cargar_frases(self.d):

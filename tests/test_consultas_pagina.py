@@ -43,6 +43,11 @@ const pedirSeguro = async (m, r, c) => { pedidos.push(c); return respuesta; };
   respuesta = { status: 200, d: { avisos: ["Puede notarse"] } }; await ajustarMusicaDe("fotos"); res.aviso = hechos.splice(0);
   respuesta = { status: 400, d: { errores: ["no"] } }; await ajustarMusicaDe("escenas"); res.error = hechos.splice(0);
   res.pedidos = pedidos; res.libre = $("#esc-ajustar").disabled;
+  const L = { jugando: true, pintado: 1000, PINTAR_MS: 28, xDelante: { tipo: "video", ini: 0, fin: 4 } }; globalThis.L = L;
+  const s = (ahora, t, cambios = {}) => { const antes = { ...L }; Object.assign(L, cambios); const r = sobraPintar(ahora, t); for (const k in cambios) L[k] = antes[k]; return r; };
+  res.pintar = [s(1016, 2), s(1033, 2), s(1016, 3.97), s(1016, 5)];
+  res.siempre = [{ jugando: false }, { forzar: true }, { cambio: {} }, { adelanto: {} }, { relevo: {} }, { espera: {} }, { arranque: {} }, { bucle: true }, { xDelante: null },
+    { xDelante: { tipo: "foto", ini: 0, fin: 4 } }].map(c => s(1016, 2, c));
   console.log(JSON.stringify(res));
 })();
 """
@@ -55,7 +60,7 @@ class TestConsultas(unittest.TestCase):
         with open(os.path.join(WEB, "estudio.js"), encoding="utf-8") as f:
             cls.js = f.read()
         fns = "\n".join(re.search(rf"^(async )?function {n}\(.*?^}}|^function {n}\(.*}}$", cls.js, re.S | re.M).group(0)
-                        for n in ("consultar", "pintarContador", "ajustarMusicaDe", "pintarContadorFotos"))
+                        for n in ("consultar", "pintarContador", "ajustarMusicaDe", "pintarContadorFotos", "sobraPintar"))
         fns += "\n" + re.search(r"^function cabenFotos\(.*$", cls.js, re.M).group(0)
         r = subprocess.run(["node", "-e", fns + ARNES], capture_output=True, text=True)
         if r.returncode:
@@ -73,6 +78,11 @@ class TestConsultas(unittest.TestCase):
     def test_el_boton_sale_si_no_cuadra(self):
         self.assertEqual(self.r["contador"], [False, False, True, True, True])
         self.assertEqual(self.r["fotos"], [True, True, False, False, True])
+
+    def test_sonando_se_repinta_uno_de_cada_dos(self):
+        """Lejos de los cortes; cerca, o con algo a medias, todos."""
+        self.assertEqual(self.r["pintar"], [True, False, False, False])
+        self.assertEqual(self.r["siempre"], [False] * 10)
 
     def test_ajusta_y_recarga(self):
         r = self.r

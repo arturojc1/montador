@@ -700,6 +700,9 @@ function pintarListaEscenas() {
   aplicarFiltro();
 }
 
+/** Lo que suena de un clip: `voz` manda sobre el ambiente (como el motor). */
+function sonidoDe(x) { const t = x.toma; return t.voz ? "voz" : t.sonido === "ambiente" ? "ambiente" : "mudo"; }
+
 function vocesDe(archivo) { return (E.datos.voces || []).filter(v => v.archivo === archivo); }
 /** La velocidad de un trozo o una toma (1 la normal), lo que dura en el montaje y el segundo del original que toca en el instante
  * `t` de la Línea. Sus `entrada_s` y `salida_s` son siempre segundos del original. Como velocidad.py. */
@@ -2012,6 +2015,7 @@ const L = { pila: { hay_deshacer: undefined, hay_rehacer: false }, datos: null, 
             pistas: { v1: { oculta: false }, a1: { silencio: false }, a2: { silencio: false } },   // solo la vista previa (nunca el render)
             marcas: { a: null, b: null },    // entrada y salida sobre la regla (s; siempre a < b); solo la vista previa
             bucle: false,                    // 🔁: al llegar a la marca de salida, vuelve a la de entrada (único mecanismo de bucle de la Línea)
+            pintado: 0, PINTAR_MS: 28,       // cuándo se pintó por última vez y cada cuánto, como poco, sonando (ver sobraPintar)
             tPrev: null,                     // el instante del fotograma anterior al reproducir (para detectar que se cruza la salida)
             medidor: { musica: NaN, voz: NaN },              // lo último escrito en el medidor (solo se toca el DOM al cambiar)
             efNegro: 0, veloListo: false,                    // el negro puesto en el velo del fundido y si tiene `will-change`
@@ -3325,8 +3329,18 @@ function armarCambio(c) {
   c.limpiar = () => { v.removeEventListener("timeupdate", avanzo); v.removeEventListener("playing", suena); };
 }
 
-function pintarLinea() {
-  const t = tiempoLinea();
+/** Si este repintado se puede saltar: sonando y lejos de un corte, con uno de cada dos basta (el vídeo va a 25 o 30 por segundo) y la
+ * página gasta mucho menos. En una foto, cerca del corte, con un cambio de clip a medias o tras un salto no se salta ninguno. */
+function sobraPintar(ahora, t) {
+  return L.jugando && !L.bucle && !L.forzar && !L.cambio && !L.adelanto && !L.relevo && !L.espera && !L.arranque && ahora - L.pintado < L.PINTAR_MS
+    && !!L.xDelante && L.xDelante.tipo !== "foto" && t >= L.xDelante.ini && t < L.xDelante.fin - 0.05;
+}
+
+/** `marca`: la que da requestAnimationFrame; quien la llama a mano la quiere pintada ya. */
+function pintarLinea(marca) {
+  const t = tiempoLinea(), llega = performance.now();
+  if (typeof marca === "number" && sobraPintar(llega, t)) { cancelAnimationFrame(L.raf); L.raf = requestAnimationFrame(pintarLinea); return; }
+  L.pintado = llega;
   // el bucle (único): al cruzar la marca de salida, vuelve a la de entrada con el mismo salto que cualquier otro (también si es
   // un scrub del usuario más allá de la salida: con 🔁 activo, el cabezal no pasa de la marca de salida)
   if (L.jugando && L.bucle && hayMarcas() && L.tPrev !== null && L.tPrev < L.marcas.b && t >= L.marcas.b) { L.tPrev = null; buscarLinea(L.marcas.a); return; }

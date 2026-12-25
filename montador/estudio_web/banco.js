@@ -80,6 +80,7 @@ function bancoParametros(busqueda, entorno) {
     calidad: q.get("calidad") === "ligera" ? "ligera" : "normal",
     calentamiento_s: num("calentamiento", BANCO_CALENTAMIENTO_S),
     max_s: num("max", 0),
+    pintar_ms: q.has("pintar") ? num("pintar", 0) : null,          // para comparar: 0 repinta la Línea en todos los fotogramas de la pantalla
   };
 }
 
@@ -392,6 +393,7 @@ async function bancoMedirNivel(seg, nivel_n, total_n) {
 
 async function bancoArrancar(par) {
   BANCO.par = par;
+  if (par.pintar_ms !== null) L.PINTAR_MS = par.pintar_ms;
   bancoMensaje("Banco de fluidez: esperando a la página…");
   // la página de siempre acaba de arrancar (iniciar() es asíncrona): espera a que haya proyecto y pestaña
   const listo = await bancoEsperarHasta(() => typeof st !== "undefined" && st.proyecto && st.pestana, 60000, 200);
