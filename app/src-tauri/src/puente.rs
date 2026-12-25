@@ -139,6 +139,13 @@ impl Puente {
         }
     }
 
+    /// Arranca ya el motor del proyecto abierto, sin esperar a que la página lo pida. Si falla, lo dirá la primera llamada.
+    pub async fn precalentar(&self) {
+        if self.proyecto().is_some() {
+            let _ = self.motor(None).await;
+        }
+    }
+
     /// Una llamada de la página, con la generación que leyó al cargar. Sin generación o con otra: 409.
     pub async fn llamar(&self, op: &str, args: Value, generacion: Option<u64>) -> (u16, Value) {
         self.llamar_con(op, args, Some(generacion.unwrap_or(0))).await

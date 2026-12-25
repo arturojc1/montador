@@ -48,6 +48,7 @@ la transcripción incluyen silencios y el autor decide dónde cortar).
 
 El tramo de cada segmento sale de estudio/musica.json (ver `tramo_del_segmento`).
 """
+import functools
 import json
 import math
 import os
@@ -184,18 +185,25 @@ def _t(tramo, c):
     return p[ult] + (k - ult) * (p[ult] - p[0]) / ult
 
 
+@functools.lru_cache(maxsize=64)
+def _extremos(pulsos, tc):
+    """([lo menos], [lo más]) que duran 0, 1, 2… compases seguidos en algún punto de la rejilla `pulsos`. Se pregunta cientos de veces por
+    edición y siempre por las mismas rejillas."""
+    c = pulsos[:(len(pulsos) - 1) // tc * tc + 1:tc]
+    difs = [[b - a for a, b in zip(c, c[n:])] for n in range(len(c))]
+    return [min(d) for d in difs], [max(d) for d in difs]
+
+
 def _min_tramo(tramo, n):
     """Lo menos que duran n compases seguidos en algún punto del tramo (la rejilla no es regular)."""
-    N = _compases(tramo)
-    if n > N: return float("inf")
-    return min(_t(tramo, k + n) - _t(tramo, k) for k in range(N - n + 1))
+    if n > _compases(tramo): return float("inf")
+    return _extremos(tuple(tramo["pulsos"]), _tc(tramo))[0][n]
 
 
 def _max_tramo(tramo, n):
     """Lo más que duran n compases seguidos en algún punto del tramo."""
-    N = _compases(tramo)
-    if n > N: return float("inf")
-    return max(_t(tramo, k + n) - _t(tramo, k) for k in range(N - n + 1))
+    if n > _compases(tramo): return float("inf")
+    return _extremos(tuple(tramo["pulsos"]), _tc(tramo))[1][n]
 
 
 def _compas_medio(tramo):
@@ -210,8 +218,8 @@ def _min_final_compases(tramo):
 
 def _n_compases(largo, tramo):
     """Compases enteros que caben en `largo` s en algún punto de la rejilla."""
-    n = 0
-    while n < _compases(tramo) and _min_tramo(tramo, n + 1) <= largo + EPS: n += 1
+    n, N, menos = 0, _compases(tramo), _extremos(tuple(tramo["pulsos"]), _tc(tramo))[0]
+    while n < N and menos[n + 1] <= largo + EPS: n += 1
     return n
 
 

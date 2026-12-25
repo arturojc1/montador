@@ -2397,6 +2397,10 @@ ctx.fichero = fichero; ctx.lienzo = lienzo; ctx.sc = sc; ctx.dibujos = dibujos;
   ctx.cv2 = lienzo(200);
   run(`dibujarOndaLinea(cv2, s)`);
   res.con_picos = { rects: ctx.cv2.rects.map(r => ({ x: r.x, w: r.w, h: r.h, alfa: r.alfa })), ancho: ctx.cv2.style.width, izq: ctx.cv2.style.left };
+  // lo mismo otra vez no se dibuja; con otro volumen, sí
+  const n2 = ctx.cv2.rects.length; run(`dibujarOndaLinea(cv2, s)`); res.otra_vez = ctx.cv2.rects.length - n2;
+  run(`s.musica.puntos = [[0, -6], [10, -6]]; dibujarOndaLinea(cv2, s)`); res.otro_volumen = ctx.cv2.rects.length > n2;
+  run(`delete s.musica.puntos`);
   // a mucho zoom: 20 s de tramo a 600 px/s -> 12000 px de bloque, ventana de 400 px: el canvas es solo lo visible
   ctx.s2 = { inicio_s: 0, apertura_s: 0, musica: { audio: "audio/c.mp3", desde_s: 0, duracion_s: 10, energia: [], compases: [] } };
   run(`L.pps = 600`);
@@ -2453,6 +2457,7 @@ class TestOndaConPicos(unittest.TestCase):
         self.assertTrue(self.res["sin_picos"]["rects"])                         # los rectángulos de energía de siempre
 
     def test_con_picos_columnas_de_1_px(self):
+        self.assertEqual((self.res["otra_vez"], self.res["otro_volumen"]), (0, True))
         c = self.res["con_picos"]
         rs = [r for r in c["rects"] if r["alfa"] == 0.75]
         self.assertGreater(len(rs), 150)
@@ -4524,6 +4529,14 @@ const menu = async (clave, x, y = 10) => {
   res.banda_foto = fb.every(b => b.children.some(c => c.className === "tl-banda-foto"));
   res.banda_video = vb.some(b => b.children.some(c => c.className === "tl-banda-foto"));
   res.lienzo_foto = fb.every(b => b.children.some(c => c.tag === "canvas"));
+  // repintar la pista sin que cambien aprovecha los dibujos; con otro giro se vuelve a dibujar solo esa
+  const lienzosF = () => run(`MINIS_FOTO.map(m => m.cv)`);
+  const antesF = lienzosF(); dibujos.drawImage = 0;
+  run(`pintarPista()`); fotograma(); await pausa();
+  res.repintada = [dibujos.drawImage, lienzosF().every((c, k) => c === antesF[k]), run(`MINIS_FOTO.every(m => m.cv.parentNode === undefined || !!m.cv.parentNode)`)];
+  run(`L.items.find(x => x.tipo === "foto").foto.giro = 180; pintarPista()`); fotograma(); await pausa();
+  res.girada = dibujos.drawImage;
+  run(`L.items.find(x => x.tipo === "foto").foto.giro = 0; pintarPista()`); fotograma(); await pausa();
   // a zoom grande, las que quedan fuera de la vista no se cargan ni se pintan
   imagenes.length = 0; dibujos.drawImage = 0; run(`IMGS_FOTO.clear()`);
   els["#tl-scroll"].clientWidth = 300;
@@ -4620,6 +4633,8 @@ class TestFotosEnLinea(unittest.TestCase):
         self.assertTrue(r["lienzo_foto"])
         self.assertEqual(sorted(r["imagenes"]), [f"/vistas/mini/i{k}.jpg" for k in range(4)])   # miniaturas, una por foto
         self.assertEqual(r["dibujadas"], 4)
+        self.assertEqual(r["repintada"], [0, True, True])
+        self.assertEqual(r["girada"], 1)
         self.assertIn(1.571, r["giros"])                                                    # la girada 90° se rota
         self.assertEqual((r["fuera_imagenes"], r["fuera_dibujos"]), (0, 0))                 # fuera de la vista, ni se carga
         self.assertEqual(r["visibles_imagenes"], 3)                                         # solo las que entran al desplazarse (la 4.ª no)

@@ -21,7 +21,7 @@ import subprocess
 import sys
 import tempfile
 
-from . import audio, color, elecciones, encadenado, encuadre, fluida, mezcla as mod_mezcla, narracion, optica, recuadro, revelado, titulos, velocidad, volumen
+from . import audio, color, elecciones, encadenado, encuadre, fluida, medidas, mezcla as mod_mezcla, narracion, optica, recuadro, revelado, titulos, velocidad, volumen
 
 FPS = 25
 DUCK_DB = -14.0
@@ -293,6 +293,23 @@ def medir_sonido(ruta):
 _SONORIDAD = {}
 
 
+def _medir_lufs(ruta, inicio_s, dur_s, filtros):
+    err = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-ss", f"{max(inicio_s, 0):.3f}",
+                          "-t", f"{max(dur_s, 0.1):.3f}", "-i", ruta, "-vn", "-af", ",".join([*filtros, "ebur128"]), "-f", "null", "-"],
+                         capture_output=True, text=True, stdin=subprocess.DEVNULL).stderr
+    valor = None
+    resumen = err.split("Summary:")[-1] if "Summary:" in err else ""
+    for ln in resumen.splitlines():
+        ln = ln.strip()
+        if ln.startswith("I:"):
+            try:
+                valor = float(ln.split()[1])
+            except (IndexError, ValueError):
+                valor = None
+            break
+    return valor if valor is not None and valor > -70 else None
+
+
 def sonoridad_lufs(ruta, inicio_s, dur_s, filtros=()):
     """Sonoridad integrada (LUFS, EBU R128) del audio de `ruta` entre inicio_s e inicio_s + dur_s; None si no hay
     audio o es silencio. Con `filtros` (la corrección de sonido de la toma) se mide como suena después de ellos. Se guarda en
@@ -303,20 +320,7 @@ def sonoridad_lufs(ruta, inicio_s, dur_s, filtros=()):
         return None
     clave = (ruta, st.st_size, st.st_mtime_ns, round(inicio_s, 3), round(dur_s, 3), tuple(filtros))
     if clave not in _SONORIDAD:
-        err = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-ss", f"{max(inicio_s, 0):.3f}",
-                              "-t", f"{max(dur_s, 0.1):.3f}", "-i", ruta, "-vn", "-af", ",".join([*filtros, "ebur128"]), "-f", "null", "-"],
-                             capture_output=True, text=True, stdin=subprocess.DEVNULL).stderr
-        valor = None
-        resumen = err.split("Summary:")[-1] if "Summary:" in err else ""
-        for ln in resumen.splitlines():
-            ln = ln.strip()
-            if ln.startswith("I:"):
-                try:
-                    valor = float(ln.split()[1])
-                except (IndexError, ValueError):
-                    valor = None
-                break
-        _SONORIDAD[clave] = valor if valor is not None and valor > -70 else None
+        _SONORIDAD[clave] = medidas.recordar(["sonoridad", *clave[3:]], ruta, lambda: _medir_lufs(ruta, inicio_s, dur_s, filtros))
     return _SONORIDAD[clave]
 
 

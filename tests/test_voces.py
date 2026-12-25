@@ -390,6 +390,23 @@ class TestTranscribir(unittest.TestCase):
 
 class TestTrozosDeAudio(unittest.TestCase):
     """Lo que transcribe.py calcula sin el modelo."""
+    def test_con_la_tarjeta_ocupada_sigue_con_el_procesador(self):
+        import numpy as np
+        for error, sigue in (("CUDA error: CUBLAS_STATUS_ALLOC_FAILED when calling `cublasCreate(handle)`", True), ("CUDA out of memory. Tried to…", True), ("otra cosa", False)):
+            t = transcribe.Transcribe.__new__(transcribe.Transcribe)
+            t.donde = "cuda"
+
+            def una(trozo, idioma):
+                if t.donde == "cuda":
+                    raise RuntimeError(error)
+                return [{"timestamp": (0, 1), "text": " hola", "prob": 0.9}]
+            with mock.patch.object(t, "_una", una, create=True), mock.patch.object(t, "_al_procesador", lambda: setattr(t, "donde", "cpu"), create=True), \
+                    mock.patch.object(transcribe, "leer_audio", lambda r: np.ones(transcribe.HZ, dtype=np.float32)):
+                if sigue:
+                    self.assertEqual([m["palabra"] for m in t.transcribir("x", "es")], ["hola"])
+                else:
+                    self.assertRaises(RuntimeError, t.transcribir, "x", "es")
+
 
     def test_ventanas_cortan_en_el_silencio(self):
         import numpy as np

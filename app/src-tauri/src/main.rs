@@ -384,6 +384,9 @@ fn fijar_proyecto(app: &AppHandle, m: PathBuf) {
     let est = estado(app);
     est.puente.cambiar(Cambio::Proyecto(m.clone()));
     est.medios.fijar(Some(m.clone()));
+    // el motor arranca mientras se prepara la ventana o se recarga la página
+    let puente = est.puente.clone();
+    tauri::async_runtime::spawn(async move { puente.precalentar().await });
     {
         let mut a = est.ajustes.lock().unwrap();
         ajustes::anotar_reciente(&mut a, &m);

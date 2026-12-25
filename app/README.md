@@ -156,7 +156,8 @@ al analizar la música o al abrir la Línea; si falta, la Línea dibuja la energ
 
 ## Motor: `src/motor.rs`
 
-- La primera llamada a `invoke("api", {op, args})` lanza `<montador>/bin/montador rpc --proyecto <montaje>` y
+- Al abrir un proyecto se lanza `<montador>/bin/montador rpc --proyecto <montaje>` a la vez que se prepara la ventana (`Puente::precalentar`);
+  si no, lo hace la primera llamada a `invoke("api", {op, args})`, que
   espera su `{"listo": true}` 15 s como mucho; el comando devuelve siempre `{estado, cuerpo}`.
 - Las respuestas se emparejan por `id` (el motor contesta en paralelo y fuera de orden).
 - Si el motor muere, lo pendiente recibe 503 «el motor se ha reiniciado: vuelve a intentarlo» y la llamada

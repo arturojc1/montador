@@ -102,3 +102,16 @@ fn editar_y_deshacer_cuentan_como_escrituras_propias() {
         assert!(OPS_QUE_ESCRIBEN.contains(&op), "{op} debe estar en OPS_QUE_ESCRIBEN");
     }
 }
+
+#[tokio::test]
+async fn el_motor_se_adelanta_y_no_arranca_otro_al_llegar_la_pagina() {
+    let d = temporal("precalentar");
+    let p = Arc::new(Puente::new(montador_falso(&d)));
+    p.precalentar().await; // sin proyecto no hay nada que arrancar, y no se queda el fallo
+    let g = cambiar(&p, Cambio::Proyecto(d.join("A/montaje"))).await;
+    p.precalentar().await;
+    assert_eq!(arranques(&d), 1);
+    let (estado, cuerpo) = p.llamar("eco", json!({}), Some(g)).await;
+    assert_eq!((estado, &cuerpo["proyecto"]), (200, &json!(d.join("A/montaje"))));
+    assert_eq!(arranques(&d), 1);
+}

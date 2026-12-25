@@ -394,39 +394,53 @@ function difuminar(v, w, h, sigma) {
 /** La imagen `m` en pequeño, con `lineas` líneas en lo que se ve: {w, h, v: un plano por cada función de `que`(r, g, b)}, de 0 a 1. */
 function enPequeno(px, ancho, m, lineas, que) {
   const h = Math.round(lineas / vistoDe(m)[1] / 2) * 2, w = Math.max(Math.round(m.w * h / m.h / 2) * 2, 2), v = que.map(() => new Float32Array(w * h));
-  // cada punto es la media de los que tapa, contando los del borde por la parte que entra
-  const tramos = (n, de) => Array.from({ length: n }, (_, i) => {
-    const a = i * de / n, b = (i + 1) * de / n, r = [];
-    for (let k = Math.floor(a); k < Math.min(Math.ceil(b - 1e-9), de); k++) r.push([k, (Math.min(b, k + 1) - Math.max(a, k)) / (b - a)]);
-    return r;
-  });
-  const xs = tramos(w, m.w), ys = tramos(h, m.h);
-  for (let y = 0, p = 0; y < h; y++) for (let x = 0; x < w; x++, p++) {
-    let r = 0, g = 0, b = 0;
-    for (const [j, pj] of ys[y]) for (const [i, pi] of xs[x]) {
-      const o = ((j + m.y) * ancho + i + m.x) * 4, k = pj * pi / 255;
-      r += px[o] * k; g += px[o + 1] * k; b += px[o + 2] * k;
+  // cada punto es la media de los que tapa, contando los del borde por la parte que entra: primero a lo ancho y luego a lo alto
+  const xs = tramosDe(w, m.w), ys = tramosDe(h, m.h), fila = new Float64Array(w * 3), suma = new Float64Array(w * 3);
+  let hecha = -1;
+  for (let y = 0; y < h; y++) {
+    suma.fill(0);
+    for (let n = ys.desde[y]; n < ys.desde[y + 1]; n++) {
+      const j = ys.sitio[n], pj = ys.peso[n];
+      if (j !== hecha) {                                     // la de la frontera vale para las dos
+        const o = ((j + m.y) * ancho + m.x) * 4;
+        for (let x = 0, f = 0; x < w; x++, f += 3) {
+          let r = 0, g = 0, b = 0;
+          for (let q = xs.desde[x]; q < xs.desde[x + 1]; q++) { const i = o + xs.sitio[q] * 4, k = xs.peso[q]; r += px[i] * k; g += px[i + 1] * k; b += px[i + 2] * k; }
+          fila[f] = r; fila[f + 1] = g; fila[f + 2] = b;
+        }
+        hecha = j;
+      }
+      for (let f = 0; f < suma.length; f++) suma[f] += fila[f] * pj;
     }
-    que.forEach((f, q) => { v[q][p] = f(r, g, b); });
+    for (let x = 0, p = y * w, f = 0; x < w; x++, p++, f += 3) for (let q = 0; q < v.length; q++) v[q][p] = que[q](suma[f] / 255, suma[f + 1] / 255, suma[f + 2] / 255);
   }
   return { w, h, v };
 }
 
+/** Los puntos de una fila de `de` que tapa cada uno de los `n` en que se reduce, y cuánto pesa cada uno: los del i-ésimo van de `desde[i]` a `desde[i + 1]`. */
+function tramosDe(n, de) {
+  const desde = new Int32Array(n + 1), sitio = [], peso = [];
+  for (let i = 0; i < n; i++) {
+    const a = i * de / n, b = (i + 1) * de / n;
+    for (let k = Math.floor(a); k < Math.min(Math.ceil(b - 1e-9), de); k++) { sitio.push(k); peso.push((Math.min(b, k + 1) - Math.max(a, k)) / (b - a)); }
+    desde[i + 1] = sitio.length;
+  }
+  return { desde, sitio: Int32Array.from(sitio), peso: Float64Array.from(peso) };
+}
+
 /** Recorre la imagen `m` dando a `hacer(i, vs)` el sitio de cada punto en `px` y lo que vale ahí cada plano de `c` (ver enPequeno), sin escalones. */
 function conAmpliada(c, ancho, m, hacer) {
-  const vs = new Float32Array(c.v.length), n = c.v.length, X = [];
+  const n = c.v.length, vs = new Float32Array(n), X = new Int32Array(m.w), S = new Float64Array(m.w), filas = c.v.map(() => new Float64Array(c.w));
   for (let x = 0; x < m.w; x++) {
-    const u = Math.min(Math.max((x + 0.5) * c.w / m.w - 0.5, 0), c.w - 1), a = Math.min(Math.floor(u), c.w - 2);
-    X.push([a, u - a]);
+    const u = Math.min(Math.max((x + 0.5) * c.w / m.w - 0.5, 0), c.w - 1);
+    X[x] = Math.min(Math.floor(u), c.w - 2); S[x] = u - X[x];
   }
   for (let y = 0; y < m.h; y++) {
     const u = Math.min(Math.max((y + 0.5) * c.h / m.h - 0.5, 0), c.h - 1), b = Math.min(Math.floor(u), c.h - 2), t = u - b, o = b * c.w;
+    for (let q = 0; q < n; q++) { const v = c.v[q], f = filas[q]; for (let k = 0; k < c.w; k++) f[k] = v[o + k] + (v[o + c.w + k] - v[o + k]) * t; }
     for (let x = 0, i = ((y + m.y) * ancho + m.x) * 4; x < m.w; x++, i += 4) {
-      const a = o + X[x][0], s = X[x][1];
-      for (let q = 0; q < n; q++) {
-        const v = c.v[q], p = v[a] + (v[a + 1] - v[a]) * s, r = v[a + c.w] + (v[a + c.w + 1] - v[a + c.w]) * s;
-        vs[q] = p + (r - p) * t;
-      }
+      const a = X[x], s = S[x];
+      for (let q = 0; q < n; q++) { const f = filas[q]; vs[q] = f[a] + (f[a + 1] - f[a]) * s; }
       hacer(i, vs);
     }
   }
@@ -446,14 +460,14 @@ function aplicarAlrededor(clave, valor, px, ancho, m) {
     c.v[0] = e.map(x => 1 - quita * k * Math.min(x, techo));
     const sube = new Uint8ClampedArray(1024);
     for (let i = 0; i < 1024; i++) sube[i] = 255 * Math.pow(i / 1023, 1 - luz * k);
-    conAmpliada(c, ancho, m, (i, [t]) => { for (let q = 0; q < 3; q++) px[i + q] = sube[Math.max(1023 - (255 - px[i + q]) * 1023 / 255 / t, 0) | 0]; });
+    conAmpliada(c, ancho, m, (i, vs) => { const e = 1023 / 255 / vs[0]; for (let q = 0; q < 3; q++) px[i + q] = sube[Math.max(1023 - (255 - px[i + q]) * e, 0) | 0]; });
     return;
   }
   if (clave === "claridad") {
     const luma = (r, g, b) => LR * r + LG * g + LB * b, c = enPequeno(px, ancho, m, COLOR.LINEAS_LUZ, [luma]);
     difuminar(c.v[0], c.w, c.h, COLOR.RADIOS.claridad);
-    conAmpliada(c, ancho, m, (i, [y]) => {
-      const d = luma(px[i], px[i + 1], px[i + 2]) / 255 - y, s = d / (1 + Math.abs(d) / COLOR.CLARIDAD_SUAVE) * k * 255;
+    conAmpliada(c, ancho, m, (i, vs) => {
+      const d = luma(px[i], px[i + 1], px[i + 2]) / 255 - vs[0], s = d / (1 + Math.abs(d) / COLOR.CLARIDAD_SUAVE) * k * 255;
       px[i] += s; px[i + 1] += s; px[i + 2] += s;
     });
     return;

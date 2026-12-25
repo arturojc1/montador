@@ -11,6 +11,7 @@ const COR = {
   foto: null,                                        // {id, px: ImageData} el fotograma sin corregir que se está ajustando
   pidiendo: null, espera: 0, visto: null,            // id en vuelo · temporizador · {x, t, id} lo último que se pintó en pausa
   tabla: { clave: null, t: null }, tablaMontaje: { clave: null, t: null },        // la del clip y la de todo el montaje
+  hecho: { clave: null, px: null },                  // la última imagen corregida: elegir otro clip o recargar la Línea no la recalcula
   recta: { id: null, px: null },                     // el fotograma de `foto` con el gran angular ya enderezado
   luts: null, pidiendoLut: new Set(),                // los nombres de las LUT que se pueden usar (null: sin pedir) · las que están en camino
   aspectos: null, guardando: null,                   // {nombre: corrección} guardadas por el usuario (null: sin pedir) · {nombre, existe} mientras se pone nombre a una
@@ -192,8 +193,18 @@ function corTransforma(x, t) {
   return x.tipo === "foto" ? transformFoto(x, t, ef, true) : transformVideo(x, ef);
 }
 
-/** El fotograma `ent` con la corrección del elemento a la vista: gran angular, color y viñeta, solo donde hay imagen. */
+/** El fotograma `ent` con la corrección del elemento a la vista; el mismo de antes si no ha cambiado nada de lo que decide cómo se ve. */
 function corCorregido(ent, v) {
+  const d = insDe(v.x), mont = corMontaje(v.x);
+  if (corVerDe(v.x) || (typeof zonViendo === "function" && zonViendo(v.x))) return corCorregir(ent, v);
+  const lut = c => !!(c && c.lut && COLOR.LUTS[c.lut]);
+  const clave = JSON.stringify([v.id, v.x.tipo, d.aspecto, d.color, mont, d.optica && d.optica.lente, lut(d.color), lut(mont)]);
+  if (COR.hecho.clave !== clave || COR.hecho.ent !== ent) COR.hecho = { clave, ent, px: corCorregir(ent, v) };
+  return COR.hecho.px;
+}
+
+/** Calcula ese fotograma: gran angular, color y viñeta, solo donde hay imagen. */
+function corCorregir(ent, v) {
   const d = insDe(v.x), col = d.color || {}, mont = corVerDe(v.x) ? {} : corMontaje(v.x) || {}, lente = (d.optica && d.optica.lente) || 0, ver = corVerDe(v.x);
   const zonas = typeof zonAplicar === "function" && !ver && (!!col.zonas || zonViendo(v.x));
   if (!tieneColor(col) && !tieneColor(mont) && !lente && !col.vineta && !mont.vineta && !ver && !zonas && !corMiraAlrededor(col)) return ent;
