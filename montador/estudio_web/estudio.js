@@ -1841,7 +1841,7 @@ function tarjetaFoto(nombre, i, caben) {
   boton("Antes", "Ponerla antes", () => mover(i, i - 1), esFinal || i === 0, "izquierda");
   boton("Después", "Ponerla después", () => mover(i, i + 1), esFinal || i >= ultimaMovible, "derecha");
   const hueco = document.createElement("span"); hueco.className = "hueco"; botones.append(hueco);
-  if (!esFinal) boton("De cierre", "La que se mantiene al final (~12 s)", () => { P.final = nombre; tocadoFotos(); }, esFinal);
+  if (!esFinal) boton("De cierre", "De cierre: la que se mantiene al final (~12 s)", () => { P.final = nombre; tocadoFotos(); }, false, "bandera");
   boton("Quitar", "Quitarla de las elegidas", () => {
     P.fotos = P.fotos.filter(n => n !== nombre);
     if (P.final === nombre) P.final = null;
@@ -1887,14 +1887,44 @@ function mover(de, a) {
   tocadoFotos();
 }
 
+/** Hace `fn` sin que lo que se está viendo se mueva del sitio: al elegir una foto crecen las elegidas y cambia el alto de la barra, y WebKitGTK no
+ * lo compensa (Chromium sí). */
+function sinSalto(fn) {
+  const libres = $("#fot-libres"), sitio = e => e.getBoundingClientRect().top;
+  if (st.pestana !== "fotos") return fn();
+  const fijo = sitio(libres) < window.innerHeight * 0.7 ? libres : $("#fot-elegidas"), antes = sitio(fijo);
+  fn();
+  const salto = sitio(fijo) - antes;
+  if (Math.abs(salto) >= 1) window.scrollBy(0, salto);
+}
+
+/** Deja en `caja` esas tarjetas y en ese orden, tocando solo las que cambian. */
+function ponerTarjetas(caja, tarjetas) {
+  const quedan = new Set(tarjetas);
+  for (const el of [...caja.children]) if (!quedan.has(el)) el.remove();
+  let sitio = caja.firstElementChild;
+  for (const el of tarjetas) if (el === sitio) sitio = sitio.nextElementSibling; else caja.insertBefore(el, sitio);
+}
+
+/** Las tarjetas se guardan y solo se rehacen las que enseñan algo distinto: con cientos de fotos, rehacerlas todas paraba la pantalla en cada clic. */
 function pintarFotos() {
   if (!P.datos) return;
-  pintarInfoFotos();
-  const caben = pintarContadorFotos();
-  const eleg = $("#fot-elegidas"), libres = $("#fot-libres");
-  eleg.textContent = ""; libres.textContent = "";
-  P.fotos.forEach((n, i) => eleg.append(tarjetaFoto(n, i, caben)));
-  for (const c of P.datos.candidatas) if (!P.fotos.includes(c.archivo)) libres.append(tarjetaFoto(c.archivo, null, caben));
+  if (P.tarjetasDe !== P.datos) { P.tarjetasDe = P.datos; P.tarjetas = new Map(); }
+  const elegidas = new Set(P.fotos);
+  const tarjeta = (n, i, caben) => {
+    const firma = i === null ? `${giroDe(n)}` : [giroDe(n), i, i >= caben, n === P.final, i >= P.fotos.length - 2].join();
+    const clave = `${i === null ? "libre" : "elegida"} ${n}`, t = P.tarjetas.get(clave);
+    if (t && t.firma === firma) return t.el;
+    const el = tarjetaFoto(n, i, caben);
+    P.tarjetas.set(clave, { firma, el });
+    return el;
+  };
+  sinSalto(() => {
+    pintarInfoFotos();
+    const caben = pintarContadorFotos();
+    ponerTarjetas($("#fot-elegidas"), P.fotos.map((n, i) => tarjeta(n, i, caben)));
+    ponerTarjetas($("#fot-libres"), P.datos.candidatas.filter(c => !elegidas.has(c.archivo)).map(c => tarjeta(c.archivo, null, caben)));
+  });
 }
 
 async function guardarFotos() {
@@ -1912,7 +1942,7 @@ async function guardarFotos() {
     if (status === 200) {
       if (P.ediciones === ed) marcarFotos("Guardado", false);
       else marcarFotos("Guardando…", true);
-      lista($("#fot-errores"), []); lista($("#fot-avisos"), d.avisos || []);
+      sinSalto(() => { lista($("#fot-errores"), []); lista($("#fot-avisos"), d.avisos || []); });
     } else {
       const es = errores(d, status);
       marcarFotos(`No guardado: ${es[0] || "corrige los errores"}`, true);

@@ -147,6 +147,7 @@ input[type=checkbox], input[type=radio] { width: 14px; height: 14px; margin: 0; 
 .ico.grabar { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='4.500'/%3E%3C/svg%3E"); }
 .ico.gotero { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9.300 4.200 2.500 2.500M10.500 5.500 12.800 3.200M8.300 5.200l2.500 2.500-5.300 5.300H3v-2.500z'/%3E%3C/svg%3E"); }
 .ico.guardar { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 3h8l2 2v8H3zM5.500 3v3h4.500V3M5.500 13V9.500h5V13'/%3E%3C/svg%3E"); }
+.ico.bandera { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.500 14V2.500h7.500l-2 3 2 3H4.500'/%3E%3C/svg%3E"); }
 .ico.carpeta { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 4h4l1.500 1.800H14V12.500H2z'/%3E%3C/svg%3E"); }
 .ico.varita { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.500 13.500 7-7M11.500 2v3M10 3.500h3M13 8v2.500M11.800 9.200h2.500M6 2.500v2M5 3.500h2'/%3E%3C/svg%3E"); }
 .ico.mas { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 3.500v9M3.500 8h9'/%3E%3C/svg%3E"); }
@@ -357,9 +358,10 @@ input.corto { width: 4.5em; }
   background: var(--tarjeta); border: 1px solid var(--borde); border-radius: var(--radio); padding: 6px; display: flex;
   flex-direction: column; gap: 4px; position: relative;
 }
+#p-fotos .lista { overflow-anchor: none; }        /* la vista la sujeta sinSalto (estudio.js), que vale también en WebKitGTK */
 .foto.elegida { cursor: grab; }
 .foto.libre { cursor: pointer; opacity: .85; }
-.foto.libre:hover { opacity: 1; filter: brightness(1.1); }
+.foto.libre:hover { opacity: 1; background: var(--boton-hover); }
 .foto.arrastrando { opacity: .4; }
 .foto.soltar-antes { box-shadow: -4px 0 0 0 var(--suave); }
 .foto.soltar-despues { box-shadow: 4px 0 0 0 var(--suave); }
