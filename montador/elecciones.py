@@ -34,6 +34,7 @@ y, opcionales (OPCIONALES):
   audio                corrección del sonido propio: {graves_hz, ruido, compresor...} (ver audio.py)
   optica               estabilizar y enderezar el gran angular: {estabilizar, lente} (ver optica.py)
   velocidad, rampa     cámara rápida o lenta, y cómo cambia a lo largo del clip (ver velocidad.py)
+  lenta                "mezcla": a cámara lenta, los fotogramas que faltan son mezcla de los vecinos (sin campo: se inventan, ver fluida.py)
   recuadro             otro vídeo o una foto en pequeño sobre la imagen: {archivo, entrada_s, posicion...} (ver recuadro.py)
   tras                 dónde va, fuera del orden cronológico: "inicio" (abre el segmento) o {archivo, entrada_s} (justo
                        después de ese trozo elegido; se busca el del mismo archivo con la entrada más cercana). Sin él,
@@ -64,7 +65,7 @@ Trozo = dict
 CAMPOS = ("archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen")
 SONIDO = ("volumen_db", "volumen_puntos", "duck_db", "fundido_entrada_s", "fundido_salida_s", "sonido", "nivel_db", "audio")   # el sonido propio del clip
 IMAGEN = ("zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "transicion", "color", "encuadre", "titulo", "narracion", "marcadores")   # zoom, fundidos, color, encuadre, texto, voz en off y marcadores (que no se ven en el vídeo)
-EFECTOS = SONIDO + IMAGEN + ("optica", "velocidad", "rampa", "recuadro")      # solo de los clips: la óptica (estabilizar, gran angular), la velocidad y su rampa, y otra imagen encima
+EFECTOS = SONIDO + IMAGEN + ("optica", "velocidad", "rampa", "lenta", "recuadro")      # solo de los clips: la óptica (estabilizar, gran angular), la velocidad y su rampa, y otra imagen encima
 OPCIONALES = ("comentario", "tras") + EFECTOS
 SONIDOS = ("mudo", "ambiente", "voz")   # qué se oye del clip
 NIVEL_DEFECTO_DB = -12.0   # nivel del sonido «ambiente» (respecto a la música) si el trozo no dice otro
@@ -342,7 +343,7 @@ def _sonido_invalido(t):
     for k in ("fundido_entrada_s", "fundido_salida_s"):
         if k in t and not (_num_finito(t[k]) and 0 <= t[k] <= FUNDIDO_MAX_S):
             return f"{k}: el fundido debe ser un número entre 0 y {FUNDIDO_MAX_S:g} s"
-    return ((mod_velocidad.invalida(t["velocidad"]) if "velocidad" in t else None) or (mod_velocidad.rampa_invalida(t["rampa"]) if "rampa" in t else None) or (mod_audio.invalido(t["audio"]) if "audio" in t else None) or (mod_optica.invalido(t["optica"]) if "optica" in t else None)
+    return ((mod_velocidad.invalida(t["velocidad"]) if "velocidad" in t else None) or (mod_velocidad.rampa_invalida(t["rampa"]) if "rampa" in t else None) or (mod_velocidad.lenta_invalida(t["lenta"]) if "lenta" in t else None) or (mod_audio.invalido(t["audio"]) if "audio" in t else None) or (mod_optica.invalido(t["optica"]) if "optica" in t else None)
             or (mod_recuadro.invalido(t["recuadro"]) if "recuadro" in t else None)
             or _imagen_invalida(t))
 

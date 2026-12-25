@@ -697,7 +697,13 @@ def cmd_trozo_frase(args):
 
 
 def cmd_trozo_velocidad(args):
-    _editar(args, lambda d: edicion.velocidad(d, args.refs, args.a, rango=args.rango))
+    if args.a is None and not args.lenta:
+        raise edicion.ErrorEdicion("velocidad: di cuánta (--a) o cómo se ve la cámara lenta (--lenta)")
+    if args.lenta:
+        refs = args.refs
+        _editar(args, lambda d: edicion.lenta(d, refs, args.lenta) if args.a is None else edicion.lenta(d, [c["ref"] for c in edicion.velocidad(d, refs, args.a, rango=args.rango)["cambios"]] or refs, args.lenta))
+    else:
+        _editar(args, lambda d: edicion.velocidad(d, args.refs, args.a, rango=args.rango))
 
 
 def cmd_trozo_seguir(args):
@@ -1211,8 +1217,9 @@ def construir_parser():
     q.set_defaults(func=cmd_trozo_frase)
     q = comun(st.add_parser("velocidad", help="cámara rápida o lenta"))
     q.add_argument("refs", nargs="+", metavar="REF")
-    q.add_argument("--a", type=float, required=True, metavar="N", help="de 0.25 a 8: 2 es el doble de rápido, 0.5 cámara lenta, 1 lo normal")
+    q.add_argument("--a", type=float, metavar="N", help="de 0.25 a 8: 2 es el doble de rápido, 0.5 cámara lenta, 1 lo normal")
     q.add_argument("--rango", action="store_true", help="conserva el trozo de vídeo y cambia lo que dura el clip (sin esto, dura lo mismo)")
+    q.add_argument("--lenta", choices=("fluida", "mezcla"), help="los fotogramas que faltan a cámara lenta: inventados con el movimiento (lo normal) o mezclando los vecinos")
     q.set_defaults(func=cmd_trozo_velocidad)
     q = comun(st.add_parser("rampa", help="que la velocidad cambie dentro del clip, se pare la imagen o vaya hacia atrás (dura lo mismo)"))
     q.add_argument("refs_y_valor", nargs="+", metavar="REF… FORMA", help=f"los clips y, al final, la forma: {', '.join(velocidad.TODAS)} o ninguna")

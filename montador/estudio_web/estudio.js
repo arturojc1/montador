@@ -9,7 +9,7 @@
 
 const CAMPOS = ["archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen", "comentario", "tras",
   "volumen_db", "volumen_puntos", "duck_db", "fundido_entrada_s", "fundido_salida_s",
-  "sonido", "nivel_db", "zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "transicion", "color", "encuadre", "audio", "optica", "velocidad", "rampa", "recuadro", "titulo", "narracion", "marcadores"];     // lo que guarda el autoguardado de Escenas: lo que no esté aquí se borraría
+  "sonido", "nivel_db", "zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "transicion", "color", "encuadre", "audio", "optica", "velocidad", "rampa", "lenta", "recuadro", "titulo", "narracion", "marcadores"];     // lo que guarda el autoguardado de Escenas: lo que no esté aquí se borraría
 const RETARDO_VISTA = 350;   // ms tras el último cambio antes de pedir /vista
 const EPS = 0.005;
 const MARGEN_2C = 0.05;      // s de holgura al dimensionar n compases (como elecciones.MARGEN_2C)
@@ -708,6 +708,12 @@ function recorrido(r, u) {
   const [signo, n] = RAMPAS[r.forma], k = FUERZA_RAMPA * (r.cantidad == null ? CANTIDAD_RAMPA : r.cantidad) / 100;
   return u + signo * k * Math.sin(n * Math.PI * u) / (n * Math.PI);
 }
+/** True si en algún momento va a cámara lenta: ahí faltan fotogramas (velocidad.falta). */
+function vaLenta(tm) {
+  const r = tm.rampa && RAMPAS[tm.rampa.forma] && RAMPAS[tm.rampa.forma][0] ? FUERZA_RAMPA * (tm.rampa.cantidad == null ? CANTIDAD_RAMPA : tm.rampa.cantidad) / 100 : 0;
+  return velDe(tm) * (1 - r) < 0.98;
+}
+
 /** El segundo del original que de verdad se ve en `t`, con la rampa. `segundoDe` es el de reproducir: la copia ya lleva la rampa puesta. */
 function segundoVisto(x, t) {
   const tm = x.toma, dur = x.fin - x.ini;
@@ -3739,7 +3745,7 @@ function contextoSeleccion() {
     }
     const tm = x.toma;
     return { n: i + 1, ref: refDe(x), sid: base.sid, archivo: tm.archivo,
-             entrada_s: tm.entrada_s, salida_s: tm.salida_s, ...(tm.velocidad ? { velocidad: tm.velocidad } : {}), ...(tm.rampa ? { rampa: tm.rampa } : {}), ...(tm.recuadro ? { recuadro: tm.recuadro } : {}), ...base, voz: !!tm.voz, ancla: tm.ancla || null,
+             entrada_s: tm.entrada_s, salida_s: tm.salida_s, ...(tm.velocidad ? { velocidad: tm.velocidad } : {}), ...(tm.rampa ? { rampa: tm.rampa } : {}), ...(tm.lenta ? { lenta: tm.lenta } : {}), ...(tm.recuadro ? { recuadro: tm.recuadro } : {}), ...base, voz: !!tm.voz, ancla: tm.ancla || null,
              tras: tm.tras || null, descripcion: tm.descripcion || "", ...(tm.titulo ? { titulo: tm.titulo } : {}), ...(tm.narracion ? { narracion: tm.narracion } : {}), ...(tm.marcadores ? { marcadores: tm.marcadores } : {}),
              ...(tm.voz_frases && tm.voz_frases.length ? { frases: tm.voz_frases.map(([, , texto, id]) => ({ id, texto })) } : {}), tipo: "video" };
   });

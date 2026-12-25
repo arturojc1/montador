@@ -48,6 +48,7 @@ function corPeticion(x) {
   if (d.optica) p.optica = d.optica;
   if (d.velocidad) p.velocidad = d.velocidad;
   if (d.rampa) p.rampa = d.rampa;
+  if (d.lenta) p.lenta = d.lenta;
   if (d.recuadro) p.recuadro = d.recuadro;
   if (d.encuadre) p.encuadre = d.encuadre;
   if (d.previo) Object.assign(p, { previo: d.previo, encadenado_s: d.encadenado_s, ...(d.transicion ? { transicion: d.transicion } : {}) });

@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import tempfile
 
+FPS = 25                      # el de los montajes (render.FPS)
 MIN, MAX = 0.25, 8.0
 # (signo, vueltas) de la velocidad a lo largo del clip: 1 + signo·k·cos(vueltas·π·u), que de media es 1
 FORMAS = {"acelera": (-1, 1), "frena": (1, 1), "lento_en_medio": (1, 2), "rapido_en_medio": (-1, 2)}
@@ -95,6 +96,22 @@ def mezcla(v, fps_origen, fps):
     return v < 1 and (fps_origen or fps) * v < fps - 0.5
 
 
+def falta(v, rampa, fps_origen, fps):
+    """True si en algún momento de la toma faltan fotogramas."""
+    r = rampa if rampa and rampa["forma"] in FORMAS else None
+    return mezcla(v * (1 - _fuerza(r)) if r else v, fps_origen, fps)
+
+
+def marca(t):
+    """Lo que distingue a una toma lenta de cómo se hacía antes (mezclando), para no aprovechar lo ya renderizado: {} si no va lenta."""
+    return {"lenta": t.get("lenta", "fluida")} if falta(de(t), t.get("rampa"), None, FPS) else {}
+
+
+def lenta_invalida(x):
+    """Texto del error si `x` no vale para `lenta`, o None. Sin el campo, los fotogramas que faltan se inventan (fluida.py)."""
+    return None if x == "mezcla" else "lenta solo puede ser «mezcla»"
+
+
 def filtros_video(v, fps_origen, fps, rampa=None):
     """(antes, después) de dar tamaño a la imagen: los filtros que la ponen a su velocidad y a `fps`. Mezclar fotogramas cuesta
     mucho en imágenes grandes: va después. `rampa`: ver `_reloj` (las que no cambian la velocidad se hacen aparte)."""
@@ -102,8 +119,7 @@ def filtros_video(v, fps_origen, fps, rampa=None):
         rampa = None
     if v == 1 and not rampa:
         return [f"fps={fps}"], []
-    lento = v * (1 - _fuerza(rampa[0])) if rampa else v
-    if mezcla(lento, fps_origen, fps):
+    if falta(v, rampa and rampa[0], fps_origen, fps):
         return [_reloj(v, rampa)], [f"framerate=fps={fps}:interp_start=0:interp_end=255:scene=100"]
     return [_reloj(v, rampa), f"fps={fps}"], []
 
@@ -134,21 +150,38 @@ def _piezas(forma, entrada, salida, antes, despues, total, fps):
     return res
 
 
-def reordenar(origen, destino, forma, entrada_s, salida_s, antes_s, despues_s, dur_s, hilos=2):
-    """Escribe en `destino` (sin sonido) el trozo `entrada_s`–`salida_s` de `origen` con sus fotogramas en el orden de `forma`, con `antes_s` de
-    más por delante y `despues_s` por detrás. Darle la vuelta guarda los fotogramas en memoria: se hace por partes cortas."""
+def datos(origen):
+    """Del vídeo: {ancho, alto (sin girar), fps, dura, diez (bits), completa (la gama), etiquetas (las opciones de ffmpeg con las de color)}."""
     p = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
                         "stream=width,height,pix_fmt,avg_frame_rate,color_range,color_space,color_transfer,color_primaries,duration", "-of", "default=nw=1", origen],
                        check=True, capture_output=True, text=True).stdout
     x = dict(l.split("=", 1) for l in p.splitlines() if "=" in l)
     num, _, den = x["avg_frame_rate"].partition("/")
-    fps = float(num) / float(den or 1)
-    dur_s = dur_s or float(x.get("duration") or 0) or salida_s
-    diez = "10" in x["pix_fmt"]
-    parte = max(4, min(100, int(MEMORIA / (int(x["width"]) * int(x["height"]) * (3 if diez else 1.5)))))
-    pix = "yuv420p10le" if diez else "yuvj420p" if x.get("color_range") == "pc" else "yuv420p"
-    etiquetas = [v for k, o in (("color_range", "-color_range"), ("color_space", "-colorspace"), ("color_transfer", "-color_trc"), ("color_primaries", "-color_primaries"))
-                 if x.get(k) not in (None, "", "unknown", "reserved") for v in (o, x[k])]
+    return {"ancho": int(x["width"]), "alto": int(x["height"]), "fps": float(num) / float(den or 1), "diez": "10" in x["pix_fmt"], "completa": x.get("color_range") == "pc",
+            "dura": float(x["duration"]) if x.get("duration") not in (None, "", "N/A") else 0,
+            "etiquetas": [v for k, o in (("color_range", "-color_range"), ("color_space", "-colorspace"), ("color_transfer", "-color_trc"), ("color_primaries", "-color_primaries"))
+                          if x.get(k) not in (None, "", "unknown", "reserved") for v in (o, x[k])]}
+
+
+def juntar(nombres, carpeta, destino, fallo):
+    """Une en `destino`, sin recodificar, los vídeos `nombres` de `carpeta`. `fallo`: cómo empieza el error."""
+    lista = os.path.join(carpeta, "lista.txt")
+    with open(lista, "w", encoding="utf-8") as f:
+        f.writelines(f"file '{n}'\n" for n in nombres)
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", lista, "-c", "copy", "-video_track_timescale", "90000", destino],
+                       capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    if r.returncode:
+        raise RuntimeError(f"{fallo}: " + (r.stderr.strip().splitlines() or ["ffmpeg falló"])[-1])
+
+
+def reordenar(origen, destino, forma, entrada_s, salida_s, antes_s, despues_s, dur_s, hilos=2):
+    """Escribe en `destino` (sin sonido) el trozo `entrada_s`–`salida_s` de `origen` con sus fotogramas en el orden de `forma`, con `antes_s` de
+    más por delante y `despues_s` por detrás. Darle la vuelta guarda los fotogramas en memoria: se hace por partes cortas."""
+    x = datos(origen)
+    fps, diez, etiquetas = x["fps"], x["diez"], x["etiquetas"]
+    dur_s = dur_s or x["dura"] or salida_s
+    parte = max(4, min(100, int(MEMORIA / (x["ancho"] * x["alto"] * (3 if diez else 1.5)))))
+    pix = "yuv420p10le" if diez else "yuvj420p" if x["completa"] else "yuv420p"
     carpeta = tempfile.mkdtemp(prefix=".orden_", dir=os.path.dirname(destino) or ".")
     try:
         nombres = []
@@ -164,13 +197,7 @@ def reordenar(origen, destino, forma, entrada_s, salida_s, antes_s, despues_s, d
                                     "-map_metadata", "-1", "-video_track_timescale", "90000", os.path.join(carpeta, nombres[-1])], capture_output=True, text=True, stdin=subprocess.DEVNULL)
                 if r.returncode:
                     raise RuntimeError("no se pudo dar la vuelta al vídeo: " + (r.stderr.strip().splitlines() or ["ffmpeg falló"])[-1])
-        lista = os.path.join(carpeta, "lista.txt")
-        with open(lista, "w", encoding="utf-8") as f:
-            f.writelines(f"file '{n}'\n" for n in nombres)
-        r = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", lista, "-c", "copy", "-video_track_timescale", "90000", destino],
-                           capture_output=True, text=True, stdin=subprocess.DEVNULL)
-        if r.returncode:
-            raise RuntimeError("no se pudo dar la vuelta al vídeo: " + (r.stderr.strip().splitlines() or ["ffmpeg falló"])[-1])
+        juntar(nombres, carpeta, destino, "no se pudo dar la vuelta al vídeo")
     finally:
         shutil.rmtree(carpeta, ignore_errors=True)
 

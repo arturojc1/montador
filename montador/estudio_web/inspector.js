@@ -342,6 +342,16 @@ function insRampa(caja, clips, refs) {
   caja.append(insFila(para ? "Parada" : "Cuánto cambia", r, t));
 }
 
+/** «Cámara lenta»: de dónde salen los fotogramas que faltan. Solo si alguno va lento. */
+function insLenta(caja, clips, refs) {
+  const lentos = clips.filter(x => vaLenta(x.toma));
+  if (!lentos.length) return;
+  const sel = insSelectComun([["fluida", "Fluida"], ["mezcla", "Mezcla"]], insComun(lentos, x => x.toma.lenta || "fluida"),
+    modo => insAplicarSelect([{ accion: "lenta", refs: lentos.map(refDe), modo }], refs));
+  sel.title = "Los fotogramas que faltan al ir despacio. Fluida: se inventan siguiendo el movimiento. Mezcla: se funden los vecinos; para cuando algo se deforme";
+  caja.append(insFila("Cámara lenta", sel));
+}
+
 /** Efectos de los elegidos (clips, fotos o ambos): sonido (solo los clips), zoom y fundidos de imagen. */
 function insEfectos(xs, refs) {
   const caja = ins("div", "ins-grupo");

@@ -27,7 +27,7 @@ import sys
 import tempfile
 import time
 
-from . import a_medida, catalogo, color, elecciones, encuadre, fotos, mezcla, mlt, musica, narracion, proyecto, render, revelado, subtitulos
+from . import a_medida, catalogo, color, elecciones, encuadre, fotos, mezcla, mlt, musica, narracion, proyecto, render, revelado, subtitulos, velocidad
 from .render import FPS
 
 PICO_MAX_DB = -1.0
@@ -288,6 +288,8 @@ def huella(x, alto, hueco_f=0, ventana=None):
         datos["transicion_f"] = hueco_f
     if any(t.get("encuadre") for t in [*datos["edl"].get("tomas", ()), *datos["edl"].get("fotos", ())]):
         datos["recorte"] = 2                              # 2: en posición par (ver encuadre.filtros)
+    if any(velocidad.marca(t) for t in datos["edl"].get("tomas", ())):
+        datos["lenta"] = 1                                # los fotogramas que faltan, inventados (fluida.py)
     if ventana:
         datos["ventana"] = list(ventana)
     if render.formato() != "horizontal":

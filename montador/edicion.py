@@ -908,6 +908,13 @@ def velocidad(d, refs, v, rango=False):
     return _editar(d, refs, mutar)
 
 
+def lenta(d, refs, modo):
+    """De dónde salen los fotogramas que faltan a cámara lenta: "fluida", se inventan con el movimiento (lo normal); "mezcla", se mezclan los vecinos."""
+    if modo not in ("fluida", "mezcla"):
+        raise ErrorEdicion("lenta: fluida o mezcla")
+    return _editar(d, refs, lambda k, t, c, a: {"lenta": "mezcla" if modo == "mezcla" else None})
+
+
 def rampa(d, refs, forma, cantidad=None, en=None):
     """Hace que la velocidad cambie dentro del clip: `forma` es una de velocidad.TODAS o «ninguna»; `cantidad`, de 1 a 100 (None:
     la que tuviera, o velocidad.CANTIDAD). La velocidad media no cambia: el clip dura lo mismo y enseña el mismo trozo de vídeo.
@@ -1000,7 +1007,7 @@ def dividir(d, ref, en_s):
         if not original.get("ancla"):      # un trozo con ancla no entra en el orden por `tras`
             nuevo["tras"] = {"archivo": primera["archivo"], "entrada_s": primera["entrada_s"]}
         for c in ("origen", "volumen_db", "volumen_puntos", "duck_db", "fundido_salida_s", "sonido", "nivel_db", "zoom", "zoom_pct",
-                  "fundido_img_salida_s", "color", "audio", "optica", "velocidad"):
+                  "fundido_img_salida_s", "color", "audio", "optica", "velocidad", "lenta"):
             if c in original:
                 nuevo[c] = original[c]
         if original.get("encuadre") and (e := encuadres()[1]):
@@ -2167,7 +2174,7 @@ def _efectos_visibles(x, foto=False):
             res["zoom_pct"] = x.get("zoom_pct", elecciones.ZOOM_PCT_DEFECTO)
     if x.get("sonido") == "ambiente":
         res["nivel_db"] = x.get("nivel_db", elecciones.NIVEL_DEFECTO_DB)
-    for k in ("fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "transicion", "color", "encuadre", "audio", "optica", "velocidad", "rampa", "recuadro", "titulo", "narracion", "marcadores"):
+    for k in ("fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "transicion", "color", "encuadre", "audio", "optica", "velocidad", "rampa", "lenta", "recuadro", "titulo", "narracion", "marcadores"):
         if x.get(k):
             res[k] = x[k]
     if x.get("volumen_puntos"):

@@ -21,7 +21,7 @@ import subprocess
 import sys
 import tempfile
 
-from . import audio, color, elecciones, encadenado, encuadre, mezcla as mod_mezcla, narracion, optica, recuadro, revelado, titulos, velocidad, volumen
+from . import audio, color, elecciones, encadenado, encuadre, fluida, mezcla as mod_mezcla, narracion, optica, recuadro, revelado, titulos, velocidad, volumen
 
 FPS = 25
 DUCK_DB = -14.0
@@ -788,7 +788,7 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
     hilos = HILOS_TOMA.get(alto, {})
     v, rampa = velocidad.de(c), c.get("rampa")
     a0, corre = c["entrada_s"], rampa                  # el segundo del original que se ve en cada fotograma, para las zonas que siguen a algo
-    segundo = lambda n: a0 + velocidad.recorrido(corre, n / frames) * frames / FPS * v
+    segundo = lambda n, v=v: a0 + velocidad.recorrido(corre, n / frames) * frames / FPS * v
     etalonaje = color.con_recorrido(c.get("color"), segundo, leidos)
     orden = None
     if rampa and rampa["forma"] in velocidad.ORDENES:           # del revés: se prepara el trozo ya en ese orden y se sigue con él
@@ -796,6 +796,20 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
         salida_s = c["entrada_s"] + frames / FPS * v
         velocidad.reordenar(c["ruta"], orden, rampa["forma"], c["entrada_s"], salida_s, antes, (leidos - frames) / FPS * v + optica.MARGEN_S * max(v, 1) + 0.5, None, hilos.get("entrada", 2))
         c, rampa = {**c, "ruta": orden, "entrada_s": antes, "salida_s": antes + salida_s - c["entrada_s"]}, None
+    lenta, borrar = None, [orden] if orden else []
+    if (v < 1 or rampa) and fluida.hace_falta(c, _fps(c["ruta"]), FPS):          # a cámara lenta: se prepara el trozo ya a su velocidad y con los fotogramas que le faltan
+        lenta, tam = destino + ".lenta.mp4", dimensiones(c["ruta"])
+        antes = min(int(c["entrada_s"] / v * FPS), math.ceil((optica.MARGEN_S + optica.PASO_S) * FPS)) if (c.get("optica") or {}).get("estabilizar") else 0
+        borrar.append(lenta)
+        k = min(1, max(W / tam[0], H / tam[1]) * _acercado(c, *tam, W, H))         # no más grande de lo que se va a ver
+        cuando = fluida.instantes(v, rampa, antes, frames, antes + leidos + math.ceil((optica.MARGEN_S + 0.5) * FPS), FPS)
+        try:
+            fluida.hacer(c["ruta"], lenta, [c["entrada_s"] + s for s in cuando], round(tam[0] * k), round(tam[1] * k), hilos.get("entrada", 2))
+        except BaseException:
+            _quitar(borrar)
+            raise
+        c = {**c, "ruta": lenta, "entrada_s": antes / FPS, "salida_s": (antes + frames) / FPS}
+        v, rampa = 1.0, rampa if rampa and rampa["forma"] == velocidad.CONGELA else None
     ruta = c["ruta"]
     w, h = dimensiones(ruta)
     fps_origen = _fps(ruta) if v < 1 or rampa else None
@@ -806,7 +820,7 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
     entrada = [*grafica, *(["-threads", str(hilos["entrada"])] if hilos else []),
                "-ss", f"{c['entrada_s']:.3f}", "-t", f"{(leidos / FPS + 0.5) * v:.3f}", "-i", ruta]
     o = optica.limpio(c.get("optica") or {})
-    trf, desde, borrar = None, 0, []
+    trf, desde = None, 0
     revela = revelado.filtros(ruta, c.get("revelado"), "tv")
     enc, encuadra, (mw, mh, ma) = encuadre.con_recorrido(encuadre.limpio(c.get("encuadre")), lambda n: segundo(min(n, frames)), leidos), None, (W, H, alto)
     if encuadre.otro_formato(W / H):
@@ -849,8 +863,23 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
                 *(["-threads", str(hilos["salida"])] if hilos else []),
                 "-frames:v", str(todos), destino], nombre)
     finally:
-        for f in [*borrar, *([trf] if trf else []), *([orden] if orden else [])]:
+        _quitar([*borrar, *([trf] if trf else [])])
+
+
+def _quitar(ficheros):
+    for f in ficheros:
+        with contextlib.suppress(FileNotFoundError):
             os.unlink(f)
+
+
+def _acercado(c, w, h, W, H):
+    """Cuántas veces más grande que el cuadro hace falta la imagen de w×h de la toma `c` para que su encuadre no pierda detalle."""
+    e = encuadre.limpio(c.get("encuadre"))
+    if encuadre.otro_formato(W / H):
+        e = encuadre.en_formato(e, w / h, W / H)
+    else:
+        e.pop("vertical", None)
+    return encuadre.tamano(e, w / h, W, H, w)[1] if e else 1
 
 
 def _con_recuadro(c, k, frames, W, H, borrar):
@@ -934,7 +963,7 @@ def _firma(t):
     if formato() == "horizontal" and t.get("encuadre"):              # hacia dónde se corta en vertical no cambia nada aquí
         t = {**t, "encuadre": encuadre.apaisado(t["encuadre"])}
     st = [os.stat(r) if os.path.exists(r) else None for r in fuentes_imagen(t)]
-    return [{k: v for k, v in t.items() if k not in SIN_IMAGEN}, [[x.st_size, x.st_mtime_ns] if x else None for x in st]]
+    return [{**{k: v for k, v in t.items() if k not in SIN_IMAGEN}, **velocidad.marca(t)}, [[x.st_size, x.st_mtime_ns] if x else None for x in st]]
 
 
 def _negro(frames, tomas_dir, alto):

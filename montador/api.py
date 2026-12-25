@@ -717,6 +717,9 @@ class Api:
         if not malo and a.get("rampa") is not None:
             malo = mod_velocidad.rampa_invalida(a["rampa"])
             t["rampa"] = a["rampa"]
+        if not malo and a.get("lenta") is not None:
+            malo = mod_velocidad.lenta_invalida(a["lenta"])
+            t["lenta"] = a["lenta"]
         if malo:
             raise ErrorApi(malo)
         try:
@@ -1176,6 +1179,8 @@ class Api:
             r = edicion.encuadre(self.d, refs, cambios=a.get("cambios"), quitar=bool(a.get("quitar")))
         elif accion == "velocidad":
             r = edicion.velocidad(self.d, refs, a.get("v"), rango=bool(a.get("rango")))
+        elif accion == "lenta":
+            r = edicion.lenta(self.d, refs, a.get("modo"))
         elif accion == "rampa":
             r = edicion.rampa(self.d, refs, a.get("forma"), a.get("cantidad"), a.get("en"))
         elif accion == "deslizar":
