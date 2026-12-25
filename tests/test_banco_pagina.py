@@ -229,7 +229,7 @@ if (prueba === "medidor") {
   reloj = 6000; m.armado_({ v: A, desde: 5990 }); reloj = 6050; m.delante(A);
   igual(m.cruces, [{ lat: 60, total: 50 }], "cruce tras reiniciar");
   // el entrante arranca antes del corte, detrás: se cuenta desde el corte, y su imagen ya puesta es un fotograma más
-  m.parar(); m.empezar(); m.fotograma(A, 6100, meta(9), true);
+  m.parar(); m.fotograma(A, 6100, meta(9), true); m.empezar();
   const cc = { v: B, desde: 6060 }; reloj = 6060; m.armado_(cc);
   m.fotograma(B, 6110, meta(1), false); m.fotograma(A, 6120, meta(10), true);
   reloj = 6140; cc.desde = 6138; m.delante(B); m.fotograma(B, 6150, meta(2), true);
