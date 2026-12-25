@@ -1808,6 +1808,11 @@ class TestFinalPerfil(unittest.TestCase):
         self.assertEqual(len(sin), 4)
         self.assertTrue(all(0 < i < 20 for i in sin))
 
+    def test_una_apertura_en_varios_trozos_da_una_sola_miniatura(self):
+        ts = [{"t_segmento_s": t, "ancla": "apertura"} for t in (0.0, 3.0, 9.0, 12.0)] + [{"t_segmento_s": 15.0, "ancla": None}, {"t_segmento_s": 25.0, "ancla": "estribillo"}, {"t_segmento_s": 30.0, "ancla": "final"}]
+        ins = montaje.instantes_miniatura([_pieza_seg("a", "A", 0, 1000)], {"a": {"tomas": ts}}, 25)
+        self.assertEqual(ins, [6.0, 20.0, 27.5, 35.0])           # el trozo más largo de la apertura, la toma más larga, el estribillo y el final
+
     def test_siguiente_version_cuenta_sufijos_y_1080p(self):
         carpeta = os.path.join(self.tmp, "M")
         os.makedirs(os.path.join(carpeta, "T"))

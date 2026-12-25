@@ -856,6 +856,8 @@ def instantes_miniatura(lista, edls, fps=FPS, ventana=None):
             continue
         # el final de la última toma es el del segmento, que incluye `apertura_s` (t_segmento_s ya la lleva sumada)
         ini = render.inicios_frames(tomas, pz["tramo"])[:-1] + [pz["frames"]]
+        # de una apertura en varios trozos cuenta el más largo: si no, se quedaría con todas las miniaturas
+        abre = max((k for k, t in enumerate(tomas) if t.get("ancla") == "apertura"), key=lambda k: ini[k + 1] - ini[k], default=None)
         for k, t in enumerate(tomas):
             c0, c1 = pz["en_f"] + ini[k], pz["en_f"] + ini[k + 1]
             if ventana:
@@ -863,7 +865,7 @@ def instantes_miniatura(lista, edls, fps=FPS, ventana=None):
                 if c1 <= c0:
                     continue
             centro = ((c0 + c1) / 2 - a_f) / fps
-            if t.get("ancla") in anclas:
+            if t.get("ancla") in anclas and (t["ancla"] != "apertura" or k == abre):
                 con_ancla.append((anclas[t["ancla"]], centro))
             if mayor is None or c1 - c0 > mayor[0]:
                 mayor = (c1 - c0, centro)
