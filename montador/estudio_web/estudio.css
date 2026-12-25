@@ -493,7 +493,8 @@ body.arrastrando-panel video, body.arrastrando-panel iframe { pointer-events: no
 .lin-pantalla canvas.lin-color { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; z-index: 2; pointer-events: none; }
 .lin-pantalla canvas.lin-color[hidden] { display: none; }
 /* el título (una imagen transparente) y el subtítulo: encima de la imagen y debajo del velo. En reposo, opacidad 0: nunca se esconden de otra forma */
-.lin-pantalla img.lin-titulo { z-index: 2; opacity: 0; pointer-events: none; }
+/* del tamaño justo del cuadro: lo que se mueve va en partes de él */
+.lin-pantalla img.lin-titulo { --alto: min(100cqh, 56.25cqw); width: calc(var(--alto) * 16 / 9); height: var(--alto); margin: auto; z-index: 2; opacity: 0; pointer-events: none; }
 /* la zona del color que se está colocando: blanco con sombra, para que se vea sobre cualquier imagen */
 .lin-zona { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 4; pointer-events: none; overflow: hidden; }
 .lin-zona path { fill: none; stroke: #fff; stroke-width: 1.5; }

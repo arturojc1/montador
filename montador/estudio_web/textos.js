@@ -2,7 +2,7 @@
 // inspector. Va después de correccion.js y usa los globales de estudio.js e inspector.js.
 //
 // Fluidez: el título es una imagen transparente que dibuja el motor (la misma letra y el mismo sitio que en el montaje) y se pide en
-// pausa, una vez; reproduciendo solo cambia su opacidad. Hay dos: mientras se ve una, la otra ya tiene cargada la del título
+// pausa, una vez; reproduciendo solo cambian su opacidad y su sitio. Hay dos: mientras se ve una, la otra ya tiene cargada la del título
 // siguiente. El subtítulo es texto de la página y solo cambia al cambiar de frase.
 "use strict";
 
@@ -15,6 +15,8 @@ const TXT = {
   ESPERA_MS: 250, MAX_DIBUJOS: 120,
 };
 const TXT_FUNDIDO_S = 0.4, TXT_DURA_MIN = 0.5;                  // como titulos.FUNDIDO_S y titulos.DURA_MIN
+const TXT_ENTRA_S = 0.6, TXT_APARTA = 0.05, TXT_CRECE = 0.06;   // como titulos.ENTRA_S, SUBE, LADO y CRECE
+const TXT_MOVIMIENTOS = [["fundido", "Fundido"], ["sube", "Sube"], ["lado", "Entra de lado"], ["crece", "Crece despacio"], ["corte", "De golpe"]];
 const TXT_POSICION = { grande: "centro", cine: "centro", rotulo: "abajo-izquierda", sencillo: "abajo" };        // como titulos.POSICION
 const TXT_ESTILOS = [["grande", "Grande"], ["cine", "Cine"], ["rotulo", "Rótulo con caja"], ["sencillo", "Sencillo"]];
 const TXT_POSICIONES = [["arriba-izquierda", "Arriba, a la izquierda"], ["arriba", "Arriba"], ["arriba-derecha", "Arriba, a la derecha"],
@@ -46,9 +48,27 @@ function txtVentana(t, dur) {
 function txtOpacidad(t, dur, s, jugando) {
   const [a, b] = txtVentana(t, dur);
   if (s < a - 1e-6 || s > b + 1e-6) return 0;
-  if (!jugando) return 1;
+  if (!jugando || t.movimiento === "corte") return 1;
   const f = Math.min(TXT_FUNDIDO_S, (b - a) / 2);
   return Math.round(limitar(Math.min((s - a) / f, (b - s) / f), 0, 1) * 1000) / 1000;
+}
+
+/** La transformación del título en el segundo `s`: la misma cuenta que titulos.movido. En pausa, el que entra se ve ya en su sitio. */
+function txtMovido(t, dur, s, jugando) {
+  const m = t.movimiento, [a, b] = m ? txtVentana(t, dur) : [0, 0], cifra = n => String(Math.round(n * 1e5) / 1e5);
+  if (m === "crece") return `scale(${cifra(1 + TXT_CRECE * limitar((s - a) / (b - a), 0, 1))})`;
+  if ((m !== "sube" && m !== "lado") || !jugando) return "";
+  const falta = Math.pow(1 - limitar((s - a) / Math.min(TXT_ENTRA_S, (b - a) / 2), 0, 1), 3) * TXT_APARTA * 100;
+  if (!falta) return "";
+  return m === "sube" ? `translateY(${cifra(falta)}%)` : `translateX(${cifra(txtSitio(t).endsWith("derecha") ? falta : -falta)}%)`;
+}
+
+function txtSitio(t) { return t.posicion || TXT_POSICION[t.estilo || "grande"]; }
+
+/** Desde dónde crece: el punto por el que está sujeto, como los márgenes de titulos._FORMATO. */
+function txtOrigen(t) {
+  const p = txtSitio(t), mas = t.estilo === "rotulo" ? 24 : 0, x = (110 + mas) / 19.2, y = (90 + mas) / 10.8;
+  return `${p.endsWith("izquierda") ? x : p.endsWith("derecha") ? 100 - x : 50}% ${p.startsWith("arriba") ? y : p.startsWith("abajo") ? 100 - y : 50}%`;
 }
 
 function txtCapas() { return [$("#lin-titulo-a"), $("#lin-titulo-b")]; }
@@ -76,7 +96,7 @@ function txtPreparar(x) {
     if (typeof libre.decode === "function") libre.decode().catch(() => {});        // lista antes de que le toque
   }
   for (const img of capas) {
-    const v = L.jugando && img.dataset.clave ? "opacity" : "";
+    const v = L.jugando && img.dataset.clave ? "opacity, transform" : "";
     if ((img.style.willChange || "") !== v) img.style.willChange = v;
   }
   return esperando;
@@ -87,7 +107,11 @@ function txtAlPintar(x, t) {
   if (TXT.para !== x || TXT.sonando !== L.jugando) { TXT.para = x; TXT.sonando = L.jugando; TXT.esperando = txtPreparar(x); }
   const tit = txtDe(x), c = tit && txtClave(tit), op = tit ? txtOpacidad(tit, x.fin - x.ini, t - x.ini, L.jugando) : 0;
   for (const img of txtCapas()) {
-    if (c && img.dataset.clave === c) txtPonerOpacidad(img, op);
+    if (c && img.dataset.clave === c) {
+      const mueve = op ? txtMovido(tit, x.fin - x.ini, t - x.ini, L.jugando) : "";
+      if ((img.style.transform || "") !== mueve) { if (mueve) img.style.transformOrigin = txtOrigen(tit); img.style.transform = mueve; }
+      txtPonerOpacidad(img, op);
+    }
     else if (!TXT.esperando) txtPonerOpacidad(img, 0);
   }
   txtSubtitular(x, t);
@@ -232,7 +256,8 @@ function txtAspecto(xs, refs, uno) {
   const filas = [
     sel("Estilo", TXT_ESTILOS, estilo, "estilo", "Grande, para abrir; Cine, en mayúsculas separadas; Rótulo, con una caja detrás; Sencillo, del tamaño de un subtítulo"),
     sel("Sitio", TXT_POSICIONES, x => txtDe(x).posicion || TXT_POSICION[estilo(x)], "posicion", "En qué parte de la imagen va"),
-    sel("Color del texto", colores, x => txtDe(x).color || "#ffffff", "color", "El color de las letras")];
+    sel("Color del texto", colores, x => txtDe(x).color || "#ffffff", "color", "El color de las letras"),
+    sel("Movimiento", TXT_MOVIMIENTOS, x => txtDe(x).movimiento || "fundido", "movimiento", "Cómo aparece el texto. Se ve al reproducir")];
   const rango = (etq, campo, op) => {
     const [r, v] = insRango(`titulo_${campo}`, { ...op, refs, cuerpo: n => txtCuerpos(xs, { [campo]: op.valorDe ? op.valorDe(n) : n }),
       local: n => txtLocal(xs, { [campo]: op.valorDe ? op.valorDe(n) : n }) });

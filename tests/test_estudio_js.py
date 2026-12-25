@@ -5098,7 +5098,7 @@ const A = "d1/A.mp4@20.0", B = "d1/B.mp4@20.0", C = "d1/C.mp4@20.0";
   const va_ = rango("Volumen"); res.ef_amb_vol = va_.value; va_.value = "-9"; va_.oy.input(); await disparar();
   res.ef_amb_varios = { editar: editar(), ambiente: run(`L.items[0].toma.volumen_db`) };
   // la apertura: quitar los silencios, desde la pausa que se elija
-  await cargarEf({ voz: true, ancla: "apertura" }); sel("d1#0");
+  await cargarEf({ voz: true, ancla: "apertura" }); sel("d1#0"); fetches.length = 0;
   { const [, elige, quita] = fila("Silencios").children;
     elige.value = "1.2"; elige.oy.change(); quita.oy.click(); await pausa();
     res.silencios = editar(); }
@@ -5286,7 +5286,7 @@ class TestInspector(unittest.TestCase):
         self.assertEqual(r["ef_amb_varios"], {"editar": [{"accion": "volumen", "refs": ["d1/C.mp4@20.0"], "db": -9}], "ambiente": -30})
 
     def test_quitar_los_silencios_solo_en_la_apertura(self):
-        self.assertEqual(self.r["silencios"], [{"accion": "silencios", "refs": ["d1/C.mp4@20.0"], "pausa_s": 1.2}])
+        self.assertEqual(self.r["silencios"], [{"accion": "silencios", "refs": ["d1/A.mp4@20.0"], "pausa_s": 1.2}])
         self.assertFalse(self.r["silencios_musica"])
 
     def test_la_apertura_suena_entera_y_no_se_elige_su_sonido(self):

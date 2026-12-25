@@ -18,11 +18,16 @@ ESTILOS = ("grande", "cine", "rotulo", "sencillo")
 POSICIONES = {"arriba-izquierda": 7, "arriba": 8, "arriba-derecha": 9, "izquierda": 4, "centro": 5, "derecha": 6,
               "abajo-izquierda": 1, "abajo": 2, "abajo-derecha": 3}
 POSICION = {"grande": "centro", "cine": "centro", "rotulo": "abajo-izquierda", "sencillo": "abajo"}     # la de cada estilo si no dice otra
-CAMPOS = ("texto", "estilo", "posicion", "tam", "color", "desde_s", "dura_s")
+MOVIMIENTOS = ("fundido", "sube", "lado", "crece", "corte")         # cómo aparece: el primero, el de siempre
+CAMPOS = ("texto", "estilo", "posicion", "tam", "color", "movimiento", "desde_s", "dura_s")
 MAX_TEXTO, MAX_LINEAS = 200, 4
 TAM_MIN, TAM_MAX = 50, 200          # % del tamaño del estilo
 DURA_MIN = 0.5
 FUNDIDO_S = 0.4                     # aparece y se va
+ENTRA_S = 0.6                       # lo que tarda en llegar a su sitio el que sube o entra de lado
+SUBE, LADO = 0.05, 0.05             # desde cuánto más abajo (en partes del alto) o más a un lado (del ancho)
+CRECE = 0.06                        # cuánto más grande acaba el que crece
+FPS = 25
 FUENTES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "estudio_web", "fuentes")
 ANCHO, ALTO = 1920, 1080            # el cuadro en el que se miden las letras; libass lo lleva a cualquier tamaño
 PNG_ANCHO, PNG_ALTO = 1280, 720     # la imagen de la vista previa
@@ -56,6 +61,8 @@ def invalido(t):
         return f"título: «estilo» debe ser {', '.join(ESTILOS)}"
     if t.get("posicion") is not None and t["posicion"] not in POSICIONES:
         return f"título: «posicion» debe ser {', '.join(POSICIONES)}"
+    if t.get("movimiento") is not None and t["movimiento"] not in MOVIMIENTOS:
+        return f"título: «movimiento» debe ser {', '.join(MOVIMIENTOS)}"
     if "tam" in t and not (_num(t["tam"]) and TAM_MIN <= t["tam"] <= TAM_MAX):
         return f"título: «tam» va de {TAM_MIN} a {TAM_MAX} (%)"
     if "color" in t and not (isinstance(t["color"], str) and _COLOR.match(t["color"])):
@@ -81,6 +88,8 @@ def limpio(t):
         r["tam"] = t["tam"]
     if t.get("color") and t["color"].lower() != "#ffffff":
         r["color"] = t["color"].lower()
+    if t.get("movimiento") and t["movimiento"] != MOVIMIENTOS[0]:
+        r["movimiento"] = t["movimiento"]
     for k in ("desde_s", "dura_s"):
         if t.get(k):
             r[k] = t[k]
@@ -92,6 +101,21 @@ def ventana(t, dur):
     a = max(0.0, min(float(t.get("desde_s") or 0), dur - DURA_MIN))
     b = dur if not t.get("dura_s") else min(dur, a + float(t["dura_s"]))
     return a, b
+
+
+def movido(t, a, b, s):
+    """(x, y, escala) del título `t`, que se ve de `a` a `b`, en el segundo `s`: lo que se aparta de su sitio, en partes del ancho y del alto,
+    y lo grande que está. La página hace la misma cuenta (textos.js)."""
+    m = t.get("movimiento")
+    if m == "crece":
+        return 0.0, 0.0, 1 + CRECE * min(max((s - a) / (b - a), 0), 1)
+    if m not in ("sube", "lado"):
+        return 0.0, 0.0, 1.0
+    falta = (1 - min(max((s - a) / min(ENTRA_S, (b - a) / 2), 0), 1)) ** 3
+    if m == "sube":
+        return 0.0, SUBE * falta, 1.0
+    derecha = POSICIONES[t.get("posicion") or POSICION[t.get("estilo") or "grande"]] % 3 == 0
+    return (LADO if derecha else -LADO) * falta, 0.0, 1.0
 
 
 def _tiempo(s):
@@ -134,26 +158,45 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
 
 
-def _evento(a, b, estilo, texto):
-    return f"Dialogue: 0,{_tiempo(a)},{_tiempo(b)},{estilo},,0,0,0,,{texto}\n"
+def _evento(a, b, estilo, texto, lado=0):
+    return f"Dialogue: 0,{_tiempo(a)},{_tiempo(b)},{estilo},,{lado},{lado},0,,{texto}\n"
 
 
-def _titulo_ass(t, a, b, fundido, encoge=1):
+def _titulo_ass(t, a, b, fundido, formato):
+    ancho, alto, encoge, lado, abajo = _FORMATO[formato][:5]
     estilo = t.get("estilo") or "grande"
     grande, chica, negrita, separa, desenfoque = _ESTILO[estilo]
     k = float(t.get("tam") or 100) / 100 * (encoge if estilo in ("grande", "cine") else 1)          # la letra pequeña ya cabe, y en el móvil se lee peor
     lineas = _lineas(t["texto"])
     if estilo == "cine":
         lineas = [x.upper() for x in lineas]
-    marcas = f"\\an{POSICIONES[t.get('posicion') or POSICION[estilo]]}\\1c{_bgr(t.get('color') or '#ffffff')}"
+    sitio, mueve = POSICIONES[t.get("posicion") or POSICION[estilo]], t.get("movimiento") if fundido else None
+    marcas = f"\\an{sitio}\\1c{_bgr(t.get('color') or '#ffffff')}"
     if desenfoque:
         marcas += f"\\blur{desenfoque * k * 0.35:.1f}"
-    if fundido:
-        f = round(min(FUNDIDO_S, (b - a) / 2) * 1000)
-        marcas += f"\\fad({f},{f})"
-    partes = [f"{{{marcas}\\fs{grande * k:.0f}\\b{negrita}\\fsp{separa * k:.0f}}}{_seguro(lineas[0])}"]
+    partes = [f"\\fs{grande * k:.0f}\\b{negrita}\\fsp{separa * k:.0f}}}{_seguro(lineas[0])}"]
     partes += [f"{{\\fs{chica * k:.0f}\\b0\\fsp{separa * k * 0.5:.0f}}}{_seguro(x)}" for x in lineas[1:]]
-    return _evento(a, b, "caja" if estilo == "rotulo" else "texto", "\\N".join(partes))
+    texto, caja = "\\N".join(partes), "caja" if estilo == "rotulo" else "texto"
+    f = min(FUNDIDO_S, (b - a) / 2)
+    evento = lambda x, y, mas, margen=0: _evento(x, y, caja, f"{{{marcas}{mas}{texto}", margen)
+    if mueve not in ("sube", "lado", "crece"):
+        return evento(a, b, f"\\fad({round(f * 1000)},{round(f * 1000)})" if fundido and mueve != "corte" else "")
+    # libass solo mueve a paso constante: mientras se mueve, un texto por fotograma, cada uno ya en su sitio
+    lado, abajo = (lado + 24, abajo + 24) if caja == "caja" else (lado, abajo)
+    x0, y0 = (ancho - lado, lado, ancho / 2)[sitio % 3], (alto - abajo, alto / 2, abajo)[(sitio - 1) // 3]
+    n, res = math.ceil(a * FPS - 1e-6), ""
+    llega = b if mueve == "crece" else min(b, a + min(ENTRA_S, (b - a) / 2))
+    while n / FPS < llega - 1e-6:
+        s = n / FPS
+        x, y, escala = movido(t, a, b, s)
+        se_ve = min(max(min((s - a) / f, (b - s) / f), 0), 1)
+        # al crecer, los márgenes ceden lo mismo que crece la letra: las líneas se parten siempre por donde al principio
+        margen = round((ancho - (ancho - 2 * lado) * escala) / 2) if escala != 1 else 0
+        tapa = round(255 * (1 - se_ve))
+        res += evento(s, min((n + 1) / FPS, b), f"\\pos({x0 + x * ancho:.2f},{y0 + y * alto:.2f})" + (f"\\fscx{100 * escala:.3f}\\fscy{100 * escala:.3f}" if escala != 1 else "")
+                      + (f"\\fade({tapa},{tapa},{tapa},0,0,0,0)" if tapa else ""), max(margen, 1) if escala != 1 else 0)
+        n += 1
+    return res + (evento(n / FPS, b, f"\\pos({x0:.2f},{y0:.2f})\\fad(0,{round(f * 1000)})") if n / FPS < b - 1e-6 else "")
 
 
 def ass(titulo=None, dur=0.0, subs=(), fundido=True):
@@ -163,7 +206,7 @@ def ass(titulo=None, dur=0.0, subs=(), fundido=True):
     for a, b, texto in subs:
         r += _evento(a, b, "subtitulo", "\\N".join(_seguro(x) for x in _lineas(texto)))
     if titulo:
-        r += _titulo_ass(titulo, *ventana(titulo, dur), fundido, _FORMATO[render.formato()][2])
+        r += _titulo_ass(titulo, *ventana(titulo, dur), fundido, render.formato())
     return r
 
 

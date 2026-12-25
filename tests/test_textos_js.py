@@ -1,6 +1,7 @@
 """textos.js (títulos y subtítulos en el visor y en el inspector), en node con el DOM de mentira del inspector. Se salta si no hay node."""
 import json
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -25,6 +26,11 @@ const res = {};
   res.ventanas = run(`casos.map(([t, d]) => txtVentana(t, d))`);
   res.opacidad = run(`[0, .2, .4, 2, 3.9, 4, 4.1].map(s => txtOpacidad({ texto: "a" }, 4, s, true))`);
   res.enPausa = run(`[0.5, 1, 3, 3.2].map(s => txtOpacidad({ texto: "a", desde_s: 1, dura_s: 2 }, 4, s, false))`);
+
+  ctx.mueve = JSON.parse(process.argv[process.argv.length - 3]);
+  res.movido = run(`mueve.map(([t, d, s]) => txtMovido(t, d, s, true))`);
+  res.quietos = run(`["sube", "lado", "corte"].map(m => [txtMovido({ texto: "a", movimiento: m }, 4, 0.1, false), txtOpacidad({ texto: "a", movimiento: m }, 4, 0, true)])`);
+  res.origen = run(`[{}, { estilo: "rotulo" }, { estilo: "sencillo", posicion: "arriba-derecha" }].map(txtOrigen)`);
 
   // --- el inspector ---
   await cargar(); sel("d1#0"); timers.length = 0; fetches.length = 0;
@@ -80,6 +86,8 @@ const res = {};
 })().catch(e => { console.error(e && e.stack || e); process.exit(1); });
 """
 VENTANAS = [[{}, 4], [{"desde_s": 1, "dura_s": 2}, 4], [{"desde_s": 9, "dura_s": 2}, 4], [{"desde_s": 1}, 0.3], [{"dura_s": 9}, 4]]
+MUEVE = [[{"texto": "a", "movimiento": m, **t}, 4, s] for m in ("sube", "lado", "crece", "corte", None) for t in ({}, {"posicion": "derecha", "desde_s": 0.2, "dura_s": 0.8})
+         for s in (0.2, 0.28, 0.44, 0.9, 3)]
 A = "d1/A.mp4@20.0"
 
 
@@ -90,7 +98,7 @@ class TestTextos(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         ficheros = "|".join([os.path.join(WEB, "color.js"), tj.JS, tj.JS_EDICION, tj.JS_INSPECTOR, os.path.join(WEB, "correccion.js"), os.path.join(WEB, "textos.js")])
-        r = subprocess.run([tj.NODE, "-e", ARNES, "--", json.dumps(VENTANAS), ficheros], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        r = subprocess.run([tj.NODE, "-e", ARNES, "--", json.dumps(MUEVE), json.dumps(VENTANAS), ficheros], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
         if r.returncode != 0:
             raise AssertionError(r.stderr)
         cls.r = json.loads(r.stdout.strip().splitlines()[-1])
@@ -100,9 +108,22 @@ class TestTextos(unittest.TestCase):
         self.assertEqual(self.r["opacidad"], [0, 0.5, 1, 1, 0.25, 0, 0])
         self.assertEqual(self.r["enPausa"], [0, 1, 1, 0])
 
+    def test_se_mueve_como_en_el_montaje(self):
+        for (t, d, s), js in zip(MUEVE, self.r["movido"]):
+            x, y, e = titulos.movido(t, *titulos.ventana(t, d), s)
+            n = {k: float(v) for k, v in re.findall(r"(\w+)\((-?[\d.]+)", js)}
+            with self.subTest(t=t, s=s):
+                self.assertAlmostEqual(n.get("translateX", 0), 100 * x, delta=0.001)
+                self.assertAlmostEqual(n.get("translateY", 0), 100 * y, delta=0.001)
+                self.assertAlmostEqual(n.get("scale", 1), e, delta=0.0001)
+        self.assertEqual(self.r["quietos"], [["", 0], ["", 0], ["", 1]])                       # en pausa, ya en su sitio
+        o = [[float(x) for x in re.findall(r"[\d.]+", v)] for v in self.r["origen"]]
+        for a, b in zip(o, ([50, 50], [134 / 19.2, 100 - 114 / 10.8], [100 - 110 / 19.2, 90 / 10.8])):
+            self.assertTrue(all(abs(p - q) < 0.01 for p, q in zip(a, b)), (a, b))
+
     def test_las_listas_son_las_del_motor(self):
         js = open(os.path.join(WEB, "textos.js"), encoding="utf-8").read()
-        for e in (*titulos.ESTILOS, *titulos.POSICIONES):
+        for e in (*titulos.ESTILOS, *titulos.POSICIONES, *titulos.MOVIMIENTOS):
             self.assertIn(f'["{e}", "', js)
         for e, p in titulos.POSICION.items():
             self.assertIn(f'{e}: "{p}"', js)
@@ -134,7 +155,7 @@ class TestTextos(unittest.TestCase):
         r = self.r
         # las dos imágenes están cargadas desde el principio (este título y el que viene) y solo cambia la opacidad
         self.assertEqual(r["visor"], [["data:uno", "1", "data:dos", "0"], ["data:uno", "1", "data:dos", "0"], ["data:uno", "0", "data:dos", "0"], ["data:uno", "0", "data:dos", "0"]])
-        self.assertEqual(r["sonando"], [["data:uno", "0.5", "data:dos", "0"], "opacity", ["data:uno", "1", "data:dos", "0"], ["data:uno", "0", "data:dos", "0"]])
+        self.assertEqual(r["sonando"], [["data:uno", "0.5", "data:dos", "0"], "opacity, transform", ["data:uno", "1", "data:dos", "0"], ["data:uno", "0", "data:dos", "0"]])
         self.assertEqual((r["foto"][2], r["foto"][3]), ("data:dos", "1"))
         self.assertEqual(r["parado"], ["", ""])
 

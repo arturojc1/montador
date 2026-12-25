@@ -612,7 +612,7 @@ def cmd_foto_encuadre(args):
 
 def _args_titulo(args):
     cambios = {k: v for k, v in (("texto", args.texto and args.texto.replace("\\n", "\n")), ("estilo", args.estilo), ("posicion", args.posicion),
-                                 ("tam", args.tam), ("color", args.color and "#" + args.color.lstrip("#")), ("desde_s", args.desde), ("dura_s", args.dura)) if v is not None}
+                                 ("tam", args.tam), ("color", args.color and "#" + args.color.lstrip("#")), ("movimiento", args.movimiento), ("desde_s", args.desde), ("dura_s", args.dura)) if v is not None}
     if bool(cambios) == args.quitar:
         raise edicion.ErrorEdicion("di qué texto poner (--texto) o qué cambiarle, o --quitar")
     return {"cambios": cambios or None, "quitar": args.quitar}
@@ -623,6 +623,7 @@ def _opciones_titulo(q):
     q.add_argument("--texto", metavar="T", help="lo que dice; \\n separa las líneas (la primera va más grande)")
     q.add_argument("--estilo", choices=titulos.ESTILOS)
     q.add_argument("--posicion", choices=tuple(titulos.POSICIONES))
+    q.add_argument("--movimiento", choices=titulos.MOVIMIENTOS, help="cómo aparece (fundido)")
     q.add_argument("--tam", type=float, metavar="PCT", help=f"tamaño, de {titulos.TAM_MIN} a {titulos.TAM_MAX} %% (100)")
     q.add_argument("--color", metavar="RRGGBB", help="el de las letras, p. ej. ffcc00")
     q.add_argument("--desde", type=float, metavar="S", help="segundos desde que empieza el clip (0)")

@@ -36,13 +36,15 @@ class Modelo(unittest.TestCase):
         self.assertIsNone(titulos.invalido({"texto": "Hola\nadiós", "estilo": "cine", "posicion": "arriba", "tam": 80, "color": "#ffcc00", "desde_s": 1, "dura_s": 2}))
         for t in (None, {}, {"texto": " \n"}, {"texto": "x" * 201}, {"texto": "a\nb\nc\nd\ne"}, {"texto": "a", "estilo": "raro"}, {"texto": "a", "posicion": 5},
                   {"texto": "a", "tam": 300}, {"texto": "a", "tam": True}, {"texto": "a", "color": "rojo"}, {"texto": "a", "color": "#ffffff\n"},
-                  {"texto": "a", "desde_s": -1}, {"texto": "a", "dura_s": 0.1}, {"texto": "a", "fuente": "x"}, {"texto": 3}):
+                  {"texto": "a", "desde_s": -1}, {"texto": "a", "dura_s": 0.1}, {"texto": "a", "fuente": "x"}, {"texto": "a", "movimiento": "gira"}, {"texto": 3}):
             self.assertTrue(titulos.invalido(t), t)
 
     def test_limpio_quita_lo_de_siempre(self):
         self.assertEqual(titulos.limpio({"texto": "  Hola \n\n que  tal ", "estilo": "grande", "posicion": "centro", "tam": 100, "color": "#FFFFFF", "desde_s": 0}),
                          {"texto": "Hola\nque tal"})
         self.assertEqual(titulos.limpio({"texto": "a", "estilo": "rotulo", "posicion": "centro"}), {"texto": "a", "estilo": "rotulo", "posicion": "centro"})
+        self.assertEqual(titulos.limpio({"texto": "a", "movimiento": "fundido"}), {"texto": "a"})
+        self.assertEqual(titulos.limpio({"texto": "a", "movimiento": "sube"}), {"texto": "a", "movimiento": "sube"})
         self.assertEqual(titulos.limpio({"texto": ""}), {})
 
     def test_ventana_siempre_dentro_del_clip(self):
@@ -102,6 +104,49 @@ class Dibujo(unittest.TestCase):
         zoom = letras(imagen(self.toma(3.0, titulo=t, zoom="acercar", zoom_pct=20), 2.2), fondo)
         self.assertTrue(all(abs(a - b) <= 2 for a, b in zip(quieto, zoom)), (quieto, zoom))
         self.assertLess(imagen(self.toma(2.0, titulo=t, fundido_img_salida_s=1.0), 1.96).max(), 20)
+
+    def test_parado_queda_donde_siempre(self):
+        """El que se ha movido acaba en el mismo sitio, con cualquier letra y en cualquier parte."""
+        fondo = imagen(self.toma(1.0))
+        for t in ({"texto": "Picos de Europa\nOctubre"}, {"texto": "Día 1\nLa Farfada", "estilo": "rotulo"}, {"texto": "Hola", "estilo": "rotulo", "posicion": "arriba-derecha"},
+                  {"texto": "el mar", "estilo": "cine", "posicion": "derecha"}, {"texto": "Hola", "estilo": "sencillo"}, {"texto": "Hola", "posicion": "arriba-izquierda"}):
+            quieto = letras(imagen(self.toma(2.0, titulo=t), 1.2), fondo)
+            sube = letras(imagen(self.toma(2.0, titulo={**t, "movimiento": "sube"}), 1.2), fondo)
+            self.assertTrue(all(abs(a - b) <= 1 for a, b in zip(quieto, sube)), (t, quieto, sube))
+
+    def test_se_mueve_como_dice_la_cuenta(self):
+        fondo = imagen(self.toma(1.0))
+        base = {"texto": "Hola", "posicion": "izquierda", "desde_s": 0.5}
+        x0, y0, x1, y1 = letras(imagen(self.toma(3.0, titulo=base), 1.6), fondo, 40)
+        for m in ("sube", "lado", "crece"):
+            t = {**base, "movimiento": m}
+            r, vistos = self.toma(3.0, titulo=t), []
+            for s in (0.8, 0.96, 1.2, 2.4):
+                c = letras(imagen(r, s - 0.01), fondo, 40)          # el primer fotograma desde ahí: el de `s`
+                dx, dy, e = titulos.movido(t, 0.5, 3.0, s)
+                ax, ay = 110 / 1.5, H / 2                       # el punto por el que está sujeto
+                esperado = [ax + (x0 - ax) * e + dx * W, ay + (y0 - ay) * e + dy * H, ax + (x1 - ax) * e + dx * W, ay + (y1 - ay) * e + dy * H]
+                with self.subTest(m=m, s=s):
+                    self.assertTrue(all(abs(a - b) <= 2.5 for a, b in zip(c, esperado)), (c, esperado))
+                vistos.append(tuple(c))
+            self.assertGreater(len(set(vistos)), 1, m)
+        self.assertIsNone(letras(imagen(self.toma(3.0, titulo={**base, "movimiento": "sube"}), 0.4), fondo))
+
+    def test_de_golpe(self):
+        fondo = imagen(self.toma(1.0))
+        r = self.toma(3.0, titulo={"texto": "Hola", "movimiento": "corte", "desde_s": 1, "dura_s": 1})
+        self.assertIsNone(letras(imagen(r, 0.95), fondo))
+        lleno = imagen(r, 1.5)
+        for s in (0.99, 1.95):
+            self.assertLess(np.abs(imagen(r, s) - lleno).mean(), 0.5, s)
+        self.assertIsNone(letras(imagen(r, 1.99), fondo))
+
+    def test_al_crecer_las_lineas_no_se_parten_por_otro_sitio(self):
+        fondo = imagen(self.toma(1.0))
+        t = {"texto": "Una subida larga hasta el refugio de arriba del todo", "tam": 84, "movimiento": "crece"}
+        r = self.toma(3.0, titulo=t)
+        altos = [letras(imagen(r, s), fondo) for s in (0.5, 1.2, 1.9, 2.5)]
+        self.assertLess(max(c[3] - c[1] for c in altos), min(c[3] - c[1] for c in altos) * 1.08, altos)
 
     def test_en_una_foto(self):
         foto = os.path.join(self.d, "f.jpg")
