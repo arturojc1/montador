@@ -129,6 +129,9 @@ function textoCambio(campo, antes, despues) {
     case "estado": return { descartado: "descartado", elegido: "elegido", propuesto: "propuesto" }[despues] || `estado: ${despues}`;
     case "tras": return despues ? `movido tras ${nombreCorto(despues.archivo || despues)}` : "vuelve a su hora";
     case "ancla": return despues ? `ancla: ${despues}` : "sin ancla";
+    case "volumen_puntos": case "puntos": return despues ? `volumen con ${despues.length} ${despues.length === 1 ? "punto" : "puntos"}` : "volumen siempre igual";
+    case "duracion_s": return `dura ${tiempoComa(antes)} → ${tiempoComa(despues)}`;
+    case "lenta": return despues === "mezcla" ? "cámara lenta mezclando fotogramas" : "cámara lenta fluida";
     case "volumen_db": return `volumen ${dB(despues == null ? 0 : despues)}`;
     case "duck_db": return `música bajo la voz ${dB(despues == null ? -14 : despues)}`;
     case "fundido_entrada_s": return despues ? `fundido de entrada ${numeroComa(despues)} s` : "sin fundido de entrada";
@@ -287,7 +290,7 @@ const VERBOS_ORDEN = {
   "trozo titulo": "Escribiendo sobre", "foto titulo": "Escribiendo sobre", "trozo frase": "Corrigiendo la frase",
   "trozo deslizar": "Buscando otro momento de", "trozo rodar": "Moviendo el corte de",
   "foto zoom": "Ajustando el zoom de", "foto fundido-imagen": "Ajustando los fundidos de imagen de",
-  "trozo ver": "Mirando", "trozo nuevo": "Añadiendo", "trozo sustituir": "Sustituyendo", "segmento material": "Mirando el material de", "segmento comprobar": "Comprobando", "foto orden": "Ordenando las fotos de",
+  "trozo ver": "Mirando", "trozo nuevo": "Añadiendo", "trozo sustituir": "Sustituyendo", "segmento material": "Mirando el material de", "segmento comprobar": "Comprobando", "segmento musica": "Ajustando la música de", "trozo volumen-puntos": "Ajustando el volumen de", "foto orden": "Ordenando las fotos de",
   "foto estado": "Cambiando la foto", "foto girar": "Girando", "foto final": "Eligiendo la foto del cierre:",
   "foto compases": "Cambiando los compases por foto de", "linea": "Leyendo la línea", "deshacer": "Deshaciendo el último cambio",
 };
