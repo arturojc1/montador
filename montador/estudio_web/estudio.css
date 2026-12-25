@@ -1104,3 +1104,23 @@ input[type=text] { padding-block: calc(3px + .145em) calc(3px - .145em); }
 .tl-insercion { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1.5px; background: var(--clip-etq);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--corte) 55%, transparent); display: none; }       /* la línea de inserción de una ficha */
 .tl-clip.destino-sustituir { outline: 2px solid var(--clip-etq); outline-offset: -2px; }       /* soltar aquí sustituye el clip */
+
+/* la línea de volumen, sobre la música y las voces: 0 dB cerca de arriba, silencio abajo. No cambia mientras suena */
+.tl-vol-caja { position: absolute; inset: 3px 0; pointer-events: none; }
+.tl-vol { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.tl-vol polyline { fill: none; stroke: var(--texto); stroke-width: 1px; opacity: .6; }
+.tl-vol-p { position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: var(--texto); box-shadow: 0 0 0 1.5px var(--tarjeta); pointer-events: auto; cursor: move; }
+.tl-vol-p::before { content: ""; position: absolute; inset: -4px; }
+.tl-voz .tl-vol-caja { inset: 1px 0; }
+.tl-voz .tl-vol-p { width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; }
+.tl-mus.ajustando { opacity: .5; cursor: progress; }
+.en-volumen { cursor: ns-resize; }
+.en-volumen .tl-vol polyline { stroke-width: 2px; opacity: 1; }
+.tl-vol-num { position: fixed; left: 0; top: 0; z-index: 60; padding: 3px 7px; border-radius: var(--radio); background: var(--papel); color: var(--texto); font-size: 12px; line-height: 1.3; font-variant-numeric: tabular-nums; box-shadow: 0 1px 4px rgba(0, 0, 0, .3); pointer-events: none; }
+.tl-vol-num[hidden] { display: none; }
+.tl-mus-asa { position: absolute; top: 0; bottom: 0; right: 0; width: 8px; cursor: ew-resize; }
+.tl-mus-asa:hover { background: color-mix(in srgb, var(--texto) 45%, transparent); }
+.tl-voz.ambiente { background: color-mix(in srgb, var(--frase-borde) 32%, var(--tarjeta)); }
+.mus-dura { display: inline-flex; align-items: center; gap: 6px; }
+.mus-dura input { width: 5.5em; text-align: center; font-variant-numeric: tabular-nums; }
+.tl-mus .tl-etq { top: auto; bottom: 1px; }   /* arriba va la línea de volumen */

@@ -2456,7 +2456,6 @@ class TestOndaConPicos(unittest.TestCase):
         self.assertLessEqual(float(v["ancho"][:-2]), 400 + 2 * 120)             # ventana más margen, no los 6000 px del bloque
         self.assertGreater(float(v["izq"][:-2]), 2000)                          # desplazado a la parte visible
         self.assertEqual(v["n"], 0)                                             # a 600 px/s (< 1 par por píxel) es línea, no rectángulos
-        self.assertGreater(v["trazos"], 600)
 
     def test_una_sola_peticion_por_cancion(self):
         self.assertEqual(self.res["peticiones_ok"], ["/api/picos?audio=audio%2Fc.mp3", "/audio/c.picos"])

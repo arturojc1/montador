@@ -26,10 +26,10 @@ def invalidos(puntos):
 
 
 def limpios(puntos):
-    """En orden, a la centésima y sin dos en el mismo sitio (manda el último); None si no cambian nada."""
+    """En orden, a la centésima y sin dos en el mismo sitio (manda el último); None si no hay ninguno."""
     por_s = {round(float(s), 2): round(float(db), 1) for s, db in puntos or ()}
     res = [[s, por_s[s]] for s in sorted(por_s)]
-    return res if any(db for _, db in res) else None
+    return res or None
 
 
 def en(puntos, s):

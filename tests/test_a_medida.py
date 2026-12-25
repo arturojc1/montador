@@ -149,7 +149,7 @@ class Puntos(unittest.TestCase):
         for malos in ("x", [[1]], [[-1, 0]], [[1, 7]], [[1, -31]], [[1, None]], [[k, 0] for k in range(61)]):
             self.assertTrue(volumen.invalidos(malos), malos)
         self.assertEqual(volumen.limpios([[4, -3.04], [1.004, 0], [4.001, -5]]), [[1.0, 0.0], [4.0, -5.0]])
-        self.assertIsNone(volumen.limpios([[1, 0], [2, 0]]))
+        self.assertIsNone(volumen.limpios([]))
         self.assertEqual(volumen.filtro(None), "")
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "hace falta ffmpeg")
@@ -245,7 +245,7 @@ class Guardar(tc.Base):
         self.assertEqual(s, 200, r)
         self.assertEqual(self.estudio()["puntos"], [[2.0, -6.0], [10.0, 0.0]])
         self.assertEqual(montaje._resumen_tramo(elecciones.tramo_del_segmento(self.d, "s1"))["puntos"], [[2.0, -6.0], [10.0, 0.0]])
-        self.editar(accion="musica", sid="s1", cambios={"puntos": [[2, 0]]})
+        self.editar(accion="musica", sid="s1", cambios={"puntos": []})
         self.assertNotIn("puntos", self.estudio())
         self.assertNotIn("puntos", montaje._resumen_tramo(elecciones.tramo_del_segmento(self.d, "s1")))
 

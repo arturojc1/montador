@@ -392,6 +392,10 @@ try {
     </div>
     <div class="fila contador">
       <div id="mus-tramo" class="suma">—</div>
+      <label class="mus-dura" title="Cuánto dura la música: se alarga o se acorta por compases, saltando donde menos se nota"><span class="rotulo">Dura</span>
+        <input id="mus-dura" type="text" autocomplete="off" spellcheck="false"></label>
+      <button id="mus-clips" type="button" class="con-ico" title="Que la música dure lo que hay elegido en el segmento"><span class="ico ajustar"></span><span class="rotulo">A los clips</span></button>
+      <button id="mus-entera" type="button" class="ico-btn" title="El tramo entero, sin saltos" aria-label="El tramo entero, sin saltos" hidden><span class="ico cerrar"></span></button>
       <div id="mus-estado-audio" class="estado-vista"></div>
       <div id="mus-estado-guardado" class="estado-guardado"></div>
     </div>
@@ -623,6 +627,7 @@ try {
 <script src="zonas.js"></script>
 <script src="textos.js"></script>
 <script src="mezcla.js"></script>
+<script src="volumen.js"></script>
 <script src="narracion.js"></script>
 <script src="recuadro.js"></script>
 <script src="encuadre.js"></script>

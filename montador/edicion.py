@@ -1526,7 +1526,7 @@ def musica(d, sid, cambios):
                     tr["saltos"] = r["saltos"]
                     a_medida.preparar(d, a_medida.entrada(d, e, tr["inicio_s"], tr["fin_s"], r["saltos"]))
                     if r["nota"] > a_medida.SE_NOTA:
-                        avisos.append("puede notarse un salto en la música: con otra duración o con otro tramo quedaría mejor")
+                        avisos.append("Puede notarse el salto: prueba con otra duración o con otro tramo")
             except (ValueError, RuntimeError, OSError, ErrorApi) as x:
                 raise ErrorEdicion(str(x)) from None
     lote = lote_actual()

@@ -8,7 +8,7 @@
 "use strict";
 
 const CAMPOS = ["archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen", "comentario", "tras",
-  "volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s",
+  "volumen_db", "volumen_puntos", "duck_db", "fundido_entrada_s", "fundido_salida_s",
   "sonido", "nivel_db", "zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "transicion", "color", "encuadre", "audio", "optica", "velocidad", "rampa", "recuadro", "titulo", "narracion", "marcadores"];     // lo que guarda el autoguardado de Escenas: lo que no esté aquí se borraría
 const RETARDO_VISTA = 350;   // ms tras el último cambio antes de pedir /vista
 const EPS = 0.005;
@@ -36,7 +36,7 @@ const st = {
   fra: { sid: null, datos: null, frases: [], seqCarga: 0, guardando: new Set() },
   fot: { sid: null, datos: null, fotos: [], final: null, cpf: 2, sucio: false, seqCarga: 0, guardando: false,
          arrastre: null, ediciones: 0 },
-  mus: { sid: null, datos: null, cancion: null, ini: null, fin: null, sucio: false, seqCarga: 0, guardando: false,
+  mus: { sid: null, datos: null, cancion: null, ini: null, fin: null, saltos: [], midiendo: false, sucio: false, seqCarga: 0, guardando: false,
          ediciones: 0,
          seqAudio: 0, buffers: new Map(), ctx: null, gesto: null, cabezal: null, hover: null },
 };
@@ -1987,12 +1987,32 @@ const AJUSTE_RELOJ = 0.05, MUESTRAS_MUSICA = 15;     // el reloj se acerca a la 
 /** Ganancia lineal de un clip con el sonido en `db` (de −30 a 0; −30 es «Silencio»). */
 function gananciaDb(db) { return db <= -30 ? 0 : Math.pow(10, db / 20); }
 
+/** Los dB en el segundo `s` del volumen con puntos ([[s, dB], …], en orden): entre dos, en línea recta; fuera, el del extremo. Como volumen.en. */
+function volDb(puntos, s) {
+  if (!puntos || !puntos.length) return 0;
+  if (s <= puntos[0][0]) return puntos[0][1];
+  for (let k = 1; k < puntos.length; k++) {
+    const b = puntos[k];
+    if (s < b[0]) { const a = puntos[k - 1]; return a[1] + (b[1] - a[1]) * (s - a[0]) / (b[0] - a[0]); }
+  }
+  return puntos[puntos.length - 1][1];
+}
+function volPunto(puntos, s) { return puntos && puntos.length ? gananciaDb(volDb(puntos, s)) : 1; }
+
 /** Lo que sube o baja la pista `k` (musica, voz, ambiente) en todo el montaje, como mezcla.py. Un <audio> no pasa de su volumen: si alguna sube, aquí
  * bajan las demás, que es lo mismo pero más flojo. */
+const SIN_MEZCLA = {};
 function mezGanancia(k) {
-  const m = L.datos && L.datos.mezcla;
-  if (!m) return 1;
-  const c = mezGanancia.de === m ? mezGanancia.g : (mezGanancia.de = m, mezGanancia.g = { sube: Math.max(0, m.musica || 0, m.voz || 0, m.ambiente || 0) });
+  const d = L.datos, m = (d && d.mezcla) || SIN_MEZCLA;
+  if (mezGanancia.de !== m || mezGanancia.items !== L.items) {
+    const sube = { musica: m.musica || 0, voz: m.voz || 0, ambiente: m.ambiente || 0 }, mas = { musica: 0, voz: 0, ambiente: 0 };
+    const mira = (pista, puntos) => { for (const [, db] of puntos || []) mas[pista] = Math.max(mas[pista], db); };
+    for (const s of (d && d.segmentos) || []) if (s.musica) mira("musica", s.musica.puntos);
+    for (const x of L.items) if (x.toma) mira(x.toma.voz || x.toma.ancla === "apertura" ? "voz" : "ambiente", x.toma.volumen_puntos);
+    mezGanancia.de = m; mezGanancia.items = L.items;
+    mezGanancia.g = { sube: Math.max(0, ...Object.keys(sube).map(p => sube[p] + mas[p])) };
+  }
+  const c = mezGanancia.g;
   if (c[k] == null) c[k] = (m[k] || 0) <= -30 ? 0 : Math.pow(10, ((m[k] || 0) - c.sube) / 20);
   return c[k];
 }
@@ -2008,11 +2028,12 @@ function volumenToma(tm, desde) {
   const a = ap || tm.voz_inicio_s == null ? tm.entrada_s : tm.voz_inicio_s;
   const b = ap || tm.voz_fin_s == null ? tm.salida_s : tm.voz_fin_s;
   const vel = velDe(tm), dur = (b - a) / vel;
-  if (!(dur > 0)) return tm._g;
+  const g = tm._g * volPunto(tm.volumen_puntos, desde);
+  if (!(dur > 0)) return g;
   // entre dos trozos seguidos de la apertura no se apaga: se empalma, como render.JUNTA_S
   const fe = Math.min(tm.fundido_entrada_s > 0 ? tm.fundido_entrada_s : tm.junta && tm.junta !== "salida" ? 0.03 : ap ? 0.1 : 0.05, dur);
   const fs = Math.min(tm.fundido_salida_s > 0 ? tm.fundido_salida_s : tm.junta && tm.junta !== "entrada" ? 0.03 : ap ? 0.4 : 0.05, dur);
-  return tm._g * Math.min(1, Math.max(0, (desde - a) / vel / fe), Math.max(0, (b - desde) / vel / fs));
+  return g * Math.min(1, Math.max(0, (desde - a) / vel / fe), Math.max(0, (b - desde) / vel / fs));
 }
 
 /** Cuánto baja la música mientras habla esta toma: su duck_db (−14 por defecto, como el render). */
@@ -2057,7 +2078,7 @@ function gananciaAmbiente(tm, t, d, refMusica) {
   const db = tm.nivel_db == null ? EFECTOS_CONST.NIVEL_DEFECTO_DB : tm.nivel_db;
   const f = Math.min(EFECTOS_CONST.FUNDIDO_AMBIENTE_S, d / 2);
   const rampa = f > 0 ? Math.min(1, Math.max(0, t / f), Math.max(0, (d - t) / f)) : 1;
-  return limitar(refMusica * Math.pow(10, db / 20) * rampa, 0, 1);
+  return limitar(refMusica * Math.pow(10, db / 20) * rampa * volPunto(tm.volumen_puntos, tm.volumen_puntos ? tm.entrada_s + t * velDe(tm) : 0), 0, 1);
 }
 
 /** El nivel de la música del segmento (lineal, sin sus fundidos ni el ducking): la referencia del ambiente. */
@@ -2750,6 +2771,7 @@ function pintarPista() {
       const cv = document.createElement("canvas");
       mb.append(cv);
       etiqueta(mb, m.cancion);
+      if (typeof volMusica === "function") volMusica(mb, s, cv);           // volumen.js carga después
       pMus.append(mb);
       ONDAS.push({ cv, s });
       requestAnimationFrame(() => dibujarOndaLinea(cv, s));
@@ -2784,13 +2806,14 @@ function pintarPista() {
       }
       pVid.append(b);
       // voces
-      if (ap) pVoz.append(Object.assign(bloque("tl-voz apertura", x.ini, x.fin, "Sonido de la apertura"), {}));
+      const conVol = (vb, a, z) => { if (typeof volClip === "function") volClip(vb, x, a, z); pVoz.append(vb); };
+      if (ap) conVol(bloque("tl-voz apertura", x.ini, x.fin, "Sonido de la apertura"), tm.entrada_s, tm.salida_s);
       else if (tm.voz && tm.voz_inicio_s != null) {
         const a = x.ini + (tm.voz_inicio_s - tm.entrada_s) / velDe(tm), z = x.ini + (tm.voz_fin_s - tm.entrada_s) / velDe(tm);
         const vb = bloque("tl-voz", a, z, tm.voz_texto ? `«${tm.voz_texto}»` : "Voz");
         if (tm.voz_texto) etiqueta(vb, tm.voz_texto);
-        pVoz.append(vb);
-      }
+        conVol(vb, tm.voz_inicio_s, tm.voz_fin_s);
+      } else if (!tm.voz && tm.sonido === "ambiente") conVol(bloque("tl-voz ambiente", x.ini, x.fin, "Sonido de fondo"), tm.entrada_s, tm.salida_s);
     } else {
       const f = x.foto;
       const b = bloque("tl-clip foto", x.ini, x.fin, `${f.archivo} · ${seg(x.fin - x.ini, 2)}`
@@ -2984,7 +3007,7 @@ function dibujarOndaLinea(cv, s) {
   }
   if (typeof narOndas === "function") voces.push(...narOndas(s));
   const env = t => Math.max(0, Math.min(1, t / FUNDIDO_ENTRADA, (m.duracion_s - t) / FUNDIDO_SALIDA))
-    * voces.reduce((k, [a, b, g]) => t >= a && t <= b ? Math.min(k, g) : k, 1);
+    * voces.reduce((k, [a, b, g]) => t >= a && t <= b ? Math.min(k, g) : k, 1) * Math.sqrt(volPunto(m.puntos, t));       // la onda ya va en raíz
   const mid = h / 2, alto = h / 2 - 3, pk = m.audio ? PICOS.get(m.audio) : null;
   g.fillStyle = colorVar("--onda-tramo");
   g.globalAlpha = 0.75;
@@ -3015,10 +3038,6 @@ function dibujarOndaLinea(cv, s) {
     }
   }
   g.globalAlpha = 1;
-  // línea de volumen
-  g.strokeStyle = colorVar("--texto"); g.globalAlpha = 0.55; g.lineWidth = 1; g.beginPath();
-  for (let xx = off; xx <= off + w; xx += 2) { const y = 3 + (1 - env(xx / bw * m.duracion_s)) * (h - 6); xx > off ? g.lineTo(xx, y) : g.moveTo(xx, y); }
-  g.stroke(); g.globalAlpha = 1;
 }
 
 function moverCabezalLinea(t) {
@@ -3449,7 +3468,7 @@ function pintarMusicaLinea(t, x, voz) {
     if (colocar) L.arranque.colocada = true;
   }
   const fundido = Math.min(1, tm / FUNDIDO_ENTRADA, (m.duracion_s - tm) / FUNDIDO_SALIDA);
-  const nivel = limitar(Math.min(1, Math.pow(10, (m.ganancia_db || 0) / 20) * mezGanancia("musica")) * Math.max(fundido, 0) * Math.min(voz && x && x.toma ? duckToma(x.toma) : voz ? DUCK : 1, typeof narBajada === "function" ? narBajada(t) : 1), 0, 1);
+  const nivel = limitar(Math.min(1, Math.pow(10, (m.ganancia_db || 0) / 20) * mezGanancia("musica")) * volPunto(m.puntos, tm) * Math.max(fundido, 0) * Math.min(voz && x && x.toma ? duckToma(x.toma) : voz ? DUCK : 1, typeof narBajada === "function" ? narBajada(t) : 1), 0, 1);
   a.volume = nivel;
   if (L.jugando && a.paused) a.play().catch(() => {});
   if (!L.jugando && !a.paused) a.pause();
@@ -4216,6 +4235,7 @@ async function cargarMusica(sid, nav) {
   }
   const tr = elegido && elegido.tramo;
   M.ini = tr ? tr.inicio_s : null; M.fin = tr ? tr.fin_s : null;
+  M.saltos = (tr && tr.saltos) || [];
   M.auto = elegido ? elegido.auto : null;
   pintarSelectorCanciones();
   marcarMusica(sid === null ? "" : tr ? (M.auto === false ? "Tramo a mano" : "Tramo automático")
@@ -4267,16 +4287,62 @@ function pintarMusica() {
   if (c && !barras(c).length) revisar.push(`«${c.cancion}» no tiene compases: no se puede elegir tramo.`);
   lista($("#mus-revisar"), revisar);
   const hayTr = c && M.ini != null && M.fin != null && M.fin > M.ini;
-  const tr = $("#mus-tramo");
-  tr.textContent = hayTr ? `Tramo ${mmss(M.ini)}–${mmss(M.fin)} · ${seg(M.fin - M.ini)} · `
-    + `${plural(compasesEntre(c, M.ini, M.fin), "compás", "compases")}`
+  const tr = $("#mus-tramo"), partes = hayTr ? trozosMusica() : [], dura = partes.reduce((k, [a, b]) => k + b - a, 0);
+  const s = st.proyecto && st.proyecto.segmentos.find(x => x.id === M.sid);
+  tr.textContent = hayTr ? `Tramo ${mmss(M.ini)}–${mmss(M.fin)} · `
+    + plural(partes.reduce((k, [a, b]) => k + compasesEntre(c, compasCercano(c, a), compasCercano(c, b)), 0), "compás", "compases")
     + (c.estribillo_s != null ? (c.estribillo_s >= M.ini && c.estribillo_s < M.fin ? " · con el estribillo dentro" : " · sin el estribillo")
       : "") : "Sin tramo";
+  const campo = $("#mus-dura");
+  if (document.activeElement !== campo || M.midiendo) campo.value = hayTr ? mmss(dura) : "";
+  campo.disabled = $("#mus-clips").disabled = !hayTr || !!M.midiendo;
+  $("#mus-clips .rotulo").textContent = s && s.tipo === "fotos" ? "A las fotos" : "A los clips";
+  $("#mus-entera").hidden = !M.saltos.length;
+  $("#mus-entera").disabled = !!M.midiendo;
   $("#mus-escuchar").disabled = !(hayTr && c.audio);
   $("#mus-metronomo").disabled = !(hayTr && c.audio && c.pulsos.length);
   $("#mus-parar").disabled = !(st.activo && st.activo.musica);
   $("#mus-sin-estribillo").disabled = !(c && c.estribillo_s != null);
   dibujarOnda();
+}
+
+/** Lo que suena, en segundos de la canción: [[a, b], …]. Sin saltos, el tramo entero (a_medida.trozos). */
+function trozosMusica() {
+  const res = [];
+  let a = M.ini;
+  for (const [desde, hasta] of M.saltos) { res.push([a, desde]); a = hasta; }
+  return [...res, [a, M.fin]];
+}
+
+/** «1:30», «90» o «1:30,5» -> segundos; NaN si no se entiende. */
+function leerDuracion(texto) {
+  const m = /^\s*(?:(\d+):)?(\d+(?:[.,]\d+)?)\s*s?\s*$/.exec(texto);
+  return m ? (m[1] ? Number(m[1]) * 60 : 0) + Number(m[2].replace(",", ".")) : NaN;
+}
+
+/** Alarga o acorta la música del segmento por compases: `dura` en segundos, "clips" (lo que pida lo elegido) o null (el tramo entero). */
+async function musicaAMedida(dura) {
+  if (M.sid === null || M.midiendo) return;
+  if (Number.isNaN(dura)) { pintarMusica(); return; }
+  const sid = M.sid, nav = st.seqNav;
+  desactivar();
+  M.midiendo = true;
+  $("#mus-estado-audio").textContent = "Ajustando…";
+  pintarMusica();
+  let r;
+  try {
+    await vaciarGuardados("musica");
+    r = await pedirSeguro("POST", "/api/editar", { accion: "musica", sid, cambios: { duracion_s: dura } });
+  } finally {
+    M.midiendo = false;
+    $("#mus-estado-audio").textContent = "";
+  }
+  if (sid !== M.sid || !vigente(nav)) return;
+  if (r.status === 200) await cargarMusica(sid, nav);
+  lista($("#mus-errores"), r.status === 200 ? [] : errores(r.d, r.status));
+  if (r.status === 200) lista($("#mus-avisos"), r.d.avisos || []);
+  pintarMusica();
+  if (await cargarProyecto()) pintarSelectorSegmentos();
 }
 
 function color(nombre) { return getComputedStyle(document.documentElement).getPropertyValue(nombre).trim() || "#888"; }
@@ -4301,15 +4367,17 @@ function dibujarOnda() {
   }
   const X = t => t / dur * ancho, ARRIBA = 16;
   const hayTr = M.ini != null && M.fin != null && M.fin > M.ini;
-  // tramo
-  if (hayTr) { g.fillStyle = color("--tramo-fondo"); g.fillRect(X(M.ini), 0, X(M.fin) - X(M.ini), alto); }
+  // lo que suena del tramo: con saltos, puede haber partes que no
+  const suena = hayTr ? trozosMusica() : [];
+  g.fillStyle = color("--tramo-fondo");
+  for (const [a, b] of sinRepetir(suena)) g.fillRect(X(a), 0, X(b) - X(a), alto);
   // energía
   const en = c.energia || [], max = Math.max(1e-9, ...en.map(p => p.rms));
   const onda = color("--onda"), ondaTramo = color("--onda-tramo");
   for (let i = 0; i < en.length; i++) {
     const t0 = en[i].t, t1 = i + 1 < en.length ? en[i + 1].t : Math.min(dur, t0 + (en.length > 1 ? en[1].t - en[0].t : 0.5));
     const h = (alto - ARRIBA - 4) * en[i].rms / max;
-    const dentro = hayTr && t0 >= M.ini - 1e-6 && t0 < M.fin;
+    const dentro = suena.some(([a, b]) => t0 >= a - 1e-6 && t0 < b);
     g.fillStyle = dentro ? ondaTramo : onda;
     g.fillRect(X(t0), alto - h, Math.max(1, X(t1) - X(t0) - (X(t1) - X(t0) > 3 ? 1 : 0)), h);
   }
@@ -4329,6 +4397,14 @@ function dibujarOnda() {
     g.fillStyle = ondaTramo;
     g.fillRect(X(M.ini) - 1, 0, 2, alto); g.fillRect(X(M.fin) - 1, 0, 2, alto);
   }
+  // los saltos: de dónde a dónde
+  g.strokeStyle = g.fillStyle = color("--texto"); g.lineWidth = 1.5;
+  for (const [desde, hasta] of hayTr ? M.saltos : []) {
+    const a = X(desde), b = X(hasta), y = alto * .62, pico = y - Math.min(alto * .4, 18 + Math.abs(b - a) * .25);
+    g.beginPath(); g.moveTo(a, y); g.bezierCurveTo(a, pico, b, pico, b, y); g.stroke();
+    g.beginPath(); g.moveTo(b, y + 6); g.lineTo(b - 4, y - 2); g.lineTo(b + 4, y - 2); g.closePath(); g.fill();
+    g.fillRect(a - 1, y - 1, 2, 5);
+  }
   // estribillo
   if (c.estribillo_s != null) {
     g.fillStyle = color("--estribillo");
@@ -4347,6 +4423,16 @@ function dibujarOnda() {
     g.fillStyle = color("--texto"); g.globalAlpha = .35;
     g.fillRect(X(M.hover), 0, 1, alto); g.globalAlpha = 1;
   }
+}
+
+/** Los trozos, unidos donde se pisan (al alargar, una parte suena dos veces). */
+function sinRepetir(partes) {
+  const res = [];
+  for (const [a, b] of [...partes].sort((x, y) => x[0] - y[0])) {
+    const u = res[res.length - 1];
+    if (u && a <= u[1]) u[1] = Math.max(u[1], b); else res.push([a, b]);
+  }
+  return res;
 }
 
 function tDeEvento(ev) {
@@ -4394,7 +4480,7 @@ function instalarOnda() {
       if (!g.movido && Math.abs(ev.clientX - g.x0) > 3) g.movido = true;
       if (g.movido) {
         const tr = tramoAlCompas(c, g.fijo, t);
-        if (tr) { M.ini = tr.ini; M.fin = tr.fin; M.ediciones++; }
+        if (tr) { M.ini = tr.ini; M.fin = tr.fin; M.saltos = []; M.ediciones++; }
         pintarMusica();
         return;
       }
@@ -4432,6 +4518,7 @@ function cambiarCancion(nombre) {
   desactivar();
   const largo = M.ini != null && M.fin != null ? M.fin - M.ini : null;
   M.cancion = c.cancion;
+  M.saltos = [];
   const bs = barras(c);
   if (bs.length >= 2) {
     // el mismo largo desde el primer compás (o la canción entera si no llega)
@@ -4541,11 +4628,22 @@ function clic(ctx, destino, cuando, fuerte) {
   return o;
 }
 
+const CRUCE_S = 0.04;       // lo que se pisan dos trozos en un salto (a_medida.CRUCE_S)
+
+/** `desde`: el segundo de la canción por el que se empieza. Con saltos suena como saldrá: cada trozo a su hora, y se cruzan un instante. */
 async function escucharTramo(conMetronomo, desde) {
   const c = cancionActual();
   if (!c || !c.audio || M.ini == null || M.fin == null) return;
   desactivar();
-  const seq = ++M.seqAudio, ini = M.ini, fin = M.fin, inicio = desde != null ? limitar(desde, ini, fin) : ini;
+  const seq = ++M.seqAudio;
+  let partes = trozosMusica();
+  if (desde != null) {
+    let k = partes.findIndex(([a, b]) => desde >= a && desde < b);
+    if (k < 0) k = partes.findIndex(([a]) => a > desde);                   // en una parte que no suena: a la siguiente que sí
+    if (k >= 0) partes = [[Math.max(desde, partes[k][0]), partes[k][1]], ...partes.slice(k + 1)];
+  }
+  let suma = 0;
+  const a_su_hora = partes.map(([a, b]) => { const x = { a, b, t: suma }; suma += b - a; return x; });      // t: cuándo empieza
   const estado = $("#mus-estado-audio");
   estado.textContent = "cargando el audio…";
   let ctx, buf;
@@ -4560,26 +4658,31 @@ async function escucharTramo(conMetronomo, desde) {
   if (seq !== M.seqAudio || st.pestana !== "musica" || cancionActual() !== c) { estado.textContent = ""; return; }
   const t0 = ctx.currentTime + 0.08;
   const general = ctx.createGain(); general.connect(ctx.destination);
-  const src = ctx.createBufferSource();
-  src.buffer = buf;
   const musica = ctx.createGain(); musica.gain.value = conMetronomo ? 0.6 : 1;
-  src.connect(musica); musica.connect(general);
-  src.start(t0, inicio, Math.max(0.01, fin - inicio));
-  const nodos = [src];
-  if (conMetronomo) {
-    const inicios = new Set(barras(c).map(b => b.toFixed(3)));
-    for (const p of c.pulsos) {
-      if (p >= inicio - 1e-6 && p < fin - 1e-6) nodos.push(clic(ctx, general, t0 + (p - inicio), inicios.has(p.toFixed(3))));
+  musica.connect(general);
+  const nodos = [], inicios = new Set(barras(c).map(b => b.toFixed(3)));
+  a_su_hora.forEach(({ a, b, t }, k) => {
+    const src = ctx.createBufferSource(), g = ctx.createGain();
+    src.buffer = buf; src.connect(g); g.connect(musica);
+    const antes = k ? Math.min(CRUCE_S / 2, a) : 0, despues = k + 1 < a_su_hora.length ? CRUCE_S / 2 : 0;
+    src.start(t0 + t - antes, a - antes, Math.max(0.01, b - a + antes + despues));
+    if (k) { g.gain.setValueAtTime(0, t0 + t - antes); g.gain.linearRampToValueAtTime(1, t0 + t + antes); }
+    if (despues) { g.gain.setValueAtTime(1, t0 + t + b - a - despues); g.gain.linearRampToValueAtTime(0, t0 + t + b - a + despues); }
+    nodos.push(src);
+    if (conMetronomo) for (const p of c.pulsos) {
+      if (p >= a - 0.05 && p < b - 0.05) nodos.push(clic(ctx, general, t0 + Math.max(0, t + p - a), inicios.has(p.toFixed(3))));
     }
-  }
+  });
   estado.textContent = conMetronomo ? "sonando con metrónomo" : "sonando";
   const a = { musica: true };
   let anim = 0;
   const paso = () => {
     if (st.activo !== a) return;
-    const t = inicio + (ctx.currentTime - t0);
-    if (t >= fin) { desactivar(); return; }
-    M.cabezal = Math.max(inicio, t);
+    const t = ctx.currentTime - t0;
+    if (t >= suma) { desactivar(); return; }
+    let k = a_su_hora.length - 1;
+    while (k > 0 && a_su_hora[k].t > t) k--;
+    M.cabezal = a_su_hora[k].a + Math.max(0, t - a_su_hora[k].t);
     $("#mus-l-pos").textContent = mmss(M.cabezal);
     dibujarOnda();
     anim = requestAnimationFrame(paso);
@@ -4856,6 +4959,7 @@ async function iniciar() {
     if (ev.target === sc) return;                      // la barra de desplazamiento
     const asa = ev.target && typeof ev.target.closest === "function" ? ev.target.closest(".tl-marca") : null;
     if (asa && typeof marcaPulsar === "function") { ev.preventDefault(); sc.setPointerCapture(ev.pointerId); marcaPulsar(ev, asa); return; }   // arrastrar una marca (edicion_linea.js)
+    if (typeof volPulsar === "function" && volPulsar(ev)) { ev.preventDefault(); sc.setPointerCapture(ev.pointerId); return; }     // los puntos de volumen y el largo de la música (volumen.js)
     const clip = ev.target && typeof ev.target.closest === "function" ? ev.target.closest(".tl-clip") : null;
     const gesto = clip && typeof edicionPulsar === "function" ? edicionPulsar(ev, clip) : null;   // recortar o mover (edicion_linea.js)
     if (gesto && gesto.cuchilla) return;                 // la Cuchilla solo corta: ni elige ni mueve el cabezal
@@ -4876,11 +4980,12 @@ async function iniciar() {
   });
   sc.addEventListener("pointermove", ev => {
     if (typeof marcaMover === "function" && marcaMover(ev)) return;
+    if (typeof volMover === "function" && volMover(ev)) return;
     if (typeof edicionMover === "function" && edicionMover(ev)) return;
     if (L.arrastrando) scrubLinea(ev);
   });
-  sc.addEventListener("pointerup", ev => { if (typeof marcaSoltar === "function") marcaSoltar(); if (typeof edicionSoltar === "function") edicionSoltar(ev); L.arrastrando = false; });
-  sc.addEventListener("pointercancel", () => { if (typeof marcaSoltar === "function") marcaSoltar(); if (typeof edicionCancelar === "function") edicionCancelar(); L.arrastrando = false; });
+  sc.addEventListener("pointerup", ev => { if (typeof volSoltar === "function") volSoltar(true); if (typeof marcaSoltar === "function") marcaSoltar(); if (typeof edicionSoltar === "function") edicionSoltar(ev); L.arrastrando = false; });
+  sc.addEventListener("pointercancel", () => { if (typeof volSoltar === "function") volSoltar(false); if (typeof marcaSoltar === "function") marcaSoltar(); if (typeof edicionCancelar === "function") edicionCancelar(); L.arrastrando = false; });
   sc.addEventListener("scroll", () => { programarMinis(); programarOndas(); if (typeof cerrarMenuFoto === "function") cerrarMenuFoto(); });
   sc.addEventListener("contextmenu", ev => {
     const clip = clipDe(ev);
@@ -4921,6 +5026,10 @@ async function iniciar() {
   $("#mus-escuchar").addEventListener("click", () => escucharTramo(false));
   $("#mus-metronomo").addEventListener("click", () => escucharTramo(true));
   $("#mus-parar").addEventListener("click", () => { M.seqAudio++; desactivar(); $("#mus-estado-audio").textContent = ""; });
+  $("#mus-dura").addEventListener("change", ev => musicaAMedida(leerDuracion(ev.target.value)));
+  $("#mus-dura").addEventListener("keydown", ev => { if (ev.key === "Enter") ev.target.blur(); });
+  $("#mus-clips").addEventListener("click", () => musicaAMedida("clips"));
+  $("#mus-entera").addEventListener("click", () => musicaAMedida(null));
   $("#mus-sin-estribillo").addEventListener("click", () => marcarEstribillo(null, true));
 
   // en la app pregunta Rust (con «Guardar / Descartar / Cancelar») antes de cerrar o de recargar la página
