@@ -346,15 +346,14 @@ function insRampa(caja, clips, refs) {
 function insEfectos(xs, refs) {
   const caja = ins("div", "ins-grupo");
   const clips = xs.filter(x => x.tipo !== "foto"), fotos = xs.filter(x => x.tipo === "foto");
-  // la apertura suena siempre entera: el sonido por toma no le hace nada
+  // la apertura suena siempre entera: no lleva «Sonido del clip»; si va elegida con otros, lo dice el globo
   const sonoros = clips.filter(x => x.toma.ancla !== "apertura");
-  if (sonoros.length < clips.length) caja.append(ins("p", "ins-ayuda", sonoros.length
-    ? "La apertura no cambia: suena entera." : "La apertura suena entera."));
   if (sonoros.length) {
     const comun = insComun(sonoros, insSonidoDe);
     const sel = insSelectComun(INS_SONIDOS, comun, modo => insAplicarSelect(
       insCuerpos(sonoros, r => ({ accion: "sonido", refs: r, modo })), refs));
-    sel.title = "Qué se oye del clip: nada, el sonido de fondo bajo la música o la voz de siempre";
+    sel.title = "Qué se oye del clip: nada, el sonido de fondo bajo la música o la voz de siempre"
+      + (sonoros.length < clips.length ? ". La apertura no cambia: suena entera" : "");
     caja.append(insFila("Sonido del clip", sel));
     if (comun === "ambiente") {
       const nivelDe = x => x.toma.nivel_db == null ? EFECTOS_CONST.NIVEL_DEFECTO_DB : x.toma.nivel_db;

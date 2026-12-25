@@ -5109,7 +5109,7 @@ const A = "d1/A.mp4@20.0", B = "d1/B.mp4@20.0", C = "d1/C.mp4@20.0";
   res.ef_apertura = { etq: etiquetas(), nota: hallar(insp(), e => e.className === "ins-ayuda").map(e => e.textContent) };
   sel("d1#0", "d1#2"); fetches.length = 0;
   fila("Sonido del clip").children[1].value = "mudo"; fila("Sonido del clip").children[1].oy.change(); await pausa();
-  res.ef_apertura_varios = editar();
+  res.ef_apertura_varios = editar(); res.ef_apertura_globo = fila("Sonido del clip").children[1].title;
   // valores distintos: «Varios» en los deslizadores
   await cargarEf({ voz: false, sonido: "ambiente", nivel_db: -3, zoom: "acercar", zoom_pct: 15, fundido_img_entrada_s: 1 },
     d => Object.assign(d.segmentos[0].tomas[2], { voz: false, sonido: "ambiente", zoom: "acercar" }));
@@ -5293,7 +5293,8 @@ class TestInspector(unittest.TestCase):
         r = self.r
         self.assertNotIn("Sonido del clip", r["ef_apertura"]["etq"])
         self.assertIn("Volumen", r["ef_apertura"]["etq"])
-        self.assertIn("La apertura suena entera.", r["ef_apertura"]["nota"])
+        self.assertEqual(r["ef_apertura"]["nota"], [])                  # sin explicaciones a la vista
+        self.assertIn("La apertura no cambia", r["ef_apertura_globo"])
         self.assertEqual(r["ef_apertura_varios"], [{"accion": "sonido", "refs": ["d1/C.mp4@20.0"], "modo": "mudo"}])
 
     def test_deslizadores_con_valores_distintos_dicen_varios(self):
