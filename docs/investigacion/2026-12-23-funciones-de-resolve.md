@@ -114,6 +114,16 @@ Estado: ✅ ya estaba · 🟢 hecho en esta fase · 🔜 siguiente · ⏳ despu�
 | Grab Still, exportar un fotograma | La cámara del visor, en 4K | ninguno | 🟢 |
 | Exportar solo el audio | «Solo el sonido (.m4a)» en Exportar | ninguno | 🟢 |
 
+## Lo que se deja fuera, y por qué
+
+| Límite | Por qué se queda así |
+|---|---|
+| Transiciones entre el último clip de un segmento y el primero del siguiente | Cada segmento tiene su canción y se exporta aparte; entre ellos va el fundido a negro o el corte de todo el montaje |
+| Rampas, congelar y marcha atrás en los clips con voz | Dejarían la frase descolocada de la boca |
+| Escenas y Material enseñan los clips sin sus correcciones | Ahí se elige, y hace falta el clip entero; el vídeo en log sí sale revelado |
+| Un clip con voz o ambiente lleva su pista de sonido al reproducir | Los mudos ya no (0.16.0). Una pista ambiente aparte, por segmento, saldría más barata con muchos clips en ambiente; con voz se perdería la sincronía con la boca |
+| Aislar la voz y multicámara | Las decide Arturo: la primera descarga un modelo de IA y la segunda exige otra pista de vídeo |
+
 ## Fuentes
 
 - [Color](https://www.blackmagicdesign.com/products/davinciresolve/color)

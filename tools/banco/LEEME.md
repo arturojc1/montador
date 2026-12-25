@@ -51,7 +51,7 @@ Abre la ventana de la app unos 10 minutos por pasada (por eso no arranca sin `--
 pasadas: una con el límite de CPU de «portátil modesto» (`systemd-run --user --scope -p CPUQuota=200%`) y otra sin límite. Muestrea
 cada 0,5 s la CPU y la memoria de los procesos de la app (`WebKitWebProcess` aparte, por PID; nunca `pkill`) y al final llama a
 `informe.py`. Opciones: `--sin-limite`, `--solo-limite`, `--cpu N`, `--solo N0,N5`, `--calidad ligera`, `--max S` (probar sin
-esperar 60 s por nivel), `--timeout S`, `--salida F.md`, `--web` (arranca el estudio web y dice qué URL abrir en un navegador).
+esperar 60 s por nivel), `--mas pintar=0` (repinta la Línea en todos los fotogramas de la pantalla, como antes de la 0.16.0), `--timeout S`, `--salida F.md`, `--web` (arranca el estudio web y dice qué URL abrir en un navegador).
 
 El informe se escribe en `docs/investigacion/AAAA-MM-DD-banco-de-fluidez.md`: tabla de métricas por nivel, veredicto contra los
 umbrales del diseño y margen de cada efecto respecto a su base. Se puede regenerar sin volver a medir:
@@ -63,7 +63,7 @@ python3 tools/banco/informe.py <banco> [--corrida ID] [--salida F.md|-]
 ## Qué mide la página (todo en ms)
 
 Intervalo entre fotogramas presentados (`requestVideoFrameCallback` del vídeo de delante, con el hueco de cada cruce incluido),
-fotogramas perdidos (`getVideoPlaybackQuality`), latencia de cada cruce de clip (de `play()` del entrante a pasar delante, medida
-envolviendo `armarCambio`, `ponerDelante` y `abandonarCambio` de `estudio.js` sin tocar su lógica), repintado (rAF), tareas
+fotogramas perdidos (`getVideoPlaybackQuality`), latencia de cada cruce de clip (lo que tarda en verse el entrante **desde el corte**;
+hasta la 0.15.0 se contaba desde su `play()`, que se da ~0,1 s antes, y salían de 60 a 120 ms aunque no hubiera retraso; se mide envolviendo `armarCambio`, `ponerDelante` y `abandonarCambio` de `estudio.js` sin tocar su lógica), repintado (rAF), tareas
 largas (`longtask`; si el navegador no las da, se aproximan con los intervalos de rAF) y deriva de la música y del vídeo respecto
 al reloj de la Línea. Los primeros 5 s de cada nivel se descartan.

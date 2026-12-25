@@ -115,7 +115,8 @@ bin/montador lut [FICHERO.cube…]                                      # añade
 ```
 
 La corrección de color, de sonido y óptica (secciones **«Color»**, **«Mejorar el sonido»** y **«Estabilizar y objetivo»** del inspector) se reproduce desde copias ya
-corregidas del proxy, en `.cache/corregidos/` (hasta 2 GB; se pueden borrar: se rehacen), y se exporta sobre el original. La
+corregidas del proxy, en `.cache/corregidos/` (hasta 2 GB; se pueden borrar: se rehacen), y se exporta sobre el original. Los
+clips mudos se reproducen de una copia sin pista de sonido (`*.mudo.mp4`, junto a la suya; también se rehacen): el mismo vídeo, y gasta mucho menos. La
 lista de funciones de edición, con lo hecho y lo pendiente, está en
 [docs/investigacion/2026-12-23-funciones-de-resolve.md](docs/investigacion/2026-12-23-funciones-de-resolve.md).
 
