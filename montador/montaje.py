@@ -27,7 +27,7 @@ import sys
 import tempfile
 import time
 
-from . import catalogo, color, elecciones, encuadre, fotos, mezcla, mlt, musica, narracion, proyecto, render, revelado, subtitulos
+from . import a_medida, catalogo, color, elecciones, encuadre, fotos, mezcla, mlt, musica, narracion, proyecto, render, revelado, subtitulos
 from .render import FPS
 
 PICO_MAX_DB = -1.0
@@ -115,7 +115,7 @@ def _escribir_si_cambia(ruta, datos):
 # --- EDL de cada segmento -------------------------------------------------------------------------------------------
 
 def _resumen_tramo(t):
-    return {k: t.get(k) for k in ("cancion", "archivo", "ruta", "inicio_s", "fin_s", "bpm", "tiempos_compas")}
+    return {**{k: t.get(k) for k in ("cancion", "archivo", "ruta", "inicio_s", "fin_s", "bpm", "tiempos_compas")}, **({"puntos": t["puntos"]} if t.get("puntos") else {})}
 
 
 def _ruta_narracion(d, x):
@@ -207,6 +207,8 @@ def preparar(d, p=None, solo=None):
                 tramo, edl = _edl_fotos(d, seg, entradas)
             else:
                 raise ValueError(f"tipo de segmento desconocido: {seg.get('tipo')!r}")
+            if tramo.get("a_medida") and os.path.isfile(tramo["a_medida"]["a_medida"]["ruta"]):
+                a_medida.preparar(d, tramo["a_medida"])
             if not tramo.get("ruta") or not os.path.isfile(tramo["ruta"]):
                 raise ValueError(f"no encuentro la canción «{tramo.get('cancion')}» ({tramo.get('ruta')})")
             for t in (*edl.get("tomas", ()), *edl.get("fotos", ())):
@@ -216,7 +218,7 @@ def preparar(d, p=None, solo=None):
                     t["bandas"] = bandas
             if niveles:
                 tramo = {**tramo, "mezcla": niveles}
-        except ValueError as e:
+        except (ValueError, RuntimeError) as e:
             msg = str(e)
             pref = f"segmento «{sid}»: "
             errores.append(f"segmento {nombre}: {msg[len(pref):] if msg.startswith(pref) else msg}")

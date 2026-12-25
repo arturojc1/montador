@@ -21,7 +21,7 @@ import subprocess
 import sys
 import tempfile
 
-from . import audio, color, elecciones, encadenado, encuadre, mezcla as mod_mezcla, narracion, optica, recuadro, revelado, titulos, velocidad
+from . import audio, color, elecciones, encadenado, encuadre, mezcla as mod_mezcla, narracion, optica, recuadro, revelado, titulos, velocidad, volumen
 
 FPS = 25
 DUCK_DB = -14.0
@@ -87,7 +87,7 @@ VERSION_RENDER = 6         # súbela si cambia el render: invalida las huellas d
 VERSION_PIEZA = 1          # y esta, las de las piezas de las que se hacen
 # Lo que lleva una toma o una foto y no cambia su imagen: no rehace su pieza
 SIN_IMAGEN = {"t_segmento_s", "comentario", "marcadores", "audio", "narracion", "compases", "ancla", "tras", "trozo_entrada_s", "trozo_salida_s", "sonido", "nivel_db",
-              "volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s", "voz", "voz_inicio_s", "voz_fin_s", "voz_frases", "voz_texto"}
+              "volumen_db", "volumen_puntos", "duck_db", "fundido_entrada_s", "fundido_salida_s", "voz", "voz_inicio_s", "voz_fin_s", "voz_frases", "voz_texto"}
 PIEZAS_BYTES = 10e9        # lo que como mucho ocupan las piezas guardadas de un proyecto (un montaje de 6 min en 4K son unos 2,5 GB)
 PIXELES_GRAFICA = 3840 * 2160        # los originales más pequeños se descodifican igual de rápido sin la gráfica
 HORIZONTAL_MIN = 1.2       # w/h desde el que una toma no 16:9 se recorta para llenar el cuadro (4:3 = 1,33)
@@ -654,10 +654,11 @@ def retraso(s):
     return f"adelay={ms}|{ms},asetpts=N/SR/TB," if ms else ""
 
 
-def _sonido_toma(c, dur, entrada_def, salida_def):
+def _sonido_toma(c, dur, entrada_def, salida_def, desde_s):
     """Filtros de volumen y fundidos del sonido propio de la toma `c` (de `dur` s), a continuación de la ganancia
-    automática. Sin campos (o a 0), los fundidos de siempre (`entrada_def` y `salida_def`: (st, d) o None)."""
-    f = ""
+    automática. Sin campos (o a 0), los fundidos de siempre (`entrada_def` y `salida_def`: (st, d) o None). `desde_s`: el segundo del original en
+    que empieza."""
+    f = volumen.filtro(c.get("volumen_puntos"), desde_s, velocidad.de(c))
     v = c.get("volumen_db")
     if v is not None and v <= elecciones.VOLUMEN_MIN_DB:
         f += "volume=0,"          # el mínimo del control es «silencio», no −30 dB
@@ -677,10 +678,10 @@ def _sonido_toma(c, dur, entrada_def, salida_def):
     return f
 
 
-def cadena_musica(idx, total, rangos_voz=(), ganancia=0.0, nivel=""):
+def cadena_musica(idx, total, rangos_voz=(), ganancia=0.0, nivel="", puntos=None):
     """[idx:a] -> [mus]: la canción del tramo a su sonoridad (`ganancia` dB), con sus fundidos (y el ducking de las
-    voces). `nivel`: el de su pista (mezcla.filtro)."""
-    mus = (f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,volume={ganancia:.2f}dB,{nivel}apad,"
+    voces). `nivel`: el de su pista (mezcla.filtro). `puntos`: su volumen a lo largo del segmento (volumen.py)."""
+    mus = (f"[{idx}:a]aresample=48000,aformat=channel_layouts=stereo,volume={ganancia:.2f}dB,{nivel}{volumen.filtro(puntos)}apad,"
            f"atrim=duration={total:.3f},"
            f"afade=t=in:st=0:d={FUNDIDO_ENTRADA_S},"
            f"afade=t=out:st={max(total - FUNDIDO_SALIDA_S, 0):.3f}:d={min(FUNDIDO_SALIDA_S, total):.3f}")
@@ -1080,7 +1081,7 @@ def _cadena_ambiente(idx, c, inicio_s, dur, etiqueta, origen_s=0.0, nivel_pista=
     f = min(FUNDIDO_AMBIENTE_S, dur / 2)
     ms = int(round((inicio_s - origen_s) * 1000))
     return (f"[{idx}:a]{correccion_audio(c, c['entrada_s'])}aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f}dB,"
-            f"{nivel_pista}afade=t=in:st=0:d={f:g},afade=t=out:st={dur - f:.3f}:d={f:g},adelay={ms}|{ms}[{etiqueta}]")
+            f"{nivel_pista}{volumen.filtro(c.get('volumen_puntos'), c['entrada_s'], velocidad.de(c))}afade=t=in:st=0:d={f:g},afade=t=out:st={dur - f:.3f}:d={f:g},adelay={ms}|{ms}[{etiqueta}]")
 
 
 def _entrada_ambiente(c, dur):
@@ -1150,7 +1151,7 @@ def _segmento_clips(p, seg, edl, tramo, salida, alto, que, W, H, total, n_total,
     if off:
         bajadas = narracion.unir(bajadas + [narracion.rango_duck(x) for x in off])
     partes.append(cadena_musica(1, total_mus, [(a - ap_s, b - ap_s, db) for a, b, db in bajadas],
-                                ganancia_musica(tramo, total_mus), n_musica))
+                                ganancia_musica(tramo, total_mus), n_musica, tramo.get("puntos")))
     mezcla = ["[mus]"]
     extra = 0
     if ap_s:
@@ -1170,7 +1171,7 @@ def _segmento_clips(p, seg, edl, tramo, salida, alto, que, W, H, total, n_total,
             entra, sale = JUNTA_S if ap.get("junta") in ("entrada", "las dos") else 0.1, JUNTA_S if ap.get("junta") in ("salida", "las dos") else 0.4
             etiqueta = "apert" if not k else f"apert{k}"
             partes.append(f"[{2 + extra}:a]{correccion_audio(ap, ap['entrada_s'])}aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f}dB,"
-                          f"{n_voz}{_sonido_toma(ap, dura, entra, (sale, sale))}"
+                          f"{n_voz}{_sonido_toma(ap, dura, entra, (sale, sale), ap['entrada_s'])}"
                           f"{retraso(ini)}apad,atrim=duration={total:.3f}[{etiqueta}]")
             mezcla.append(f"[{etiqueta}]")
             extra += 1
@@ -1180,7 +1181,7 @@ def _segmento_clips(p, seg, edl, tramo, salida, alto, que, W, H, total, n_total,
         ms = int(round(a * 1000))
         g = ganancia_db(sonoridad_lufs(c["ruta"], c["voz_inicio_s"], (b - a) * velocidad.de(c), audio.filtros(c.get("audio"))), OBJETIVO_VOZ_LUFS, GANANCIA_VOZ_DB)
         partes.append(f"[{idx}:a]{correccion_audio(c, c['voz_inicio_s'])}aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f}dB,"
-                      f"{n_voz}{_sonido_toma(c, b - a, 0.05, (0.05, 0.05))}"
+                      f"{n_voz}{_sonido_toma(c, b - a, 0.05, (0.05, 0.05), c['voz_inicio_s'])}"
                       f"adelay={ms}|{ms}[voz{k}]")
         mezcla.append(f"[voz{k}]")
     # el sonido ambiente de las tomas que lo piden (todo su rango, sin tocar la música)

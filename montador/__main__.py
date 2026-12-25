@@ -819,6 +819,38 @@ def cmd_segmento_comprobar(args):
     _salida(args, r, "\n".join(lineas))
 
 
+def _duracion(texto):
+    """«1:30», «90», «90,5» o «clips» → segundos o "clips"."""
+    if texto in ("clips", "entera"):
+        return None if texto == "entera" else texto
+    try:
+        *m, s = texto.replace(",", ".").split(":")
+        if len(m) > 1:
+            raise ValueError
+        return (int(m[0]) * 60 if m else 0) + float(s)
+    except ValueError:
+        raise edicion.ErrorEdicion(f"duración no válida: {texto!r} (1:30, 90, clips o entera)") from None
+
+
+def _puntos_de(texto):
+    """«0:-6 10:0» → [[0, -6], [10, 0]]; «ninguno» → None."""
+    if texto == ["ninguno"]:
+        return None
+    try:
+        return [[float(x) for x in p.replace(",", ".").split(":", 1)] for p in texto]
+    except ValueError:
+        raise edicion.ErrorEdicion("volumen: puntos SEGUNDO:DB, p. ej. 0:-6 10:0, o «ninguno»") from None
+
+
+def cmd_segmento_musica(args):
+    cambios = {**({"duracion_s": _duracion(args.duracion)} if args.duracion else {}), **({"puntos": _puntos_de(args.volumen)} if args.volumen else {})}
+    _editar(args, lambda d: edicion.musica(d, args.sid, cambios))
+
+
+def cmd_trozo_volumen_puntos(args):
+    _editar(args, lambda d: edicion.volumen_puntos(d, args.refs, _puntos_de(args.puntos)))
+
+
 def cmd_segmento_material(args):
     r = edicion.material(_dir_proyecto(args), args.sid)
     lineas = []
@@ -1108,6 +1140,10 @@ def construir_parser():
     q.add_argument("refs", nargs="+", metavar="REF")
     q.add_argument("--db", type=float, required=True, metavar="DB", help="de -30 a 0 (0 = sin cambio)")
     q.set_defaults(func=cmd_trozo_volumen)
+    q = comun(st.add_parser("volumen-puntos", help="el volumen a lo largo del clip: puntos en segundos del vídeo original"))
+    q.add_argument("refs", nargs="+", metavar="REF")
+    q.add_argument("--puntos", nargs="+", required=True, metavar="S:DB", help="p. ej. 12.5:0 14:-12 (de -30, silencio, a 6 dB), o «ninguno»")
+    q.set_defaults(func=cmd_trozo_volumen_puntos)
     q = comun(st.add_parser("duck", help="cuánto baja la música bajo la voz del trozo"))
     q.add_argument("refs", nargs="+", metavar="REF")
     q.add_argument("--db", type=float, required=True, choices=[-20.0, -14.0, 0.0],
@@ -1261,7 +1297,7 @@ def construir_parser():
     q.add_argument("n", type=int)
     q.set_defaults(func=cmd_foto_compases)
 
-    p = sub.add_parser("segmento", help="comprobar un segmento sin guardar nada")
+    p = sub.add_parser("segmento", help="comprobar un segmento y ajustar su música")
     st = p.add_subparsers(dest="accion", required=True, metavar="accion")
     q = comun(st.add_parser("comprobar", help="falta o sobra material, avisos y tomas"))
     q.add_argument("sid", metavar="SID")
@@ -1269,6 +1305,11 @@ def construir_parser():
     q = comun(st.add_parser("material", help="los vídeos del segmento por hora de rodaje, con lo que ya se usa de cada uno"))
     q.add_argument("sid", metavar="SID")
     q.set_defaults(func=cmd_segmento_material)
+    q = comun(st.add_parser("musica", help="cuánto dura la música del segmento, por compases, y su volumen a lo largo de él"))
+    q.add_argument("sid", metavar="SID")
+    q.add_argument("--duracion", metavar="T", help="1:30 o 90 (al compás más cercano), «clips» (lo que pida lo elegido) o «entera» (el tramo tal cual)")
+    q.add_argument("--volumen", nargs="+", metavar="S:DB", help="puntos de volumen, en segundos desde que empieza la música, p. ej. 0:-6 10:0; o «ninguno»")
+    q.set_defaults(func=cmd_segmento_musica)
 
     p = sub.add_parser("banco", help="banco de pruebas de fluidez de la Línea de tiempo (proyecto de prueba generado)")
     st = p.add_subparsers(dest="accion", required=True, metavar="accion")

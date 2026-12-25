@@ -15,6 +15,7 @@ Un trozo es un dict con exactamente estos campos (CAMPOS):
 y, opcionales (OPCIONALES):
   comentario           texto libre del autor sobre el trozo (no afecta al montaje); vacío = no se guarda
   volumen_db           volumen del sonido propio del clip, de −30 a 0 dB (sin campo: 0, sin cambio)
+  volumen_puntos       cómo cambia ese volumen a lo largo del clip: [[segundo del original, dB], …] (ver volumen.py)
   duck_db              cuánto baja la música cuando suena su voz: −20, −14 (por defecto) o 0
   fundido_entrada_s, fundido_salida_s   fundido del sonido propio al entrar y al salir, de 0 a 1 s (sin campo: el de siempre)
   sonido               "ambiente": se oye el audio del clip en toda la toma (con `voz` en false). `voz` manda: con `voz`
@@ -52,7 +53,7 @@ import os
 import re
 import tempfile
 
-from . import audio as mod_audio, color as mod_color, encadenado as mod_encadenado, encuadre as mod_encuadre, marcadores as mod_marcadores, narracion as mod_narracion, optica as mod_optica, recuadro as mod_recuadro, titulos as mod_titulos, velocidad as mod_velocidad
+from . import a_medida, audio as mod_audio, color as mod_color, encadenado as mod_encadenado, encuadre as mod_encuadre, marcadores as mod_marcadores, narracion as mod_narracion, optica as mod_optica, recuadro as mod_recuadro, titulos as mod_titulos, velocidad as mod_velocidad, volumen as mod_volumen
 
 LEAD_VOZ = 0.25          # s de imagen antes de que empiece la frase en la toma de voz
 COLA_VOZ = 0.25          # s mínimos de imagen tras el final de la frase (caben la rampa del ducking y el fundido)
@@ -61,7 +62,7 @@ TIEMPOS_COMPAS = 4       # pulsos por compás si el tramo no lo dice
 
 Trozo = dict
 CAMPOS = ("archivo", "entrada_s", "salida_s", "estado", "ancla", "voz", "origen")
-SONIDO = ("volumen_db", "duck_db", "fundido_entrada_s", "fundido_salida_s", "sonido", "nivel_db", "audio")   # el sonido propio del clip
+SONIDO = ("volumen_db", "volumen_puntos", "duck_db", "fundido_entrada_s", "fundido_salida_s", "sonido", "nivel_db", "audio")   # el sonido propio del clip
 IMAGEN = ("zoom", "zoom_pct", "fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "transicion", "color", "encuadre", "titulo", "narracion", "marcadores")   # zoom, fundidos, color, encuadre, texto, voz en off y marcadores (que no se ven en el vídeo)
 EFECTOS = SONIDO + IMAGEN + ("optica", "velocidad", "rampa", "recuadro")      # solo de los clips: la óptica (estabilizar, gran angular), la velocidad y su rampa, y otra imagen encima
 OPCIONALES = ("comentario", "tras") + EFECTOS
@@ -334,6 +335,8 @@ def _sonido_invalido(t):
         return f"nivel_db debe ser un número entre {NIVEL_MIN_DB:g} y 0 dB"
     if "volumen_db" in t and not (_num_finito(t["volumen_db"]) and VOLUMEN_MIN_DB <= t["volumen_db"] <= 0):
         return f"el volumen debe ser un número entre {VOLUMEN_MIN_DB:g} y 0 dB"
+    if "volumen_puntos" in t and (error := mod_volumen.invalidos(t["volumen_puntos"])):
+        return error
     if "duck_db" in t and not (_num_finito(t["duck_db"]) and t["duck_db"] in DUCKS_DB):
         return f"duck_db debe ser uno de {', '.join(str(x) for x in DUCKS_DB)}"
     for k in ("fundido_entrada_s", "fundido_salida_s"):
@@ -406,8 +409,8 @@ def validar(trozos, tramo, voces=()):
 # --- estudio/musica.json y tramo del segmento ----------------------------------------------------------------------
 
 def cargar_musica_estudio(d):
-    """{"segmentos": {id: {"cancion", "tramo": {"inicio_s", "fin_s"}, "auto"}}} de estudio/musica.json (vacío si
-    no existe)."""
+    """{"segmentos": {id: {"cancion", "tramo": {"inicio_s", "fin_s", "saltos"}, "puntos", "auto"}}} de estudio/musica.json (vacío si
+    no existe). `saltos`: los de una canción a medida (a_medida.py); `puntos`: su volumen a lo largo del segmento (volumen.py)."""
     ruta = os.path.join(d, DIR_ESTUDIO, MUSICA_ESTUDIO)
     if not os.path.exists(ruta):
         return {"segmentos": {}}
@@ -426,6 +429,10 @@ def guardar_musica_estudio(d, datos):
         if not all(isinstance(tr.get(k), (int, float)) for k in ("inicio_s", "fin_s")) \
                 or tr["fin_s"] <= tr["inicio_s"] or tr["inicio_s"] < 0:
             raise ValueError(f"estudio/musica.json, {sid}: tramo no válido {tr}")
+        if tr.get("saltos") and (error := a_medida.invalidos(tr["saltos"], tr["inicio_s"], tr["fin_s"])):
+            raise ValueError(f"estudio/musica.json, {sid}: {error}")
+        if m.get("puntos") and (error := mod_volumen.invalidos(m["puntos"])):
+            raise ValueError(f"estudio/musica.json, {sid}: {error}")
     _escribir_json(os.path.join(d, DIR_ESTUDIO, MUSICA_ESTUDIO), {"segmentos": datos.get("segmentos", {})})
 
 
@@ -467,7 +474,14 @@ def tramo_del_segmento(d, segmento_id, p=None, canciones=None, musica_estudio=No
     if me.get("auto") is True and seg.get("cancion") and cancion_canonica(canciones, seg["cancion"]) != nombre:
         raise ValueError(f"el segmento «{segmento_id}» tiene en estudio/musica.json un tramo de «{me['cancion']}» "
                          f"pero su canción es «{seg['cancion']}» (repite montador proponer)")
-    t = musica.tramo(_cancion(canciones, nombre), me["tramo"]["inicio_s"], me["tramo"]["fin_s"])
+    e, tr = _cancion(canciones, nombre), me["tramo"]
+    if tr.get("saltos"):
+        e = a_medida.entrada(d, e, tr["inicio_s"], tr["fin_s"], tr["saltos"])
+        t = {**musica.tramo(e), "a_medida": e}
+    else:
+        t = musica.tramo(e, tr["inicio_s"], tr["fin_s"])
+    if me.get("puntos"):
+        t["puntos"] = me["puntos"]
     t["segmento"] = segmento_id
     return t
 
@@ -517,6 +531,8 @@ def limpiar(trozos):
                 x[k] = mod.limpio(x[k])
                 if not x[k]:
                     del x[k]
+        if "volumen_puntos" in x and not mod_volumen.limpios(x["volumen_puntos"]):
+            del x["volumen_puntos"]
         if t.get("tras") == "inicio":
             x["tras"] = "inicio"
         elif isinstance(t.get("tras"), dict):

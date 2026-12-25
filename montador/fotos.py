@@ -206,7 +206,7 @@ def segmento_fotos(p, seg, eleccion, tramo, salida, alto=540, hueco_f=0, ventana
         render.lista_concat(fragmentos, lista)
         cmd = ["-f", "concat", "-safe", "0", "-i", lista, *render.entrada_musica(tramo, total, que)]
         off, suena = narracion.tramos(pl["fotos"], total), ["[mus]"]
-        partes = [render.cadena_musica(1, total, narracion.unir(map(narracion.rango_duck, off)), render.ganancia_musica(tramo, total), mezcla.filtro(tramo.get("mezcla"), "musica"))]
+        partes = [render.cadena_musica(1, total, narracion.unir(map(narracion.rango_duck, off)), render.ganancia_musica(tramo, total), mezcla.filtro(tramo.get("mezcla"), "musica"), tramo.get("puntos"))]
         narracion.poner(cmd, partes, suena, off, 2, mezcla.filtro(tramo.get("mezcla"), "voz"))
         partes.append(("".join(suena) + f"amix=inputs={len(suena)}:normalize=0:duration=first," if off else "[mus]") + render.limitador(total))
         render.audio_sobre_video(cmd, partes, salida, n_total, que, hueco_f)

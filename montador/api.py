@@ -35,7 +35,7 @@ import re
 import subprocess
 import threading
 
-from . import catalogo, corregidos, elecciones, encadenado, encuadre, subtitulos, titulos, fotos as mod_fotos, mezcla, musica, picos as mod_picos, propuesta, proxies, proyecto, revision, voces
+from . import a_medida, catalogo, corregidos, elecciones, encadenado, encuadre, subtitulos, titulos, fotos as mod_fotos, mezcla, musica, picos as mod_picos, propuesta, proxies, proyecto, revision, voces
 
 MAX_PUNTOS_ENERGIA = 400
 _REVELANDO = threading.Lock()
@@ -276,7 +276,7 @@ class Api:
             sid = s.get("id")
             m = me.get(sid) or {}
             tr = m.get("tramo") if isinstance(m.get("tramo"), dict) else None
-            dur = (round(tr["fin_s"] - tr["inicio_s"], 3)
+            dur = (round(a_medida.duracion(tr["inicio_s"], tr["fin_s"], tr.get("saltos")), 3)
                    if tr and _num(tr.get("inicio_s")) and _num(tr.get("fin_s")) else None)
             res.append({"id": sid, "tipo": s.get("tipo"), "titulo": s.get("titulo", ""),
                         "cancion": m.get("cancion") or s.get("cancion"), "auto": m.get("auto") if m else None,
@@ -587,9 +587,11 @@ class Api:
                 continue
             total = tramo["fin_s"] - tramo["inicio_s"]
             try:
-                e = musica.buscar(canciones, tramo["cancion"])
-            except ValueError:
-                e = None
+                e = tramo.get("a_medida") or musica.buscar(canciones, tramo["cancion"])
+                if tramo.get("a_medida"):
+                    a_medida.preparar(self.d, e)
+            except (ValueError, RuntimeError, OSError, subprocess.CalledProcessError):      # sin su copia, el segmento sale igual, pero sin música
+                pass
             a, b = tramo["inicio_s"], tramo["fin_s"]
             x["musica"] = {"cancion": tramo["cancion"], "audio": self._audio(e), "desde_s": a,
                            "duracion_s": round(total, 3), "ganancia_db": render.ganancia_musica(tramo, total),
@@ -598,7 +600,9 @@ class Api:
                                        for p_ in reducir_energia([q for q in (e or {}).get("energia") or ()
                                                                   if a <= q.get("t", -1) <= b], 600)],
                            "compases": [round(c_ - a, 3) for c_ in (musica.compases(e) if e and e.get("pulsos") else [])
-                                        if a <= c_ <= b]}
+                                        if a <= c_ <= b],
+                           **({"puntos": tramo["puntos"]} if tramo.get("puntos") else {}),
+                           **({"a_medida": True} if tramo.get("a_medida") else {})}
             try:
                 if seg.get("tipo") == "clips":
                     if previo and previo["compuesto"] is not None:
@@ -1032,8 +1036,9 @@ class Api:
             if fuera:
                 return fuera
             me = elecciones.cargar_musica_estudio(self.d)
-            me["segmentos"][sid] = {"cancion": e["cancion"],
-                                    "tramo": {"inicio_s": t["inicio_s"], "fin_s": t["fin_s"]}, "auto": False}
+            puntos = (me["segmentos"].get(sid) or {}).get("puntos")
+            me["segmentos"][sid] = {"cancion": e["cancion"], "tramo": {"inicio_s": t["inicio_s"], "fin_s": t["fin_s"]}, "auto": False,
+                                    **({"puntos": puntos} if puntos else {})}
             try:
                 self._con_lote([os.path.join(elecciones.DIR_ESTUDIO, elecciones.MUSICA_ESTUDIO)],
                                lambda: elecciones.guardar_musica_estudio(self.d, me))
@@ -1090,7 +1095,7 @@ class Api:
         """{accion, refs, ...} -> 200 {lote, cambios, avisos} | 400 {errores}. «ajustar» ya es la música, de ahí `accion`."""
         from . import edicion       # edicion importa Api: aquí para evitar el import circular
         accion, refs = a.get("accion"), a.get("refs")
-        if (accion in ACCIONES_FOTOS or accion == "nuevo") and refs is None:
+        if (accion in ACCIONES_FOTOS or accion in ("nuevo", "musica")) and refs is None:
             refs = []
         if not isinstance(refs, list) or not all(isinstance(r, str) for r in refs):
             return 400, {"errores": ["«refs» debe ser una lista de refs"]}
@@ -1133,6 +1138,10 @@ class Api:
             r = edicion.fijar_estado(self.d, refs, a.get("estado"))
         elif accion == "volumen":
             r = edicion.fijar_volumen(self.d, refs, a.get("db"))
+        elif accion == "volumen_puntos":
+            r = edicion.volumen_puntos(self.d, refs, a.get("puntos"))
+        elif accion == "musica":
+            r = edicion.musica(self.d, a.get("sid"), a.get("cambios"))
         elif accion == "duck":
             r = edicion.fijar_duck(self.d, refs, a.get("db"))
         elif accion == "fundidos":

@@ -30,6 +30,7 @@ import tempfile
 import time
 
 from . import catalogo as cat
+from . import a_medida, musica as mod_musica, volumen as mod_volumen
 from . import audio as mod_audio, color as mod_color, corregidos, elecciones, encadenado as mod_encadenado, encuadre as mod_encuadre, marcadores as mod_marcadores, mezcla as mod_mezcla, narracion as mod_narracion, optica as mod_optica, recuadro as mod_recuadro, silencios, titulos as mod_titulos, velocidad as mod_velocidad, propuesta, proyecto, voces
 from .api import Api, ErrorApi
 from .revision import con_cerrojo
@@ -41,6 +42,10 @@ MAX_LOTES = 200          # con el autoguardado cada cambio es un lote (~10 KB ca
 DIR_DESHACER = os.path.join(".cache", "deshacer")
 LOTE_JSON = "lote.json"
 ANCLAJES = ("inicio", "centro", "fin")
+
+
+FOTO_FINAL_S = 12.0           # lo que suele durar la foto de cierre (fotos.FINAL_S)
+DURA_MUSICA_MAX_S = 1200.0
 
 
 class ErrorEdicion(Exception):
@@ -994,7 +999,7 @@ def dividir(d, ref, en_s):
                  "voz": primera.get("voz", False)}
         if not original.get("ancla"):      # un trozo con ancla no entra en el orden por `tras`
             nuevo["tras"] = {"archivo": primera["archivo"], "entrada_s": primera["entrada_s"]}
-        for c in ("origen", "volumen_db", "duck_db", "fundido_salida_s", "sonido", "nivel_db", "zoom", "zoom_pct",
+        for c in ("origen", "volumen_db", "volumen_puntos", "duck_db", "fundido_salida_s", "sonido", "nivel_db", "zoom", "zoom_pct",
                   "fundido_img_salida_s", "color", "audio", "optica", "velocidad"):
             if c in original:
                 nuevo[c] = original[c]
@@ -1457,6 +1462,87 @@ def fijar_volumen(d, refs, db):
     if not elecciones.VOLUMEN_MIN_DB <= db <= 0:
         raise ErrorEdicion(f"volumen: {db:g} dB fuera de rango (de {elecciones.VOLUMEN_MIN_DB:g} a 0)")
     return _editar(d, refs, lambda k, t, c, a: {"volumen_db": db or None})
+
+
+def _puntos(puntos):
+    if not puntos:
+        return None
+    if error := mod_volumen.invalidos(puntos):
+        raise ErrorEdicion(error)
+    return mod_volumen.limpios(puntos)
+
+
+def volumen_puntos(d, refs, puntos):
+    """El volumen del sonido propio a lo largo del clip: `puntos`, [[segundo del original, dB]] (ver volumen.py); vacío o None, siempre igual."""
+    limpios = _puntos(puntos)
+    return _editar(d, refs, lambda k, t, c, a: {"volumen_puntos": limpios})
+
+
+def _lo_que_piden(d, sid, seg, tramo):
+    """Cuánto tendría que durar la música para lo que hay elegido en el segmento, en s."""
+    api, dura, compas = Api(d), tramo["fin_s"] - tramo["inicio_s"], tramo["compas_s"]
+    if seg.get("tipo") == "fotos":
+        f = api.api_fotos(sid)
+        if not f["fotos"]:
+            raise ErrorEdicion(f"{sid}: no hay fotos elegidas")
+        return (len(f["fotos"]) - 1) * f["compases_por_foto"] * compas + max(FOTO_FINAL_S, compas)
+    r = elecciones.componer(elecciones.cargar(d, sid) or [], tramo, cat.cargar(d), elecciones.voces_del_proyecto(d))
+    if not r["tomas"]:
+        raise ErrorEdicion(f"{sid}: no hay clips elegidos")
+    return dura - r["falta_s"] + r["sobra_s"]
+
+
+def musica(d, sid, cambios):
+    """La música de un segmento. `cambios`:
+      duracion_s   cuánto dura: el tramo se alarga o se acorta por compases, saltando donde menos se nota (a_medida.py). "clips": lo que pida lo que
+                   hay elegido en el segmento. None: el tramo entero
+      puntos       su volumen a lo largo del segmento, [[segundo desde que empieza, dB]] (volumen.py); None: siempre igual"""
+    if not isinstance(cambios, dict) or not cambios or set(cambios) - {"duracion_s", "puntos"}:
+        raise ErrorEdicion("música: di cuánto dura (duracion_s) o su volumen (puntos)")
+    seg = next((s for s in proyecto.cargar(d).get("segmentos") or () if s.get("id") == sid), None)
+    actual = elecciones.cargar_musica_estudio(d)["segmentos"].get(sid)
+    if seg is None or not actual:
+        raise ErrorEdicion(f"no hay ningún segmento «{sid}»" if seg is None else f"{sid}: aún no tiene música")
+    nuevo, avisos = json.loads(json.dumps(actual)), []
+    tr = nuevo["tramo"]
+    if "puntos" in cambios:
+        nuevo.pop("puntos", None)
+        if p := _puntos(cambios["puntos"]):
+            nuevo["puntos"] = p
+    if "duracion_s" in cambios:
+        quiere = cambios["duracion_s"]
+        tr.pop("saltos", None)
+        if quiere is not None:
+            try:
+                e = mod_musica.buscar(mod_musica.cargar(d), nuevo["cancion"])
+                entero = mod_musica.tramo(e, tr["inicio_s"], tr["fin_s"])
+                if quiere == "clips":
+                    quiere = _lo_que_piden(d, sid, seg, entero)
+                quiere = _num(quiere, "duracion_s")
+                if not entero["compas_s"] <= quiere <= DURA_MUSICA_MAX_S:
+                    raise ErrorEdicion(f"la música puede durar de {entero['compas_s']:.0f} a {DURA_MUSICA_MAX_S:.0f} s")
+                r = a_medida.buscar(e, tr["inicio_s"], tr["fin_s"], quiere)
+                if r["saltos"]:
+                    tr["saltos"] = r["saltos"]
+                    a_medida.preparar(d, a_medida.entrada(d, e, tr["inicio_s"], tr["fin_s"], r["saltos"]))
+                    if r["nota"] > a_medida.SE_NOTA:
+                        avisos.append("puede notarse un salto en la música: con otra duración o con otro tramo quedaría mejor")
+            except (ValueError, RuntimeError, OSError, ErrorApi) as x:
+                raise ErrorEdicion(str(x)) from None
+    lote = lote_actual()
+    if nuevo == actual:
+        return {"lote": lote, "cambios": [], "avisos": avisos}
+    if tr != actual["tramo"]:
+        nuevo["auto"] = False
+
+    def hacer():
+        me = elecciones.cargar_musica_estudio(d)
+        me["segmentos"][sid] = nuevo
+        elecciones.guardar_musica_estudio(d, me)
+    con_lote(d, [os.path.join(elecciones.DIR_ESTUDIO, elecciones.MUSICA_ESTUDIO)], hacer, lote=lote)
+    dura = lambda m: round(a_medida.duracion(m["tramo"]["inicio_s"], m["tramo"]["fin_s"], m["tramo"].get("saltos")), 2)
+    campos = {k: {"antes": a, "despues": n} for k, a, n in (("duracion_s", dura(actual), dura(nuevo)), ("puntos", actual.get("puntos"), nuevo.get("puntos"))) if a != n}
+    return {"lote": lote, "cambios": [{"ref_antes": sid, "ref": sid, "campos": campos}] if campos else [], "avisos": avisos}
 
 
 def fijar_duck(d, refs, db):
@@ -2084,6 +2170,8 @@ def _efectos_visibles(x, foto=False):
     for k in ("fundido_img_entrada_s", "fundido_img_salida_s", "encadenado_s", "transicion", "color", "encuadre", "audio", "optica", "velocidad", "rampa", "recuadro", "titulo", "narracion", "marcadores"):
         if x.get(k):
             res[k] = x[k]
+    if x.get("volumen_puntos"):
+        res["volumen_puntos"] = x["volumen_puntos"]
     if x.get("voz_frases"):
         res["frases"] = [{"id": f[3], "texto": f[2]} for f in x["voz_frases"]]
     return res
@@ -2099,6 +2187,8 @@ def resumen_linea(d):
     segmentos = []
     for s in cuerpo["segmentos"]:
         x = {k: s.get(k) for k in ("id", "tipo", "titulo", "inicio_s", "duracion_s", "apertura_s", "errores")}
+        if s.get("musica"):
+            x["musica"] = {k: s["musica"][k] for k in ("cancion", "duracion_s", "puntos", "a_medida") if s["musica"].get(k)}
         if s.get("tipo") == "clips" and x.get("errores"):
             try:
                 x["trozos"] = trozos_del_segmento(d, s["id"])["trozos"]      # para repararlo: refs y error de cada trozo
