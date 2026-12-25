@@ -887,6 +887,8 @@ button.claude-fila:hover { background: var(--boton); }
 /* el diálogo «Exportar…»: tokens del tema; el acento solo rellena el botón principal (ningún borde ni contorno de acento) */
 .exportar { width: min(30em, calc(100vw - 32px)); padding: 16px 20px; color: var(--texto); background: var(--papel); border: 1px solid var(--hilo-f); border-radius: var(--radio); }
 .exportar::backdrop { background: rgba(0, 0, 0, .45); }
+.consulta { width: min(26em, calc(100vw - 32px)); }
+.consulta-texto { margin: 0 0 14px; white-space: pre-line; line-height: 1.45; }
 .exp-titulo { margin: 0 0 8px; font-size: 16px; }
 .exp-grupo { margin: 0 0 10px; padding: 6px 10px 8px; border: 1px solid var(--borde); border-radius: var(--radio); display: flex; flex-direction: column; gap: 4px; }
 .exp-grupo legend { padding: 0 4px; font-size: 12px; color: var(--suave); }

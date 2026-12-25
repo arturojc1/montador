@@ -800,7 +800,7 @@ const sel = () => run(`[...L.seleccion].sort()`);
   res.deshacer_no = llamadas;
   respuestaConfirm = () => true;
 
-  // la selección se limpia al llegar un fin con ediciones y tras un deshacer correcto
+  // al llegar un fin con ediciones y tras un deshacer correcto, lo elegido que ya no está se olvida
   items(); run(`seleccionar("d1#0")`);
   respuestas = { claude_deshacer: { lote: "L3", ficheros: [] } };
   await run(`deshacerUltimo()`); await pausa();
@@ -1953,6 +1953,11 @@ const sel = () => run(`[...L.seleccion].sort()`);
   res.ctrl_z = fetches.filter(f => f.ruta.includes("deshacer")).length;
   fetches.length = 0; z(new HTMLElement(true)); await pausa();
   res.ctrl_z_campo = fetches.filter(f => f.ruta.includes("deshacer")).length;
+  // …y se queda donde estaba, con lo elegido, aunque el segmento de las otras pestañas sea otro
+  run(`globalThis.__idas = []; buscarLinea = t => { __idas.push(t); }; st.seg.todos = "d2"; L.t = 5; L.seleccion = new Set(["d1#1"])`);
+  await run(`deshacerUltimo()`); await pausa();
+  res.deshacer_sitio = { idas: run(`__idas`), sel: sel() };
+  run(`buscarLinea = () => {}; st.seg.todos = null`);
   console.log(JSON.stringify(res));
 })().catch(e => { console.error(e && e.stack || e); process.exit(1); });
 """
@@ -2061,6 +2066,9 @@ class TestEdicionLinea(unittest.TestCase):
     def test_ctrl_z_deshace_salvo_en_campo(self):
         r = self.r
         self.assertEqual((r["boton"], r["ctrl_z"], r["ctrl_z_campo"]), (1, 1, 0))
+
+    def test_deshacer_no_mueve_el_cabezal(self):
+        self.assertEqual(self.r["deshacer_sitio"], {"idas": [5], "sel": ["d1#1"]})
 
     def test_seleccion_sigue_ref_nueva_tras_recarga(self):
         self.assertEqual(self.r["izq_sel"], ["d1#0"])

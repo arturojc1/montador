@@ -91,7 +91,7 @@ function bancoMedidor(ahora) {
   const m = {
     midiendo: false, t0: 0, t1: 0,
     intervalos: [], saltos: 0, huecosCruce: [],          // intervalos entre fotogramas presentados (ms)
-    cruces: [], abandonados: 0,                          // [{lat, total}] (ms)
+    cruces: [], abandonados: 0,                          // [{lat: tras el corte, total: desde su play()}] (ms)
     raf: [], rafPrev: null,
     tareas: [],                                          // duraciones de tareas largas (ms)
     derivaAudio: [], derivaVideo: [],
@@ -115,15 +115,22 @@ function bancoMedidor(ahora) {
     }
     m.prev.set(v, { now, delante, src, frames: meta && Number.isFinite(meta.presentedFrames) ? meta.presentedFrames : null });
   };
-  /** El entrante `c` (L.cambio) acaba de recibir play(): empieza a esperar su primer fotograma. */
-  m.armado_ = function (c) { m.armado = { v: c.v, desde: c.desde, tPlay: ahora(), cerrado: false }; };
+  /** El entrante `c` (L.adelanto o L.cambio) acaba de recibir play(): empieza a esperar su primer fotograma. */
+  m.armado_ = function (c) { m.armado = { v: c.v, c, tPlay: ahora(), cerrado: false }; };
   /** `v` pasa delante: si era el entrante armado, el cruce termina ahora. */
   m.delante = function (v) {
     const a = m.armado;
     if (!a || a.cerrado || a.v !== v) return;
     a.cerrado = true;
-    const t = ahora();
-    if (m.midiendo && a.tPlay >= m.t0) m.cruces.push({ lat: t - a.tPlay, total: t - a.desde });
+    const t = ahora(), u = m.ultimo, p = m.prev.get(v);
+    // si ya tenía imagen de este arranque, al pasar delante se ve: es un fotograma más, y el siguiente se cuenta desde aquí
+    if (u && u.v !== v && p && p.now >= a.tPlay && t > u.now) {
+      if (m.midiendo) { m.intervalos.push(t - u.now); m.huecosCruce.push(t - u.now); }
+      m.ultimo = { v, now: t, src: p.src };
+      p.delante = true; p.now = t;
+    }
+    // lo que se ve es el retraso sobre el corte (`c.desde`, que se pone al llegar a él): el entrante suele arrancar antes, detrás
+    if (m.midiendo && a.tPlay >= m.t0) m.cruces.push({ lat: t - a.c.desde, total: t - a.tPlay });
   };
   m.abandonado = function () { const a = m.armado; if (m.midiendo && a && !a.cerrado) m.abandonados++; if (a) a.cerrado = true; };
   /** Un repintado (rAF): ms desde el anterior. */
@@ -167,7 +174,7 @@ function bancoMedidor(ahora) {
         por_minuto: dur > 0 ? bancoRedondear(lat.length / dur * 60, 1) : null,
         total_ms: bancoEstadisticas(m.cruces.map(c => c.total)),
         hueco_ms: bancoEstadisticas(m.huecosCruce, [80]),
-        abandonados: m.abandonados, por_tiempo: m.cruces.filter(c => c.total > 1500).length,
+        abandonados: m.abandonados, por_tiempo: m.cruces.filter(c => c.lat > 1500).length,
       }),
       raf: bancoEstadisticas(m.raf, [20, 33, 50, 100]),
       tareas_largas: {

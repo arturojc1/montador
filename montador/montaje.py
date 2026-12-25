@@ -214,6 +214,8 @@ def preparar(d, p=None, solo=None):
             for t in (*edl.get("tomas", ()), *edl.get("fotos", ())):
                 if c := color.con_montaje(t.get("color"), p.get("color"), foto="fotos" in edl):
                     t["color"] = color.con_lut(d, c)
+                if t.get("recuadro") and (c := color.tinte(p.get("color"))):
+                    t["recuadro"] = {**t["recuadro"], "tinte": color.con_lut(d, c)}
                 if bandas:
                     t["bandas"] = bandas
             if niveles:

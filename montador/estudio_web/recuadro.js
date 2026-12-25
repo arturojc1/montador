@@ -9,6 +9,7 @@ const REC = {
   TAM: 30, POSICION: "arriba-derecha", MARGEN: 0.05, BORDE: 0.005, RADIO: 0.012, DURA_MIN: 0.5,       // como en recuadro.py
   POSICIONES: ["abajo-izquierda", "abajo", "abajo-derecha", "izquierda", "centro", "derecha", "arriba-izquierda", "arriba", "arriba-derecha"],
   foto: null,                 // {id, im}: la última imagen pedida
+  tenida: { clave: null, im: null },         // esa imagen con el color de todo el montaje
   pidiendo: null, espera: 0,
   archivos: null, trayendo: null,       // todo lo que se puede poner: [{archivo, tipo, dia, duracion_s, descripcion...}]
   buscando: null,             // la ref del clip para el que está abierto el buscador
@@ -51,7 +52,7 @@ function recDibujar(c, x, t) {
   if (!REC.foto || REC.foto.id !== id) recPedir(id, m);
   // al mover el cabezal se queda el de antes hasta que llega el suyo; el de otro archivo, no
   if (!REC.foto || REC.foto.archivo !== m.archivo) return;
-  const { im, marco } = REC.foto, r = recDe(x), tm = x.toma, g = c.getContext("2d"), enc = tm.encuadre && typeof encDeshacer === "function", llena = enc ? 1 : escalaToma(tm);
+  const { marco } = REC.foto, im = recTenida(x), r = recDe(x), tm = x.toma, g = c.getContext("2d"), enc = tm.encuadre && typeof encDeshacer === "function", llena = enc ? 1 : escalaToma(tm);
   const zoom = tm.zoom === "acercar" || tm.zoom === "alejar" ? 1 + (tm.zoom_pct || 8) / 100 : 1;
   const W = c.width / llena, H = c.height / llena, [x0, y0, w0, h0] = recSitio(r, marco.w / marco.h, zoom);
   const w = w0 * W, h = h0 * H, px = (c.width - W) / 2 + x0 * W, py = (c.height - H) / 2 + y0 * H;
@@ -68,6 +69,22 @@ function recDibujar(c, x, t) {
   if (enc) encDeshacer(g, x, limitar((t - x.ini) / (x.fin - x.ini), 0, 1), c.width, c.height);
   camino(borde / 2); g.lineWidth = borde; g.strokeStyle = "#fff"; g.stroke();
   g.restore();
+}
+
+/** La imagen del recuadro con el color de todo el montaje, que también le toca (no la viñeta ni el grano, que son del cuadro). */
+function recTenida(x) {
+  const { im, id } = REC.foto, mont = corMontaje(x);
+  if (!mont || !tieneColor(mont)) return im;
+  const tabla = corTabla("tablaMontaje", mont, null), clave = `${id}|${COR.tablaMontaje.clave}`;
+  if (REC.tenida.clave !== clave) {
+    const c = document.createElement("canvas"), w = c.width = im.naturalWidth, h = c.height = im.naturalHeight, g = c.getContext("2d", { willReadFrequently: true });
+    g.drawImage(im, 0, 0);
+    const px = g.getImageData(0, 0, w, h);
+    corregirImagen(px.data, w, { x: 0, y: 0, w, h, esquina: 1 }, {}, tabla, () => {});
+    g.putImageData(px, 0, 0);
+    REC.tenida = { clave, im: c };
+  }
+  return REC.tenida.im;
 }
 
 function recPedir(id, m) {

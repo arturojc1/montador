@@ -219,7 +219,7 @@ if (prueba === "medidor") {
   // cruces: armado -> delante
   reloj = 2000; m.armado_({ v: A, desde: 1950 });
   reloj = 2060; m.delante(B); igual(m.cruces.length, 0, "otro vídeo no cierra el cruce");
-  m.delante(A); igual(m.cruces, [{ lat: 60, total: 110 }], "cruce");
+  m.delante(A); igual(m.cruces, [{ lat: 110, total: 60 }], "cruce: desde el corte, y desde su play()");
   m.delante(A); igual(m.cruces.length, 1, "no se cierra dos veces");
   reloj = 3000; m.armado_({ v: B, desde: 2990 }); m.abandonado(); igual(m.abandonados, 1, "abandonado");
   m.delante(B); igual(m.cruces.length, 1, "un cruce abandonado no se cierra");
@@ -227,7 +227,14 @@ if (prueba === "medidor") {
   m.parar(); reloj = 5000; m.empezar(); reloj = 5100; m.armado_({ v: A, desde: 5090 });
   m.parar(); m.empezar();
   reloj = 6000; m.armado_({ v: A, desde: 5990 }); reloj = 6050; m.delante(A);
-  igual(m.cruces, [{ lat: 50, total: 60 }], "cruce tras reiniciar");
+  igual(m.cruces, [{ lat: 60, total: 50 }], "cruce tras reiniciar");
+  // el entrante arranca antes del corte, detrás: se cuenta desde el corte, y su imagen ya puesta es un fotograma más
+  m.parar(); m.empezar(); m.fotograma(A, 6100, meta(9), true);
+  const cc = { v: B, desde: 6060 }; reloj = 6060; m.armado_(cc);
+  m.fotograma(B, 6110, meta(1), false); m.fotograma(A, 6120, meta(10), true);
+  reloj = 6140; cc.desde = 6138; m.delante(B); m.fotograma(B, 6150, meta(2), true);
+  igual(m.cruces, [{ lat: 2, total: 80 }], "cruce adelantado"); igual(m.huecosCruce, [20], "lo que se queda quieta la imagen al cortar");
+  igual(m.intervalos, [20, 20, 10], "el fotograma del cruce no se salta");
   // fotogramas perdidos: delta por <video>, con reinicio al cambiar de fuente
   m.parar(); m.empezar();
   m.calidades([[A, { totalVideoFrames: 100, droppedVideoFrames: 1 }]]);        // base

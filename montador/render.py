@@ -893,7 +893,8 @@ def _con_recuadro(c, k, frames, W, H, borrar):
         w, h = h, w
     queda = None if es_foto or not r.get("duracion_s") else r["duracion_s"] - (r.get("entrada_s") or 0)
     return recuadro.poner("sin", "con", k, r, r["ruta"], w / h, (0, 0, W, H), (0, frames / FPS, queda), borrar, FPS, recuadro.zoom_maximo(c),
-                          fotos.ROTACION.get(o, "") if es_foto else None, revela=() if es_foto else revelado.filtros(r["ruta"], r.get("revelado"), "tv"))
+                          fotos.ROTACION.get(o, "") if es_foto else None, revela=() if es_foto else revelado.filtros(r["ruta"], r.get("revelado"), "tv"),
+                          tinte=color.filtros(r.get("tinte"), H))
 
 
 def _medir_movimiento(entrada, o, w, h, W, H, alto, ritmo, revela=()):
@@ -954,7 +955,7 @@ def limpiar_piezas(d, maximo=None):
 def fuentes_imagen(t):
     """Los ficheros de los que sale la imagen de una toma o de una foto."""
     rec = t.get("recuadro") or {}
-    rutas = [t.get("ruta"), rec.get("ruta"), *color.rutas_lut(t.get("color")), (t.get("revelado") or {}).get("lut_ruta"), (rec.get("revelado") or {}).get("lut_ruta")]
+    rutas = [t.get("ruta"), rec.get("ruta"), *color.rutas_lut(t.get("color")), (t.get("revelado") or {}).get("lut_ruta"), (rec.get("revelado") or {}).get("lut_ruta"), *color.rutas_lut(rec.get("tinte"))]
     return [r for r in rutas if r]
 
 

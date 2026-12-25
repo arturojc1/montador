@@ -181,7 +181,7 @@ def _recuadro(d, toma, ligero):
         h = _huella(d, origen, None)
     en = encuadre.apaisado(toma.get("encuadre"))         # el recuadro no se mueve con la imagen: el encuadre va ya en la copia
     return {**({"encuadre": _encuadre(toma, en)} if en else {}), "recuadro": {"r": r, "origen": origen, "huella": h, "entrada_s": toma["entrada_s"], "salida_s": toma["salida_s"],
-                         "zoom": round(recuadro.zoom_maximo(toma), 4)}}
+                         "zoom": round(recuadro.zoom_maximo(toma), 4), **({"tinte": t, "lut": _huella_lut(d, t)} if (t := color.tinte(color_montaje(d))) else {})}}
 
 
 def plan(d, e, toma, ligero=False, previo=None):
@@ -339,7 +339,7 @@ def _con_recuadro(d, e, rec, k, desde_s, v, ligero, borrar, encuadrada=False):
         queda = er["duracion_s"] - (r.get("entrada_s") or 0) if er.get("duracion_s") else None
     return recuadro.poner("p", "q", k, r, ruta, a / b, ((W - w) / 2, (H - h) / 2, w, h),
                           ((rec["entrada_s"] - desde_s) / v, (rec["salida_s"] - rec["entrada_s"]) / v, queda), borrar, render.FPS, rec["zoom"],
-                          "" if er.get("tipo") == "foto" else None, recorte)
+                          "" if er.get("tipo") == "foto" else None, recorte, tinte=color.filtros(color.con_lut(d, rec.get("tinte")), H))
 
 
 def _con_cola(base, enc, desde_s, antes, ligero, ep=None):

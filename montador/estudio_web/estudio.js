@@ -443,12 +443,25 @@ async function cargarProyecto() {
   return true;
 }
 
+/** Pregunta `texto` en un cuadro de la app, con `si` en el botón de seguir. -> true si se acepta (Escape es que no). */
+function consultar(texto, si) {
+  const d = $("#consulta");
+  if (!d || typeof d.showModal !== "function" || d.open) return Promise.resolve(confirm(texto));
+  $("#consulta-texto").textContent = texto; $("#consulta-si").textContent = si;
+  d.returnValue = "";
+  d.onkeydown = ev => ev.stopPropagation();        // los atajos de la página, no mientras pregunta
+  return new Promise(ok => {
+    d.addEventListener("close", () => ok(d.returnValue === "si"), { once: true });
+    d.showModal();
+  });
+}
+
 /** ¿Se puede dejar la pestaña actual (o su segmento)? Primero acaba de guardar; solo si un guardado fue rechazado
  * y el cambio sigue en pantalla, lo pregunta. */
 async function puedeDejar(que) {
   if (st.pestana) await vaciarGuardados(st.pestana);
   if (!st.pestana || !sucia(st.pestana)) return true;
-  return confirm(`Hay cambios sin guardar en ${NOMBRE_PESTANA[st.pestana]}. ¿${que} y perderlos?`);
+  return consultar(`Hay cambios sin guardar en ${NOMBRE_PESTANA[st.pestana]}. ¿${que} y perderlos?`, que);
 }
 
 /** Olvida los cambios sin guardar de la pestaña `p` (al dejarla: se recarga del servidor al volver). */
@@ -642,7 +655,7 @@ async function cargarEscenas(sid, nav) {
   const seq = ++E.seqCarga;
   if (sid === null) {
     E.sid = null; E.datos = null; E.trozos = []; E.sucio = false;
-    $("#esc-info").textContent = ""; $("#suma").textContent = "—"; $("#balance").textContent = "";
+    $("#esc-info").textContent = ""; $("#suma").textContent = "—"; $("#balance").textContent = ""; $("#esc-ajustar").hidden = true;
     vacioPanel($("#lista"), "No hay segmentos de clips.");
     return;
   }
@@ -652,7 +665,7 @@ async function cargarEscenas(sid, nav) {
   if (status !== 200) {
     E.sid = null; E.datos = null; E.trozos = [];
     mensajesEscenas([`No se pudo cargar el segmento «${sid}»:`].concat(errores(d, status)), []);
-    $("#esc-info").textContent = ""; $("#suma").textContent = "—"; $("#balance").textContent = "";
+    $("#esc-info").textContent = ""; $("#suma").textContent = "—"; $("#balance").textContent = ""; $("#esc-ajustar").hidden = true;
     vacioPanel($("#lista"), "No se puede mostrar este segmento.");
     return;
   }
@@ -995,6 +1008,7 @@ async function pedirVista() {
 function pintarContador(v) {
   const suma = $("#suma"), bal = $("#balance");
   bal.className = "balance";
+  $("#esc-ajustar").hidden = true;
   if (!hayTramo()) {
     suma.textContent = "Sin tramo de música";
     bal.textContent = "Elige el tramo en Música"; bal.classList.add("mal");
@@ -1016,6 +1030,24 @@ function pintarContador(v) {
   if (v.falta_s > 0) { bal.textContent = `Faltan ${seg(v.falta_s)}`; bal.classList.add("falta"); }
   else if (v.sobra_s > 0) { bal.textContent = `Sobran ${seg(v.sobra_s)}`; bal.classList.add("sobra"); }
   else { bal.textContent = "Cuadra"; bal.classList.add("ok"); }
+  $("#esc-ajustar").hidden = !n || !(v.falta_s > 0 || v.sobra_s > 0);
+}
+
+/** Alarga o acorta la música del segmento de Escenas o de Fotos (`p`) hasta lo que hay elegido, sin pasar por la pestaña Música. */
+async function ajustarMusicaDe(p) {
+  const foto = p === "fotos", sid = foto ? P.sid : E.sid, nav = st.seqNav, b = $(foto ? "#fot-ajustar" : "#esc-ajustar");
+  if (sid === null || b.disabled) return;
+  const decir = (mal, avisos) => { if (foto) { lista($("#fot-errores"), mal); lista($("#fot-avisos"), avisos); } else mensajesEscenas(mal, avisos); };
+  b.disabled = true;
+  try {
+    await vaciarGuardados(p);
+    const { status, d } = await pedirSeguro("POST", "/api/editar", { accion: "musica", sid, cambios: { duracion_s: "clips" } });
+    if (!vigente(nav) || sid !== (foto ? P.sid : E.sid)) return;
+    if (status !== 200) { decir(errores(d, status), []); return; }
+    await (foto ? cargarFotos : cargarEscenas)(sid, nav);
+    if ((d.avisos || []).length) decir([], d.avisos);
+    if (await cargarProyecto()) pintarSelectorSegmentos();
+  } finally { b.disabled = false; }
 }
 
 /** Indica en cada trozo elegido qué toma sale de él (la que cae dentro de su rango). */
@@ -1599,7 +1631,7 @@ async function cargarFotos(sid, nav) {
   lista($("#fot-errores"), []); lista($("#fot-avisos"), []);
   if (sid === null) {
     P.sid = null; P.datos = null; P.fotos = []; P.final = null;
-    $("#fot-info").textContent = ""; $("#fot-suma").textContent = "—"; $("#fot-balance").textContent = "";
+    $("#fot-info").textContent = ""; $("#fot-suma").textContent = "—"; $("#fot-balance").textContent = ""; $("#fot-ajustar").hidden = true;
     vacioPanel($("#fot-elegidas"), "No hay segmentos de fotos."); $("#fot-libres").textContent = "";
     return;
   }
@@ -1661,7 +1693,8 @@ function pintarInfoFotos() {
 
 function pintarContadorFotos() {
   const d = P.datos, n = P.fotos.length, suma = $("#fot-suma"), bal = $("#fot-balance");
-  bal.className = "balance";
+  bal.className = "balance"; bal.title = "";
+  $("#fot-ajustar").hidden = true;
   if (d.tramo_error) {
     suma.textContent = `${plural(n, "foto elegida", "fotos elegidas")} · sin tramo de música`;
     bal.textContent = "Elige el tramo en Música"; bal.classList.add("mal");
@@ -1678,6 +1711,8 @@ function pintarContadorFotos() {
     const durFinal = (d.compases_tramo - (n - 1) * P.cpf) * d.compas_s;
     bal.textContent = "Caben"; bal.title = `La de cierre dura unos ${seg(durFinal)}`; bal.classList.add("ok");
   }
+  // sobran fotos, o la de cierre se queda mucho más que las demás
+  $("#fot-ajustar").hidden = !n || (n <= caben && d.compases_tramo - necesarios < 2 * P.cpf);
   return caben;
 }
 
@@ -3992,8 +4027,7 @@ function claudeFin(p) {
   pintarEstadoClaude();
   if (p.ediciones) refrescarPila();                        // Claude añadió lotes a la pila
   if (p.ediciones) {
-    limpiarSeleccion();                                    // las claves son posicionales
-    if (st.pestana === "linea") cargarLinea(st.seg.todos, st.seqNav);
+    if (st.pestana === "linea") cargarLinea(null, st.seqNav);      // el cabezal y lo elegido se quedan donde están
     else $("#aviso-fuera").hidden = false;                 // red de seguridad: los datos de otra pestaña pueden estar viejos
   }
 }
@@ -4074,7 +4108,7 @@ async function invertirUltimo(sentido, lote) {
       const pregunta = lote
         ? "Después de este encargo hubo más cambios en los mismos segmentos (de Claude o tuyos). Deshacerlo los quita también. ¿Seguir?"
         : `${(r.errores || []).join("\n")}\n\nSi sigues, se pisan esos cambios. ¿${rehacer ? "Rehacer" : "Deshacer"} igualmente?`;
-      if (!confirm(pregunta)) return;
+      if (!(await consultar(pregunta, rehacer ? "Rehacer" : "Deshacer"))) return;
       r = await invocar(true);
     }
     if (r && r.errores && !r.lote) { aviso(r.errores.join("\n"), true); refrescarPila(); return; }
@@ -4085,8 +4119,7 @@ async function invertirUltimo(sentido, lote) {
       try { pintarHistorialClaude(await window.__TAURI__.core.invoke("claude_historial")); }
       catch (e) { aviso(`Se ${rehacer ? "rehízo" : "deshizo"} el lote ${r && r.lote ? r.lote : ""}`.trim(), false); }
     }
-    limpiarSeleccion();                                // las claves son posicionales
-    await cargarLinea(st.seg.todos, st.seqNav);
+    await cargarLinea(null, st.seqNav);                // sin segmento: el cabezal y lo elegido se quedan donde están
     refrescarPila(r && typeof r.hay_deshacer === "boolean" ? { hay_deshacer: r.hay_deshacer, hay_rehacer: !!r.hay_rehacer } : undefined);
   } catch (e) {
     aviso(String(e), true);
@@ -4543,8 +4576,8 @@ async function marcarEstribillo(t, quitar = false) {
   if (!c || M.marcando) return;
   const que = quitar ? `¿Quitar el estribillo de «${c.cancion}»?`
     : `¿Marcar el estribillo de «${c.cancion}» en ${mmss(compasCercano(c, t))} (al compás)?`;
-  if (!confirm(`${que}\nVale para todos los segmentos que usan esta canción.`)) return;
   M.marcando = true;
+  if (!(await consultar(`${que}\nVale para todos los segmentos que usan esta canción.`, quitar ? "Quitar" : "Marcar"))) { M.marcando = false; return; }
   try {
     const conrev = conRev("musica", { cancion: c.cancion, estribillo_s: quitar ? null : redondear(t) });
     if (!conrev) { lista($("#mus-errores"), [`${SIN_REV}: no se ${quitar ? "quitó" : "marcó"} el estribillo.`]); return; }
@@ -4958,7 +4991,7 @@ async function iniciar() {
   $("#lin-rehacer").addEventListener("click", () => rehacerUltimo());
   instalarAyudaLinea();
   instalarPistas();
-  $("#lin-recargar").addEventListener("click", () => cargarLinea(st.seg.todos, st.seqNav));
+  $("#lin-recargar").addEventListener("click", () => cargarLinea(null, st.seqNav));
   const sc = $("#tl-scroll");
   sc.addEventListener("pointerdown", ev => {
     if (ev.button !== 0 || !L.total) return;
@@ -5035,6 +5068,8 @@ async function iniciar() {
   $("#mus-dura").addEventListener("change", ev => musicaAMedida(leerDuracion(ev.target.value)));
   $("#mus-dura").addEventListener("keydown", ev => { if (ev.key === "Enter") ev.target.blur(); });
   $("#mus-clips").addEventListener("click", () => musicaAMedida("clips"));
+  $("#esc-ajustar").addEventListener("click", () => ajustarMusicaDe("escenas"));
+  $("#fot-ajustar").addEventListener("click", () => ajustarMusicaDe("fotos"));
   $("#mus-entera").addEventListener("click", () => musicaAMedida(null));
   $("#mus-sin-estribillo").addEventListener("click", () => marcarEstribillo(null, true));
 
