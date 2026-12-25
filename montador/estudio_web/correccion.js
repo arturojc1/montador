@@ -384,17 +384,17 @@ const COR_AYUDAS = {
 };
 
 /** Un deslizador que parte de cero (doble clic: vuelve a él). */
-function corRango(campo, xs, refs, clave, etiqueta, { min, max, paso, texto = textoSigno, neutro = 0, ayuda, hacer, leer, cambiar }) {
+function corRango(campo, xs, refs, clave, etiqueta, { min, max, paso, texto = textoSigno, neutro = 0, ayuda, hacer, leer, cambiar, desactivado = false }) {
   const r = ins("input", "ins-rango"), t = ins("span", "ins-valor"), de = leer || (x => (insDe(x)[campo] || {})[clave] ?? neutro);
   const comun = insComun(xs, de);
-  r.type = "range"; r.min = String(min); r.max = String(max); r.step = String(paso);
+  r.type = "range"; r.min = String(min); r.max = String(max); r.step = String(paso); r.disabled = desactivado;
   r.value = String(de(xs[0])); t.textContent = comun === undefined ? "Varios" : texto(comun);
   r.setAttribute("aria-label", etiqueta);
   const poner = v => { r.value = String(v); t.textContent = texto(v); if (cambiar) cambiar(v); else corCambiar(campo, xs, refs, hacer ? hacer(v) : { [clave]: v || null }); };
   r.addEventListener("input", () => poner(Number(r.value)));
   const f = insFila(etiqueta, r, t);
-  f.title = (ayuda ? `${ayuda}. ` : "") + "Doble clic: valor de partida";
-  f.addEventListener("dblclick", () => poner(neutro));
+  f.title = desactivado ? ayuda : (ayuda ? `${ayuda}. ` : "") + "Doble clic: valor de partida";
+  if (!desactivado) f.addEventListener("dblclick", () => poner(neutro));
   return f;
 }
 
@@ -926,9 +926,8 @@ function corPanelSonido(xs, refs) {
   }
   botones.append(insBoton("Quitar", () => corAplicar("audio", xs, refs, { quitar: true }), { titulo: "Quita toda la corrección del sonido", desactivado: !hay }));
   caja.append(botones);
-  const voz = corRango("audio", xs, refs, "aislar", "Aislar la voz", { min: 0, max: 100, paso: 5, texto: v => `${v} %`, ayuda: sinRed ? falta : "Deja lo que se habla y baja todo lo demás" });
-  $("input", voz).disabled = sinRed;
-  caja.append(voz);
+  caja.append(corRango("audio", xs, refs, "aislar", "Aislar la voz", { min: 0, max: 100, paso: 5, texto: v => `${v} %`, desactivado: sinRed,
+    ayuda: sinRed ? falta : "Deja lo que se habla y baja todo lo demás" }));
   // el corte es 0 (sin corte) o de 40 a 300 Hz: el primer paso del deslizador es «sin corte»
   caja.append(corRango("audio", xs, refs, "graves_hz", "Cortar graves", { min: 30, max: 300, paso: 10, neutro: 30, texto: v => v < 40 ? "No" : `${v} Hz`,
     ayuda: "Quita el viento, los golpes y el motor", hacer: v => ({ graves_hz: v < 40 ? null : v }) }));
