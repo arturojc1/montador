@@ -644,6 +644,13 @@ def correccion_audio(c, desde_s):
     return "".join(x + "," for x in velocidad.filtros_audio(v) + audio.filtros(c.get("audio"), desde_s, v))
 
 
+def retraso(s):
+    """Los filtros que hacen que un sonido empiece `s` segundos después. Los tiempos se cuentan de nuevo tras `adelay`: si no, cuando la entrada
+    se lee desde un punto que no es el principio (`-ss`), un `atrim` detrás se come el silencio y todo suena desde el segundo 0."""
+    ms = round(s * 1000)
+    return f"adelay={ms}|{ms},asetpts=N/SR/TB," if ms else ""
+
+
 def _sonido_toma(c, dur, entrada_def, salida_def):
     """Filtros de volumen y fundidos del sonido propio de la toma `c` (de `dur` s), a continuación de la ganancia
     automática. Sin campos (o a 0), los fundidos de siempre (`entrada_def` y `salida_def`: (st, d) o None)."""
@@ -1144,8 +1151,7 @@ def _segmento_clips(p, seg, edl, tramo, salida, alto, que, W, H, total, n_total,
     mezcla = ["[mus]"]
     extra = 0
     if ap_s:
-        ms = int(round(ap_s * 1000))
-        partes.append(f"[mus]adelay={ms}|{ms},apad,atrim=duration={total:.3f}[musd]")
+        partes.append(f"[mus]{retraso(ap_s)}apad,atrim=duration={total:.3f}[musd]")
         mezcla = ["[musd]"]
         aps = [c for c in edl if c.get("ancla") == "apertura"]
         for k, ap in enumerate(aps):
@@ -1159,11 +1165,10 @@ def _segmento_clips(p, seg, edl, tramo, salida, alto, que, W, H, total, n_total,
             cmd += ["-ss", f"{ap['entrada_s']:.3f}", "-t", f"{dura * v:.3f}", "-i", ap["ruta"]]
             g = ganancia_db(sonoridad_lufs(ap["ruta"], desde, hasta - desde if len(mismos) > 1 else dura * v, audio.filtros(ap.get("audio"))), OBJETIVO_VOZ_LUFS, GANANCIA_VOZ_DB)
             entra, sale = JUNTA_S if ap.get("junta") in ("entrada", "las dos") else 0.1, JUNTA_S if ap.get("junta") in ("salida", "las dos") else 0.4
-            retraso = f"adelay={round(ini * 1000)}|{round(ini * 1000)}," if ini else ""
             etiqueta = "apert" if not k else f"apert{k}"
             partes.append(f"[{2 + extra}:a]{correccion_audio(ap, ap['entrada_s'])}aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f}dB,"
                           f"{n_voz}{_sonido_toma(ap, dura, entra, (sale, sale))}"
-                          f"{retraso}apad,atrim=duration={total:.3f}[{etiqueta}]")
+                          f"{retraso(ini)}apad,atrim=duration={total:.3f}[{etiqueta}]")
             mezcla.append(f"[{etiqueta}]")
             extra += 1
     for k, (a, b, c) in enumerate(rangos):

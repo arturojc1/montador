@@ -3,6 +3,8 @@
 Con la fixture: un segmento de clips de 8 s (dos tomas de 2 compases a 120 bpm, una con voz) y uno de 2 fotos de
 12 s (4 s + la final de 8 s). Nunca se escribe en el Montajes real: proyecto.MONTAJES apunta a un temporal.
 """
+import array
+import cmath
 import contextlib
 import io
 import json
@@ -394,11 +396,26 @@ class TestMontaje(unittest.TestCase):
 
     def test_segmento_con_la_apertura_en_varios_trozos(self):
         x = self.preparado("dia1")
-        t0 = x["edl"]["tomas"][0]
-        base = {"archivo": t0["archivo"], "ruta": t0["ruta"], "voz": True, "ancla": "apertura", "compases": 0}
-        aps = [{**base, "entrada_s": 0.0, "salida_s": 1.0, "t_segmento_s": 0.0, "junta": "salida"}, {**base, "entrada_s": 2.0, "salida_s": 2.6, "t_segmento_s": 1.0, "junta": "entrada"}]
-        salida = os.path.join(self.tmp, "apertura2", "dia1.mp4")
-        render.segmento_clips(self.d, x["seg"], aps + [dict(t, t_segmento_s=t["t_segmento_s"] + 1.6) for t in x["edl"]["tomas"]], x["tramo"], salida, 540)
+        dir_ = os.path.join(self.tmp, "apertura2")
+        os.makedirs(dir_, exist_ok=True)
+        # un vídeo que cambia de nota cada segundo (300, 500, 700… Hz) y una canción en .m4a de 2500 Hz: por la nota se sabe qué suena y cuándo
+        hablado, cancion, salida = (os.path.join(dir_, n) for n in ("hablado.mp4", "cancion.m4a", "dia1.mp4"))
+        render.ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=6", "-f", "lavfi", "-i", "aevalsrc=0.3*sin(2*PI*(300+200*floor(t))*t):d=6:s=48000", "-c:a", "aac", "-shortest", hablado], "prueba")
+        dura = x["tramo"]["fin_s"] - x["tramo"]["inicio_s"]
+        render.ffmpeg(["-f", "lavfi", "-i", f"sine=2500:r=48000:d={dura + 8}", "-c:a", "aac", cancion], "prueba")
+        tramo = dict(x["tramo"], ruta=cancion, inicio_s=3.0, fin_s=3.0 + dura)
+        base = {"archivo": "hablado.mp4", "ruta": hablado, "voz": True, "ancla": "apertura", "compases": 0}
+        aps = [{**base, "entrada_s": 1.0, "salida_s": 2.0, "t_segmento_s": 0.0, "junta": "salida"}, {**base, "entrada_s": 4.0, "salida_s": 4.6, "t_segmento_s": 1.0, "junta": "entrada"}]
+        render.segmento_clips(self.d, x["seg"], aps + [dict(t, t_segmento_s=t["t_segmento_s"] + 1.6) for t in x["edl"]["tomas"]], tramo, salida, 540)
+        pcm = array.array("f", subprocess.run(["ffmpeg", "-v", "error", "-i", salida, "-ac", "1", "-ar", "8000", "-f", "f32le", "-"], capture_output=True, check=True).stdout)
+        def fuerza(hz, desde, hasta):
+            y = pcm[round(desde * 8000):round(hasta * 8000)]
+            return abs(sum(v * cmath.exp(-2j * cmath.pi * hz * i / 8000) for i, v in enumerate(y))) / len(y)
+        for desde, hasta, suena in ((0.2, 0.9, 500), (1.1, 1.4, 1100), (2.2, 2.6, 2500)):
+            f = {hz: fuerza(hz, desde, hasta) for hz in (500, 1100, 2500)}
+            self.assertGreater(f[suena], 0.01, (desde, f))
+            if desde < 1.6:                                      # antes de la música, solo el trozo que toca
+                self.assertLess(max(v for hz, v in f.items() if hz != suena), f[suena] / 20, (desde, f))
         self.assertAlmostEqual(dur_video(salida), 9.6, delta=1 / render.FPS + 1e-6)
         self.assertLessEqual(render.pico_real_db(salida), -1.0)
 
