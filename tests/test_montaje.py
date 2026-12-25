@@ -7,6 +7,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -389,6 +390,16 @@ class TestMontaje(unittest.TestCase):
         salida = os.path.join(self.tmp, "apertura", "dia1.mp4")
         render.segmento_clips(self.d, x["seg"], tomas, x["tramo"], salida, 540)
         self.assertAlmostEqual(dur_video(salida), 11.0, delta=1 / render.FPS + 1e-6)   # 3 s de apertura + 8 s
+        self.assertLessEqual(render.pico_real_db(salida), -1.0)
+
+    def test_segmento_con_la_apertura_en_varios_trozos(self):
+        x = self.preparado("dia1")
+        t0 = x["edl"]["tomas"][0]
+        base = {"archivo": t0["archivo"], "ruta": t0["ruta"], "voz": True, "ancla": "apertura", "compases": 0}
+        aps = [{**base, "entrada_s": 0.0, "salida_s": 1.0, "t_segmento_s": 0.0, "junta": "salida"}, {**base, "entrada_s": 2.0, "salida_s": 2.6, "t_segmento_s": 1.0, "junta": "entrada"}]
+        salida = os.path.join(self.tmp, "apertura2", "dia1.mp4")
+        render.segmento_clips(self.d, x["seg"], aps + [dict(t, t_segmento_s=t["t_segmento_s"] + 1.6) for t in x["edl"]["tomas"]], x["tramo"], salida, 540)
+        self.assertAlmostEqual(dur_video(salida), 9.6, delta=1 / render.FPS + 1e-6)
         self.assertLessEqual(render.pico_real_db(salida), -1.0)
 
     def test_sin_fondo_difuminado(self):
@@ -1061,6 +1072,20 @@ class TestMontaje(unittest.TestCase):
         self.assertEqual(sum("[apert]" in p for p in partes[:-1]), 1)
         self.assertNotIn("[amb", "".join(partes))
         self.assertEqual(cmd.count("-i"), 4)                  # tandas, canción, apertura y voz
+
+    def test_varios_trozos_de_apertura_suenan_cada_uno_en_su_sitio(self):
+        t = self.tomas_base()
+        base = {"archivo": t[0]["archivo"], "ruta": t[0]["ruta"], "voz": True, "ancla": "apertura", "compases": 0}
+        aps = [{**base, "entrada_s": 0.0, "salida_s": 1.0, "t_segmento_s": 0.0, "junta": "salida"}, {**base, "entrada_s": 2.0, "salida_s": 2.6, "t_segmento_s": 1.0, "junta": "las dos"},
+               {**base, "entrada_s": 3.0, "salida_s": 4.4, "t_segmento_s": 1.6, "junta": "entrada"}]
+        cmd, partes = self.orden(aps + [dict(x, t_segmento_s=x["t_segmento_s"] + 3.0) for x in t])
+        suyas = [p for p in partes if "[apert" in p and "amix" not in p and "adelay" in p or "[apert]" in p and "amix" not in p]
+        self.assertEqual(len(suyas), 3)
+        self.assertEqual([[x for x in ("adelay=1000|1000", "adelay=1600|1600") if x in p] for p in suyas], [[], ["adelay=1000|1000"], ["adelay=1600|1600"]])
+        self.assertEqual(len({re.search(r"volume=(-?[\d.]+)dB", p)[1] for p in suyas}), 1)                 # la misma voz, la misma subida
+        mezcla = next(p for p in partes if "amix" in p)
+        self.assertTrue(all(x in mezcla for x in ("[apert]", "[apert1]", "[apert2]")), mezcla)
+        self.assertEqual(cmd.count("-i"), 6)                  # tandas, canción, tres de apertura y voz
 
     def test_ambiente_sin_pista_de_audio_es_silencio(self):
         t = self.tomas_base()

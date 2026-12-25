@@ -26,6 +26,7 @@ from . import audio, color, elecciones, encadenado, encuadre, mezcla as mod_mezc
 FPS = 25
 DUCK_DB = -14.0
 RAMPA_S = 0.15
+JUNTA_S = 0.03              # el fundido del sonido entre dos trozos seguidos de la apertura: lo justo para que no chasque
 FUNDIDO_ENTRADA_S = 0.4
 FUNDIDO_SALIDA_S = 3.0      # acaba en `total`: la canción se apaga dentro de su segmento
 LIMITE_PICO = 0.708         # −3 dBFS; con margen para que los picos entre muestras y el AAC no pasen de −1 dBTP
@@ -745,9 +746,9 @@ def segmento_clips(p, seg, edl, tramo, salida, alto=540, hueco_f=0, ventana=None
     if not edl:
         raise ValueError(f"{que}: no tiene tomas")
     W, H = tamano(alto)
-    # con apertura (la primera toma, antes de la música) el segmento dura apertura + tramo y la canción entra detrás
-    ap = edl[0] if edl[0].get("ancla") == "apertura" else None
-    ap_f = round(velocidad.largo(ap) * FPS) if ap else 0
+    # con apertura (las primeras tomas, antes de la música) el segmento dura apertura + tramo y la canción entra detrás
+    ap = [c for c in edl if c.get("ancla") == "apertura"]
+    ap_f = sum(round(velocidad.largo(c) * FPS) for c in ap)
     ap_s = ap_f / FPS
     total_mus = tramo["fin_s"] - tramo["inicio_s"]
     n_total = frames_total(tramo) + ap_f
@@ -1146,16 +1147,25 @@ def _segmento_clips(p, seg, edl, tramo, salida, alto, que, W, H, total, n_total,
         ms = int(round(ap_s * 1000))
         partes.append(f"[mus]adelay={ms}|{ms},apad,atrim=duration={total:.3f}[musd]")
         mezcla = ["[musd]"]
-        ap = edl[0]
-        if tiene_audio(ap["ruta"]):
-            # el sonido de la apertura, entero y a la sonoridad de las voces, con fundidos cortos
-            extra = 1
-            cmd += ["-ss", f"{ap['entrada_s']:.3f}", "-t", f"{ap_s * velocidad.de(ap):.3f}", "-i", ap["ruta"]]
-            g = ganancia_db(sonoridad_lufs(ap["ruta"], ap["entrada_s"], ap_s * velocidad.de(ap), audio.filtros(ap.get("audio"))), OBJETIVO_VOZ_LUFS, GANANCIA_VOZ_DB)
-            partes.append(f"[2:a]{correccion_audio(ap, ap['entrada_s'])}aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f}dB,"
-                          f"{n_voz}{_sonido_toma(ap, ap_s, 0.1, (0.4, 0.4))}"
-                          f"apad,atrim=duration={total:.3f}[apert]")
-            mezcla.append("[apert]")
+        aps = [c for c in edl if c.get("ancla") == "apertura"]
+        for k, ap in enumerate(aps):
+            if not tiene_audio(ap["ruta"]):
+                continue
+            # el sonido de la apertura, entero y a la sonoridad de las voces, con fundidos cortos. Los trozos de un mismo vídeo suben o bajan lo
+            # mismo: son la misma voz, y uno corto medido solo daría un salto
+            v, dura, ini = velocidad.de(ap), (inicios[k + 1] - inicios[k]) / FPS, inicios[k] / FPS
+            mismos = [c for c in aps if c["ruta"] == ap["ruta"]]
+            desde, hasta = min(c["entrada_s"] for c in mismos), max(c["salida_s"] for c in mismos)
+            cmd += ["-ss", f"{ap['entrada_s']:.3f}", "-t", f"{dura * v:.3f}", "-i", ap["ruta"]]
+            g = ganancia_db(sonoridad_lufs(ap["ruta"], desde, hasta - desde if len(mismos) > 1 else dura * v, audio.filtros(ap.get("audio"))), OBJETIVO_VOZ_LUFS, GANANCIA_VOZ_DB)
+            entra, sale = JUNTA_S if ap.get("junta") in ("entrada", "las dos") else 0.1, JUNTA_S if ap.get("junta") in ("salida", "las dos") else 0.4
+            retraso = f"adelay={round(ini * 1000)}|{round(ini * 1000)}," if ini else ""
+            etiqueta = "apert" if not k else f"apert{k}"
+            partes.append(f"[{2 + extra}:a]{correccion_audio(ap, ap['entrada_s'])}aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f}dB,"
+                          f"{n_voz}{_sonido_toma(ap, dura, entra, (sale, sale))}"
+                          f"{retraso}apad,atrim=duration={total:.3f}[{etiqueta}]")
+            mezcla.append(f"[{etiqueta}]")
+            extra += 1
     for k, (a, b, c) in enumerate(rangos):
         idx = 2 + extra + k
         cmd += ["-ss", f"{c['voz_inicio_s']:.3f}", "-t", f"{(b - a) * velocidad.de(c):.3f}", "-i", c["ruta"]]
@@ -1167,7 +1177,7 @@ def _segmento_clips(p, seg, edl, tramo, salida, alto, que, W, H, total, n_total,
         mezcla.append(f"[voz{k}]")
     # el sonido ambiente de las tomas que lo piden (todo su rango, sin tocar la música)
     narracion.poner(cmd, partes, mezcla, off, 2 + extra + len(rangos), n_voz)
-    _audio_ambiente(_tomas_ambiente(edl, inicios, 1 if ap_s else 0), 2 + extra + len(rangos) + len(off), cmd, partes, mezcla,
+    _audio_ambiente(_tomas_ambiente(edl, inicios, sum(c.get("ancla") == "apertura" for c in edl)), 2 + extra + len(rangos) + len(off), cmd, partes, mezcla,
                     tomas_dir, que, n_ambiente)
     partes.append("".join(mezcla) + f"amix=inputs={len(mezcla)}:normalize=0:duration=first," + limitador(total))
     audio_sobre_video(cmd, partes, salida, n_total, que, hueco_f)

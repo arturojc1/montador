@@ -80,8 +80,19 @@ class TestComponer(unittest.TestCase):
         self.assertEqual((ap["archivo"], ap["ancla"], ap["t_segmento_s"], ap["salida_s"]), ("C.MP4", "apertura", 0.0, 23.28))
         self.assertEqual([t["archivo"] for t in r["tomas"][1:]], ["B.MP4", "A.MP4"])
         self.assertEqual(r["tomas"][1]["t_segmento_s"], 13.28)                    # la música empieza al acabar
-        self.assertTrue(validar(trozos + [trozo("D.MP4", 0.0, 5.0, ancla="apertura")], tramo()))   # solo una
         self.assertTrue(validar([trozo("A.MP4", 0.0, 0.5, ancla="apertura")], tramo()))           # demasiado corta
+
+    def test_la_apertura_puede_llevar_varios_trozos_seguidos(self):
+        trozos = [trozo("C.MP4", 10.0, 12.03, ancla="apertura"), trozo("A.MP4", 0.0, 4.0), trozo("C.MP4", 15.0, 15.5, ancla="apertura"),
+                  trozo("B.MP4", 0.0, 4.0), trozo("A.MP4", 20.0, 23.0, ancla="apertura")]
+        self.assertEqual(validar(trozos, tramo()), [])
+        r = componer(trozos, tramo(None), CAT, [])
+        ap = r["tomas"][:3]
+        self.assertEqual([(t["archivo"], t["entrada_s"], t["t_segmento_s"], t["junta"]) for t in ap],
+                         [("C.MP4", 10.0, 0.0, "salida"), ("C.MP4", 15.0, 2.0, "las dos"), ("A.MP4", 20.0, 2.48, "entrada")])       # como en la lista
+        self.assertEqual((r["apertura_s"], r["tomas"][3]["t_segmento_s"], r["tomas"][3]["ancla"]), (5.48, 5.48, None))
+        self.assertTrue(validar([trozo("A.MP4", 0.0, 3.0, ancla="apertura"), trozo("B.MP4", 0.0, 0.3, ancla="apertura")], tramo()))      # un trozo así no se ve
+        self.assertTrue(validar([trozo("A.MP4", 0.0, 4.0, ancla="final"), trozo("B.MP4", 0.0, 4.0, ancla="final")], tramo()))
 
     def test_tras_coloca_fuera_de_su_hora(self):
         # horas: B 09:00, A 10:00, C 11:00, D 12:00. D va tras B; C abre el segmento

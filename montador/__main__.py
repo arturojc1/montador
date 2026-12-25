@@ -382,6 +382,10 @@ def cmd_trozo_mover(args):
                                           en_su_hora=args.en_su_hora, elegir=args.elegir))
 
 
+def cmd_trozo_silencios(args):
+    _editar(args, lambda d: edicion.quitar_silencios(d, args.ref, args.pausa))
+
+
 def cmd_trozo_dividir(args):
     _editar(args, lambda d: edicion.dividir(d, args.ref, args.en))
 
@@ -1055,6 +1059,11 @@ def construir_parser():
     g.add_argument("--en-su-hora", action="store_true", help="vuelve al orden por hora de rodaje")
     q.add_argument("--elegir", action="store_true", help="además los pasa a «elegido» (un propuesto entra en el montaje de una vez)")
     q.set_defaults(func=cmd_trozo_mover)
+    q = comun(st.add_parser("silencios", help="quita las pausas de la apertura (lo que se dice antes de la música): la parte por ellas"))
+    q.add_argument("ref", metavar="REF")
+    q.add_argument("--pausa", type=float, metavar="S", help="desde cuántos segundos es una pausa (0.8)")
+    q.set_defaults(func=cmd_trozo_silencios)
+
     q = comun(st.add_parser("dividir", help="parte un trozo en dos en un instante del original"))
     q.add_argument("ref", metavar="REF")
     q.add_argument("--en", type=float, required=True, metavar="S", help="instante del clip original (dentro del trozo)")

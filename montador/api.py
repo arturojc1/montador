@@ -1111,6 +1111,10 @@ class Api:
             if ref is None:
                 return 400, {"errores": ["dividir: da exactamente una ref"]}
             r = edicion.dividir(self.d, ref, a.get("en_s"))
+        elif accion == "silencios":
+            if ref is None:
+                return 400, {"errores": ["silencios: da exactamente una ref"]}
+            r = edicion.quitar_silencios(self.d, ref, a.get("pausa_s"))
         elif accion == "nuevo":
             if refs:
                 return 400, {"errores": ["nuevo: no lleva refs (da sid, archivo y entrada_s; para ir tras un trozo, «tras»)"]}

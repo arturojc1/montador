@@ -544,7 +544,7 @@ class TestEdicion(te.Base):
         self.assertEqual(self.bytes(), previo)
         self.assertEqual(edicion._lotes(self.d), [])
 
-    def test_dividir_conserva_ancla_en_la_primera_y_tras_van_a_la_segunda(self):
+    def test_dividir_la_apertura_deja_las_dos_mitades_delante_y_tras_van_a_la_segunda(self):
         t = te.trozo("A.MP4", 10.0, 18.0, ancla="apertura")
         otro = te.trozo("B.MP4", 5.0, 9.0)
         otro["tras"] = {"archivo": "A.MP4", "entrada_s": 10.0}
@@ -552,7 +552,7 @@ class TestEdicion(te.Base):
         edicion.dividir(self.d, "s1/A.MP4@10.0", 14.0)
         ts = {(x["archivo"], x["entrada_s"]): x for x in self.trozos()}
         self.assertEqual(ts[("A.MP4", 10.0)]["ancla"], "apertura")
-        self.assertIsNone(ts[("A.MP4", 14.0)]["ancla"])
+        self.assertEqual(ts[("A.MP4", 14.0)]["ancla"], "apertura")
         self.assertEqual(ts[("B.MP4", 5.0)]["tras"], {"archivo": "A.MP4", "entrada_s": 10.0})   # el ancla no ordena
 
     def _orden(self):
@@ -580,13 +580,13 @@ class TestEdicion(te.Base):
         self.assertTrue(any("final" in x for x in r["avisos"]), r["avisos"])
         self.assertFalse(any("ya no está elegido" in x for x in r["avisos"]))
 
-    def test_dividir_ancla_apertura_se_queda_en_la_primera(self):
+    def test_dividir_la_apertura(self):
         self.poner([te.trozo("A.MP4", 10.0, 18.0, ancla="apertura")])
         r = edicion.dividir(self.d, "s1/A.MP4@10.0", 14.0)
         a, b = self.trozos()
-        self.assertEqual((a["ancla"], b["ancla"], "tras" in b), ("apertura", None, False))
-        self.assertTrue(any("apertura" in x for x in r["avisos"]), r["avisos"])
-        self.assertFalse(any("ya no está elegido" in x for x in r["avisos"]))
+        self.assertEqual((a["ancla"], b["ancla"], "tras" in b, r["avisos"]), ("apertura", "apertura", False, []))
+        edicion.dividir(self.d, "s1/A.MP4@10.0", 10.5)               # antes de la música no manda el compás
+        self.assertEqual(self._orden()[:3], [("A.MP4", 10.0), ("A.MP4", 10.5), ("A.MP4", 14.0)])
 
     def test_minimo_se_redondea_hacia_arriba(self):
         self.assertEqual(edicion._arriba(1.94), "2,0 s")

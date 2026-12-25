@@ -935,9 +935,9 @@ function ajustar(tz, campo, valor, mover = true, inmediato = true) {
   tocado(inmediato);
 }
 
-/** Como mucho un trozo con cada ancla: al ponerla en uno se quita de los demás. */
+/** Como mucho un trozo con cada ancla: al ponerla en uno se quita de los demás. La apertura sí puede tener varios, uno tras otro. */
 function fijarAncla(tz, ancla) {
-  if (ancla) {
+  if (ancla && ancla !== "apertura") {
     for (const o of E.trozos) {
       if (o !== tz && o.ancla === ancla) { o.ancla = null; pintar(o); }
     }
@@ -1979,8 +1979,9 @@ function volumenToma(tm, desde) {
   const b = ap || tm.voz_fin_s == null ? tm.salida_s : tm.voz_fin_s;
   const vel = velDe(tm), dur = (b - a) / vel;
   if (!(dur > 0)) return tm._g;
-  const fe = Math.min(tm.fundido_entrada_s > 0 ? tm.fundido_entrada_s : ap ? 0.1 : 0.05, dur);
-  const fs = Math.min(tm.fundido_salida_s > 0 ? tm.fundido_salida_s : ap ? 0.4 : 0.05, dur);
+  // entre dos trozos seguidos de la apertura no se apaga: se empalma, como render.JUNTA_S
+  const fe = Math.min(tm.fundido_entrada_s > 0 ? tm.fundido_entrada_s : tm.junta && tm.junta !== "salida" ? 0.03 : ap ? 0.1 : 0.05, dur);
+  const fs = Math.min(tm.fundido_salida_s > 0 ? tm.fundido_salida_s : tm.junta && tm.junta !== "entrada" ? 0.03 : ap ? 0.4 : 0.05, dur);
   return tm._g * Math.min(1, Math.max(0, (desde - a) / vel / fe), Math.max(0, (b - desde) / vel / fs));
 }
 

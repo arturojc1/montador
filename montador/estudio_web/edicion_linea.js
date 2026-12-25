@@ -47,7 +47,7 @@ function duracionDeCompases(item, n) {
  * original (hacia delante desde la entrada del trozo con `anclar` "inicio"; hacia atrás desde la salida con "fin"). */
 function limitesRecorte(item, anclar = "inicio") {
   const tm = item.toma;
-  const uno = duracionDeCompases(item, 1);
+  const uno = tm.ancla === "apertura" ? 0.4 : duracionDeCompases(item, 1);            // antes de la música no hay compases (elecciones.MIN_APERTURA_S)
   const min_s = Number.isFinite(uno) ? uno : 0.2;
   let max_s = Infinity;
   if (anclar === "fin") {
@@ -64,7 +64,7 @@ function limitesRecorte(item, anclar = "inicio") {
 function tablaRecorte(item, anclar = "inicio") {
   const { min_s, max_s } = limitesRecorte(item, anclar);
   const spans = [];
-  for (let n = 1; ; n++) {
+  for (let n = 1; item.toma.ancla !== "apertura"; n++) {
     const span = duracionDeCompases(item, n);
     if (!Number.isFinite(span) || span > max_s + 1e-6) break;
     spans.push(span);

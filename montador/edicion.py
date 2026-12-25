@@ -30,7 +30,7 @@ import tempfile
 import time
 
 from . import catalogo as cat
-from . import audio as mod_audio, color as mod_color, corregidos, elecciones, encadenado as mod_encadenado, encuadre as mod_encuadre, marcadores as mod_marcadores, mezcla as mod_mezcla, narracion as mod_narracion, optica as mod_optica, recuadro as mod_recuadro, titulos as mod_titulos, velocidad as mod_velocidad, propuesta, proyecto, voces
+from . import audio as mod_audio, color as mod_color, corregidos, elecciones, encadenado as mod_encadenado, encuadre as mod_encuadre, marcadores as mod_marcadores, mezcla as mod_mezcla, narracion as mod_narracion, optica as mod_optica, recuadro as mod_recuadro, silencios, titulos as mod_titulos, velocidad as mod_velocidad, propuesta, proyecto, voces
 from .api import Api, ErrorApi
 from .revision import con_cerrojo
 
@@ -446,7 +446,7 @@ def _sin_numero(error):
 def _editar(d, refs, mutar, anadir=None, sids=(), retocar=None, agregar=None):
     """Resuelve `refs`, aplica `mutar(k, trozo, ctx, avisos)` (devuelve {campo: nuevo valor} o None) al k-ésimo,
     reescribe los `tras` que apuntaban a trozos cambiados y guarda todo (o nada). `ctx` = [(sid, índice, trozo)] de las refs.
-    Con `anadir(k, trozo_ya_mutado)` (devuelve un trozo nuevo o None) se inserta ese trozo justo detrás del k-ésimo.
+    Con `anadir(k, trozo_ya_mutado)` (devuelve un trozo nuevo, varios en una lista, o None) se insertan justo detrás del k-ésimo.
     `sids`: segmentos que se cargan aunque ninguna ref sea suyo (para `agregar`). `retocar(datos)`: toca a mano los
     trozos de `datos` ({sid: lista}) tras `mutar` (lo que los demás tienen en `tras`, por ejemplo). `agregar(datos)`
     devuelve [(sid, trozo nuevo)] que se añaden al final de su segmento (sin ref previa a la que ir detrás)."""
@@ -517,8 +517,8 @@ def _editar(d, refs, mutar, anadir=None, sids=(), retocar=None, agregar=None):
         nuevos = []
         for k, (sid, i, _) in enumerate(ctx):
             nuevo = anadir(k, datos[sid][i])
-            if nuevo is not None:
-                nuevos.append((sid, i, nuevo))
+            for x in reversed(nuevo if isinstance(nuevo, list) else [nuevo] if nuevo is not None else []):
+                nuevos.append((sid, i, x))
         for sid, i, nuevo in sorted(nuevos, key=lambda x: -x[1]):      # de atrás adelante: los índices no se mueven
             previo = antes[sid][i]
             datos[sid].insert(i + 1, nuevo)
@@ -943,7 +943,8 @@ def dividir(d, ref, en_s):
     trozos = _trozos(d, sid)
     original = json.loads(json.dumps(trozos[_buscar(trozos, ref, sid, archivo, entrada)]))
     tramo = Api(d)._tramo(sid)[0]
-    minimo = elecciones._min_tramo(tramo, 1) if tramo else None
+    abre = original.get("ancla") == "apertura"             # antes de la música no hay compases: basta con que se vea
+    minimo = elecciones.MIN_APERTURA_S if abre else elecciones._min_tramo(tramo, 1) if tramo else None
 
     def mutar(k, t, ctx, avisos):
         nombre = ref_de(sid, t)
@@ -959,7 +960,7 @@ def dividir(d, ref, en_s):
         if original.get("ancla") == "final":
             cambio["ancla"] = None          # el cierre es la segunda mitad
             avisos.append(f"{nombre}: el ancla «final» pasa a la segunda mitad; la primera va en su hora")
-        elif original.get("ancla"):
+        elif original.get("ancla") and not abre:
             avisos.append(f"{nombre}: el ancla «{original['ancla']}» se queda en la primera mitad; "
                           f"la segunda va en su hora (no detrás de la primera)")
         if original.get("rampa"):
@@ -989,7 +990,7 @@ def dividir(d, ref, en_s):
 
     def anadir(k, primera):
         nuevo = {"archivo": primera["archivo"], "entrada_s": en_s, "salida_s": original["salida_s"],
-                 "estado": primera["estado"], "ancla": original["ancla"] if original.get("ancla") == "final" else None,
+                 "estado": primera["estado"], "ancla": original["ancla"] if original.get("ancla") in ("final", "apertura") else None,
                  "voz": primera.get("voz", False)}
         if not original.get("ancla"):      # un trozo con ancla no entra en el orden por `tras`
             nuevo["tras"] = {"archivo": primera["archivo"], "entrada_s": primera["entrada_s"]}
@@ -1008,6 +1009,67 @@ def dividir(d, ref, en_s):
         return nuevo
 
     return _editar(d, [ref], mutar, anadir)
+
+
+def _pausas(d, ref, t, pausa_s=None):
+    """[[a, b], …] de lo que se calla en el trozo `t`, en segundos del original."""
+    pausa_s = silencios.PAUSA_S if pausa_s is None else _numero(pausa_s, "pausa_s")
+    if not silencios.PAUSA_MIN_S <= pausa_s <= silencios.PAUSA_MAX_S:
+        raise ErrorEdicion(f"silencios: la pausa va de {silencios.PAUSA_MIN_S:g} a {silencios.PAUSA_MAX_S:g} s")
+    ruta = (elecciones.indice(cat.cargar(d)).get(t["archivo"]) or {}).get("ruta")
+    if not ruta or not os.path.isfile(ruta):
+        raise ErrorEdicion(f"{ref}: no encuentro el vídeo")
+    return silencios.pausas(ruta, t["entrada_s"], t["salida_s"], pausa_s)
+
+
+def quitar_silencios(d, ref, pausa_s=None):
+    """Parte la apertura por las pausas de `pausa_s` segundos o más y quita lo que se calla. Solo la apertura: con música, los cortes van a compás."""
+    sid, archivo, entrada = _partir(ref)
+    trozos = _trozos(d, sid)
+    original = json.loads(json.dumps(trozos[_buscar(trozos, ref, sid, archivo, entrada)]))
+    if original.get("ancla") != "apertura":
+        raise ErrorEdicion(f"{ref}: solo se quitan los silencios de la apertura (lo que va antes de la música); con música, los cortes van a compás")
+    if original.get("rampa"):
+        raise ErrorEdicion(f"{ref}: tiene una rampa de velocidad; quítala antes de quitar los silencios")
+    e, s = original["entrada_s"], original["salida_s"]
+    fuera = _pausas(d, ref, original, pausa_s)
+    partes = silencios.quedan(e, s, fuera, elecciones.MIN_APERTURA_S * mod_velocidad.de(original))
+    if partes == [[e, s]]:
+        return {"lote": lote_actual(), "cambios": [], "avisos": [f"{ref}: no hay pausas de ese largo que quitar"]}
+    quito = (s - e) - sum(b - a for a, b in partes)
+
+    def mutar(k, t, ctx, avisos):
+        avisos.append(f"{ref}: {len(partes)} {'trozo' if len(partes) == 1 else 'trozos'}, {f'{quito:.1f}'.replace('.', ',')} s menos")
+        x = _parte(original, *partes[0], None, len(partes) == 1)
+        return {**{c: None for c in original if c not in x}, **x}
+    return _editar(d, [ref], mutar, lambda k, t: [_parte(original, a, b, antes[1], b == partes[-1][1]) for antes, (a, b) in zip(partes, partes[1:])])
+
+
+def _parte(t, a, b, previa, ultima):
+    """El trozo `t` recortado a [a, b], con lo que llevaba puesto en ese rato. `previa`: dónde acaba la parte anterior (None en la primera)."""
+    v, r = mod_velocidad.de(t), {**json.loads(json.dumps(t)), "entrada_s": a, "salida_s": b}
+    if previa is not None:
+        for c in ("comentario", "fundido_entrada_s", "fundido_img_entrada_s", "encadenado_s", "transicion", "titulo", "tras"):
+            r.pop(c, None)
+    if not ultima:
+        for c in ("fundido_salida_s", "fundido_img_salida_s"):
+            r.pop(c, None)
+    for c, mod in (("encuadre", mod_encuadre), ("recuadro", mod_recuadro)):
+        if not r.get(c):
+            continue
+        x, ini, fin = r[c], t["entrada_s"], t["salida_s"]
+        for corte, lado in ((b, 0), (a, 1)):              # primero se quita lo de detrás y luego lo de delante
+            if x and ini < corte < fin:
+                x = mod.partir(x, (corte - ini) / (fin - ini))[lado] if c == "encuadre" else mod.partir(x, (fin - ini) / v, (corte - ini) / v)[lado]
+                fin = corte if lado == 0 else fin
+        r[c] = x
+    if r.get("marcadores"):
+        r["marcadores"] = [m for m in r["marcadores"] if a <= m["s"] <= b]
+    if n := r.pop("narracion", None):                     # la voz en off se queda en el trozo donde empieza
+        ini = t["entrada_s"] + (n.get("desde_s") or 0) * v
+        if (previa is None or ini >= previa) and (ini < b or ultima):
+            r["narracion"] = mod_narracion.limpio({**n, "desde_s": round(max(ini - a, 0) / v, 3)})
+    return {c: x for c, x in r.items() if x not in (None, [], {}) or c in elecciones.CAMPOS}
 
 
 # --- material: nuevo y sustituir ------------------------------------------------------------------------------------

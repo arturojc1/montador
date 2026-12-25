@@ -5097,6 +5097,13 @@ const A = "d1/A.mp4@20.0", B = "d1/B.mp4@20.0", C = "d1/C.mp4@20.0";
   sel("d1#0", "d1#2"); fetches.length = 0; timers.length = 0;
   const va_ = rango("Volumen"); res.ef_amb_vol = va_.value; va_.value = "-9"; va_.oy.input(); await disparar();
   res.ef_amb_varios = { editar: editar(), ambiente: run(`L.items[0].toma.volumen_db`) };
+  // la apertura: quitar los silencios, desde la pausa que se elija
+  await cargarEf({ voz: true, ancla: "apertura" }); sel("d1#0");
+  { const [, elige, quita] = fila("Silencios").children;
+    elige.value = "1.2"; elige.oy.change(); quita.oy.click(); await pausa();
+    res.silencios = editar(); }
+  await cargarEf({ voz: true }); sel("d1#0");
+  res.silencios_musica = etiquetas().includes("Silencios");
   // la apertura suena entera: sin selector de sonido, con sus controles de volumen
   await cargarEf({ voz: false, ancla: "apertura" }); sel("d1#0");
   res.ef_apertura = { etq: etiquetas(), nota: hallar(insp(), e => e.className === "ins-ayuda").map(e => e.textContent) };
@@ -5277,6 +5284,10 @@ class TestInspector(unittest.TestCase):
         r = self.r
         self.assertEqual(r["ef_amb_vol"], "0")                    # el valor es el del clip con voz, no el −30 del ambiente
         self.assertEqual(r["ef_amb_varios"], {"editar": [{"accion": "volumen", "refs": ["d1/C.mp4@20.0"], "db": -9}], "ambiente": -30})
+
+    def test_quitar_los_silencios_solo_en_la_apertura(self):
+        self.assertEqual(self.r["silencios"], [{"accion": "silencios", "refs": ["d1/C.mp4@20.0"], "pausa_s": 1.2}])
+        self.assertFalse(self.r["silencios_musica"])
 
     def test_la_apertura_suena_entera_y_no_se_elige_su_sonido(self):
         r = self.r

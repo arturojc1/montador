@@ -77,6 +77,7 @@ FUNDIDO_MAX_S = 1.0        # fundido del sonido del clip, al entrar y al salir: 
 MAX_COMENTARIO = 2000     # caracteres
 ESTADOS = ("elegido", "propuesto", "descartado")
 ANCLAS = (None, "estribillo", "final", "apertura")
+MIN_APERTURA_S = 0.4       # lo menos que dura un trozo de la apertura si hay varios; en total, 1 s
 FPS_APERTURA = 25          # la apertura dura fotogramas enteros (los del render)
 ORIGENES = ("propuesta", "frase", "catalogo", "añadido")
 GIROS = (0, 90, 180, 270)   # giro de una foto, en grados en el sentido de las agujas del reloj
@@ -347,6 +348,7 @@ def validar(trozos, tramo, voces=()):
     """Errores que bloquean guardar o montar (lista vacía si todo está bien)."""
     errores = []
     if not isinstance(trozos, list): return ["las elecciones deben ser una lista de trozos"]
+    apertura = 0.0
     vistos = set(); anclas = {"estribillo": 0, "final": 0, "apertura": 0}
     for i, t in enumerate(trozos):
         if not isinstance(t, dict): errores.append(f"trozo {i + 1}: no es un objeto"); continue
@@ -390,12 +392,14 @@ def validar(trozos, tramo, voces=()):
                 errores.append(f"{n}: ancla «estribillo» en un tramo sin estribillo (estribillo_s es null)")
         if t["estado"] != "elegido": continue
         if t["ancla"] == "apertura":                   # no va a compás: dura lo que dure su rango
-            if mod_velocidad.largo(t) < 1.0: errores.append(f"{n}: la apertura debe durar al menos 1 s")
+            if mod_velocidad.largo(t) < MIN_APERTURA_S - EPS: errores.append(f"{n}: un trozo de la apertura debe durar al menos {_s(MIN_APERTURA_S)}")
+            apertura += mod_velocidad.largo(t)
             continue
         try: cuadrar(t, tramo)
         except ValueError as x: errores.append(f"{n}: {x}")
+    if 0 < apertura < 1.0 - EPS: errores.append("la apertura debe durar al menos 1 s en total")
     for k, c in anclas.items():
-        if c > 1: errores.append(f"hay {c} trozos con ancla «{k}»; como máximo uno por segmento")
+        if c > 1 and k != "apertura": errores.append(f"hay {c} trozos con ancla «{k}»; como máximo uno por segmento")
     return errores
 
 
@@ -718,7 +722,6 @@ def componer(trozos, tramo, catalogo, voces):
     por_archivo = indice(catalogo)
     elegidos = [(i, t) for i, t in enumerate(trozos) if t.get("estado") == "elegido"]
     aperturas = [(i, t) for i, t in elegidos if t.get("ancla") == "apertura"]
-    if len(aperturas) > 1: raise ValueError("hay más de un trozo con ancla «apertura»")
     elegidos = [(i, t) for i, t in elegidos if t.get("ancla") != "apertura"]
     cs = []
     for i, t in elegidos:
@@ -781,25 +784,33 @@ def componer(trozos, tramo, catalogo, voces):
     if sobra > 0: avisos.append(f"sobra material: {_s(sobra)} que no caben ni recortando a {MIN_RECORTE} compases")
     apertura_s = 0.0
     if aperturas:
-        # la apertura va antes de la música: entera (en fotogramas), con su sonido; lo demás se corre detrás
-        i, t = aperturas[0]
-        c = por_archivo.get(t["archivo"])
-        if c is None: raise ValueError(f"{_nombre(i, t)}: el archivo no está en el catálogo")
-        if t["salida_s"] > (c.get("duracion_s") or 0) + 0.05:
-            raise ValueError(f"{_nombre(i, t)}: acaba después del final del clip ({c.get('duracion_s')} s)")
-        f = _frase(t, voces, tramo.get("segmento"))
-        # fotogramas enteros, sin pasar del rango que marcó el autor
-        apertura_s = round(math.floor(mod_velocidad.largo(t) * FPS_APERTURA + 1e-6) / FPS_APERTURA, 3)
+        # la apertura va antes de la música: entera (en fotogramas), con su sonido; lo demás se corre detrás. Si son varios trozos, uno tras
+        # otro como están en la lista
+        delante, fotogramas = [], 0
+        for i, t in aperturas:
+            c = por_archivo.get(t["archivo"])
+            if c is None: raise ValueError(f"{_nombre(i, t)}: el archivo no está en el catálogo")
+            if t["salida_s"] > (c.get("duracion_s") or 0) + 0.05:
+                raise ValueError(f"{_nombre(i, t)}: acaba después del final del clip ({c.get('duracion_s')} s)")
+            f = _frase(t, voces, tramo.get("segmento"))
+            # fotogramas enteros, sin pasar del rango que marcó el autor
+            n = math.floor(mod_velocidad.largo(t) * FPS_APERTURA + 1e-6)
+            delante.append({"archivo": t["archivo"], "entrada_s": round(t["entrada_s"], 3),
+                            "salida_s": round(t["entrada_s"] + n / FPS_APERTURA * mod_velocidad.de(t), 3), "t_segmento_s": round(fotogramas / FPS_APERTURA, 3), "voz": True,
+                            "ancla": "apertura", "compases": 0,
+                            "trozo_entrada_s": round(t["entrada_s"], 3),
+                            "trozo_salida_s": round(t["salida_s"], 3),
+                            **({"comentario": t["comentario"]} if t.get("comentario") else {}),
+                            **({"voz_frases": _frases_de(f[1])} if f else {}),
+                            **efectos_de(t, voz=True)})
+            fotogramas += n
+        if len(delante) > 1:
+            for k, x in enumerate(delante):                 # entre dos trozos el sonido no se apaga: se empalma (ver render.JUNTA_S)
+                x["junta"] = ("salida" if k == 0 else "entrada" if k == len(delante) - 1 else "las dos")
+        apertura_s = round(fotogramas / FPS_APERTURA, 3)
         for x in tomas:
             x["t_segmento_s"] = round(x["t_segmento_s"] + apertura_s, 3)
-        tomas.insert(0, {"archivo": t["archivo"], "entrada_s": round(t["entrada_s"], 3),
-                         "salida_s": round(t["entrada_s"] + apertura_s * mod_velocidad.de(t), 3), "t_segmento_s": 0.0, "voz": True,
-                         "ancla": "apertura", "compases": 0,
-                         "trozo_entrada_s": round(t["entrada_s"], 3),
-                         "trozo_salida_s": round(t["salida_s"], 3),
-                         **({"comentario": t["comentario"]} if t.get("comentario") else {}),
-                         **({"voz_frases": _frases_de(f[1])} if f else {}),
-                         **efectos_de(t, voz=True)})
+        tomas[:0] = delante
     return {"tomas": tomas, "avisos": avisos, "falta_s": falta, "sobra_s": sobra, "apertura_s": apertura_s}
 
 

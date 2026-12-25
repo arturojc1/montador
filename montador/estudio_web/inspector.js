@@ -258,8 +258,17 @@ function insSonido(xs, refs, unico) {
     const [rs, ts] = insRango("fundido_salida", { min: 0, max: 1, paso: 0.05, valor: t0.fundido_salida_s || 0, texto: textoFundido, refs,
       cuerpo: (v, r) => ({ accion: "fundidos", refs: r, salida_s: v }), local: insLocal(xs, "fundido_salida_s") });
     caja.append(insFila("Fundido al entrar", re, te), insFila("Fundido al salir", rs, ts));
+    if (t0.ancla === "apertura" && !t0.rampa) caja.append(insSilencios(refs));
   }
   return caja;
+}
+
+/** Quitar las pausas de la apertura: lo que se calla sale del montaje y lo demás se junta. Con música no, que los cortes van a compás. */
+function insSilencios(refs) {
+  const sel = insSelect([[0.5, "Más de 0,5 s"], [0.8, "Más de 0,8 s"], [1.2, "Más de 1,2 s"], [2, "Más de 2 s"]], INS.pausa || 0.8, v => { INS.pausa = Number(v); });
+  sel.title = "Desde cuánto rato callado se quita";
+  const quitar = insBoton("Quitar", () => insEditar({ accion: "silencios", refs, pausa_s: INS.pausa || 0.8 }, []), { titulo: "Quita del clip los ratos en que no se habla" });
+  return insFila("Silencios", sel, quitar);
 }
 
 // --- Efectos: sonido, zoom y fundidos de imagen ------------------------------------------------------------------------
