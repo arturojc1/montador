@@ -731,11 +731,11 @@ class TestMaterial(te.Base):
         self.assertEqual([x["archivo"] for x in m], ["B.MP4", "A.MP4", "Móvil/C.MP4"])
         a = m[1]
         self.assertEqual(a["rangos"], [
-            {"ref": "s1/A.MP4@10.0", "entrada_s": 10.0, "salida_s": 18.0, "estado": "elegido", "voz": False,
+            {"ref": "s1/A.MP4@10.0", "entrada_s": 10.0, "salida_s": 18.0, "estado": "elegido", "voz": False, "sonido": None,
              "tras": None, "comentario": ""},
-            {"ref": "s1/A.MP4@30.0", "entrada_s": 30.0, "salida_s": 34.0, "estado": "propuesto", "voz": False,
+            {"ref": "s1/A.MP4@30.0", "entrada_s": 30.0, "salida_s": 34.0, "estado": "propuesto", "voz": False, "sonido": None,
              "tras": {"archivo": "A.MP4", "entrada_s": 10.0}, "comentario": ""},
-            {"ref": "s1/A.MP4@40.0", "entrada_s": 40.0, "salida_s": 44.0, "estado": "descartado", "voz": True,
+            {"ref": "s1/A.MP4@40.0", "entrada_s": 40.0, "salida_s": 44.0, "estado": "descartado", "voz": True, "sonido": None,
              "tras": "inicio", "comentario": "nota"}])
         self.assertEqual((a["duracion_s"], a["hora"], a["dia"], a["descripcion"]), (60.0, "10:00", 1, "clip A.MP4"))
         self.assertIn("fecha", a)
