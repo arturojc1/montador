@@ -95,11 +95,14 @@ bin/montador trozo recuadro REF… --archivo A [--entrada S] [--posicion P] [--t
 bin/montador trozo narracion REF --archivo A [--desde S] [--entrada S] [--dura S] [--volumen DB] [--musica DB] [--limpiar on|off] | --quitar
 bin/montador foto narracion REF (igual que trozo narracion)
 bin/montador trozo titulo REF… --texto "Día 1\nLa Farfada" [--estilo grande|cine|rotulo|sencillo] [--posicion P] … | --quitar
+bin/montador trozo titulo REF… --movimiento fundido|sube|lado|crece|corte   # cómo aparece
 bin/montador foto titulo REF… (igual que trozo titulo)
 bin/montador trozo frase ID --texto T                                 # corrige lo que se dice (los subtítulos)
 bin/montador linea --subtitulos on|off                                # los subtítulos sobre la imagen
 bin/montador linea [--musica DB] [--voz DB] [--ambiente DB]           # el nivel de cada pista en todo el montaje
 bin/montador linea --bandas 2.39|2.35|2.2|2|1.85|ninguna              # bandas negras de cine
+bin/montador trozo color montaje [--look cine] [--temperatura N] … | --quitar   # el color de todo el montaje, encima del de cada clip
+bin/montador trozo silencios REF [--pausa S]                          # quita las pausas de la apertura
 bin/montador trozo deslizar REF… --s S                                # otra parte del vídeo, sin cambiar duración ni sitio
 bin/montador trozo rodar REF_A REF_B --compases N                     # mueve el corte entre dos clips seguidos
 bin/montador revelar ARCHIVO… --perfil slog3|gplog2|hlg|lut:NOMBRE|ninguno [--ev N]   # vídeo logarítmico o HDR; sin --perfil, lo que hay

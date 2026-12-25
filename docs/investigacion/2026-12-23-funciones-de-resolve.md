@@ -88,11 +88,13 @@ Estado: ✅ ya estaba · 🟢 hecho en esta fase · 🔜 siguiente · ⏳ despu�
 | Roll y slip | Herramienta «Recorte»: el corte entre dos clips y el centro de un clip | ninguno | 🟢 |
 | Velocidad del clip | «Velocidad», de 0,25× a 8× (en la copia corregida) | ninguno | 🟢 |
 | Rampas de velocidad | «Ritmo»: acelera, frena, lento o rápido en medio, congelar, marcha atrás e ida y vuelta (en la copia corregida) | ninguno | 🟢 |
-| Títulos | Textos sobre la imagen de clips y fotos, en cuatro estilos (los capítulos con rótulo, en la rama `rotulos`) | una imagen ya dibujada; solo cambia su opacidad | 🟢 |
+| Títulos | Textos sobre la imagen de clips y fotos, en cuatro estilos y con movimiento (los capítulos con rótulo, en la rama `rotulos`) | una imagen ya dibujada; solo cambian su opacidad y su sitio | 🟢 |
 | Transiciones | Fundido a negro y encadenado, entre clips (en la copia) y entre fotos | ninguno | 🟢 |
 | Imagen dentro de imagen | Un vídeo o una foto en pequeño sobre el clip (en la copia corregida) | ninguno | 🟢 |
 | Buscar en el material, también en lo que se dice (IntelliSearch [Studio]) | La lupa de Material, sobre la descripción del catálogo y la transcripción | ninguno | 🟢 |
 | Corrección de grupo | Ctrl+A elige el segmento y el inspector los cambia todos | ninguno | 🟢 |
+| Color de toda la línea de tiempo (Timeline node) | «Color», sin nada elegido: encima del de cada clip (en las copias) | ninguno | 🟢 |
+| Quitar silencios (Silence removal [Studio]) | «Silencios», en lo que va antes de la música | ninguno | 🟢 |
 | Multicámara | Exige otra pista de vídeo | alto | ⏳ |
 
 ### Entrega

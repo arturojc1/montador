@@ -305,7 +305,8 @@ escribes (con un instante de retraso) y se guarda al salir del cuadro o con Ctrl
 
 - **Estilo**: Grande (para abrir), Cine (mayúsculas separadas), Rótulo con caja y Sencillo (del tamaño de un subtítulo);
 - **Sitio**, **Color del texto** y **Tamaño**;
-- **Aparece a los** y **Se ve**: a qué segundo del clip sale y cuánto se queda. Entra y se va con un fundido corto; en pausa se ve entero.
+- **Movimiento**: cómo aparece. Con un fundido (lo de siempre), subiendo, entrando de lado, creciendo despacio mientras se ve o de golpe;
+- **Aparece a los** y **Se ve**: a qué segundo del clip sale y cuánto se queda. En pausa se ve entero y en su sitio.
 
 Lo que ves en el visor es lo mismo que saldrá en el vídeo. Los clips con texto llevan una «T» delante del nombre.
 
@@ -314,6 +315,11 @@ La casilla **Subtítulos**, encima de la línea de tiempo, escribe sobre la imag
 se exporte. Salen de las frases transcritas: si alguna está mal, elige el clip y corrígela en la sección **Subtítulos** del inspector. Para
 tenerlos en un fichero aparte (se pueden encender y apagar al verlo), marca **Subtítulos en un fichero aparte (.srt)** al exportar; no
 hace falta que la casilla esté puesta.
+
+### Quitar los silencios
+Lo que va antes de la música (el ancla **Apertura**) puede ser uno o varios trozos seguidos. Elige uno y, en la sección **Sonido** del
+inspector, **Silencios** quita los ratos en que no se habla: eliges desde cuánto rato callado y pulsas la papelera. El clip queda partido en
+los trozos en que se habla, uno tras otro, y se deshace de una vez. Con música no se puede: ahí los cortes van a compás.
 
 ### Afinar los cortes
 Con la herramienta **Recorte** (tecla T):
@@ -392,15 +398,18 @@ aunque muevas o recortes el clip.
 El montaje aplica todas las correcciones sobre el vídeo original, no sobre la copia. Por la línea de órdenes: `trozo color`,
 `foto color`, `trozo audio`, `trozo optica` y `lut` (añade ficheros `.cube`).
 
-### Mezcla y bandas de cine
+### Mezcla, bandas de cine y color de todo el montaje
 Sin ningún clip elegido, el inspector enseña lo que es de todo el montaje:
 
 - **Mezcla:** el nivel de la **Música**, las **Voces** (las de los clips, la apertura y la voz en off) y el **Ambiente**, de silencio a +6 dB. Se
   suma a lo que tenga cada clip. Doble clic: como sale sola. Si subes una pista, al reproducir oirás las demás más bajas; la proporción es la
   del vídeo exportado.
 - **Bandas de cine:** tapa de negro arriba y abajo para que se vea a 2,39:1, 2,35:1… No salen al exportar en vertical o cuadrado.
+- **Color:** un aspecto, una LUT o unos ajustes para todo el vídeo. Van encima de lo que lleve cada clip y cada foto, que no cambia: iguala
+  primero los clips entre sí y pon aquí el aire general. Al cambiarlo se vuelven a preparar las copias de todos los clips; mientras tanto, lo
+  que falte se reproduce sin él y en pausa se ve bien.
 
-Por la línea de órdenes: `linea --musica -3 --voz 2` y `linea --bandas 2.39`.
+Por la línea de órdenes: `linea --musica -3 --voz 2`, `linea --bandas 2.39` y `trozo color montaje --look cine`.
 
 ### Guardar
 Todo se guarda solo: los clics, al momento; lo que escribes, 400 ms después del último cambio, y un recorte
