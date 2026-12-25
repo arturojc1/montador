@@ -5,6 +5,7 @@ ffmpeg no sabe hacerlo dentro de una cadena de filtros, así que se hace antes: 
 siguen los demás filtros (audio.py), tanto al montar como en la copia de la vista previa. La voz limpia se guarda en bloques de BLOQUE_S segundos en
 `~/.cache/montador/voz/`: recortar el clip, moverlo o cambiar la cantidad no vuelve a pasar la red. Se puede borrar.
 """
+import concurrent.futures
 import contextlib
 import fcntl
 import hashlib
@@ -21,12 +22,12 @@ import numpy as np
 VERSION = 1
 MODELO = "dpdfnet8_48khz_hr.onnx"
 F = 48000
-BLOQUE_S = 10
+BLOQUE_S = 5
 ANTES_S = 2.0                 # lo que la red oye antes de un bloque suelto, para que llegue ya hecha al ruido que hay
 JUNTA = 480                   # muestras que un bloque sigue en el siguiente: se funden, que no se note la junta
 FONDO_DB = 40.0               # lo que baja el fondo con la cantidad casi al máximo; al 100, desaparece
 TOPE_BYTES = 1024 ** 3
-HILOS = 2
+A_LA_VEZ = max(1, min(4, (os.cpu_count() or 2) // 2))      # tramos a la vez, con un hilo cada uno: la red no reparte bien un solo tramo
 _CERROJO = threading.Lock()
 _RED = {}
 
@@ -50,7 +51,7 @@ class Red:
     def __init__(self, ruta):
         import onnxruntime as ort                    # solo al usarlo: tarda en cargar
         op = ort.SessionOptions()
-        op.intra_op_num_threads, op.inter_op_num_threads, op.log_severity_level = HILOS, 1, 3
+        op.intra_op_num_threads, op.inter_op_num_threads, op.log_severity_level = 1, 1, 3
         self._s = ort.InferenceSession(ruta, op, providers=["CPUExecutionProvider"])
         (self._espectro, self._estado), self._salidas = (x.name for x in self._s.get_inputs()), [x.name for x in self._s.get_outputs()]
         self.n = (int(self._s.get_inputs()[0].shape[2]) - 1) * 2
@@ -118,23 +119,33 @@ def _guardar(destino, escribir):
 
 
 def _bloques(ruta, base, a, b):
-    """Las rutas de los bloques de voz limpia del `a` al `b` (sin él), hechos los que falten; los seguidos, de una pasada."""
+    """Las rutas de los bloques de voz limpia del `a` al `b` (sin él), hechos los que falten, varios a la vez."""
     rutas = [f"{base}.{k}.npy" for k in range(a, b)]
-    k = a
-    while k < b:
+    faltan = []
+    for k in range(a, b):
         if os.path.exists(rutas[k - a]):
             os.utime(rutas[k - a])
-            k += 1
-            continue
-        z = k + 1
-        while z < b and not os.path.exists(rutas[z - a]):
-            z += 1
+        else:
+            faltan.append(k)
+    cada = math.ceil(len(faltan) / A_LA_VEZ) or 1
+    tramos = []                                      # [k, z) seguidos, repartidos entre los que van a la vez
+    for k in faltan:
+        if tramos and tramos[-1][1] == k and k - tramos[-1][0] < cada:
+            tramos[-1][1] = k + 1
+        else:
+            tramos.append([k, k + 1])
+
+    def hacer(tramo):
+        k, z = tramo
         antes = min(ANTES_S, k * BLOQUE_S)
         y = red().limpiar(_leer(ruta, k * BLOQUE_S - antes, (z - k) * BLOQUE_S + antes + JUNTA / F).mean(1))[round(antes * F):]
         for i in range(k, z):
             trozo = y[(i - k) * BLOQUE_S * F:(i - k + 1) * BLOQUE_S * F + JUNTA].astype(np.float16)
             _guardar(rutas[i - a], lambda tmp: np.save(tmp, trozo))
-        k = z
+    if tramos:
+        red()                                        # se carga una vez, antes de repartir
+        with concurrent.futures.ThreadPoolExecutor(A_LA_VEZ) as p:
+            list(p.map(hacer, tramos))
     return rutas
 
 

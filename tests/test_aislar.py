@@ -58,6 +58,10 @@ class ConRed(unittest.TestCase):
 class Pista(ConRed):
     def setUp(self):
         super().setUp()
+        for k, v in (("BLOQUE_S", 10), ("A_LA_VEZ", 1)):
+            p = mock.patch.object(aislar, k, v)
+            p.start()
+            self.addCleanup(p.stop)
         self.video = os.path.join(self.tmp, "v.wav")          # voz: 300 Hz, que arranca en el 12,5; ruido: 3 kHz, siempre
         subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "aevalsrc='0.4*sin(2*PI*300*t)*gte(t,12.5)+0.2*sin(2*PI*3000*t)|0.4*sin(2*PI*300*t)*gte(t,12.5)+0.2*sin(2*PI*3000*t)':s=48000:d=34", self.video], check=True)
 
@@ -94,6 +98,16 @@ class Pista(ConRed):
         aislar.pista(self.video, 12, 24, 40, lambda: avisos.append(1))          # solo el bloque que falta
         aislar.pista(self.video, 12, 24, 40, lambda: avisos.append(1))
         self.assertEqual((self.red.oidos, avisos), ([12.01, 12.01], [1]))
+
+    def test_lo_que_falta_se_reparte_y_sale_igual(self):
+        with mock.patch.object(aislar, "BLOQUE_S", 5):
+            aislar.pista(self.video, 11, 14, 100)                               # ya está hecho el bloque del 10 al 15
+            self.red.oidos.clear()
+            with mock.patch.object(aislar, "A_LA_VEZ", 3):
+                x = leer(aislar.pista(self.video, 1, 34, 100)[0])
+        self.assertEqual(len(self.red.oidos), 3)                                # [0, 10), [15, 25) y [25, 35)
+        t = np.arange(13 * F, 33 * F) / F
+        self.assertLess(np.abs(x[13 * F:33 * F] - 0.4 * np.sin(2 * np.pi * 300 * t)).max(), 0.01)
 
     def test_el_final_del_video(self):
         x = leer(aislar.pista(self.video, 31, 34, 100)[0])
