@@ -559,7 +559,7 @@ def _quitar_otros(destino, ident):
     """Borra los proxies de esa entrada con otro revelado."""
     carpeta = os.path.dirname(destino)
     for f in os.listdir(carpeta):
-        if f != os.path.basename(destino) and re.fullmatch(re.escape(ident) + r"(\.[0-9a-f]{8})?\.mp4", f):
+        if f != os.path.basename(destino) and re.fullmatch(re.escape(ident) + r"(\.[0-9a-f]{8})?(\.mudo)?\.mp4", f):
             os.unlink(os.path.join(carpeta, f))
 
 

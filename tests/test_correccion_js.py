@@ -83,17 +83,25 @@ const res = {};
     sin_correccion: vieja(u("corregidos/x.mp4"), 18, 8, undefined, 21, true),
     solo_cambia_la_calidad: vieja(u("proxies-240/A.mp4"), 0, 60, undefined, 21, true),
   };
+  // un clip que no suena se reproduce de su copia sin pista de sonido
+  run(`MUDAS["proxies/A.mp4"] = "proxies/A.mudo.mp4"; MUDAS["${N}"] = ".cache/corregidos/n.mudo.mp4"; MUDAS["${G}"] = null`);
+  const de = cambios => { ctx.cambios = cambios; return run(`rutaMedio(medioDe({ ...tm, ...cambios }).ruta)`); };
+  res.mudas = { mudo: de({}), corregido: de({ corregido: lista }), sin_hacer: de({ corregido: { ...lista, normal: G } }), ambiente: de({ sonido: "ambiente" }), voz: de({ voz: true }), apertura: de({ ancla: "apertura" }) };
+  const viejaCon = (src, cambios, libre) => { ctx.v = { dataset: { src: u(src) }, _desde: 0, duration: 60 }; ctx.cambios = cambios; ctx.libre = libre; return run(`copiaVieja(v, { ...tm, ...cambios }, 21, libre)`); };
+  res.muda_vieja = [viejaCon("proxies/A.mudo.mp4", { sonido: "ambiente" }, false), viejaCon("proxies/A.mudo.mp4", {}, true), viejaCon("proxies/A.mp4", {}, true)];
+  run(`for (const k of Object.keys(MUDAS)) delete MUDAS[k]`);
   // la copia empieza en el segundo 18 del clip: la entrada (20) es el 2 del fichero
   res.carga = run(`(() => { const v = { dataset: {}, readyState: 1, currentTime: 0, addEventListener() {} };
     cargarEn(v, { clave: "z#0", toma: { ...tm, corregido: { normal: "${N}", desde_s: 18 } } }, 0.1); L.cargado.delete(v);
     return [v.src, v._desde, Math.round(v.currentTime * 1000) / 1000, Math.round(tiempoVideo(v) * 1000) / 1000]; })()`);
 
   // --- la cola: de una en una, desde el cabezal, nunca reproduciendo ---
-  const conCopia = () => { const l = linea(); for (const t of l.segmentos[0].tomas) Object.assign(t, { proxy: "proxies/x.mp4", color: { contraste: 5 }, corregido: { normal: null, ligera: null, desde_s: 18 } });
+  const conCopia = () => { const l = linea(); for (const t of l.segmentos[0].tomas) Object.assign(t, { proxy: "proxies/x.mp4", voz: false, color: { contraste: 5 }, corregido: { normal: null, ligera: null, desde_s: 18 } });
     Object.assign(l.segmentos[1].fotos[0], { color: { contraste: 5 }, corregida: null }); return l; };
-  let hechas = 0, pide = 0, alaVez = 0;
+  let hechas = 0, pide = 0, alaVez = 0; const mudas = [];
   const fetch0 = ctx.fetch;
   ctx.fetch = async (ruta, op) => {
+    if (ruta.includes("/api/mudas")) { const { rutas } = JSON.parse(op.body); mudas.push(rutas); return { status: 200, json: async () => ({ mudas: Object.fromEntries(rutas.map(r => [r, r + ".muda"])) }) }; }
     if (!ruta.includes("/api/corregir")) return fetch0(ruta, op);
     pide++; alaVez = Math.max(alaVez, pide); fetches.push({ ruta, body: JSON.parse(op.body) }); await esperar(); pide--;
     const b = JSON.parse(op.body);
@@ -106,6 +114,7 @@ const res = {};
   res.cola = { orden: corr().map(b => b.archivo), alaVez, cuerpo: corr()[0], foto: corr().find(b => b.archivo === "a.jpg"),
     puestas: run(`[L.items[0].toma.corregido.normal, L.items[1].toma.corregido.normal, L.items[2].toma.corregido.normal, L.items[3].foto.corregida]`),
     estado: els["#lin-estado"].textContent, faltan: run(`corFaltan().length`) };
+  res.pedidas = mudas;
   console.log(JSON.stringify(res));
 })().catch(e => { console.error(e && e.stack || e); process.exit(1); });
 """
@@ -186,6 +195,18 @@ class TestCorreccion(unittest.TestCase):
         self.assertEqual(self.r["vieja"], {
             "lista_en_pausa": True, "lista_reproduciendo": False, "la_misma": False, "falta_se_queda_la_de_antes": False,
             "falta_y_no_llega": True, "falta_y_empieza_despues": True, "sin_correccion": True, "solo_cambia_la_calidad": False})
+
+    def test_un_clip_mudo_no_lleva_pista_de_sonido(self):
+        """Sale de su copia muda si ya está hecha; el que suena, nunca, y si estaba en la muda pasa a la suya sin esperar a la pausa."""
+        self.assertEqual(self.r["mudas"], {"mudo": "proxies/A.mudo.mp4", "corregido": "corregidos/n.mudo.mp4", "sin_hacer": "corregidos/g.mp4",
+                                           "ambiente": "proxies/A.mp4", "voz": "proxies/A.mp4", "apertura": "proxies/A.mp4"})
+        self.assertEqual(self.r["muda_vieja"], [True, False, False])
+
+    def test_pide_las_mudas_una_vez(self):
+        pedidas = [r for x in self.r["pedidas"] for r in x]
+        self.assertIn("proxies/x.mp4", pedidas)
+        self.assertTrue([r for r in pedidas if "corregidos/" in r])          # y la de cada copia, al acabar de hacerla
+        self.assertEqual(len(pedidas), len(set(pedidas)))
 
     def test_la_copia_se_coloca_en_su_segundo(self):
         src, desde, en_fichero, en_clip = self.r["carga"]

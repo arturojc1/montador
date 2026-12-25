@@ -237,21 +237,27 @@ def _ffmpeg(destino, args):
 
 
 def _podar(carpeta, salvo):
-    """Deja la carpeta en TOPE_BYTES borrando lo que hace más que no se usa; y los restos de una copia interrumpida."""
-    vivos = []
+    """Deja la carpeta en TOPE_BYTES borrando lo que hace más que no se usa; y los restos de una copia interrumpida. La copia muda
+    (proxies.muda) cuenta y se va con la suya."""
+    vivos, sueltas = [], {}
     for f in os.scandir(carpeta):
         st = f.stat()
         if f.name.startswith(".en_curso."):
             if time.time() - st.st_mtime > 3600:
                 os.unlink(f.path)
+        elif f.name.endswith(proxies.MUDO):
+            sueltas[f.path.removesuffix(proxies.MUDO) + ".mp4"] = st.st_size
         elif f.path != salvo:
             vivos.append((st.st_mtime, st.st_size, f.path))
-    total = sum(x[1] for x in vivos) + os.path.getsize(salvo)
+    total = sum(x[1] for x in vivos) + sum(sueltas.values()) + os.path.getsize(salvo)
     for _, tam, ruta in sorted(vivos):
         if total <= TOPE_BYTES:
             break
         os.unlink(ruta)
         total -= tam
+        if ruta in sueltas:
+            os.unlink(ruta.removesuffix(".mp4") + proxies.MUDO)
+            total -= sueltas[ruta]
 
 
 def hacer(d, e, toma, ligero=False, previo=None):

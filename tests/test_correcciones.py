@@ -313,6 +313,11 @@ class CopiasCorregidas(Base):
         self.addCleanup(setattr, corregidos, "TOPE_BYTES", tope)
         corregidos._podar(carpeta, rutas[0])
         self.assertEqual(sorted(os.listdir(carpeta)), ["0.mp4", "3.mp4"])
+        for n in ("0.mudo.mp4", "3.mudo.mp4"):                      # las mudas cuentan, y se van con la suya
+            with open(os.path.join(carpeta, n), "wb") as f:
+                f.write(b"x" * 80)
+        corregidos._podar(carpeta, rutas[0])
+        self.assertEqual(sorted(os.listdir(carpeta)), ["0.mp4", "0.mudo.mp4"])
 
 
 class Parpadeo(Base):

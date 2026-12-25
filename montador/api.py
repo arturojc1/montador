@@ -12,6 +12,7 @@ Operaciones (op: args):
   fotograma: {archivo, t_s?} -> {imagen: "data:image/jpeg;base64,…"}   (sin corregir; de un vídeo, en t_s del clip)
   seguir: {archivo, entrada_s, salida_s, t_s, zona, optica?, velocidad?, camara?} -> {sigue: [[s, x, y]…], perdido}   (el recorrido de una zona de color o, con `camara`, el de un encuadre; ver seguir.py)
   corregir: {archivo, entrada_s, salida_s, color?, audio?, optica?, velocidad?, rampa?, recuadro?, encuadre?, ligero?} -> {ruta, desde_s}   (la copia corregida; ver corregidos.py)
+  mudas: {rutas: [ruta de un proxy o de una copia corregida]} -> {mudas: {ruta: la de su copia sin sonido, o null}}   (ver proxies.py)
   titulo: {titulo} -> {imagen: "data:image/png;base64,…"}   (el texto sobre la imagen, transparente; ver titulos.py)
   luts: {} -> {luts: [nombre]}; lut: {nombre} -> {nombre, tabla}; lut_anadir: {nombre, texto} -> {nombre, luts}   (LUT .cube; ver biblioteca.py)
   versiones: {} -> {versiones: [...]}; version: {accion: guardar|volver|renombrar|borrar, id?, nombre?} -> {versiones, id? o lote?, guardada?}   (ver versiones.py)
@@ -1446,6 +1447,11 @@ class Api:
             return 200, self.fotograma(a)
         if op == "corregir":
             return 200, self.corregir(a)
+        if op == "mudas":
+            rutas = a.get("rutas")
+            if not isinstance(rutas, list) or not all(isinstance(r, str) for r in rutas):
+                raise ErrorApi("«rutas» debe ser una lista de rutas")
+            return 200, {"mudas": proxies.mudas(self.d, rutas)}
         if op == "luts":
             from . import color as mod_color
             return 200, {"luts": mod_color.luts(self.d)}

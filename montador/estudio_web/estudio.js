@@ -125,7 +125,7 @@ function rutaAOp(metodo, ruta, cuerpo) {
     if (post && area === "editar") return { op: "editar", args: c };
     if (post && area === "deshacer") return { op: "deshacer", args: c };
     if (post && area === "rehacer") return { op: "rehacer", args: c };
-    if (post && ["fotograma", "fotograma_guardar", "corregir", "lut", "lut_anadir", "aspecto_guardar", "aspecto_quitar", "revelado", "revelar", "seguir", "titulo", "grabar", "narracion_anadir", "version"].includes(area)) return { op: area, args: c };
+    if (post && ["fotograma", "fotograma_guardar", "corregir", "mudas", "lut", "lut_anadir", "aspecto_guardar", "aspecto_quitar", "revelado", "revelar", "seguir", "titulo", "grabar", "narracion_anadir", "version"].includes(area)) return { op: area, args: c };
     if (get && area === "picos") {
       const audio = new URLSearchParams(consulta).get("audio");
       return audio == null ? null : { op: "picos", args: { audio } };
@@ -3134,11 +3134,19 @@ function proxyDe(tm) { return (CAL.actual === "ligera" && tm.proxy_ligero) || tm
  * `.cache/corregidos/` como `corregidos/` (no se expone `.cache`). */
 function rutaMedio(ruta) { return String(ruta).replace(/^\.cache\/(proxies-240|corregidos)\//, "$1/"); }
 
+/** Las copias sin sonido de lo que se reproduce: {ruta: la muda, o null si no se pudo hacer}. Las pide `corSiguiente`. Un clip mudo que
+ * no lleva pista de sonido le cuesta mucho menos a WebKit que uno con la pista callada. */
+const MUDAS = {};
+function suenaToma(tm) { return tm.ancla === "apertura" || !!tm.voz || tm.sonido === "ambiente"; }
+
 /** Lo que se reproduce de una toma: su copia con el color y el sonido corregidos si ya está hecha, o su proxy. La copia es
  * solo un trozo del clip: empieza en su segundo `desde` y ya va a su velocidad (`vel`: segundos del clip por cada uno suyo). `falta`: tiene correcciones y la copia aún no está. */
 function medioDe(tm) {
   const c = tm.corregido, r = c && (CAL.actual === "ligera" ? c.ligera || c.normal : c.normal || c.ligera);
-  return r ? { ruta: r, desde: c.desde_s, vel: velDe(c), falta: false } : { ruta: proxyDe(tm), desde: 0, vel: 1, falta: !!c };
+  const m = r ? { ruta: r, desde: c.desde_s, vel: velDe(c), falta: false } : { ruta: proxyDe(tm), desde: 0, vel: 1, falta: !!c };
+  m.base = m.ruta;
+  if (!suenaToma(tm)) m.ruta = MUDAS[m.ruta] || m.ruta;
+  return m;
 }
 
 /** El segundo del clip original en el que empieza el fichero que tiene `v`, y por dónde va, en segundos del clip. */
@@ -3153,9 +3161,11 @@ function ponerRitmo(v, tm) {
 }
 
 /** Si el vídeo de delante, con el clip `tm` en el segundo `t`, debe pasar a otra copia: porque la suya no llega a `t` o porque
- * hay una corrección distinta ya lista (`libre`: en pausa o en un salto, que no corta nada). Un cambio de calidad no cuenta. */
+ * hay una corrección distinta ya lista (`libre`: en pausa o en un salto, que no corta nada). O porque la suya es muda y ahora tiene
+ * que sonar. Un cambio de calidad no cuenta. */
 function copiaVieja(v, tm, t, libre) {
   const tiene = v.dataset.src || "", m = medioDe(tm), src = url(rutaMedio(m.ruta)), corregida = s => s.includes("corregidos/");
+  if (tiene.includes(".mudo.") && suenaToma(tm)) return true;
   if (tiene === src || !(corregida(tiene) || corregida(src))) return false;
   return (libre && !m.falta) || t < desdeDe(v) || t > desdeDe(v) + v.duration * (v._vel || 1) + 0.1;
 }

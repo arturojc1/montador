@@ -404,10 +404,10 @@ async function bancoArrancar(par) {
   const niveles = bancoNiveles(par);
   if (!niveles.length) { bancoMensaje("Banco: el proyecto no tiene segmentos de nivel (N0…F2): ¿es un banco?", true); return; }
   // las copias corregidas se preparan antes de medir, como cuando se deja la Línea quieta
-  if (typeof corFaltan === "function" && corFaltan().length) {
+  if (typeof corFaltan === "function" && (corFaltan().length || corFaltanMudas().length)) {
     bancoMensaje("Banco de fluidez: preparando las correcciones…");
     corLanzar();
-    await bancoEsperarHasta(() => !COR.volando && !corFaltan().length, 600000, 500);
+    await bancoEsperarHasta(() => !COR.volando && !corFaltan().length && !corFaltanMudas().length, 600000, 500);
   }
   if (typeof txtSiguiente === "function") {
     bancoSubtitulos(L);

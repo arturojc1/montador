@@ -48,6 +48,31 @@ class TestProxiesLigeros(unittest.TestCase):
         for e in videos:
             self.assertEqual(dimensiones(os.path.join(self.d, proxies.ruta_ligero(self.d, e))), (426, 240))
 
+    def test_copia_muda(self):
+        """La misma imagen sin la pista de sonido; se rehace si la suya cambia, y fuera de sus carpetas no se hace ninguna."""
+        def pistas(rel):
+            return subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", os.path.join(self.d, rel)],
+                                  capture_output=True, text=True, check=True).stdout.split()
+
+        def imagen(rel):
+            return subprocess.run(["ffmpeg", "-v", "error", "-i", os.path.join(self.d, rel), "-map", "0:v", "-f", "framemd5", "-"], capture_output=True, check=True).stdout
+        rel = next(e["proxy"] for e in catalogo.cargar(self.d) if e["tipo"] == "video")
+        malas = ["proxies/no.mp4", "../proxies/x.mp4", "proxies/../catalogo.json", "/etc/passwd", "audio/x.mp3"]
+        estado, r = Api(self.d).llamar("mudas", {"rutas": [rel, *malas]})
+        self.assertEqual(estado, 200)
+        muda = r["mudas"].pop(rel)
+        self.assertEqual((muda, r["mudas"]), (rel[:-4] + ".mudo.mp4", dict.fromkeys(malas)))
+        self.assertEqual((pistas(rel), pistas(muda)), (["video", "audio"], ["video"]))
+        self.assertEqual(imagen(rel), imagen(muda))
+        self.assertIsNone(proxies.muda(self.d, muda))               # de una muda no se hace otra
+        hecha = os.stat(os.path.join(self.d, muda)).st_mtime_ns
+        proxies.muda(self.d, rel)
+        self.assertEqual(os.stat(os.path.join(self.d, muda)).st_mtime_ns, hecha)
+        os.utime(os.path.join(self.d, muda), (1, 1))
+        proxies.muda(self.d, rel)
+        self.assertGreater(os.stat(os.path.join(self.d, muda)).st_mtime, 1000)
+        self.assertEqual(Api(self.d).llamar("mudas", {"rutas": "x"})[0], 400)
+
     def test_ligeros_no_rehace(self):
         self.borrar()
         proxies.ligeros(self.d)
