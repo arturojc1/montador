@@ -68,6 +68,12 @@ CODIFICACION_10 = {540: ["-c:v", "libx265", "-preset", "veryfast", "-crf", "24",
 TECHO_10 = {540: ["-profile:v", "main10", "-tag:v", "hvc1"],
             1080: ["-maxrate", "20M", "-bufsize", "40M", "-profile:v", "main10", "-tag:v", "hvc1"],
             2160: ["-maxrate", "40M", "-bufsize", "80M", "-profile:v", "main10", "-tag:v", "hvc1"]}
+# El 4K de 8 bits lo codifica la gráfica, si sabe: tarda la mitad y gasta menos memoria. No sabe respetar un techo de tasa: cada pieza se saca de una vez
+# en todas estas calidades (cuesta casi lo mismo que en una) y se queda la mejor que cabe en él. A la misma tasa se ve igual: SSIM 0,984 frente a 0,985
+# de x264 «faster». `-i_qoffset` deja siempre el mismo número en la cabecera, que tiene que ser igual en todas las piezas para juntarlas.
+CALIDADES_GRAFICA = (20, 22, 23, 24, 26, 29, 33)
+CODIFICACION_GRAFICA = ["-c:v", "h264_vaapi", "-async_depth", "1", "-rc_mode", "CQP", "-i_qfactor", "1"]
+TASA_GRAFICA, HOLGURA_GRAFICA = 40e6, 30e6          # bits por segundo, y los de más que puede juntar un rato (el arranque de una pieza, un momento difícil)
 _BITS = contextvars.ContextVar("bits", default=8)
 COLOR_BT709 = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
 # Hilos del decodificador del original (HEVC de 5K) y del codificador, solo en 4K: con todos los núcleos la memoria se dispara.
@@ -137,6 +143,8 @@ def pixel():
 
 
 def codificacion(alto):
+    if grafica_de_salida(alto):
+        return [*CODIFICACION_GRAFICA, *map(str, CALIDADES_GRAFICA)]          # para las huellas: lo que se le pide de verdad es `calidad`
     return list((CODIFICACION_10 if bits() == 10 else CODIFICACION)[alto])
 
 
@@ -412,6 +420,64 @@ def _comprobar_grafica(ruta, pixel):
             if suya == bien:
                 return d
     return None
+
+
+_CODIFICA = []           # [el dispositivo que codifica, o None], cuando ya se ha mirado
+
+
+def grafica_de_salida(alto):
+    """El dispositivo de la gráfica que codifica el vídeo a `alto` con los bits que tocan, o None: solo el 4K de 8 bits (lo demás ya va deprisa, o no sabe)."""
+    if alto != 2160 or bits() != 8 or os.environ.get("MONTADOR_SIN_GRAFICA"):
+        return None
+    if not _CODIFICA:
+        _CODIFICA.append(next(filter(_sabe_codificar, sorted(glob.glob("/dev/dri/renderD*"))), None))
+    return _CODIFICA[0]
+
+
+def _sabe_codificar(d):
+    """Si el dispositivo codifica, y con la misma cabecera a cualquier calidad."""
+    with tempfile.TemporaryDirectory(prefix="montador_grafica_") as tmp:
+        rutas = [os.path.join(tmp, f"{q}.mp4") for q in (CALIDADES_GRAFICA[0], CALIDADES_GRAFICA[-1])]
+        salidas = [x for q, r in zip((CALIDADES_GRAFICA[0], CALIDADES_GRAFICA[-1]), rutas) for x in ("-map", f"[s{q}]", *calidad(q), r)]
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-y", *dispositivo(d), "-f", "lavfi", "-i", f"testsrc2=s=640x360:r={FPS}:d=0.2", "-filter_complex",
+                            f"[0:v]format=nv12,hwupload,split[s{CALIDADES_GRAFICA[0]}][s{CALIDADES_GRAFICA[-1]}]", *salidas], capture_output=True, stdin=subprocess.DEVNULL)
+        if r.returncode:
+            return False
+        cabeceras = [subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=extradata", "-show_data", "-of", "default=nw=1", x], capture_output=True).stdout for x in rutas]
+        return bool(cabeceras[0]) and cabeceras[0] == cabeceras[1]
+
+
+def dispositivo(d):
+    return ["-init_hw_device", f"vaapi=salida:{d}", "-filter_hw_device", "salida"]
+
+
+def calidad(q):
+    return [*CODIFICACION_GRAFICA, "-qp", str(q), "-i_qoffset", str(24 - q), *TECHO[2160][-4:], *COLOR_BT709]
+
+
+def cabe(ruta):
+    """Si el vídeo no pasa en ningún momento de TASA_GRAFICA más la holgura."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=size", "-of", "csv=p=0", ruta], check=True, capture_output=True, text=True).stdout
+    lleva = 0
+    for tam in out.split():
+        lleva = max(lleva + int(tam.strip(",")) * 8 - TASA_GRAFICA / FPS, 0)
+        if lleva > HOLGURA_GRAFICA:
+            return False
+    return True
+
+
+def con_la_grafica(d, entrada, partes, frames, destino, que, progreso=None, otra=()):
+    """Codifica en `destino`, con el dispositivo `d`, los `frames` fotogramas de [vout] del grafo `partes`: solo la imagen. `otra`: los argumentos de otra
+    salida de la misma orden."""
+    base = os.path.splitext(destino)[0]
+    rutas = {q: f"{base}.q{q}.mp4" for q in CALIDADES_GRAFICA}
+    reparte = f"{partes};[vout]format=nv12,hwupload,split={len(rutas)}" + "".join(f"[s{q}]" for q in rutas)
+    salidas = [x for q, r in rutas.items() for x in ("-map", f"[s{q}]", "-an", "-r", str(FPS), *calidad(q), "-frames:v", str(frames), "-map_chapters", "-1", r)]
+    try:
+        ffmpeg([*dispositivo(d), *entrada, "-filter_complex", reparte, *salidas, *otra], que, progreso=progreso)
+        os.replace(next(filter(cabe, rutas.values()), rutas[CALIDADES_GRAFICA[-1]]), destino)
+    finally:
+        _quitar(rutas.values())
 
 
 def en_grafica(ruta):
@@ -955,11 +1021,12 @@ class Pieza:
         partes = f"{cad};[v0]{fin}[vout]"
         if cola:
             partes = f"{cad};[v0]split[va][vb];[va]{fin}[vout];[vb]trim=start_frame={frames}:end_frame={frames + cola},setpts=PTS-STARTPTS[vcola]"
+        presta = ["-map", "[vcola]", "-an", "-r", str(FPS), *intermedia(alto), *COLA_LIGERA, "-frames:v", str(cola), self.cola] if cola else []
+        if d := grafica_de_salida(alto):
+            return con_la_grafica(d, entrada, grafo(partes), frames + self.extra, destino, que, self.progreso, presta)
         hilos = ["-threads", str(HILOS_PIEZA[alto]["salida"])] if alto in HILOS_PIEZA else []
         ffmpeg([*entrada, "-filter_complex", grafo(partes), "-map", "[vout]", "-an", "-r", str(FPS), *salida_video(alto), *hilos,
-                "-frames:v", str(frames + self.extra), "-map_chapters", "-1", destino,
-                *(["-map", "[vcola]", "-an", "-r", str(FPS), *intermedia(alto), *COLA_LIGERA, "-frames:v", str(cola), self.cola] if cola else [])],
-               que, progreso=self.progreso)
+                "-frames:v", str(frames + self.extra), "-map_chapters", "-1", destino, *presta], que, progreso=self.progreso)
 
 
 def carpeta_piezas(d):

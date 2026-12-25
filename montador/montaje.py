@@ -513,10 +513,13 @@ def _tarjeta(texto, dur_f, hueco_f, destino, alto, tmpdir, k, que):
               f"fade=t=out:st={dur - FUNDIDO_TARJETA_S:.3f}:d={FUNDIDO_TARJETA_S},"
               f"trim=end_frame={dur_f + hueco_f},setsar=1,{render.ETIQUETAS_COLOR}[vout]",
               f"anullsrc=r=48000:cl=stereo,atrim=duration={dur + td:.3f}[aout]"]
+    d, video = render.grafica_de_salida(alto), render.salida_video(alto)
+    if d:                                                      # unas letras sobre negro caben de sobra en el techo de tasa
+        partes[0], video = partes[0].replace("[vout]", ",format=nv12,hwupload[vout]"), render.calidad(render.CALIDADES_GRAFICA[0])
     script = render._escribir_grafo(partes, tmpdir)
     try:
-        render.ffmpeg(["-filter_complex_script", script, "-map", "[vout]", "-map", "[aout]", "-r", str(FPS),
-                       *render.salida_video(alto), *render.AUDIO, "-frames:v", str(dur_f + hueco_f),
+        render.ffmpeg([*(render.dispositivo(d) if d else []), "-filter_complex_script", script, "-map", "[vout]", "-map", "[aout]", "-r", str(FPS),
+                       *video, *render.AUDIO, "-frames:v", str(dur_f + hueco_f),
                        "-map_chapters", "-1", "-movflags", "+faststart", destino], que)
     finally:
         os.unlink(script)
@@ -1106,11 +1109,20 @@ def _recortar(origen, tmp, off_f, dur_f, alto, techo, progreso):
     dur = dur_f / FPS
     # el -ss va delante: salta a la imagen clave anterior y desde ahí descarta hasta el fotograma justo, en vez de descodificarlo todo desde el principio
     fade = f"afade=t=in:st=0:d={FADE_BORDE_S},afade=t=out:st={max(dur - FADE_BORDE_S, 0):.3f}:d={FADE_BORDE_S}"
-    extra = COLOR_BT709 if alto in (1080, 2160) else []
+    extra, avance = COLOR_BT709 if alto in (1080, 2160) else [], _avance(progreso, dur)
+    if d := render.grafica_de_salida(alto):                    # la imagen por un lado, y luego el sonido con ella
+        imagen, (grafica, prepara) = os.path.splitext(tmp)[0] + ".imagen.mp4", render.lectura(origen)
+        try:
+            render.con_la_grafica(d, [*grafica, "-ss", f"{off_f / FPS:.3f}", "-i", origen], f"[0:v]{','.join([*prepara, 'setpts=PTS-STARTPTS', render.ETIQUETAS_COLOR])}[vout]", dur_f, imagen,
+                                  "recorte del tramo", avance)
+            return render.ffmpeg(["-i", imagen, "-ss", f"{off_f / FPS:.3f}", "-i", origen, "-map", "0:v", "-map", "1:a", "-t", f"{dur:.3f}", "-c:v", "copy", "-af", fade, *render.AUDIO,
+                                  "-map_chapters", "-1", "-movflags", "+faststart", tmp], "recorte del tramo")
+        finally:
+            render._quitar([imagen])
     render.ffmpeg(["-ss", f"{off_f / FPS:.3f}", "-i", origen, "-t", f"{dur:.3f}", "-af", fade,
                    *render.codificacion(alto), "-pix_fmt", render.pixel(), *techo, *extra, *render.AUDIO, "-r", str(FPS),
                    "-map_chapters", "-1", "-movflags", "+faststart", tmp], "recorte del tramo",
-                  progreso=_avance(progreso, dur))
+                  progreso=avance)
 
 
 def _un_segmento(origen, tmp, dur_f, progreso):

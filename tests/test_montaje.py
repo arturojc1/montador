@@ -2120,6 +2120,9 @@ class TestAlto2160(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="montador-2160-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
         os.makedirs(os.path.join(self.tmp, ".cache"))
+        sin = mock.patch.dict(os.environ, MONTADOR_SIN_GRAFICA="1")              # x264, salvo donde se diga
+        sin.start()
+        self.addCleanup(sin.stop)
 
     def _unir(self, alto, techo=None):
         capturado = []
@@ -2244,6 +2247,74 @@ class TestAlto2160(unittest.TestCase):
             self.assertTrue(cmd[cmd.index("-filter_complex") + 1].startswith("[0:v]format=pix_fmts=yuv420p,"))
             self.assertEqual([cmd[k + 1] for k, x in enumerate(cmd) if x == "-threads"], hilos)
         self.assertEqual([pieza4k[k + 1] for k, x in enumerate(pieza4k) if x == "-frames:v"], ["100", "5"])
+
+    def test_en_4k_codifica_la_grafica_si_sabe(self):
+        """Solo el 4K de 8 bits; y la huella y la clave de las piezas cambian: un fragmento de la gráfica no se puede juntar con uno de x264."""
+        x264 = render.codificacion(2160)
+        self.addCleanup(render._CODIFICA.__setitem__, slice(None), render._CODIFICA[:])
+        with mock.patch.dict(os.environ):
+            os.environ.pop("MONTADOR_SIN_GRAFICA", None)
+            render._CODIFICA[:] = ["/d/1"]
+            self.assertEqual([render.grafica_de_salida(a) for a in (540, 1080, 2160)], [None, None, "/d/1"])
+            self.assertNotEqual(render.codificacion(2160), x264)
+            self.assertEqual(render.codificacion(1080), render.CODIFICACION[1080])
+            with render.a_bits(10):
+                self.assertIsNone(render.grafica_de_salida(2160))
+            render._CODIFICA[:] = []
+            with mock.patch.object(render.glob, "glob", lambda _: ["/d/1", "/d/2"]), mock.patch.object(render, "_sabe_codificar", lambda d: d == "/d/2"):
+                self.assertEqual(render.grafica_de_salida(2160), "/d/2")
+
+    def test_cabe_en_la_tasa(self):
+        """Cabe lo que no pasa de la tasa, y un rato por encima si después baja; no, lo que se pasa seguido."""
+        justo = int(render.TASA_GRAFICA / 25 / 8)
+        for tamanos, espera in (([justo] * 500, True), ([justo * 15] + [justo // 2] * 100, True), ([int(justo * 1.5)] * 30, True), ([int(justo * 1.5)] * 60, False),
+                                ([justo // 2] * 500 + [justo * 3] * 20, False)):
+            with mock.patch.object(render.subprocess, "run", lambda *a, **k: mock.Mock(stdout="".join(f"{t},\n" for t in tamanos))):
+                self.assertEqual(render.cabe("x.mp4"), espera, (tamanos[0], len(tamanos)))
+
+    def test_con_la_grafica_se_queda_la_mejor_que_cabe(self):
+        destino, q = os.path.join(self.tmp, "p.7.en_curso.mp4"), render.CALIDADES_GRAFICA
+
+        def falso(args, *a, **k):
+            for n in q:
+                ruta = os.path.join(self.tmp, f"p.7.en_curso.q{n}.mp4")
+                self.assertIn(ruta, args)
+                with open(ruta, "w") as f:
+                    f.write(str(n))
+        for cabe, espera in ((lambda r: ".q23." in r or ".q26." in r, 23), (lambda r: True, q[0]), (lambda r: False, q[-1])):
+            with mock.patch.object(render, "ffmpeg", falso), mock.patch.object(render, "cabe", cabe):
+                render.con_la_grafica("/d/1", ["-i", "x"], "[0:v]null[vout]", 50, destino, "t")
+            with open(destino) as f:
+                self.assertEqual(f.read(), str(espera))
+            self.assertEqual([x for x in os.listdir(self.tmp) if ".q" in x], [])
+
+    def test_la_grafica_de_verdad(self):
+        """Dos piezas a calidades distintas, con su cola prestada, se juntan sin recodificar y se ven bien; y el recorte de un tramo dura lo justo."""
+        with mock.patch.dict(os.environ):
+            os.environ.pop("MONTADOR_SIN_GRAFICA", None)
+            if not render.grafica_de_salida(2160):
+                self.skipTest("aquí no hay gráfica que codifique")
+            rutas = []
+            for k, q in enumerate(render.CALIDADES_GRAFICA[::6]):
+                rutas.append(os.path.join(self.tmp, f"g{k}.mp4"))
+                cola = os.path.join(self.tmp, f"cola{k}.mp4")
+                with mock.patch.object(render, "cabe", lambda r, q=q: f".q{q}." in r):
+                    render.Pieza(cola=cola).escribir(["-f", "lavfi", "-i", "testsrc2=s=3840x2160:r=25:d=1"], "[0:v]null[v0]", 10, 3, 2160, rutas[-1], "t")
+                self.assertEqual(self.cuenta(cola), 3)
+            self.assertEqual(*map(render.firma_flujos, rutas))
+            lista, junto, tramo = (os.path.join(self.tmp, n) for n in ("l.txt", "junto.mp4", "tramo.mp4"))
+            render.lista_concat(rutas, lista)
+            render.ffmpeg(["-f", "concat", "-safe", "0", "-i", lista, "-f", "lavfi", "-i", "sine=d=0.8", "-c:v", "copy", "-c:a", "aac", "-shortest", junto])
+            montaje._recortar(junto, tramo, 6, 9, 2160, [], None)
+            self.assertEqual((self.cuenta(junto), self.cuenta(tramo)), (20, 9))
+            # el tramo empieza en el fotograma 6: se parece a él y no al de al lado
+            salida = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-i", tramo, "-f", "lavfi", "-i", "testsrc2=s=3840x2160:r=25:d=1", "-lavfi",
+                                     "[1:v]trim=start_frame=6:end_frame=10,setpts=PTS-STARTPTS[b];[0:v]trim=end_frame=4[a];[a][b]psnr", "-f", "null", "-"], capture_output=True, text=True).stderr
+            self.assertGreater(float(re.search(r"PSNR y:([\d.]+)", salida).group(1)), 28)
+
+    def cuenta(self, ruta):
+        return int(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", ruta],
+                                  capture_output=True, text=True).stdout.strip().strip(","))
 
     def test_comprobar_espacio_rechaza_con_gb(self):
         libre = mock.Mock(free=int(5e9))
