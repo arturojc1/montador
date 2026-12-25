@@ -185,7 +185,7 @@ def pista(ruta, desde_s, hasta_s, cantidad, avisa=None):
     """(WAV, segundo del vídeo en que empieza) con el sonido de `ruta` entre esos segundos, o algo más, con la voz aislada. `avisa()`: si hay que hacerlo."""
     a, b = max(int(desde_s // BLOQUE_S), 0), max(math.ceil(hasta_s / BLOQUE_S), int(desde_s // BLOQUE_S) + 1)
     st = os.stat(ruta)
-    base = os.path.join(carpeta(), hashlib.sha256(json.dumps([VERSION, MODELO, os.path.abspath(ruta), st.st_size, st.st_mtime_ns]).encode()).hexdigest()[:20])
+    base = os.path.join(carpeta(), hashlib.sha256(json.dumps([VERSION, MODELO, BLOQUE_S, ANTES_S, os.path.abspath(ruta), st.st_size, st.st_mtime_ns]).encode()).hexdigest()[:20])
     destino = f"{base}.{a}-{b}.{cantidad:g}.wav"
     os.makedirs(carpeta(), exist_ok=True)
     with _CERROJO, open(os.path.join(carpeta(), ".cerrojo"), "w") as c:      # de uno en uno, también entre la app y una exportación
