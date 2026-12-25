@@ -57,7 +57,7 @@ cargo test                       # medios.rs, navegacion.rs y tests/motor.rs (co
 MONTADOR_PROYECTO="$HOME/Vídeos/Picos de Europa 26'/montaje" cargo tauri dev
 ```
 
-Para desarrollo, `MONTADOR_PROYECTO` abre esa carpeta `montaje/` al arrancar (manda sobre el último proyecto) y
+Para desarrollo, `MONTADOR_PROYECTO` abre esa carpeta `montaje/` al arrancar (manda sobre el último proyecto, y esa sesión no guarda ajustes ni recientes) y
 `MONTADOR_RAIZ` manda sobre la carpeta del montador de Preferencias, sin guardarla (por defecto, la de los
 ajustes). `bin/montador` elige el Python (`MONTADOR_PYTHON`, si no `.venv/bin/python` de su carpeta).
 

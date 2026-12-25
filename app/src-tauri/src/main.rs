@@ -820,12 +820,14 @@ fn abrir_reciente(ruta: String, app: AppHandle) {
 }
 
 fn main() {
-    // Con `MONTADOR_BANCO` los ajustes son de solo lectura: medir no deja huella (ni recientes ni nada en ajustes.json).
-    let ajustes = ajustes::cargar_sesion(&ajustes::ruta(), std::env::var_os("MONTADOR_BANCO").as_deref());
+    // Con `MONTADOR_BANCO` o `MONTADOR_PROYECTO` los ajustes son de solo lectura: una prueba no deja huella (ni recientes ni nada
+    // en ajustes.json). Si la dejara, la app instalada se abriría luego con la copia de pruebas en vez de con el montaje.
+    let (banco, al_arrancar) = (std::env::var_os("MONTADOR_BANCO"), std::env::var_os("MONTADOR_PROYECTO"));
+    let ajustes = ajustes::cargar_sesion(&ajustes::ruta(), &[banco.as_deref(), al_arrancar.as_deref()]);
     // Para desarrollo: `MONTADOR_RAIZ` manda sobre la carpeta del montador de los ajustes (sin guardarla) y
     // `MONTADOR_PROYECTO` abre ese proyecto al arrancar.
     let montador = std::env::var_os("MONTADOR_RAIZ").map(PathBuf::from).unwrap_or_else(|| ajustes.montador.clone());
-    let al_arrancar = std::env::var_os("MONTADOR_PROYECTO").map(PathBuf::from);
+    let al_arrancar = al_arrancar.map(PathBuf::from);
 
     let puente = Arc::new(Puente::new(montador));
     let ajustes = Arc::new(Mutex::new(ajustes));

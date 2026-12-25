@@ -56,7 +56,7 @@ pub struct Ajustes {
     pub sesiones_claude: BTreeMap<String, String>,
     /// Calidad de los proxies de previsualización: «normal» o «ligera».
     pub calidad_previa: String,
-    /// Sesión que no deja huella (modo banco): no anota recientes ni se escribe nunca. No va al fichero.
+    /// Sesión que no deja huella (modo banco o proyecto puesto por el entorno): no anota recientes ni se escribe nunca. No va al fichero.
     #[serde(skip)]
     pub solo_lectura: bool,
 }
@@ -116,11 +116,11 @@ pub fn cargar_de(ruta: &Path) -> Ajustes {
     a
 }
 
-/// Los ajustes de una sesión de la app. `banco` es `MONTADOR_BANCO`: con el modo banco puesto se leen como siempre, pero
-/// quedan de solo lectura, para que el proyecto de banco no pase a ser «el último abierto» ni se guarde nada.
-pub fn cargar_sesion(ruta: &Path, banco: Option<&OsStr>) -> Ajustes {
+/// Los ajustes de una sesión de la app. `de_prueba` son `MONTADOR_BANCO` y `MONTADOR_PROYECTO`: con alguna puesta se leen como
+/// siempre, pero quedan de solo lectura, para que un proyecto de banco o una copia de pruebas no pase a ser «el último abierto».
+pub fn cargar_sesion(ruta: &Path, de_prueba: &[Option<&OsStr>]) -> Ajustes {
     let mut a = cargar_de(ruta);
-    a.solo_lectura = banco.is_some_and(|b| !b.is_empty());
+    a.solo_lectura = de_prueba.iter().flatten().any(|v| !v.is_empty());
     a
 }
 
@@ -290,12 +290,13 @@ mod tests {
     }
 
     #[test]
-    fn en_modo_banco_no_se_anota_ni_se_escribe_nada() {
+    fn con_un_proyecto_de_prueba_no_se_anota_ni_se_escribe_nada() {
         let d = carpeta("banco");
         let f = d.join("ajustes.json");
         let de_arturo = r#"{"tema": "claro", "recientes": ["/de/verdad"]}"#;
         fs::write(&f, de_arturo).unwrap();
-        let mut a = cargar_sesion(&f, Some(OsStr::new("banco=1&corrida=x")));
+        assert!(cargar_sesion(&f, &[None, Some(OsStr::new("/la/copia/montaje"))]).solo_lectura);          // MONTADOR_PROYECTO sin banco
+        let mut a = cargar_sesion(&f, &[Some(OsStr::new("banco=1&corrida=x")), None]);
         assert_eq!(a.recientes, vec![PathBuf::from("/de/verdad")]);
         anotar_reciente(&mut a, Path::new("/el/banco"));
         assert_eq!(a.recientes, vec![PathBuf::from("/de/verdad")]);
@@ -306,11 +307,11 @@ mod tests {
         assert_eq!(fs::read_to_string(&f).unwrap(), de_arturo);
         // sin fichero tampoco se crea
         let nuevo = d.join("sub").join("ajustes.json");
-        guardar_en(&nuevo, &cargar_sesion(&nuevo, Some(OsStr::new("1")))).unwrap();
+        guardar_en(&nuevo, &cargar_sesion(&nuevo, &[Some(OsStr::new("1"))])).unwrap();
         assert!(!nuevo.parent().unwrap().exists());
         // sin la variable (o vacía), como siempre
         for banco in [None, Some(OsStr::new(""))] {
-            let mut a = cargar_sesion(&f, banco);
+            let mut a = cargar_sesion(&f, &[banco, None]);
             anotar_reciente(&mut a, Path::new("/otro"));
             guardar_en(&f, &a).unwrap();
             assert_eq!(cargar_de(&f).recientes[0], PathBuf::from("/otro"));
