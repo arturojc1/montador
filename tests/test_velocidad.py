@@ -69,6 +69,10 @@ class Pagina(unittest.TestCase):
                              capture_output=True, text=True, check=True).stdout
         for (r, u), x in zip(casos, json.loads(out)):
             self.assertAlmostEqual(velocidad.recorrido(r, u), x, places=9, msg=f"{r} {u}")
+        tomas = [{"velocidad": v, "rampa": r} for v in (0.25, 0.5, 0.98, 1, 1.5, 2, 4) for r in (None, *(r for r, u in casos if u == 0))]
+        velde = "const velDe = o => o.velocidad || 1;"
+        out = subprocess.run(["node", "-e", velde + js + f"console.log(JSON.stringify({json.dumps(tomas)}.map(vaLenta)))"], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(json.loads(out), [velocidad.falta(t["velocidad"], t["rampa"], None, 25) for t in tomas])
         for r in (r for r, _ in casos if r["forma"] in velocidad.FORMAS):          # siempre hacia delante
             xs = [velocidad.recorrido(r, i / 50) for i in range(51)]
             self.assertTrue(xs[0] == 0 and xs[-1] == 1 and all(b > a for a, b in zip(xs, xs[1:])), r)

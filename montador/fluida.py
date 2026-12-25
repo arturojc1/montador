@@ -202,9 +202,9 @@ def instantes(v, rampa, antes, frames, total, fps):
 
 
 def _pequena(im, escala):
-    """El plano de luz a unos ANCHO px de ancho y en 8 bits."""
+    """El plano de luz, a ANCHO px de ancho como mucho y en 8 bits."""
     np = musica._np()
-    k = max(round(im.shape[1] / ANCHO), 1)
+    k = max(math.ceil(im.shape[1] / ANCHO), 1)
     h, w = im.shape[0] // k, im.shape[1] // k
     return (im[:h * k, :w * k].reshape(h, k, w, k).mean(axis=(1, 3), dtype=np.float32) * escala).astype(np.float32)
 

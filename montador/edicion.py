@@ -883,10 +883,16 @@ def rodar(d, ref_a, ref_b, compases):
     return _editar(d, refs, mutar)
 
 
-def velocidad(d, refs, v, rango=False):
+LENTAS = ("fluida", "mezcla")
+
+
+def velocidad(d, refs, v, rango=False, modo=None):
     """La velocidad de uno o varios clips (1 la normal, 2 el doble, 0.5 cámara lenta). El clip sigue durando lo mismo en el montaje y
     enseña más o menos trozo de vídeo desde su entrada; los de voz y la apertura, y todos con `rango`, conservan su trozo de vídeo
-    y son ellos los que se acortan o se alargan."""
+    y son ellos los que se acortan o se alargan. `modo`: además, ver `lenta`."""
+    if modo not in (None, *LENTAS):
+        raise ErrorEdicion("lenta: fluida o mezcla")
+    tambien = {"lenta": "mezcla" if modo == "mezcla" else None} if modo else {}
     v = round(_num(v, "velocidad"), 3)
     error = mod_velocidad.invalida(v)
     if error:
@@ -895,8 +901,8 @@ def velocidad(d, refs, v, rango=False):
 
     def mutar(k, t, ctx, avisos):
         if abs(v - mod_velocidad.de(t)) < 1e-6:
-            return None
-        cambio = {"velocidad": v if v != 1 else None}
+            return tambien or None
+        cambio = {"velocidad": v if v != 1 else None, **tambien}
         if rango or t.get("voz") or t.get("ancla") == "apertura":
             return cambio
         s, total = t["entrada_s"] + mod_velocidad.largo(t) * v, (idx.get(t["archivo"]) or {}).get("duracion_s")
@@ -910,7 +916,7 @@ def velocidad(d, refs, v, rango=False):
 
 def lenta(d, refs, modo):
     """De dónde salen los fotogramas que faltan a cámara lenta: "fluida", se inventan con el movimiento (lo normal); "mezcla", se mezclan los vecinos."""
-    if modo not in ("fluida", "mezcla"):
+    if modo not in LENTAS:
         raise ErrorEdicion("lenta: fluida o mezcla")
     return _editar(d, refs, lambda k, t, c, a: {"lenta": "mezcla" if modo == "mezcla" else None})
 

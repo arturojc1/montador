@@ -113,7 +113,7 @@ hay proyecto de Shotcut.
 
 **Color de 10 bits.** Los cielos y los degradados salen sin escalones; se nota sobre todo si grabas en logarítmico o en HDR. Tarda más
 que en 8. Lo leen las teles y los móviles de los últimos años y YouTube; si algún aparato no lo abre, usa 8 bits. La copia de 1080p, la del
-móvil y la previa van siempre en 8 bits, y los clips con viñeta, grano, cámara lenta suavizada, zoom o encuadre en movimiento
+móvil y la previa van siempre en 8 bits, y los clips con viñeta, grano, cámara lenta en «Mezcla», zoom o encuadre en movimiento
 pasan por 8 bits en ese paso.
 
 En una exportación parcial el nombre lleva el segmento o el tramo («<Título> vN – Día 1.mp4», «<Título> vN – tramo
@@ -182,6 +182,11 @@ Eliges la canción del segmento y, **arrastrando** sobre el dibujo de la canció
 a los compases). Puedes **escuchar el tramo**, o escucharlo **con metrónomo** para comprobar que el ritmo está bien.
 Con **Mayúsculas + clic** marcas dónde empieza el estribillo (vale para todos los segmentos con esa canción).
 Si sale el aviso **«Revisar»**, el ritmo detectado es dudoso: escúchalo con el metrónomo y díselo a Claude.
+
+**Que dure lo que tú quieras.** En **Dura** escribes cuánto tiene que durar («1:30» o «90») y la canción se alarga o se acorta por
+compases enteros, saltando por donde menos se nota; el dibujo enseña cada salto con un arco. **A los clips** (o **A las fotos**) la deja en
+lo que pide lo que has elegido, y la **×** vuelve al tramo entero. En la Línea se hace lo mismo arrastrando el borde derecho de la música.
+Si avisa de que puede notarse el salto, escúchalo: a veces basta con un compás más o menos.
 
 ### Material
 El botón **Material** de la barra de la Línea abre una franja con los vídeos grabados del segmento que suena, uno por ficha y en
@@ -260,11 +265,16 @@ en esa versión; si lo que tenías no estaba guardado, se guarda solo antes. Tam
 música, los textos y las correcciones de cada segmento; no copia los vídeos, así que casi no ocupa. No tiene que ver con los vídeos
 exportados, que siguen llamándose «Título vN». Por la línea de órdenes: `version lista`, `version guardar`, `version volver`.
 
+### Volumen con puntos
+En la Línea, la música y los clips que suenan llevan encima la **línea de volumen**. Arrástrala para subir o bajar todo; un clic en ella
+pone un punto, que se arrastra (con Mayúsculas, más fino) y se quita con doble clic. Arriba son 6 dB más; abajo del todo, silencio.
+
 ### Velocidad: cámara rápida y lenta
 En **Efectos**, **Velocidad** va de 0,25× (cuatro veces más lento) a 8×. El clip sigue durando lo mismo en el montaje y enseña
 menos o más trozo de vídeo; los que llevan voz conservan la frase entera y lo que cambia es su duración. El nombre del clip lleva
-delante su velocidad («2× GX011137»). En cámara lenta, si el vídeo no tiene fotogramas de sobra, los que faltan salen de mezclar
-los vecinos. La voz cambia de ritmo, no de tono.
+delante su velocidad («2× GX011137»). En cámara lenta, si el vídeo no tiene fotogramas de sobra, los que faltan se inventan al
+seguir el movimiento entre los dos vecinos (**Cámara lenta**: *Fluida*). Si algo se deforma (agua, ramas, ruedas, algo que cruza muy
+deprisa), *Mezcla* funde los vecinos: menos nítida, sin deformar. La voz cambia de ritmo, no de tono.
 
 **Ritmo** hace que la velocidad cambie dentro del clip: *Acelera*, *Frena*, *Lento en medio* o *Rápido en medio*, con su cantidad. El
 clip dura lo mismo y enseña el mismo trozo de vídeo. También puedes **Congelar** la imagen (donde esté el cabezal, y el rato que digas),

@@ -75,6 +75,8 @@ Estado: ✅ ya estaba · 🟢 hecho en esta fase · 🔜 siguiente · ⏳ despu�
 | Bajar el volumen de un trozo (automatización) | «Bajar entre marcas» (en la copia corregida) | ninguno | 🟢 |
 | Mezclador: el nivel de cada pista | «Mezcla», sin nada elegido: música, voces y ambiente | ninguno | 🟢 |
 | Grabar voz en off | «Voz en off»: el micrófono o un audio, y la música baja debajo | un audio más | 🟢 |
+| Music Editor: ajustar la duración | «Dura»: la canción se alarga o se acorta por compases, saltando donde menos se nota | ninguno | 🟢 |
+| Volumen con fotogramas clave | La línea de volumen de la música y de los clips, con puntos | ninguno | 🟢 |
 | Voice Isolation, Music Remixer [Studio] | Piden un modelo de IA que habría que descargar | — | ⏳ |
 
 ### Edición
@@ -87,6 +89,7 @@ Estado: ✅ ya estaba · 🟢 hecho en esta fase · 🔜 siguiente · ⏳ despu�
 | Seguir algo con el encuadre (Smart Reframe [Studio]) | «Seguir algo»: hay que marcarlo una vez | solo la posición de la imagen | 🟢 |
 | Roll y slip | Herramienta «Recorte»: el corte entre dos clips y el centro de un clip | ninguno | 🟢 |
 | Velocidad del clip | «Velocidad», de 0,25× a 8× (en la copia corregida) | ninguno | 🟢 |
+| Optical Flow / Speed Warp | «Cámara lenta: Fluida»: los fotogramas que faltan se inventan siguiendo el movimiento, en numpy (en la copia corregida) | ninguno | 🟢 |
 | Rampas de velocidad | «Ritmo»: acelera, frena, lento o rápido en medio, congelar, marcha atrás e ida y vuelta (en la copia corregida) | ninguno | 🟢 |
 | Títulos | Textos sobre la imagen de clips y fotos, en cuatro estilos y con movimiento (los capítulos con rótulo, en la rama `rotulos`) | una imagen ya dibujada; solo cambian su opacidad y su sitio | 🟢 |
 | Transiciones | Fundido a negro y encadenado, entre clips (en la copia) y entre fotos | ninguno | 🟢 |

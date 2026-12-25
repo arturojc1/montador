@@ -175,6 +175,10 @@ class Montaje(tc.Base):
         self.llamar("editar", accion="lenta", refs=[ref], modo="fluida")
         self.assertNotIn("lenta", self.trozos()[0])
         self.llamar("editar", 400, accion="lenta", refs=[ref], modo="x")
+        edicion.velocidad(self.d, [ref], 0.5, modo="mezcla")                       # las dos cosas, un solo cambio
+        self.assertEqual((self.trozos()[0]["velocidad"], self.trozos()[0]["lenta"]), (0.5, "mezcla"))
+        edicion.deshacer(self.d)
+        self.assertFalse({"velocidad", "lenta"} & set(self.trozos()[0]))
         self.assertTrue(velocidad.lenta_invalida("x"))
 
 

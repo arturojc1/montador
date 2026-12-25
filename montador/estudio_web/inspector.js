@@ -383,6 +383,7 @@ function insEfectos(xs, refs) {
     caja.append(insFila("Velocidad", sv));
     const mudos = clips.filter(x => !x.toma.voz && x.toma.ancla !== "apertura");
     if (mudos.length) insRampa(caja, mudos, refs);
+    insLenta(caja, clips, refs);
   }
   // zoom: «Predeterminado» (el lento de siempre) solo existe en las fotos
   const soloFotos = !clips.length;

@@ -82,7 +82,9 @@ bin/montador trozo color REF… [--exposicion N] [--contraste N] … [--look cin
 bin/montador foto color REF… (igual que trozo color)
 bin/montador trozo audio REF… [--graves-hz HZ] [--ruido N] … | --preset voz|viento|ambiente | --quitar
 bin/montador trozo optica REF… [--estabilizar N] [--lente N] | --quitar            # de 0 a 100
-bin/montador trozo velocidad REF… --a N [--rango]                     # de 0.25 a 8; con --rango cambia la duración
+bin/montador trozo velocidad REF… --a N [--rango] [--lenta fluida|mezcla]   # de 0.25 a 8; con --rango cambia la duración
+bin/montador trozo volumen-puntos REF… --puntos S:DB…|ninguno          # el sonido del clip, a lo largo de él
+bin/montador segmento musica SID [--duracion 1:30|clips|entera] [--volumen S:DB…|ninguno]   # la canción, a medida y por compases
 bin/montador trozo color REF… --zona degradado y=30 exposicion=-0.6    # ajusta solo una parte: circulo, rectangulo o degradado
 bin/montador trozo color REF… --zona circulo x=60 y=40 pixelar=70     # tapa una cara o una matrícula (o desenfoque=70)
 bin/montador trozo color REF… [--neblina N] [--claridad N] [--resplandor N]
