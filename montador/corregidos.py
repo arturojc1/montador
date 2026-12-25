@@ -26,9 +26,28 @@ ENCUADRADA, CON_FONDO = "-encuadrada", "-fondo"      # en el nombre de las copia
 _CERROJO = threading.Lock()
 
 
-def _correccion(t):
-    """{color, audio, optica, velocidad, rampa} de la toma o foto que cambian algo, o {}."""
+_PROYECTO = {}
+
+
+def color_montaje(d):
+    """El color de todo el montaje, de proyecto.json, que solo se relee si cambia."""
+    ruta = os.path.join(d, "proyecto.json")
+    try:
+        st = os.stat(ruta)
+    except OSError:
+        return {}
+    clave = (os.path.abspath(ruta), st.st_mtime_ns, st.st_size)
+    if _PROYECTO.get("clave") != clave:
+        with open(ruta, encoding="utf-8") as f:
+            _PROYECTO.update(clave=clave, color=color.del_montaje(json.load(f).get("color")))
+    return _PROYECTO["color"]
+
+
+def _correccion(t, montaje=None):
+    """{color, audio, optica, velocidad, rampa} de la toma o foto que cambian algo, o {}. `montaje`: el color que va encima del suyo."""
     res = {k: c for k, mod in (("color", color), ("audio", audio), ("optica", optica)) if t.get(k) and (c := mod.limpio(t[k]))}
+    if c := color.con_montaje(res.get("color"), montaje):
+        res["color"] = c
     e = encuadre.apaisado(t.get("encuadre"))
     if e.get("fondo") == "difuminado":
         res["fondo"] = "difuminado"
@@ -39,6 +58,9 @@ def _correccion(t):
 
 def _huella_lut(d, c):
     """Lo que distingue a la LUT de la corrección `c` (None sin ella): si el fichero cambia, es otra copia."""
+    if (c or {}).get("montaje"):
+        suya, otra = _huella_lut(d, {**c, "montaje": None}), _huella_lut(d, c["montaje"])
+        return [suya, otra] if otra else suya
     if not (c or {}).get("lut"):
         return None
     try:
@@ -164,7 +186,7 @@ def _recuadro(d, toma, ligero):
 def plan(d, e, toma, ligero=False, previo=None):
     """{rel, desde_s, hasta_s, origen, correccion} de la copia corregida de la toma, exista o no; None si la toma no tiene
     correcciones o el clip no tiene proxy. `previo`: (clip, toma) de la anterior, por si se funde con ella."""
-    cor = {**_correccion(toma), **_recuadro(d, toma, ligero), **(_encadenado(d, e, toma, previo, ligero) if e else {})}
+    cor = {**_correccion(toma, color_montaje(d)), **_recuadro(d, toma, ligero), **(_encadenado(d, e, toma, previo, ligero) if e else {})}
     origen = _origen(d, e, ligero) if cor and e else None
     if not origen:
         return None
@@ -378,7 +400,7 @@ def fondo_foto(f):
 def plan_foto(d, fid, c, fondo=None):
     """Ruta relativa de la vista corregida de la foto `fid` (su vista tiene que existir); None sin corrección. Con `fondo` (ver fondo_foto) es
     un cuadro entero, con la foto ya girada."""
-    c = color.limpio(c) if c else {}
+    c = color.con_montaje(color.limpio(c or {}), color_montaje(d), foto=True)
     vista = os.path.join("vistas", fid + ".jpg")
     if not (c or fondo is not None) or not os.path.isfile(os.path.join(d, vista)):
         return None
@@ -402,7 +424,7 @@ def hacer_foto(d, fid, c, fondo=None):
     with _CERROJO:
         if not _usar(destino):
             vista = os.path.join(d, "vistas", fid + ".jpg")
-            detras = []
+            detras, c = [], color.con_montaje(color.limpio(c or {}), color_montaje(d), foto=True)
             if fondo is not None:
                 w, h = render.dimensiones(vista)
                 w, h = (h, w) if fondo % 180 else (w, h)
@@ -411,7 +433,7 @@ def hacer_foto(d, fid, c, fondo=None):
                 detras = [*([fotos.GIRO[fondo].rstrip(",")] if fondo else []), f"scale={pw}:{ph}:flags=lanczos,setsar=1,format=gbrp",
                           *([encuadre.difuminado(pw, ph, 1920, 1080, rgb=True)] if (pw, ph) != (1920, 1080) else [])]
             _ffmpeg(destino, ["-i", vista, "-frames:v", "1", "-vf",
-                              ",".join((color.filtros_foto(color.con_lut(d, color.limpio(c)), render.dimensiones(vista)[1]) if c else []) + detras + ["format=yuvj420p"]), "-q:v", "3", "-update", "1"])
+                              ",".join((color.filtros_foto(color.con_lut(d, c), render.dimensiones(vista)[1]) if c else []) + detras + ["format=yuvj420p"]), "-q:v", "3", "-update", "1"])
             _podar(os.path.dirname(destino), destino)
     return {"ruta": rel}
 

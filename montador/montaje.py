@@ -210,8 +210,8 @@ def preparar(d, p=None, solo=None):
             if not tramo.get("ruta") or not os.path.isfile(tramo["ruta"]):
                 raise ValueError(f"no encuentro la canción «{tramo.get('cancion')}» ({tramo.get('ruta')})")
             for t in (*edl.get("tomas", ()), *edl.get("fotos", ())):
-                if t.get("color"):
-                    t["color"] = color.con_lut(d, t["color"])
+                if c := color.con_montaje(t.get("color"), p.get("color"), foto="fotos" in edl):
+                    t["color"] = color.con_lut(d, c)
                 if bandas:
                     t["bandas"] = bandas
             if niveles:
@@ -242,7 +242,7 @@ def _fuentes(x):
     rutas += [c["ruta"] for c in x["edl"].get("tomas", [])]
     rutas += sorted({c["recuadro"]["ruta"] for c in x["edl"].get("tomas", []) if c.get("recuadro")})
     rutas += [f["ruta"] for f in x["edl"].get("fotos", []) if x["edl"]["tipo"] == "fotos"]
-    rutas += sorted({t["color"]["lut_ruta"] for k in ("tomas", "fotos") for t in x["edl"].get(k, []) if (t.get("color") or {}).get("lut_ruta")})
+    rutas += sorted({r for k in ("tomas", "fotos") for t in x["edl"].get(k, []) for r in color.rutas_lut(t.get("color"))})
     revelados = [r for c in x["edl"].get("tomas", []) for r in (c.get("revelado"), (c.get("recuadro") or {}).get("revelado")) if r]
     rutas += sorted({r["lut_ruta"] for r in revelados if r.get("lut_ruta")})
     rutas += sorted({t["narracion"]["ruta"] for k in ("tomas", "fotos") for t in x["edl"].get(k, []) if t.get("narracion")})

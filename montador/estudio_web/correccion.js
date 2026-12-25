@@ -10,7 +10,7 @@ const COR = {
   volando: false, timer: 0, fallos: new Set(),       // la cola de copias; `fallos`: las que el motor no pudo hacer (no se repiten)
   foto: null,                                        // {id, px: ImageData} el fotograma sin corregir que se está ajustando
   pidiendo: null, espera: 0, visto: null,            // id en vuelo · temporizador · {x, t, id} lo último que se pintó en pausa
-  tabla: { clave: null, t: null },
+  tabla: { clave: null, t: null }, tablaMontaje: { clave: null, t: null },        // la del clip y la de todo el montaje
   recta: { id: null, px: null },                     // el fotograma de `foto` con el gran angular ya enderezado
   luts: null, pidiendoLut: new Set(),                // los nombres de las LUT que se pueden usar (null: sin pedir) · las que están en camino
   aspectos: null, guardando: null,                   // {nombre: corrección} guardadas por el usuario (null: sin pedir) · {nombre, existe} mientras se pone nombre a una
@@ -25,16 +25,24 @@ const COR = {
 
 // --- la cola de copias corregidas --------------------------------------------------------------------------------------
 
+/** El color de todo el montaje que le toca a un elemento, o null: a las fotos el grano no les llega (como color.con_montaje). */
+function corMontaje(x) {
+  const m = L.datos && L.datos.color;
+  if (!m) return null;
+  return x.tipo === "foto" && Object.keys(m).every(k => k === "grano") ? null : m;
+}
+
 /** La petición de la copia que le falta a un elemento, o null si no le falta ninguna. */
 function corPeticion(x) {
   const d = insDe(x);
   if (x.tipo === "foto") {
-    const fondo = d.encuadre && d.encuadre.fondo === "difuminado";
-    return d.id && (d.color || fondo) && !d.corregida && !d.local ? { archivo: d.archivo, ...(d.color ? { color: d.color } : {}), ...(fondo ? { encuadre: { fondo: "difuminado" }, giro: d.giro || 0 } : {}) } : null;
+    const fondo = d.encuadre && d.encuadre.fondo === "difuminado", m = corMontaje(x);
+    return d.id && (d.color || m || fondo) && !d.corregida && !d.local ? { archivo: d.archivo, ...(m ? { montaje: m } : {}), ...(d.color ? { color: d.color } : {}), ...(fondo ? { encuadre: { fondo: "difuminado" }, giro: d.giro || 0 } : {}) } : null;
   }
   const c = d.corregido, ligero = CAL.actual === "ligera";
   if (!c || c.local || !d.proxy || c[ligero ? "ligera" : "normal"]) return null;
   const p = { archivo: d.archivo, entrada_s: d.entrada_s, salida_s: d.salida_s, ligero };
+  if (corMontaje(x)) p.montaje = corMontaje(x);         // el motor pone el suyo; aquí distingue la copia de la de otro color
   if (d.color) p.color = d.color;
   if (d.audio) p.audio = d.audio;
   if (d.optica) p.optica = d.optica;
@@ -115,7 +123,7 @@ function corDelante(x) { return x.tipo === "foto" ? $("#lin-foto") : L.delante; 
 function corAlDia(x) {
   const e = corDelante(x), d = insDe(x);
   if (!e) return false;
-  if (x.tipo === "foto") return !((d.color || (d.encuadre && d.encuadre.fondo === "difuminado")) && !d.corregida) && e.complete !== false;
+  if (x.tipo === "foto") return !((d.color || corMontaje(x) || (d.encuadre && d.encuadre.fondo === "difuminado")) && !d.corregida) && e.complete !== false;
   const m = medioDe(d);
   return !m.falta && !L.cambio && !e.seeking && e.dataset.src === url(rutaMedio(m.ruta));
 }
@@ -126,7 +134,7 @@ function corHaceFalta(x) {
   if (corAlDia(x)) return false;
   const e = corDelante(x);
   const d = insDe(x);
-  return !!d.recuadro || tieneColor(d.color) || !!(d.color && (d.color.vineta || d.color.zonas || corMiraAlrededor(d.color))) || !!(d.optica && d.optica.lente) || !!(e && (e.dataset.src || "").includes("corregidos/"));
+  return !!d.recuadro || !!corMontaje(x) || tieneColor(d.color) || !!(d.color && (d.color.vineta || d.color.zonas || corMiraAlrededor(d.color))) || !!(d.optica && d.optica.lente) || !!(e && (e.dataset.src || "").includes("corregidos/"));
 }
 
 /** Si la corrección lleva algo que mira alrededor de cada punto (neblina, claridad, resplandor). */
@@ -169,9 +177,9 @@ function corTransforma(x, t) {
 
 /** El fotograma `ent` con la corrección del elemento a la vista: gran angular, color y viñeta, solo donde hay imagen. */
 function corCorregido(ent, v) {
-  const d = insDe(v.x), col = d.color || {}, lente = (d.optica && d.optica.lente) || 0, ver = corVerDe(v.x);
+  const d = insDe(v.x), col = d.color || {}, mont = corVerDe(v.x) ? {} : corMontaje(v.x) || {}, lente = (d.optica && d.optica.lente) || 0, ver = corVerDe(v.x);
   const zonas = typeof zonAplicar === "function" && !ver && (!!col.zonas || zonViendo(v.x));
-  if (!tieneColor(col) && !lente && !col.vineta && !ver && !zonas && !corMiraAlrededor(col)) return ent;
+  if (!tieneColor(col) && !tieneColor(mont) && !lente && !col.vineta && !mont.vineta && !ver && !zonas && !corMiraAlrededor(col)) return ent;
   const w = ent.width, m = marcoImagen(w, ent.height, v.x.tipo === "foto" ? null : d.aspecto);
   if (v.x.tipo === "foto") m.esquina = 1;
   let px = ent.data;
@@ -181,17 +189,21 @@ function corCorregido(ent, v) {
     px = COR.recta.px;
   }
   const sal = new ImageData(new Uint8ClampedArray(px), w, ent.height);
-  let tabla = null;
-  if (tieneColor(col) || ver) {
-    if (col.lut && !COLOR.LUTS[col.lut]) corLeerLut(col.lut);
-    // sin lo que va aparte: arrastrar una zona no rehace la tabla
-    const clave = JSON.stringify([Object.entries(col).filter(([k]) => !COLOR.FUERA_DE_LUT.includes(k)), ver]) + !!(col.lut && COLOR.LUTS[col.lut]);
-    if (COR.tabla.clave !== clave) COR.tabla = { clave, t: tablaColor(col, ver) };
-    tabla = COR.tabla.t;
-  }
+  const tabla = tieneColor(col) || ver ? corTabla("tabla", col, ver) : null;
   corregirImagen(sal.data, w, m, col, tabla, () => { if (zonas) zonAplicar(sal.data, w, m, v.x); });
-  if (col.vineta) oscurecerBordes(sal.data, w, m, col.vineta);
+  if (tieneColor(mont)) corregirImagen(sal.data, w, m, {}, corTabla("tablaMontaje", mont, null), () => {});
+  const vineta = Math.max(col.vineta || 0, mont.vineta || 0);
+  if (vineta) oscurecerBordes(sal.data, w, m, vineta);
   return sal;
+}
+
+/** La tabla de la corrección `col`, guardada en COR[donde] mientras no cambie. */
+function corTabla(donde, col, ver) {
+  if (col.lut && !COLOR.LUTS[col.lut]) corLeerLut(col.lut);
+  // sin lo que va aparte: arrastrar una zona no rehace la tabla
+  const clave = JSON.stringify([Object.entries(col).filter(([k]) => !COLOR.FUERA_DE_LUT.includes(k)), ver]) + !!(col.lut && COLOR.LUTS[col.lut]);
+  if (COR[donde].clave !== clave) COR[donde] = { clave, t: tablaColor(col, ver) };
+  return COR[donde].t;
 }
 
 /** Trae la tabla de una LUT del proyecto (una vez) y repinta. */
@@ -259,6 +271,7 @@ function fundirSonido(a, cambios) {
 
 /** Aplica el cambio a lo que hay en memoria (el fotograma cambia al momento) y devuelve cómo deshacerlo. */
 function corLocal(campo, refs, cambios) {
+  if (campo === "color_montaje") return corLocalMontaje(cambios);
   const fundir = campo === "color" ? fundirColor : campo === "encuadre" ? encFundir : fundirSonido, antes = [];
   for (const x of L.items) {
     if (!refs.includes(refDe(x))) continue;
@@ -279,17 +292,35 @@ function corLocal(campo, refs, cambios) {
   };
 }
 
+/** Lo mismo con el color de todo el montaje: ninguna copia vale ya. */
+function corLocalMontaje(cambios) {
+  const antes = L.datos.color, copias = L.items.map(x => insDe(x)).map(d => [d, d.corregido, d.corregida, d.local]), c = fundirColor(antes, cambios);
+  L.datos.color = Object.keys(c).length ? c : null;
+  for (const x of L.items) {
+    const d = insDe(x);
+    if (x.tipo === "foto") { delete d.corregida; d.local = true; } else if (!d.corregido || !d.corregido.local) d.corregido = { normal: null, ligera: null, desde_s: 0, local: true };
+  }
+  if (!L.jugando) pintarLinea();
+  return () => {
+    L.datos.color = antes;
+    for (const [d, a, b, l] of copias) for (const [k, v] of [["corregido", a], ["corregida", b], ["local", l]]) if (v === undefined) delete d[k]; else d[k] = v;
+    if (!L.jugando) pintarLinea();
+  };
+}
+
 /** Un cambio de un control: se ve ya y se guarda, junto a los demás que haya pendientes, poco después del último. */
 function corCambiar(campo, xs, refs, cambios) {
+  if (xs[0].tipo === "montaje") campo = "color_montaje";
   const f = INS.campos[campo], sigue = f && f.sucio && f.refs.join("|") === refs.join("|");
   const todo = sigue ? { ...f.valor, ...cambios } : { ...cambios };
   for (const k of ["ruedas", "curvas", "tonos", "hasta"]) if (sigue && f.valor[k] && cambios[k]) todo[k] = { ...f.valor[k], ...cambios[k] };
   const restaurar = corLocal(campo, refs, cambios);
-  if (campo !== "audio") corVer(xs);
+  if (campo !== "audio" && campo !== "color_montaje") corVer(xs);
   insProgramar(campo, todo, refs, v => corCuerpos(campo, xs, { cambios: v }), restaurar);
 }
 
 function corCuerpos(campo, xs, resto) {
+  if (campo === "color_montaje") return [{ accion: campo, refs: [], ...resto }];
   if (campo === "encuadre") return insCuerpos(xs, r => ({ accion: "encuadre", refs: r, ...resto }), (sid, archivos) => ({ accion: "foto_encuadre", sid, archivos, ...resto }));
   return campo !== "color" ? [{ accion: campo, refs: xs.map(refDe), ...resto }]
     : insCuerpos(xs, r => ({ accion: "color", refs: r, ...resto }), (sid, archivos) => ({ accion: "foto_color", sid, archivos, ...resto }));
@@ -398,6 +429,27 @@ function corPanelColor(xs, refs) {
       ...(xs.some(x => x.tipo !== "foto") ? [["grano", "Grano"], ["parpadeo", "Quitar parpadeo"]] : [])].map(([k, etq]) =>
       corRango("color", xs, refs, k, etq, { min: COLOR.RANGOS[k][0], max: 100, paso: 1, texto: COLOR.RANGOS[k][0] ? textoSigno : String, ayuda: COR_AYUDAS[k] }))));
   corPedirPintado();
+  return caja;
+}
+
+/** El color de todo el montaje: va encima del de cada clip y de cada foto. */
+function corPanelMontaje() {
+  const xs = [{ tipo: "montaje", toma: { get color() { return L.datos.color || undefined; } } }], caja = ins("div", "ins-grupo cor"), c = L.datos.color || {};
+  const rango = (k, etq, op) => corRango("color", xs, [], k, etq, { ayuda: COR_AYUDAS[k], ...op });
+  caja.append(insFila("Aspecto", insSelect([["ninguno", "Ninguno"], ...Object.entries(COLOR.LOOKS).map(([k, l]) => [k, l.nombre])], c.look || "ninguno",
+    v => { corCambiar("color", xs, [], { look: v === "ninguno" ? null : v }); insVolcar(); })));
+  const pct = { min: 0, max: 100, paso: 1, neutro: COLOR.LOOK_PCT_DEFECTO, texto: v => `${v} %` };
+  if (c.look) caja.append(rango("look_pct", "Cantidad", { ...pct, hacer: v => ({ look_pct: v }) }));
+  caja.append(corFilaLut(xs, []));
+  if (c.lut) caja.append(rango("lut_pct", "Cantidad de LUT", { ...pct, hacer: v => ({ lut_pct: v }) }));
+  for (const [k, etq, paso] of COR_BASICOS) caja.append(rango(k, etq, { min: COLOR.RANGOS[k][0], max: COLOR.RANGOS[k][1], paso }));
+  for (const [k, etq] of [["vineta", "Viñeta"], ["grano", "Grano"]]) caja.append(rango(k, etq, { min: 0, max: 100, paso: 1, texto: String }));
+  const ruedas = ins("div", "cor-ruedas");
+  for (const [k, etq] of [["sombras", "Sombras"], ["medios", "Medios"], ["luces", "Luces"]]) ruedas.append(corRueda(xs, [], k, etq));
+  caja.append(insSubseccion("color_montaje_ruedas", "Ruedas de color", ruedas), insSubseccion("color_montaje_curva", "Curva", corCurva(xs, [])));
+  const quitar = insBoton("Quitar", () => insAplicarSelect([{ accion: "color_montaje", refs: [], quitar: true }], []), { titulo: "Quita el color de todo el montaje. El de cada clip se queda", desactivado: !L.datos.color });
+  const b = ins("div", "ins-botones"); b.append(quitar);
+  caja.append(b);
   return caja;
 }
 

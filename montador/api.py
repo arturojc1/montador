@@ -562,7 +562,7 @@ class Api:
         {titulo, segmentos: [{id, tipo, titulo, inicio_s (en la línea), duracion_s, apertura_s, musica: {audio,
         desde_s, duracion_s, ganancia_db}, tomas | fotos, errores}]}. Un segmento que no se puede montar va con sus
         errores y sin tomas (no para la línea)."""
-        from . import montaje, render
+        from . import color, montaje, render
         p = self._proyecto()
         # las duraciones salen de la misma función que las exportaciones: los mismos fotogramas
         # y se reutiliza lo que calcula (el tramo y la composición de cada segmento), no se hace dos veces
@@ -573,6 +573,7 @@ class Api:
         canciones = musica.cargar(self.d)
         vs = elecciones.voces_del_proyecto(self.d)
         celdas = self._celdas()
+        suyo = color.del_montaje(p.get("color"))
         res, t_f = [], 0
         for seg, fr in zip(p.get("segmentos", ()), frames):
             sid = seg.get("id")
@@ -614,7 +615,7 @@ class Api:
                                            "proxy_ligero": proxies.ruta_ligero(self.d, c) if c else None,
                                            **({"previo": antes} if antes else {}),
                                            **({"corregido": corregidos.estado(self.d, c, tm, antes and (idx.get(antes["archivo"]), antes))}
-                                              if c and (antes or tm.get("color") or tm.get("audio") or tm.get("optica") or tm.get("velocidad") or tm.get("rampa") or tm.get("recuadro") or tm.get("encuadre")) else {}),
+                                              if c and (antes or suyo or tm.get("color") or tm.get("audio") or tm.get("optica") or tm.get("velocidad") or tm.get("rampa") or tm.get("recuadro") or tm.get("encuadre")) else {}),
                                            **({"revelado": c["revelado"]} if c.get("revelado") else {}),
                                            "aspecto": proxies.aspecto(c), "hoja": self._hoja(c),
                                            "duracion_clip_s": c.get("duracion_s"),
@@ -638,7 +639,7 @@ class Api:
                                            "final": f["archivo"] == datos.get("final"),
                                            **({"aspecto": mod_fotos.aspecto(c["ruta"])} if (f.get("encuadre") or f.get("giro")) and c.get("ruta") else {}),
                                            **({"corregida": corregidos.estado_foto(self.d, c["id"], f.get("color"), corregidos.fondo_foto(f))}
-                                              if c.get("id") and (f.get("color") or corregidos.fondo_foto(f) is not None) else {}),
+                                              if c.get("id") and (suyo or f.get("color") or corregidos.fondo_foto(f) is not None) else {}),
                                            **self._voz_en_off(f),
                                            "descripcion": c.get("descripcion", ""),
                                            "hoja": cel["hoja"] if cel else None,
@@ -649,7 +650,7 @@ class Api:
             t_f += fr or 0
             res.append(x)
         return {"titulo": p.get("titulo", ""), "duracion_s": round(t_f / render.FPS, 3), "subtitulos": p.get("subtitulos") is True,
-                "mezcla": mezcla.limpia(p.get("mezcla")), "bandas": p.get("bandas") if mezcla.banda_valida(p.get("bandas")) else None,
+                "mezcla": mezcla.limpia(p.get("mezcla")), "bandas": p.get("bandas") if mezcla.banda_valida(p.get("bandas")) else None, "color": suyo or None,
                 "segmentos": res}
 
     # --- corrección de color y sonido ---
@@ -1158,6 +1159,8 @@ class Api:
             r = edicion.mezcla(self.d, a.get("cambios"))
         elif accion == "bandas":
             r = edicion.bandas(self.d, a.get("valor"))
+        elif accion == "color_montaje":
+            r = edicion.color_montaje(self.d, cambios=a.get("cambios"), quitar=bool(a.get("quitar")))
         elif accion == "optica":
             r = edicion.optica(self.d, refs, cambios=a.get("cambios"), quitar=bool(a.get("quitar")))
         elif accion == "encuadre":

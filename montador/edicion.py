@@ -1939,6 +1939,17 @@ def bandas(d, valor):
     return _del_montaje(d, "bandas", lambda antes: valor)
 
 
+def color_montaje(d, cambios=None, quitar=False):
+    """El color que va encima del de cada clip y cada foto, en todo el montaje (ver color.con_montaje). `cambios`: {campo: valor, o None para
+    quitarlo}, encima de lo que hubiera; `quitar`: todo fuera."""
+    if isinstance(cambios, dict) and (raros := sorted(k for k in set(cambios) - set(mod_color.MONTAJE) if cambios[k] is not None)):
+        raise ErrorEdicion(f"color: {', '.join(raros)} se pone clip a clip, no en todo el montaje")
+    if isinstance(cambios, dict):
+        cambios = {k: v for k, v in cambios.items() if k in mod_color.MONTAJE}
+    nuevo = _color_nuevo(d, cambios, quitar, False, None)
+    return _del_montaje(d, "color", lambda antes: nuevo(mod_color.del_montaje(antes), None) or None)
+
+
 def optica(d, refs, cambios=None, quitar=False):
     """Estabilizar y enderezar el gran angular de uno o varios clips (ver optica.py). `cambios`: {campo: valor, o None para
     quitarlo}; `quitar`: todo fuera."""
@@ -2105,7 +2116,7 @@ def resumen_linea(d):
         segmentos.append(x)
     luts = mod_color.luts(d)
     return {"titulo": cuerpo.get("titulo", ""), "duracion_s": cuerpo.get("duracion_s"), "segmentos": segmentos,
-            **({"subtitulos": True} if cuerpo.get("subtitulos") else {}), **{k: cuerpo[k] for k in ("mezcla", "bandas") if cuerpo.get(k)}, **({"luts": luts} if luts else {})}
+            **({"subtitulos": True} if cuerpo.get("subtitulos") else {}), **{k: cuerpo[k] for k in ("mezcla", "bandas", "color") if cuerpo.get(k)}, **({"luts": luts} if luts else {})}
 
 
 def ver_trozos(d, refs):

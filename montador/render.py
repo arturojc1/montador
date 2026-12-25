@@ -914,7 +914,7 @@ def limpiar_piezas(d, maximo=None):
 def fuentes_imagen(t):
     """Los ficheros de los que sale la imagen de una toma o de una foto."""
     rec = t.get("recuadro") or {}
-    rutas = [t.get("ruta"), rec.get("ruta"), (t.get("color") or {}).get("lut_ruta"), (t.get("revelado") or {}).get("lut_ruta"), (rec.get("revelado") or {}).get("lut_ruta")]
+    rutas = [t.get("ruta"), rec.get("ruta"), *color.rutas_lut(t.get("color")), (t.get("revelado") or {}).get("lut_ruta"), (rec.get("revelado") or {}).get("lut_ruta")]
     return [r for r in rutas if r]
 
 

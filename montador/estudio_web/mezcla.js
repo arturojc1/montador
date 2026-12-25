@@ -1,4 +1,4 @@
-// Lo que es del montaje entero: el nivel de la música, las voces y el ambiente, y las bandas de cine. Sale en el inspector cuando no hay nada
+// Lo que es del montaje entero: el nivel de la música, las voces y el ambiente, las bandas de cine y el color (su panel está en correccion.js). Sale en el inspector cuando no hay nada
 // elegido. Los datos y sus límites son los de montador/mezcla.py; el nivel de cada pista lo pone mezGanancia (estudio.js), que se usa por fotograma.
 "use strict";
 
@@ -32,6 +32,11 @@ function mezPanel() {
   const f = insFila("Bandas de cine", s);
   f.title = "Tapa de negro lo de arriba y lo de abajo, como en una pantalla de cine. Al exportar en vertical no salen";
   caja.append(insSeccion("mezcla", "Mezcla", ...MEZ.PISTAS.map(mezFila)), insSeccion("cuadro", "Imagen", f));
+  if (typeof corPanelMontaje === "function") {
+    const s = insSeccion("color_montaje", "Color", corPanelMontaje());
+    s.title = "El color de todo el montaje: va encima del de cada clip y cada foto";
+    caja.append(s);
+  }
   return caja;
 }
 

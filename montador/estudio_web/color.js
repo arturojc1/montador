@@ -8,7 +8,7 @@ const COLOR = {
     vineta: [0, 100], grano: [0, 100], parpadeo: [0, 100], neblina: [0, 100], claridad: [-100, 100], resplandor: [0, 100] },
   RUEDAS: ["sombras", "medios", "luces"],
   CANALES: ["rojo", "verde", "azul"],
-  FUERA_DE_LUT: ["nitidez", "ruido", "vineta", "grano", "parpadeo", "zonas", "neblina", "claridad", "resplandor"],
+  FUERA_DE_LUT: ["nitidez", "ruido", "vineta", "grano", "parpadeo", "zonas", "neblina", "claridad", "resplandor", "montaje"],
   ALREDEDOR: ["neblina", "claridad", "resplandor"],
   MAX_PUNTOS: 8,
   CURVAS_TONO: ["tono", "saturacion", "luz"],

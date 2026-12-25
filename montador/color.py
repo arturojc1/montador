@@ -23,6 +23,9 @@ El campo `color` de un trozo o de una foto es un dict con solo lo que no es neut
   resplandor           0 a 100: lo muy claro derrama luz alrededor (no va en la LUT)
   parpadeo             0 a 100: iguala la luz de cada fotograma con la de los siguientes, para los timelapses que parpadean (no va en la LUT)
 
+El montaje entero puede llevar además su propio color (`color` en proyecto.json), que va encima de la corrección de cada clip: `con_montaje` lo
+mete en ella, en `montaje`, otro campo que nunca se guarda con el clip.
+
 Para aplicar una corrección con `lut` hay que saber dónde está el fichero: `con_lut(d, c)` añade su ruta en `lut_ruta`, un campo
 que nunca se guarda.
 """
@@ -81,7 +84,8 @@ LOOKS = {
 }
 CAMPOS = tuple(RANGOS) + ("ruedas", "curva", "curvas", "tonos", "colores", "zonas", "look", "look_pct", "lut", "lut_pct")
 ALREDEDOR = ("neblina", "claridad", "resplandor")      # los que miran lo que hay alrededor de cada punto
-FUERA_DE_LUT = ("nitidez", "ruido", "vineta", "grano", "parpadeo", "zonas") + ALREDEDOR
+FUERA_DE_LUT = ("nitidez", "ruido", "vineta", "grano", "parpadeo", "zonas") + ALREDEDOR + ("montaje",)
+MONTAJE = tuple(k for k in CAMPOS if k not in FUERA_DE_LUT) + ("vineta", "grano")       # lo que admite el color de todo el montaje
 CARPETA_LUTS = "luts"
 MAX_LUT = 65              # el lado de la tabla más grande que se admite
 TAMANO_LUT = 33
@@ -559,7 +563,30 @@ def completa(c):
 
 def con_lut(d, c):
     """La corrección con la ruta de su LUT, lista para `funcion`, `lut` y `filtros`. Sin LUT, la misma."""
+    if c and c.get("montaje"):
+        c = {**c, "montaje": con_lut(d, c["montaje"])}
     return {**c, "lut_ruta": ruta_lut(d, c["lut"])} if c and c.get("lut") else c
+
+
+def rutas_lut(c):
+    """Los ficheros de LUT que usa la corrección, ya con sus rutas (ver con_lut)."""
+    return [r for x in (c or {}, (c or {}).get("montaje") or {}) if (r := x.get("lut_ruta"))]
+
+
+def del_montaje(m, foto=False):
+    """El color de todo el montaje, limpio y sin lo que no puede llevar (ni, en una foto, el grano: ver filtros_foto); {} si no hay."""
+    if not isinstance(m, dict) or set(m) - set(MONTAJE) or invalido(m):
+        return {}
+    return {k: v for k, v in limpio(m).items() if not (foto and k == "grano")}
+
+
+def con_montaje(c, m, foto=False):
+    """La corrección `c` de un clip o una foto con el color de todo el montaje `m` encima. La viñeta y el grano no se suman: vale la mayor."""
+    m, c = del_montaje(m, foto), c or {}
+    if not m:
+        return c
+    dentro = solo_lut(m)
+    return {**c, **{k: max(m[k], c.get(k) or 0) for k in ("vineta", "grano") if k in m}, **({"montaje": dentro} if dentro else {})}
 
 
 def _luts_en(carpeta):
@@ -861,7 +888,7 @@ def filtros(c, alto, esquina=1.0, visto=(1.0, 1.0)):
     if c.get("ruido"):
         k = c["ruido"] / 100
         res.append(f"hqdn3d={6 * k:.2f}:{4.5 * k:.2f}:{8 * k:.2f}:{6 * k:.2f}")
-    if solo_lut(c) or c.get("vineta") or c.get("zonas") or any(c.get(k) for k in ALREDEDOR):
+    if solo_lut(c) or c.get("montaje") or c.get("vineta") or c.get("zonas") or any(c.get(k) for k in ALREDEDOR):
         res += ["scale=in_color_matrix=bt709:in_range=tv:out_range=pc", "format=gbrp10le",
                 *_en_rgb(c, visto, "gbrp10le", alto),
                 *(["format=rgb24", _vineta(c, esquina)] if c.get("vineta") else []),
@@ -875,10 +902,12 @@ def filtros(c, alto, esquina=1.0, visto=(1.0, 1.0)):
 
 
 def _en_rgb(c, visto, fmt, alto):
-    """Los filtros del color sobre una imagen en `fmt`, por orden: lo que quita la neblina, la LUT, la claridad, las zonas y el resplandor."""
+    """Los filtros del color sobre una imagen en `fmt`, por orden: lo que quita la neblina, la LUT, la claridad, las zonas, el resplandor y la LUT de
+    todo el montaje."""
     mira = lambda k: [_alrededor(k, c[k], visto, fmt)] if c.get(k) else []
     return [*mira("neblina"), *([f"lut3d=file='{lut(c)}':interp=tetrahedral"] if solo_lut(c) else []), *mira("claridad"),
-            *(_zona(z, visto, fmt, alto) for z in c.get("zonas") or ()), *mira("resplandor")]
+            *(_zona(z, visto, fmt, alto) for z in c.get("zonas") or ()), *mira("resplandor"),
+            *([f"lut3d=file='{lut(c['montaje'])}':interp=tetrahedral"] if c.get("montaje") else [])]
 
 
 def filtros_foto(c, alto, visto=(1.0, 1.0)):

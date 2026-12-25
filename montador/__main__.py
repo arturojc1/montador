@@ -555,6 +555,11 @@ def _args_color(args):
 
 
 def cmd_trozo_color(args):
+    if args.refs == ["montaje"]:
+        a = _args_color(args)
+        if a.get("auto") or a.get("igualar"):
+            raise edicion.ErrorEdicion("--auto e --igualar miden un clip: en todo el montaje no valen")
+        return _editar(args, lambda d: edicion.color_montaje(d, a.get("cambios"), bool(a.get("quitar"))))
     _editar(args, lambda d: edicion.color(d, args.refs, **_args_color(args)))
 
 
