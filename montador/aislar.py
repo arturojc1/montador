@@ -19,12 +19,14 @@ import time
 
 import numpy as np
 
-VERSION = 1
+VERSION = 2
 MODELO = "dpdfnet8_48khz_hr.onnx"
 F = 48000
 BLOQUE_S = 5
 ANTES_S = 2.0                 # lo que la red oye antes de un bloque suelto, para que llegue ya hecha al ruido que hay
 JUNTA = 480                   # muestras que un bloque sigue en el siguiente: se funden, que no se note la junta
+NIVEL_DB, SUBE_DB = -20.0, 30.0   # a qué volumen oye la red cada bloque, y lo más que se sube: una voz floja, tal cual, la toma por ruido
+GRAVES_HZ = 80                # por debajo no hay voz, y el retumbo del coche o del viento le tapa lo demás
 FONDO_DB = 40.0               # lo que baja el fondo con la cantidad casi al máximo; al 100, desaparece
 TOPE_BYTES = 1024 ** 3
 A_LA_VEZ = max(1, min(4, (os.cpu_count() or 2) // 2))      # tramos a la vez, con un hilo cada uno: la red no reparte bien un solo tramo
@@ -118,6 +120,24 @@ def _guardar(destino, escribir):
             os.unlink(tmp)
 
 
+def _sin_graves(x):
+    if not len(x):
+        return x
+    f = np.fft.rfftfreq(len(x), 1 / F)
+    return np.fft.irfft(np.fft.rfft(x) / np.sqrt(1 + (GRAVES_HZ / np.maximum(f, 1e-3)) ** 8), len(x)).astype(np.float32)
+
+
+def _ganancia(x):
+    """Por cuánto se multiplica cada muestra de `x`, que empieza con un bloque, para que la red la oiga a NIVEL_DB: va de un bloque a otro poco a poco."""
+    largo = BLOQUE_S * F
+    db = []
+    for k in range(0, max(len(x), 1), largo):
+        z = x[k:k + largo]
+        corto = db and len(z) < F // 2
+        db.append(db[-1] if corto else min(max(NIVEL_DB - 10 * math.log10(float(np.mean(z ** 2)) + 1e-12), 0), SUBE_DB) if len(z) else 0.0)
+    return (10 ** (np.interp(np.arange(len(x)), (np.arange(len(db)) + 0.5) * largo, db) / 20)).astype(np.float32)
+
+
 def _bloques(ruta, base, a, b):
     """Las rutas de los bloques de voz limpia del `a` al `b` (sin él), hechos los que falten, varios a la vez."""
     rutas = [f"{base}.{k}.npy" for k in range(a, b)]
@@ -137,8 +157,12 @@ def _bloques(ruta, base, a, b):
 
     def hacer(tramo):
         k, z = tramo
-        antes = min(ANTES_S, k * BLOQUE_S)
-        y = red().limpiar(_leer(ruta, k * BLOQUE_S - antes, (z - k) * BLOQUE_S + antes + JUNTA / F).mean(1))[round(antes * F):]
+        previo = min(k, 1)                           # se leen también los bloques de al lado: la ganancia de este depende de ellos
+        x = _sin_graves(_leer(ruta, (k - previo) * BLOQUE_S, (z - k + previo + 1) * BLOQUE_S).mean(1))
+        g = _ganancia(x)
+        inicio, fin = previo * BLOQUE_S * F, (previo + z - k) * BLOQUE_S * F + JUNTA
+        antes = min(round(ANTES_S * F), inicio)
+        y = red().limpiar((x * g)[inicio - antes:fin])[antes:] / g[inicio:fin]
         for i in range(k, z):
             trozo = y[(i - k) * BLOQUE_S * F:(i - k + 1) * BLOQUE_S * F + JUNTA].astype(np.float16)
             _guardar(rutas[i - a], lambda tmp: np.save(tmp, trozo))

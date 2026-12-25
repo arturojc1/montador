@@ -22,7 +22,7 @@ CAMPOS = ("graves_hz", "zumbido") + tuple(RANGOS)
 SILENCIO_DB, MAX_BAJADAS, BAJADA_MIN_S, RAMPA_S = -60.0, 20, 0.04, 0.03      # la rampa: lo que tarda en bajar y en volver, sin chasquidos
 # ajustes de partida para lo más corriente
 PRESETS = {
-    "aislar": {"nombre": "Solo la voz", "audio": {"aislar": 100, "graves_hz": 80}},
+    "aislar": {"nombre": "Solo la voz", "audio": {"aislar": 50, "graves_hz": 80}},
     "voz": {"nombre": "Voz clara", "audio": {"graves_hz": 90, "ruido": 35, "eq_medios": 2, "eq_agudos": 1.5, "sibilancia": 20,
                                              "compresor": 45}},
     "viento": {"nombre": "Quitar viento", "audio": {"graves_hz": 200, "ruido": 55, "eq_graves": -6, "compresor": 20}},

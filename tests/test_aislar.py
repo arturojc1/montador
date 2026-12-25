@@ -109,6 +109,19 @@ class Pista(ConRed):
         t = np.arange(13 * F, 33 * F) / F
         self.assertLess(np.abs(x[13 * F:33 * F] - 0.4 * np.sin(2 * np.pi * 300 * t)).max(), 0.01)
 
+    def test_una_voz_floja_no_se_toma_por_ruido(self):
+        """La red de verdad se come lo que le llega flojo; aquí, todo fotograma por debajo de -35 dB. Un retumbo grave no debe engañar a la medida."""
+        flojo = os.path.join(self.tmp, "flojo.wav")
+        voz = "0.01*sin(2*PI*300*t)*(1+3*gte(t,20))+0.1*sin(2*PI*25*t)"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"aevalsrc='{voz}|{voz}':s=48000:d=30", "-c:a", "pcm_f32le", flojo], check=True)
+        pasa = self.red.fotograma
+        nivel_de = lambda s: 10 * np.log10(float((s ** 2).sum()) * 2 / 960 ** 2 + 1e-12)
+        self.red.fotograma = lambda s, estado: pasa(s if nivel_de(s) > -35 else s * 0, estado)
+        x = leer(aislar.pista(flojo, 0, 30, 100)[0])
+        for a, hz300 in ((4, 0.01), (14, 0.01), (24, 0.04)):                    # y sale al volumen que tenía
+            self.assertAlmostEqual(nivel(x[a * F:(a + 1) * F], 300) / hz300, 1, delta=0.02)
+        self.assertLess(nivel(x[4 * F:5 * F], 25), 0.001)
+
     def test_el_final_del_video(self):
         x = leer(aislar.pista(self.video, 31, 34, 100)[0])
         self.assertEqual(len(x), 4 * F)
