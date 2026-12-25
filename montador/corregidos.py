@@ -14,7 +14,7 @@ import tempfile
 import threading
 import time
 
-from . import audio, catalogo, color, elecciones, encadenado, encuadre, fluida, optica, proxies, recuadro, render, velocidad
+from . import aislar, audio, catalogo, color, elecciones, encadenado, encuadre, fluida, optica, proxies, recuadro, render, velocidad
 
 VERSION = 3
 MAX_CAUDAL = "4M"         # tope de las copias: el grano no se comprime, y sin tope cuesta el quíntuple de reproducir
@@ -301,6 +301,9 @@ def hacer(d, e, toma, ligero=False, previo=None):
                     imagen = [*(cola[0] if cola else []), *mas, "-filter_complex", ";".join(grafo), "-map", "[v]" if cola else "[q]"]
                 else:
                     imagen = ["-map", "0:v:0", *(["-vf", ",".join(vf)] if vf else [])]
+                if (cantidad := (cor.get("audio") or {}).get("aislar")) and render.tiene_audio(e["ruta"]):      # del original: la voz limpia ya vale para montar
+                    voz, cero = aislar.pista(e["ruta"], p["desde_s"], p["hasta_s"], cantidad)
+                    sonido = ["-ss", f"{p['desde_s'] - cero:.3f}", "-t", f"{p['hasta_s'] - p['desde_s']:.3f}", "-i", voz]
                 if sonido:
                     k = 1 + imagen.count("-i")                    # las entradas van delante de los filtros
                     corte = next((i for i, x in enumerate(imagen) if x in ("-filter_complex", "-map")), 0)

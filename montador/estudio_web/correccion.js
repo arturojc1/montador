@@ -890,7 +890,7 @@ function corCurvaTonos(xs, refs) {
 const COR_SONIDO = [["ruido", "Reducir ruido", 0, 100, 1], ["eq_graves", "Graves", -12, 12, 0.5], ["eq_medios", "Medios", -12, 12, 0.5],
   ["eq_agudos", "Agudos", -12, 12, 0.5], ["sibilancia", "Suavizar las eses", 0, 100, 1], ["compresor", "Igualar volumen", 0, 100, 1]];
 const COR_BAJADAS = [[-6, "−6 dB"], [-12, "−12 dB"], [-20, "−20 dB"], [-60, "Silencio"]];
-const COR_PRESETS = [["voz", "Voz clara"], ["viento", "Quitar viento"], ["ambiente", "Ambiente limpio"]];
+const COR_PRESETS = [["aislar", "Solo la voz"], ["voz", "Voz clara"], ["viento", "Quitar viento"], ["ambiente", "Ambiente limpio"]];
 
 /** Los trozos del clip que suenan más bajo (una tos, un golpe): uno por fila, y el botón que añade el que hay entre las marcas. */
 function corBajadas(x, refs) {
@@ -919,9 +919,16 @@ function corBajadas(x, refs) {
 
 function corPanelSonido(xs, refs) {
   const caja = ins("div", "ins-grupo"), hay = xs.some(x => x.toma.audio), botones = ins("div", "ins-botones");
-  for (const [k, nombre] of COR_PRESETS) botones.append(insBoton(nombre, () => corAplicar("audio", xs, refs, { preset: k }), { titulo: "Un ajuste de partida: sustituye lo que haya" }));
+  const sinRed = !L.datos.aislar, falta = "Falta el modelo que aísla la voz: ver la guía";
+  for (const [k, nombre] of COR_PRESETS) {
+    const no = k === "aislar" && sinRed;
+    botones.append(insBoton(nombre, () => corAplicar("audio", xs, refs, { preset: k }), { titulo: no ? falta : "Un ajuste de partida: sustituye lo que haya", desactivado: no }));
+  }
   botones.append(insBoton("Quitar", () => corAplicar("audio", xs, refs, { quitar: true }), { titulo: "Quita toda la corrección del sonido", desactivado: !hay }));
   caja.append(botones);
+  const voz = corRango("audio", xs, refs, "aislar", "Aislar la voz", { min: 0, max: 100, paso: 5, texto: v => `${v} %`, ayuda: sinRed ? falta : "Deja lo que se habla y baja todo lo demás" });
+  $("input", voz).disabled = sinRed;
+  caja.append(voz);
   // el corte es 0 (sin corte) o de 40 a 300 Hz: el primer paso del deslizador es «sin corte»
   caja.append(corRango("audio", xs, refs, "graves_hz", "Cortar graves", { min: 30, max: 300, paso: 10, neutro: 30, texto: v => v < 40 ? "No" : `${v} Hz`,
     ayuda: "Quita el viento, los golpes y el motor", hacer: v => ({ graves_hz: v < 40 ? null : v }) }));

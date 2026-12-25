@@ -20,7 +20,7 @@ import subprocess
 import sys
 import tempfile
 
-from . import audio, color, elecciones, encadenado, encuadre, fluida, medidas, mezcla as mod_mezcla, narracion, optica, recuadro, revelado, titulos, velocidad, volumen
+from . import aislar, audio, color, elecciones, encadenado, encuadre, fluida, medidas, mezcla as mod_mezcla, narracion, optica, recuadro, revelado, titulos, velocidad, volumen
 
 FPS = 25
 DUCK_DB = -14.0
@@ -745,6 +745,14 @@ def correccion_audio(c, desde_s):
     return "".join(x + "," for x in velocidad.filtros_audio(v) + audio.filtros(c.get("audio"), desde_s, v))
 
 
+def fuente_sonido(c, desde_s, hasta_s):
+    """(fichero, segundo del vídeo en que empieza) de donde sale el sonido de la toma `c` entre esos segundos: su vídeo o, si lleva la voz aislada, un WAV."""
+    cantidad = (c.get("audio") or {}).get("aislar")
+    if not cantidad:
+        return c["ruta"], 0.0
+    return aislar.pista(c["ruta"], max(desde_s, 0), hasta_s, cantidad, lambda: mensaje(f"aislando la voz de {os.path.basename(c['ruta'])}"))
+
+
 def retraso(s):
     """Los filtros que hacen que un sonido empiece `s` segundos después. Los tiempos se cuentan de nuevo tras `adelay`: si no, cuando la entrada
     se lee desde un punto que no es el principio (`-ss`), un `atrim` detrás se come el silencio y todo suena desde el segundo 0."""
@@ -1204,7 +1212,8 @@ def _cadena_ambiente(idx, c, inicio_s, dur, etiqueta, origen_s=0.0, nivel_pista=
     fundidos propios de la toma son del sonido «voz»: aquí no cuentan."""
     nivel = c.get("nivel_db")
     nivel = elecciones.NIVEL_DEFECTO_DB if nivel is None else nivel
-    lufs = _sonoridad_ambiente(c["ruta"], c["entrada_s"], dur * velocidad.de(c), audio.filtros(c.get("audio")))
+    ruta, cero = _fuente_ambiente(c, dur)
+    lufs = _sonoridad_ambiente(ruta, c["entrada_s"] - cero, dur * velocidad.de(c), audio.filtros(c.get("audio")))
     # sin medida (silencio o fichero cortísimo), `nivel_db` como ganancia: nunca suena a su nivel original
     g = nivel if lufs is None else ganancia_db(lufs, OBJETIVO_MUSICA_LUFS + nivel, GANANCIA_AMBIENTE_DB)
     f = min(FUNDIDO_AMBIENTE_S, dur / 2)
@@ -1213,8 +1222,13 @@ def _cadena_ambiente(idx, c, inicio_s, dur, etiqueta, origen_s=0.0, nivel_pista=
             f"{nivel_pista}{volumen.filtro(c.get('volumen_puntos'), c['entrada_s'], velocidad.de(c))}afade=t=in:st=0:d={f:g},afade=t=out:st={dur - f:.3f}:d={f:g},adelay={ms}|{ms}[{etiqueta}]")
 
 
+def _fuente_ambiente(c, dur):
+    return fuente_sonido(c, c["entrada_s"], c["entrada_s"] + dur * velocidad.de(c))
+
+
 def _entrada_ambiente(c, dur):
-    return ["-ss", f"{c['entrada_s']:.3f}", "-t", f"{dur * velocidad.de(c):.3f}", "-i", c["ruta"]]
+    ruta, cero = _fuente_ambiente(c, dur)
+    return ["-ss", f"{c['entrada_s'] - cero:.3f}", "-t", f"{dur * velocidad.de(c):.3f}", "-i", ruta]
 
 
 def _mezcla_ambiente(grupo, k, tomas_dir, que, nivel=""):
@@ -1295,8 +1309,9 @@ def _segmento_clips(p, seg, edl, tramo, salida, alto, que, W, H, total, n_total,
             v, dura, ini = velocidad.de(ap), (inicios[k + 1] - inicios[k]) / FPS, inicios[k] / FPS
             mismos = [c for c in aps if c["ruta"] == ap["ruta"]]
             desde, hasta = min(c["entrada_s"] for c in mismos), max(c["salida_s"] for c in mismos)
-            cmd += ["-ss", f"{ap['entrada_s']:.3f}", "-t", f"{dura * v:.3f}", "-i", ap["ruta"]]
-            g = ganancia_db(sonoridad_lufs(ap["ruta"], desde, hasta - desde if len(mismos) > 1 else dura * v, audio.filtros(ap.get("audio"))), OBJETIVO_VOZ_LUFS, GANANCIA_VOZ_DB)
+            ruta, cero = fuente_sonido(ap, min(desde, ap["entrada_s"]), max(hasta, ap["entrada_s"] + dura * v))
+            cmd += ["-ss", f"{ap['entrada_s'] - cero:.3f}", "-t", f"{dura * v:.3f}", "-i", ruta]
+            g = ganancia_db(sonoridad_lufs(ruta, desde - cero, hasta - desde if len(mismos) > 1 else dura * v, audio.filtros(ap.get("audio"))), OBJETIVO_VOZ_LUFS, GANANCIA_VOZ_DB)
             entra, sale = JUNTA_S if ap.get("junta") in ("entrada", "las dos") else 0.1, JUNTA_S if ap.get("junta") in ("salida", "las dos") else 0.4
             etiqueta = "apert" if not k else f"apert{k}"
             partes.append(f"[{2 + extra}:a]{correccion_audio(ap, ap['entrada_s'])}aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f}dB,"
@@ -1306,9 +1321,10 @@ def _segmento_clips(p, seg, edl, tramo, salida, alto, que, W, H, total, n_total,
             extra += 1
     for k, (a, b, c) in enumerate(rangos):
         idx = 2 + extra + k
-        cmd += ["-ss", f"{c['voz_inicio_s']:.3f}", "-t", f"{(b - a) * velocidad.de(c):.3f}", "-i", c["ruta"]]
+        ruta, cero = fuente_sonido(c, c["voz_inicio_s"], c["voz_inicio_s"] + (b - a) * velocidad.de(c))
+        cmd += ["-ss", f"{c['voz_inicio_s'] - cero:.3f}", "-t", f"{(b - a) * velocidad.de(c):.3f}", "-i", ruta]
         ms = int(round(a * 1000))
-        g = ganancia_db(sonoridad_lufs(c["ruta"], c["voz_inicio_s"], (b - a) * velocidad.de(c), audio.filtros(c.get("audio"))), OBJETIVO_VOZ_LUFS, GANANCIA_VOZ_DB)
+        g = ganancia_db(sonoridad_lufs(ruta, c["voz_inicio_s"] - cero, (b - a) * velocidad.de(c), audio.filtros(c.get("audio"))), OBJETIVO_VOZ_LUFS, GANANCIA_VOZ_DB)
         partes.append(f"[{idx}:a]{correccion_audio(c, c['voz_inicio_s'])}aresample=48000,aformat=channel_layouts=stereo,volume={g:.2f}dB,"
                       f"{n_voz}{_sonido_toma(c, b - a, 0.05, (0.05, 0.05), c['voz_inicio_s'])}"
                       f"adelay={ms}|{ms}[voz{k}]")

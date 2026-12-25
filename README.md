@@ -26,7 +26,7 @@ Los originales nunca se tocan. Todo lo que se genera va a una carpeta `montaje/`
 
   ```sh
   python3 -m venv .venv
-  .venv/bin/pip install numpy
+  .venv/bin/pip install numpy onnxruntime      # onnxruntime: solo para aislar la voz
   ```
 
 - Para transcribir las voces (opcional), Cohere Transcribe 2.0 Nano en la caché de Hugging Face y un Python con PyTorch,
@@ -80,7 +80,7 @@ bin/montador foto zoom REF… ninguno|acercar|alejar|predeterminado [--pct N]
 bin/montador foto fundido-imagen REF… [--entrada S] [--salida S] [--encadenado S] [--transicion T]
 bin/montador trozo color REF… [--exposicion N] [--contraste N] … [--look cine] [--un-color azul giro=20] [--por-tonos saturacion "…"] [--parpadeo N] | --auto | --igualar REF2 | --quitar
 bin/montador foto color REF… (igual que trozo color)
-bin/montador trozo audio REF… [--graves-hz HZ] [--ruido N] … | --preset voz|viento|ambiente | --quitar
+bin/montador trozo audio REF… [--graves-hz HZ] [--ruido N] … | --preset aislar|voz|viento|ambiente | --quitar
 bin/montador trozo optica REF… [--estabilizar N] [--lente N] | --quitar            # de 0 a 100
 bin/montador trozo velocidad REF… --a N [--rango] [--lenta fluida|mezcla]   # de 0.25 a 8; con --rango cambia la duración
 bin/montador trozo volumen-puntos REF… --puntos S:DB…|ninguno          # el sonido del clip, a lo largo de él

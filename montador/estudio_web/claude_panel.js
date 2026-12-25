@@ -98,7 +98,7 @@ const NOMBRES_COLOR = { exposicion: "exposición", contraste: "contraste", luces
   tinte: "tinte", saturacion: "saturación", intensidad: "intensidad", nitidez: "nitidez", ruido: "menos ruido", vineta: "viñeta", grano: "grano", parpadeo: "sin parpadeo",
   neblina: "menos neblina", claridad: "claridad", resplandor: "resplandor" };
 const NOMBRES_LOOK = { cine: "cine", calido: "cálido", frio: "frío", vivo: "vivo", pelicula: "película", atardecer: "atardecer", noche: "noche", bn: "blanco y negro" };
-const NOMBRES_SONIDO = { graves_hz: "corte de graves", zumbido: "sin zumbido", ruido: "menos ruido", eq_graves: "graves", eq_medios: "medios",
+const NOMBRES_SONIDO = { aislar: "voz aislada", graves_hz: "corte de graves", zumbido: "sin zumbido", ruido: "menos ruido", eq_graves: "graves", eq_medios: "medios",
   eq_agudos: "agudos", sibilancia: "eses más suaves", compresor: "volumen igualado" };
 function conSigno(v) { const d = Number.isInteger(v) ? 0 : Number.isInteger(v * 10) ? 1 : 2; return `${v > 0 ? "+" : ""}${numeroComa(v, d)}`; }
 

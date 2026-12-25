@@ -36,7 +36,7 @@ import re
 import subprocess
 import threading
 
-from . import a_medida, catalogo, corregidos, elecciones, encadenado, encuadre, subtitulos, titulos, fotos as mod_fotos, mezcla, musica, picos as mod_picos, propuesta, proxies, proyecto, revision, voces
+from . import a_medida, aislar, catalogo, corregidos, elecciones, encadenado, encuadre, subtitulos, titulos, fotos as mod_fotos, mezcla, musica, picos as mod_picos, propuesta, proxies, proyecto, revision, voces
 
 MAX_PUNTOS_ENERGIA = 400
 _REVELANDO = threading.Lock()
@@ -656,7 +656,7 @@ class Api:
             res.append(x)
         return {"titulo": p.get("titulo", ""), "duracion_s": round(t_f / render.FPS, 3), "subtitulos": p.get("subtitulos") is True,
                 "mezcla": mezcla.limpia(p.get("mezcla")), "bandas": p.get("bandas") if mezcla.banda_valida(p.get("bandas")) else None, "color": suyo or None,
-                "segmentos": res}
+                "aislar": aislar.disponible(), "segmentos": res}
 
     # --- corrección de color y sonido ---
     def _del_catalogo(self, archivo):

@@ -31,7 +31,7 @@ import time
 
 from . import catalogo as cat
 from . import a_medida, musica as mod_musica, volumen as mod_volumen
-from . import audio as mod_audio, color as mod_color, corregidos, elecciones, encadenado as mod_encadenado, encuadre as mod_encuadre, marcadores as mod_marcadores, mezcla as mod_mezcla, narracion as mod_narracion, optica as mod_optica, recuadro as mod_recuadro, silencios, titulos as mod_titulos, velocidad as mod_velocidad, propuesta, proyecto, voces
+from . import aislar as mod_aislar, audio as mod_audio, color as mod_color, corregidos, elecciones, encadenado as mod_encadenado, encuadre as mod_encuadre, marcadores as mod_marcadores, mezcla as mod_mezcla, narracion as mod_narracion, optica as mod_optica, recuadro as mod_recuadro, silencios, titulos as mod_titulos, velocidad as mod_velocidad, propuesta, proyecto, voces
 from .api import Api, ErrorApi
 from .revision import con_cerrojo
 
@@ -2140,6 +2140,8 @@ def audio(d, refs, cambios=None, quitar=False, preset=None, bajar=None):
         raise ErrorEdicion(f"audio: no existe el ajuste {preset!r} (hay {', '.join(mod_audio.PRESETS)})")
     if cambios is not None and not (isinstance(cambios, dict) and cambios):
         raise ErrorEdicion("audio: los cambios deben ser un objeto {campo: valor}, no vacío")
+    if (mod_audio.PRESETS[preset]["audio"] if preset else cambios or {}).get("aislar") and not mod_aislar.disponible():
+        raise ErrorEdicion(mod_aislar.falta())
 
     def mutar(k, t, ctx, avisos):
         try:

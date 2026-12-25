@@ -398,10 +398,16 @@ En la misma parte del inspector, solo para los clips:
 - **Ojo de pez** endereza las líneas curvas del gran angular de la GoPro y recorta las esquinas. Se ve al momento.
 
 ### Mejorar el sonido
-Un clip con voz, en ambiente o en la apertura tiene la sección **Mejorar el sonido**: tres ajustes ya hechos (*Voz clara*,
+Un clip con voz, en ambiente o en la apertura tiene la sección **Mejorar el sonido**: cuatro ajustes ya hechos (*Solo la voz*, *Voz clara*,
 *Quitar viento*, *Ambiente limpio*) y los controles sueltos: cortar graves, zumbido eléctrico, reducir ruido, graves, medios y
 agudos, suavizar las eses e igualar volumen. Se oye al reproducir, en cuanto la copia está lista. No cambia cuánto suena el
 clip en el montaje: eso sigue siendo el volumen o el nivel.
+
+**Aislar la voz.** Deja lo que se habla y baja lo demás: el viento, el agua, el tráfico, la gente de detrás. Al 100 % el fondo desaparece; si suena
+hueco, déjalo en torno al 50 %, que conserva algo del sitio. La primera vez que lo pones en un clip tarda en oírse; después, recortarlo o cambiar la
+cantidad es inmediato. Quita también los aplausos, la música y las risas de lejos: no lo pongas en un clip que quieras por su ambiente. Lo hace este
+ordenador, sin enviar nada. Necesita el modelo `dpdfnet8_48khz_hr.onnx` (14 MB, licencia Apache 2.0, del proyecto DPDFNet) en
+`~/.local/share/montador/modelos/`; Montador no lo descarga solo, y sin él el control sale apagado.
 
 **Bajar un trozo.** Para una tos, un golpe o una palabra que no quieres que se oiga: marca dónde empieza y dónde acaba (I y O) y pulsa
 **Bajar entre marcas**. Queda en silencio; en su fila puedes dejarlo solo más bajo, ir a él o quitarlo. Va con el vídeo: sigue en su sitio

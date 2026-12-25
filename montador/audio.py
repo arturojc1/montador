@@ -4,6 +4,7 @@ el original) como en la copia corregida de la vista previa (sobre el proxy).
 El campo `audio` de un trozo es un dict con solo lo que no es neutro:
   graves_hz            corte de graves: 0 (sin corte) o de 40 a 300 Hz (viento, golpes, motor)
   zumbido              0, 50 o 60: quita el zumbido de la red eléctrica y sus armónicos
+  aislar               0 a 100: deja la voz y baja todo lo demás (ver aislar.py; se hace antes que estos filtros)
   ruido                0 a 100: reducción de ruido de fondo
   eq_graves, eq_medios, eq_agudos   −12 a 12 dB
   sibilancia           0 a 100: suaviza las eses
@@ -13,7 +14,7 @@ La sonoridad se ajusta después de estos filtros (render.py), así que ninguno c
 """
 import math
 
-RANGOS = {"ruido": (0.0, 100.0), "eq_graves": (-12.0, 12.0), "eq_medios": (-12.0, 12.0), "eq_agudos": (-12.0, 12.0),
+RANGOS = {"aislar": (0.0, 100.0), "ruido": (0.0, 100.0), "eq_graves": (-12.0, 12.0), "eq_medios": (-12.0, 12.0), "eq_agudos": (-12.0, 12.0),
           "sibilancia": (0.0, 100.0), "compresor": (0.0, 100.0)}
 CORTE_HZ = (40.0, 300.0)
 ZUMBIDOS = (0, 50, 60)
@@ -21,6 +22,7 @@ CAMPOS = ("graves_hz", "zumbido") + tuple(RANGOS)
 SILENCIO_DB, MAX_BAJADAS, BAJADA_MIN_S, RAMPA_S = -60.0, 20, 0.04, 0.03      # la rampa: lo que tarda en bajar y en volver, sin chasquidos
 # ajustes de partida para lo más corriente
 PRESETS = {
+    "aislar": {"nombre": "Solo la voz", "audio": {"aislar": 100, "graves_hz": 80}},
     "voz": {"nombre": "Voz clara", "audio": {"graves_hz": 90, "ruido": 35, "eq_medios": 2, "eq_agudos": 1.5, "sibilancia": 20,
                                              "compresor": 45}},
     "viento": {"nombre": "Quitar viento", "audio": {"graves_hz": 200, "ruido": 55, "eq_graves": -6, "compresor": 20}},
