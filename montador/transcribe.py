@@ -70,6 +70,11 @@ def ram_libre_mb():
         return None
 
 
+def sin_tarjeta(e):
+    """Si el error es que otro programa tiene ocupada la tarjeta. No siempre llega como OutOfMemoryError: las bibliotecas de NVIDIA dan el suyo."""
+    return any(x in str(e) for x in ("out of memory", "ALLOC_FAILED", "CUDA error"))
+
+
 class Transcribe:
     def __init__(self, modelo):
         import torch
@@ -80,8 +85,9 @@ class Transcribe:
         if torch.cuda.is_available() and torch.cuda.mem_get_info()[0] / 2 ** 20 >= GPU_LIBRE_MB:
             try:
                 return self._cargar("cuda")
-            except torch.cuda.OutOfMemoryError:
-                pass
+            except RuntimeError as e:
+                if not sin_tarjeta(e):
+                    raise
         self._al_procesador()
 
     def _cargar(self, donde):
@@ -108,8 +114,10 @@ class Transcribe:
                 continue
             try:
                 marcas = self._una(trozo, idioma)
-            except self.torch.cuda.OutOfMemoryError:        # otro programa ha ocupado la tarjeta: se sigue sin ella
-                marcas = None
+            except RuntimeError as e:
+                if self.donde != "cuda" or not sin_tarjeta(e):
+                    raise
+                marcas = None                                # se sigue con el procesador
             if marcas is None:
                 self._al_procesador()
                 marcas = self._una(trozo, idioma)

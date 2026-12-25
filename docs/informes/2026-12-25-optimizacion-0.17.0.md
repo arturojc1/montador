@@ -14,7 +14,9 @@ Medido con el portátil enchufado sobre una copia de Picos de Europa (119 clips 
 | Primera escena en la app, desde que se lanza | 1,60–1,69 s | 1,42–1,56 s | El motor arranca a la vez que la ventana, no cuando la página lo pide |
 
 La página se midió en Chromium, con el estudio web y el mismo guion en las dos versiones (mediana de nueve). El arranque, en la app: dos y tres
-veces. Elegir un clip cuesta lo mismo que antes (20 y 19 ms).
+veces. Elegir un clip cuesta lo mismo que antes (20 y 19 ms). La primera vez que se abre un proyecto hay que medirlo y tarda como siempre (2,7 s).
+
+De paso se ha arreglado un fallo: si otro programa tenía llena la tarjeta NVIDIA, transcribir podía dar error en lugar de seguir con el procesador.
 
 ## Reproducción
 
