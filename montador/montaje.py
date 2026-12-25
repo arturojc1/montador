@@ -1052,6 +1052,28 @@ def _ajustar_volumen(tmp, objetivo, sonido, dur_f, progreso):
     return nuevo
 
 
+def _bajar_pico(tmp, sonido, dur_f, progreso=None):
+    """Si el sonido de `tmp` pasa del pico máximo (la mezcla no pasa, pero el AAC a veces se inventa uno), lo vuelve a comprimir con el limitador más
+    bajo y el otro modo del codificador, sin tocar el vídeo. -> su sonido, medido."""
+    if sonido["pico_db"] is None or sonido["pico_db"] <= PICO_MAX_DB:
+        return sonido
+    render.mensaje(f"Bajando un pico de sonido de {_coma(sonido['pico_db'])} dB")
+    otro = render.temporal_junto(tmp)
+    try:
+        for limite in (0.708, 0.56):                # −3 y −5 dB
+            render.ffmpeg(["-i", tmp, "-map", "0:v", "-map", "0:a", "-c:v", "copy", "-af",
+                           render.limitador(dur_f / FPS, limite).removesuffix("[aout]"), *render.AUDIO, "-aac_coder", "fast", "-map_metadata", "0",
+                           "-movflags", "+faststart", otro], "pico de sonido", progreso=_avance(progreso, dur_f / FPS))
+            nuevo = render.medir_sonido(otro)
+            if nuevo["pico_db"] <= PICO_MAX_DB:
+                os.replace(otro, tmp)
+                return nuevo
+    finally:
+        if os.path.exists(otro):
+            os.unlink(otro)
+    return sonido
+
+
 def _solo_el_sonido(video, tmp):
     """Saca el sonido de `video`, sin recodificarlo, a `tmp` y borra el vídeo. -> tmp"""
     render.ffmpeg(["-i", video, "-map", "0:a", "-c:a", "copy", "-map_chapters", "-1", "-movflags", "+faststart", tmp], "solo el sonido")
@@ -1253,6 +1275,7 @@ def _final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None
             progreso({"paso": "volumen"})
         render.mensaje(f"Ajustando el volumen de {_coma(sonido['lufs'] or 0)} a {_coma(objetivo)} LUFS")
         sonido = _ajustar_volumen(tmp, objetivo, sonido, total_f, progreso)
+    sonido = _bajar_pico(tmp, sonido, total_f, progreso)
     pico = _comprobar_pico(rutas["final"], tmp, sonido)
     render.mensaje(f"Volumen: {texto_volumen(sonido)}")
     if solo_sonido:

@@ -295,6 +295,21 @@ class Volumen(unittest.TestCase):
             self.assertEqual(tc.ff("-i", r, "-map", "0:v", "-c", "copy", "-f", "md5", "-"), video)       # el vídeo no se toca
             self.assertEqual(os.listdir(d), ["v.mp4"])
 
+    def test_un_pico_de_mas_se_baja_sin_tocar_el_video(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = os.path.join(d, "v.mp4")
+            tc.ff("-f", "lavfi", "-i", "color=black:s=320x180:r=25:d=4", "-f", "lavfi", "-i", "sine=440:r=48000:d=4", "-shortest", "-af", "volume='if(between(t,1,1.02),11,2)':eval=frame",
+                  "-c:v", "libx264", "-c:a", "aac", "-b:a", "192k", "-ac", "2", r)
+            m, video = render.medir_sonido(r), tc.ff("-i", r, "-map", "0:v", "-c", "copy", "-f", "md5", "-")
+            self.assertGreater(m["pico_db"], -1.0)
+            n = montaje._bajar_pico(r, m, 100)
+            self.assertLessEqual(n["pico_db"], -1.0)
+            self.assertEqual((n, render.medir_sonido(r)["pico_db"]), (render.medir_sonido(r), n["pico_db"]))
+            self.assertAlmostEqual(n["lufs"], m["lufs"], delta=1)
+            self.assertEqual(tc.ff("-i", r, "-map", "0:v", "-c", "copy", "-f", "md5", "-"), video)
+            self.assertEqual(montaje._bajar_pico(r, n, 100), n)                                          # si no pasa, no se toca
+            self.assertEqual(os.listdir(d), ["v.mp4"])
+
     def test_silencio(self):
         with tempfile.TemporaryDirectory() as d:
             r = os.path.join(d, "v.mp4")

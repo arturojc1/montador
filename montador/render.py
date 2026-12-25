@@ -50,6 +50,9 @@ CODIFICACION = {540: ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"],
                 # «faster» y no «medium»: a la misma tasa, SSIM 0,9659 frente a 0,9665 y un tercio menos de tiempo
                 2160: ["-c:v", "libx264", "-preset", "faster", "-crf", "18"]}
 AUDIO = ["-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
+# el de los segmentos, que se vuelve a comprimir al unirlos: con menos, el AAC de ffmpeg se inventa de vez en cuando un pico de hasta 3 dB. No va
+# en la huella: un segmento de antes sigue valiendo
+AUDIO_SEGMENTO = ["-c:a", "aac", "-b:a", "320k", "-ar", "48000"]
 # Techo de tasa del vídeo (maxrate/bufsize/profile/level) según el alto, y etiquetas de color (bt709): se aplican
 # a cada fragmento (segmento, tarjeta), no a la unión, que solo copia. El perfil y el nivel se fijan siempre (también
 # en 540p): x264 los elige según el contenido y los fragmentos tienen que llevar el mismo SPS para juntarse sin recodificar.
@@ -687,9 +690,9 @@ def cadena_musica(idx, total, rangos_voz=(), ganancia=0.0, nivel=""):
     return mus + "[mus]"
 
 
-def limitador(total):
+def limitador(total, limite=LIMITE_PICO):
     return (f"atrim=duration={total:.3f},"
-            f"alimiter=limit={LIMITE_PICO}:level=0:attack={ATAQUE_MS}:release=50:latency=1[aout]")
+            f"alimiter=limit={limite}:level=0:attack={ATAQUE_MS}:release=50:latency=1[aout]")
 
 
 def entrada_musica(tramo, total, que):
@@ -1198,7 +1201,7 @@ def audio_sobre_video(cmd, partes, salida, frames, que, hueco_f=0):
     total = frames + hueco_f
     script = _escribir_grafo(_cola_audio(partes, frames, hueco_f), os.path.dirname(os.path.abspath(salida)))
     try:
-        ffmpeg(cmd + ["-filter_complex_script", script, "-map", "0:v", "-map", "[aout]", "-c:v", "copy", *AUDIO,
+        ffmpeg(cmd + ["-filter_complex_script", script, "-map", "0:v", "-map", "[aout]", "-c:v", "copy", *AUDIO_SEGMENTO,
                       "-t", f"{total / FPS:.3f}", "-map_chapters", "-1", "-movflags", "+faststart", tmp], que)
         os.replace(tmp, salida)
     finally:
