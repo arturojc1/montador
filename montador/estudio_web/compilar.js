@@ -446,7 +446,7 @@ function textoEstimacion() {
   if (dur > 0) partes.push(`Duración: ${minutosSegundos(dur)}`);
   if (dur > 0 && typeof f === "number" && f > 0) partes.push(`el render tardará ${tiempoAproximado(dur * f)} (según el último)`);
   else if (EXP.perfil === "sonido") partes.push("tarda poco si ya has hecho la previa");
-  else partes.push(diez ? "en 10 bits tarda más que en 8" : "4K tarda unas 3-4 veces más que 1080p");
+  else partes.push(diez ? "en 10 bits tarda más que en 8" : "4K tarda el doble o más que 1080p");
   return partes.join(" · ");
 }
 

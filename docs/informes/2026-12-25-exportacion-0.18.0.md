@@ -28,11 +28,11 @@ En una exportación completa casi todo son clips, así que ahí se nota más que
 ## Un fallo arreglado
 
 Al exportar un tramo se perdía su primer fotograma y se repetía el segundo: las marcas de tiempo de un montaje hecho de piezas caen unas milésimas antes de su
-sitio, y el corte se pedía al fotograma justo. Ahora se pide medio fotograma antes. El resto del tramo estaba bien.
+sitio, y el corte se pedía al fotograma justo. Ahora se pide medio fotograma antes. El resto del tramo estaba bien. Comparado fotograma a fotograma en 4K y en 1080p.
 
 ## Lo que se ha medido y no compensa
 
-- **Dos piezas a la vez**: 54 s frente a 50, y casi el doble de memoria.
+- **Dos piezas a la vez**: 50 s en lugar de 54, y casi el doble de memoria.
 - **Codificar 1080p con la gráfica**: 15,8 s frente a 16,6. Ahí ya manda leer y corregir, no codificar.
 - **Bajar la imagen de la gráfica por Vulkan**: es más rápido, pero va en paralelo con lo demás y no acorta la pieza.
 - **Escalar en la gráfica**: el controlador instalado no sabe, y por Vulkan se queda sin memoria.

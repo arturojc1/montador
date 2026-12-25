@@ -4453,7 +4453,7 @@ class TestExportar(unittest.TestCase):
         self.assertIn("1:40", self.r["est_4k"])
         self.assertIn("unos 4 min", self.r["est_4k"])            # 100 s × 2,5
         self.assertIn("unos 1 min", self.r["est_1080"])          # 100 s × 0,8 = 80 s
-        self.assertIn("4K tarda unas 3-4 veces más que 1080p", self.r["est_generica"])
+        self.assertIn("4K tarda el doble o más que 1080p", self.r["est_generica"])
         self.assertIn("0:27,5", self.r["estimacion_tramo"])
         self.assertGreaterEqual(self.r["pidio_tiempos"], 1)
 

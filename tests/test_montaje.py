@@ -759,6 +759,26 @@ class TestMontaje(unittest.TestCase):
             with self.assertRaises(ValueError):
                 montaje.final(self.d, confirmado=True, salida_dir=salida_dir, bits=malo)
 
+    @unittest.skipUnless(render.grafica_de_salida(2160), "aquí no hay gráfica que codifique")
+    def test_final_en_4k_con_la_grafica(self):
+        """Lo codificado en la gráfica se junta sin recodificar y se descodifica sin errores: un tramo que pasa de un clip a una foto, y las tarjetas, que
+        llevan la misma cabecera (el montaje entero en 4K tardaría minutos)."""
+        carpeta = os.path.join(self.d, "previas", "segmentos")
+        estaban = set(os.listdir(carpeta)) if os.path.isdir(carpeta) else set()
+        self.addCleanup(lambda: [os.unlink(os.path.join(carpeta, x)) for x in set(os.listdir(carpeta)) - estaban])
+        salida_dir = tempfile.mkdtemp(dir=self.tmp, prefix="Montajes-4k ")
+        fotos = sum(n for s, n, _ in montaje.frames_linea(self.d) if s != "fotos") / render.FPS
+        ruta = montaje.final(self.d, confirmado=True, salida_dir=salida_dir, perfil="4k", extras=[], alcance={"tipo": "tramo", "desde": fotos - 0.52, "hasta": fotos + 0.48})["rutas"]["final"]
+        self.assertEqual(tam_video(ruta), (3840, 2160))
+        hueco = montaje._hueco_f(proyecto.cargar(self.d)) / render.FPS
+        self.assertAlmostEqual(dur_video(ruta), 1 + hueco, delta=1e-6)
+        lee = subprocess.run(["ffmpeg", "-v", "error", "-i", ruta, "-map", "0:v", "-f", "null", "-"], capture_output=True, text=True)
+        self.assertEqual((lee.returncode, lee.stderr), (0, ""))
+        tarjeta = os.path.join(salida_dir, "tarjeta.mp4")
+        montaje._tarjeta("Hola", 25, 0, tarjeta, 2160, salida_dir, 0, "tarjeta")
+        self.assertEqual(render.firma_flujos(tarjeta), render.firma_flujos(ruta))
+        self.assertAlmostEqual(dur_video(tarjeta), 1, delta=1e-6)
+
     def test_final_en_vertical(self):
         """Todo el camino (tomas, fotos, tarjetas, unión y extras) a lo alto, sin tocar la caché de la horizontal."""
         carpeta = os.path.join(self.d, "previas", "segmentos")
@@ -1933,7 +1953,7 @@ class TestFinalPerfil(unittest.TestCase):
     def test_tramo_dura_lo_pedido(self):
         r = self.final(alcance={"tipo": "tramo", "desde": 5, "hasta": 15})
         a = self._ffmpeg_recorte()
-        self.assertEqual(a[a.index("-ss") + 1], "5.000")
+        self.assertEqual(a[a.index("-ss") + 1], "4.980")                 # medio fotograma antes de los 5 s
         self.assertEqual(a[a.index("-t") + 1], "10.000")
         self.assertLess(a.index("-ss"), a.index("-i"))          # salta directo; ffmpeg descarta hasta el fotograma justo
         self.assertIn("afade=t=in:st=0:d=0.3,afade=t=out:st=9.700:d=0.3", a[a.index("-af") + 1])
@@ -1947,7 +1967,7 @@ class TestFinalPerfil(unittest.TestCase):
         r = self.final(alcance={"tipo": "tramo", "desde": 6, "hasta": 16})
         self.assertIn(("render", ["a", "b"], [(150, 200), (0, 200)]), self.renders)
         a = self._ffmpeg_recorte()
-        self.assertEqual(a[a.index("-ss") + 1], "6.000")                 # a empieza en 0: 150 f dentro de a
+        self.assertEqual(a[a.index("-ss") + 1], "5.980")                 # a empieza en 0: 150 f dentro de a (y medio de margen)
         self.assertEqual(a[a.index("-t") + 1], "10.480")                 # la Línea (10 s) más el hueco de 12 f
         self.assertAlmostEqual(r["dur_s"], 10.48)
         r2 = self.final(alcance={"tipo": "tramo", "desde": 10, "hasta": 15})
