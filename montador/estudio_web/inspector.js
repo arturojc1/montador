@@ -281,9 +281,6 @@ function textoNivel(db) { return `${String(db).replace("-", "−")} dB`; }
 function textoPorcentaje(p) { return `${String(Math.round(p * 10) / 10).replace(".", ",")} %`; }
 function textoFundidoImagen(s) { return s > 0 ? `${textoSegundos(s)} s` : "Sin fundido"; }
 
-/** Lo que suena de un clip: `voz` manda sobre el ambiente (como el motor). */
-function insSonidoDe(x) { const t = x.toma; return t.voz ? "voz" : t.sonido === "ambiente" ? "ambiente" : "mudo"; }
-
 /** El valor común de `f(x)` en todos los elegidos, o undefined si difieren. */
 function insComun(xs, f) { const v = f(xs[0]); return xs.every(x => f(x) === v) ? v : undefined; }
 
@@ -359,7 +356,7 @@ function insEfectos(xs, refs) {
   // la apertura suena siempre entera: no lleva «Sonido del clip»; si va elegida con otros, lo dice el globo
   const sonoros = clips.filter(x => x.toma.ancla !== "apertura");
   if (sonoros.length) {
-    const comun = insComun(sonoros, insSonidoDe);
+    const comun = insComun(sonoros, sonidoDe);
     const sel = insSelectComun(INS_SONIDOS, comun, modo => insAplicarSelect(
       insCuerpos(sonoros, r => ({ accion: "sonido", refs: r, modo })), refs));
     sel.title = "Qué se oye del clip: nada, el sonido de fondo bajo la música o la voz de siempre"

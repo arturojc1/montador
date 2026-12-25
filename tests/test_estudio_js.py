@@ -800,7 +800,7 @@ const sel = () => run(`[...L.seleccion].sort()`);
   res.deshacer_no = llamadas;
   respuestaConfirm = () => true;
 
-  // la selección se limpia al llegar un fin con ediciones y tras un deshacer correcto
+  // al llegar un fin con ediciones y tras un deshacer correcto, lo elegido que ya no está se olvida
   items(); run(`seleccionar("d1#0")`);
   respuestas = { claude_deshacer: { lote: "L3", ficheros: [] } };
   await run(`deshacerUltimo()`); await pausa();
@@ -1953,6 +1953,11 @@ const sel = () => run(`[...L.seleccion].sort()`);
   res.ctrl_z = fetches.filter(f => f.ruta.includes("deshacer")).length;
   fetches.length = 0; z(new HTMLElement(true)); await pausa();
   res.ctrl_z_campo = fetches.filter(f => f.ruta.includes("deshacer")).length;
+  // …y se queda donde estaba, con lo elegido, aunque el segmento de las otras pestañas sea otro
+  run(`globalThis.__idas = []; buscarLinea = t => { __idas.push(t); }; st.seg.todos = "d2"; L.t = 5; L.seleccion = new Set(["d1#1"])`);
+  await run(`deshacerUltimo()`); await pausa();
+  res.deshacer_sitio = { idas: run(`__idas`), sel: sel() };
+  run(`buscarLinea = () => {}; st.seg.todos = null`);
   console.log(JSON.stringify(res));
 })().catch(e => { console.error(e && e.stack || e); process.exit(1); });
 """
@@ -2061,6 +2066,9 @@ class TestEdicionLinea(unittest.TestCase):
     def test_ctrl_z_deshace_salvo_en_campo(self):
         r = self.r
         self.assertEqual((r["boton"], r["ctrl_z"], r["ctrl_z_campo"]), (1, 1, 0))
+
+    def test_deshacer_no_mueve_el_cabezal(self):
+        self.assertEqual(self.r["deshacer_sitio"], {"idas": [5], "sel": ["d1#1"]})
 
     def test_seleccion_sigue_ref_nueva_tras_recarga(self):
         self.assertEqual(self.r["izq_sel"], ["d1#0"])
@@ -7806,7 +7814,7 @@ const foto = () => ({
   asas: [E_("asa-entrada").style.left, E_("asa-salida").style.left],
   trozos: E_("trozo").children.length, anadir: E_("anadir").textContent, inspector: els["#inspector"].hidden,
   estados: ["elegido", "descartado", "propuesto"].map(e => [e, E_("estado-" + e).classList.contains("activo"), E_("estado-" + e).disabled]),
-  voz: [E_("voz").checked, E_("voz").disabled], tras: [E_("tras").value, E_("tras").disabled], comentario: [E_("comentario").value, E_("comentario").disabled],
+  voz: [E_("voz").value, E_("voz").disabled], tras: [E_("tras").value, E_("tras").disabled], comentario: [E_("comentario").value, E_("comentario").disabled],
   aria: [E_("asa-entrada").attrs, E_("asa-salida").attrs, ["elegido", "descartado", "propuesto"].map(e => (E_("estado-" + e).attrs || {})["aria-pressed"])],
 });
 const res = {};
@@ -7827,7 +7835,7 @@ const res = {};
   fetches.length = 0;
   E_("estado-elegido").oy.click(); res.estado_igual = editar().length;                        // ya lo está: nada
   E_("estado-descartado").oy.click(); await pausa(); res.estado = editar(); res.recargas_estado = recargas();
-  fetches.length = 0; E_("voz").checked = false; E_("voz").oy.change(); await pausa(); res.voz = editar();
+  fetches.length = 0; E_("voz").value = "ambiente"; E_("voz").oy.change(); await pausa(); res.voz = editar();
   fetches.length = 0; E_("comentario").value = "hola"; E_("comentario").oy.change(); await pausa(); res.comentario = editar();
   fetches.length = 0; E_("comentario").value = "nota "; E_("comentario").oy.change(); await pausa(); res.comentario_igual = editar();   // el mismo texto (sin contar espacios): nada
   fetches.length = 0; E_("tras").value = B; E_("tras").oy.change(); await pausa(); res.tras_clip = editar();
@@ -7951,7 +7959,7 @@ const res = {};
   E_("asa-salida").oy.pointerdown(ev(5)); for (let k = 1; k <= 10; k++) moverA(5 + k * 4); fotograma(); await soltarEn(45);   // 0,15 s por px
   res.f_asa = { editar: editar().length, tiempos: foto().tiempos };                     // el borrador cambia en memoria; el motor no se entera
   await arrastrar("entrada", 0, 10); res.f_entrada = foto().tiempos;
-  E_("voz").checked = true; E_("voz").oy.change();
+  E_("voz").value = "voz"; E_("voz").oy.change();
   E_("tras").value = "inicio"; E_("tras").oy.change();
   res.f_tras_opciones = E_("tras").children.map(o => o.value);
   fetches.length = 0; datosMaterial = material(); datosMaterial.d1[3].rangos = [R("d1/F.mp4@1.5", 1.5, 10.05, "elegido")];
@@ -8022,7 +8030,7 @@ class TestCajonFragmento(unittest.TestCase):
         self.assertEqual((a["trozos"], a["anadir"], a["inspector"]), (1, "Quitar del montaje", True))      # sus fragmentos ocupan el sitio del inspector
         self.assertFalse(r["sin_ficha"]["inspector"])
         self.assertEqual(a["estados"], [["elegido", True, False], ["descartado", False, False], ["propuesto", False, False]])
-        self.assertEqual((a["voz"], a["comentario"], a["tras"]), ([True, False], ["nota", False], ["", False]))   # los datos del clip en la Línea
+        self.assertEqual((a["voz"], a["comentario"], a["tras"]), (["voz", False], ["nota", False], ["", False]))   # los datos del clip en la Línea
 
     def test_orden_con_los_textos_de_escenas(self):
         r = self.r
@@ -8034,7 +8042,7 @@ class TestCajonFragmento(unittest.TestCase):
         r = self.r
         self.assertEqual(r["estado_igual"], 0)
         self.assertEqual(r["estado"], [{"accion": "estado", "refs": [REF_A], "estado": "descartado"}])
-        self.assertEqual(r["voz"], [{"accion": "voz", "refs": [REF_A], "on": False}])
+        self.assertEqual(r["voz"], [{"accion": "sonido", "refs": [REF_A], "modo": "ambiente"}])
         self.assertEqual(r["comentario"], [{"accion": "comentario", "refs": [REF_A], "texto": "hola"}])
         self.assertEqual(r["comentario_igual"], [])
         self.assertEqual(r["tras_clip"], [{"accion": "mover", "refs": [REF_A], "tras": "d1/B.mp4@20.0"}])
@@ -8155,7 +8163,7 @@ class TestCajonFragmento(unittest.TestCase):
     def test_un_trozo_no_elegido_no_ensena_datos_que_no_tiene(self):
         c = self.r["c_propuesto"]
         self.assertEqual(c["estados"], [["elegido", False, False], ["descartado", False, False], ["propuesto", True, False]])
-        self.assertEqual((c["voz"], c["tras"], c["comentario"]), ([False, True], ["", True], ["", True]))   # desactivados, no inventados
+        self.assertEqual((c["voz"], c["tras"], c["comentario"]), (["mudo", True], ["", True], ["", True]))   # desactivados, no inventados
 
     def test_sin_trozos_define_un_rango_y_lo_anade(self):
         r = self.r

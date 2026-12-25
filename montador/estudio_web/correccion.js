@@ -71,8 +71,23 @@ function corLanzar() {
   COR.timer = setTimeout(corSiguiente, COR.ESPERA_COPIA_MS);
 }
 
+/** Las copias sin sonido que aún no se han pedido, de los clips que van mudos. */
+function corFaltanMudas() {
+  return [...new Set(L.items.filter(x => x.tipo === "video" && x.toma.proxy && !suenaToma(x.toma)).map(x => medioDe(x.toma).base))].filter(r => !(r in MUDAS));
+}
+
+async function corPedirMudas(rutas) {
+  COR.volando = true;
+  let r;
+  try { r = await pedirSeguro("POST", "/api/mudas", { rutas }); } finally { COR.volando = false; }
+  const hechas = (r.status === 200 && r.d.mudas) || {};
+  for (const x of rutas) MUDAS[x] = hechas[x] || null;           // sin ella se reproduce la de siempre, callada
+}
+
 async function corSiguiente() {
   if (COR.volando || L.jugando || APP.cerrada) return;
+  const mudas = corFaltanMudas();
+  if (mudas.length) { await corPedirMudas(mudas); if (!L.jugando) pintarLinea(); return corSiguiente(); }
   const faltan = corFaltan();
   if (!CAL.generando) textoCalidad(faltan.length ? `Preparando ${faltan.length}…` : "", false, "Correcciones que faltan por preparar para reproducirlas");
   if (!faltan.length) return;
@@ -81,6 +96,7 @@ async function corSiguiente() {
   let r;
   try { r = await pedirSeguro("POST", "/api/corregir", p); } finally { COR.volando = false; }
   if (r.status === 200) {
+    delete MUDAS[r.d.ruta];               // recién hecha: la muda que tuviera ya no vale
     // la línea puede haberse recargado mientras tanto: se le pone a quien siga pidiendo exactamente esta copia
     for (const x of L.items) {
       const q = corPeticion(x);
@@ -375,7 +391,7 @@ function corRango(campo, xs, refs, clave, etiqueta, { min, max, paso, texto = te
 function corSecciones(xs, refs) {
   const res = [insSeccion("color", "Color", corPanelColor(xs, refs))], clips = xs.filter(x => x.tipo !== "foto");
   if (clips.length) res.push(insSubseccion("optica", "Estabilizar y objetivo", corPanelOptica(clips, clips.map(refDe))));
-  const suenan = xs.filter(x => x.tipo !== "foto" && (x.toma.ancla === "apertura" || insSonidoDe(x) !== "mudo"));
+  const suenan = xs.filter(x => x.tipo !== "foto" && (x.toma.ancla === "apertura" || sonidoDe(x) !== "mudo"));
   if (suenan.length) res.push(insSubseccion("audio", "Mejorar el sonido", corPanelSonido(suenan, refs)));
   return res;
 }

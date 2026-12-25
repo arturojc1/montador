@@ -589,6 +589,11 @@ def con_montaje(c, m, foto=False):
     return {**c, **{k: max(m[k], c.get(k) or 0) for k in ("vineta", "grano") if k in m}, **({"montaje": dentro} if dentro else {})}
 
 
+def tinte(m):
+    """Lo del color del montaje `m` que le toca también a lo que va en un recuadro: el tono. La viñeta y el grano son del cuadro entero."""
+    return solo_lut(del_montaje(m))
+
+
 def _luts_en(carpeta):
     try:
         return {f[:-5] for f in os.listdir(carpeta) if f.endswith(".cube") and nombre_lut_valido(f[:-5])}

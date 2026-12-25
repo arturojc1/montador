@@ -10,7 +10,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_correcciones as tc  # noqa: E402
 import test_encadenado as tenc  # noqa: E402
-from montador import corregidos, edicion, encadenado, montaje, recuadro, render  # noqa: E402
+from montador import color, corregidos, edicion, encadenado, montaje, recuadro, render  # noqa: E402
 from montador.edicion import ErrorEdicion  # noqa: E402
 
 A, B = tc.A, tc.B
@@ -167,6 +167,18 @@ class LoQueSeVe(tc.Base):
         r = {"archivo": "B.MP4", "forma": "circulo", "posicion": "centro", "tam": 50, "borde": False, "desde_s": 0.6, "dura_s": 1.0}
         toma = {"entrada_s": 8, "salida_s": 12, "velocidad": 2, "rampa": {"forma": "frena"}, "recuadro": r}
         self.comparar(toma, [(10, 0.5, 0.5, MARRON), (28, 0.5, 0.5, AZUL), (28, 0.5 - 0.5 * 9 / 32 + 0.01, 0.27, MARRON), (45, 0.5, 0.5, MARRON)])
+
+    def test_lleva_el_color_del_montaje(self):
+        """El color de todo el montaje cae también en el recuadro: igual en la copia y en lo que se exporta."""
+        self.proxies()
+        edicion.color_montaje(self.d, {"saturacion": -100, "vineta": 100})
+        gris = lambda c: (round(0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]),) * 3
+        tinte = color.tinte(corregidos.color_montaje(self.d))
+        self.assertNotIn("vineta", tinte)
+        x, y, w, h = recuadro.sitio({"posicion": "centro"}, 16 / 9)
+        self.comparar({"recuadro": {"archivo": "B.MP4", "posicion": "centro", "tinte": tinte}}, [(20, x + w / 2, y + h / 2, gris(AZUL))])
+        # y al exportar lo pone montaje.py
+        self.assertIn('"tinte": color.con_lut', open(montaje.__file__, encoding="utf-8").read())
 
     def test_foto_girada(self):
         self.proxies()

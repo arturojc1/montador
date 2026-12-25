@@ -21,6 +21,7 @@ Uso: tools/banco/ejecutar.sh PROYECTO_BANCO --si [opciones]
   --solo N0,N5     solo esos niveles
   --calidad ligera calidad de la vista previa (por defecto normal)
   --max S          mide como mucho S segundos por nivel (para probar el ejecutor sin esperar 60 s por nivel)
+  --mas k=v        otro parámetro para la página, para comparar (p. ej. pintar=0: la Línea se repinta en todos los fotogramas de la pantalla)
   --timeout S      tiempo máximo de cada pasada (por defecto 1500 s)
   --salida F.md    dónde escribir el informe (por defecto docs/investigacion/AAAA-MM-DD-banco-de-fluidez.md)
   --sin-informe    no escribe el informe
@@ -31,7 +32,7 @@ app/src-tauri/target/release/montador-app o .../debug/montador-app. MONTADOR_PYT
 FIN
 }
 
-BANCO=""; SI=0; LIMITADA=1; ILIMITADA=1; CPU=200; SOLO=""; CALIDAD=""; MAX=""; TIMEOUT=1500; SALIDA=""; INFORME=1; WEB=0
+BANCO=""; SI=0; LIMITADA=1; ILIMITADA=1; CPU=200; SOLO=""; CALIDAD=""; MAX=""; MAS=""; TIMEOUT=1500; SALIDA=""; INFORME=1; WEB=0
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) uso; exit 0 ;;
@@ -42,6 +43,7 @@ while [ $# -gt 0 ]; do
     --solo) SOLO="${2:?falta el valor de --solo}"; shift ;;
     --calidad) CALIDAD="${2:?falta el valor de --calidad}"; shift ;;
     --max) MAX="${2:?falta el valor de --max}"; shift ;;
+    --mas) MAS="&${2:?falta el valor de --mas}"; shift ;;
     --timeout) TIMEOUT="${2:?falta el valor de --timeout}"; shift ;;
     --salida) SALIDA="${2:?falta el valor de --salida}"; shift ;;
     --sin-informe) INFORME=0 ;;
@@ -106,6 +108,7 @@ pasada() {   # pasada ETIQUETA CPU(0 = sin límite)
   [ -z "$SOLO" ] || params+="&solo=$SOLO"
   [ -z "$CALIDAD" ] || params+="&calidad=$CALIDAD"
   [ -z "$MAX" ] || params+="&max=$MAX"
+  params+="$MAS"
   fin="$RES/$corrida-fin.json"
   if [ "$cpu" = 0 ]; then limite="sin límite"; else limite="CPUQuota=${cpu}%"; fi
   echo "== Pasada «$etq» ($limite), corrida $corrida"

@@ -66,7 +66,7 @@ async function revAplicar(archivos, revelado) {
   const suyos = x => x.tipo === "video" && archivos.includes(x.toma.archivo);
   for (const v of videosLinea()) if (L.items.some(x => x.clave === L.cargado.get(v) && suyos(x))) L.cargado.delete(v);
   COR.foto = null;
-  if (st.pestana === "linea") await cargarLinea(st.seg.todos, st.seqNav);
+  if (st.pestana === "linea") await cargarLinea(null, st.seqNav);
   pintarInspector();
   if (fallos.length) estadoLinea(fallos.join(" · "), true);
 }

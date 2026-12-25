@@ -164,7 +164,7 @@ La lista de trozos de vídeo del segmento. Cada trozo tiene una barra para elegi
 - **+ Trozo:** para meter un vídeo del segmento que no estaba en la propuesta.
 - **El contador** de arriba suma lo elegido y lo compara con el tramo de música: «Faltan X s» (hay que elegir más),
   «Sobran X s» (se recortarán los trozos más largos, o hay que quitar alguno) o «Cuadra con el tramo». Los trozos se
-  ajustan solos a compases enteros.
+  ajustan solos a compases enteros. El botón **↔** de al lado hace que sea la música la que se alargue o se acorte hasta lo elegido.
 
 ### Frases
 Las frases dichas en los vídeos. Puedes escucharlas, **elegirlas** o **descartarlas**, ajustar
@@ -175,7 +175,7 @@ Escenas. En el montaje, la música baja mientras suena la frase para que se enti
 Para los segmentos de fotos. Arriba están las **elegidas**, en orden (arrástralas o usa sus
 flechas para cambiarlo; los demás botones la giran, la ponen de cierre o la quitan); abajo, las demás (un clic las añade). La foto **«de cierre»** va siempre la última y se queda en pantalla unos 12 s.
 Puedes cambiar cuántos compases dura cada foto. El contador dice si **caben** en el tramo de música o cuántas
-**sobran** (las que no caben se marcan).
+**sobran** (las que no caben se marcan); el botón **↔** ajusta la música a las fotos.
 
 ### Música
 Eliges la canción del segmento y, **arrastrando** sobre el dibujo de la canción, el tramo que suena (se ajusta solo
@@ -201,7 +201,7 @@ Un clic en una ficha pone el vídeo en el visor, con una **barra debajo** que lo
   al soltar; Esc cancela.
 - **«Añadir al montaje»** lo mete en la Línea.
 - A la izquierda, el inspector lista los **fragmentos** de ese vídeo. Elige uno para cambiarle el estado (*Elegido*, *Propuesto* o
-  *Descartado*), **Con voz**, su **Sitio** (en su hora o detrás de otro) y una **Nota**. El **+** marca otro trozo del mismo vídeo.
+  *Descartado*), su **Sonido** (*Mudo*, *Ambiente* o *Voz*), su **Sitio** (en su hora o detrás de otro) y una **Nota**. El **+** marca otro trozo del mismo vídeo.
 - La **×** vuelve a la línea de tiempo.
 
 También se puede arrastrar:
@@ -283,7 +283,7 @@ ponerlo **Marcha atrás** o de **Ida y vuelta**; el sonido ambiente sigue hacia 
 ### Imagen dentro de imagen
 En **Imagen dentro de imagen** (solo en los clips) eliges otro vídeo o una foto del proyecto y sale en pequeño encima: su sitio, su
 tamaño, su forma, el borde blanco, desde qué segundo se enseña y cuánto rato se ve. Va sin sonido y sin las correcciones de color del
-clip. Al reproducir se ve cuando la copia está lista; si el clip lleva zoom, el recuadro crece con él.
+clip; el color de todo el montaje sí le llega. Al reproducir se ve cuando la copia está lista; si el clip lleva zoom, el recuadro crece con él.
 
 ### Encuadre
 En **Encuadre** eliges qué parte de la imagen se ve: **Ampliar** (hasta 4 veces), moverla en **Horizontal** y **Vertical**, y **Enderezar** el

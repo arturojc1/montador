@@ -1,11 +1,16 @@
-"""Proxies ligeros (426×240) para previsualizar en equipos lentos: .cache/proxies-240/<mismo nombre que el normal>.mp4."""
+"""Proxies ligeros (426×240) para previsualizar en equipos lentos: .cache/proxies-240/<mismo nombre que el normal>.mp4. Y las copias
+mudas (<nombre>.mudo.mp4, junto a la suya) de lo que se reproduce: la misma imagen, sin la pista de sonido. Casi todos los clips van mudos
+bajo la música, y descodificar y sincronizar un sonido que no se oye le cuesta a WebKit un tercio de lo que gasta reproduciendo."""
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 
 from . import catalogo, elecciones
 
 LIGERO_W, LIGERO_H = 426, 240
 CARPETA = os.path.join(".cache", "proxies-240")
+MUDO = ".mudo.mp4"
+CON_MUDA = re.compile(r"(proxies|\.cache/(proxies-240|corregidos))/[^/\\]+(?<!\.mudo)\.mp4")
 
 
 def dimensiones(e):
@@ -75,3 +80,23 @@ def ligeros(d, progreso=None):
         except RuntimeError as err:
             fallos.append(f"{e.get('archivo') or e['id']}: {err}")
     return {"hechos": hechos, "saltados": saltados, "fallos": fallos}
+
+
+def muda(d, rel):
+    """La ruta relativa de la copia sin sonido de `rel` (un proxy o una copia corregida), hecha si falta: es el mismo vídeo, sin
+    recodificar. None si `rel` no está o no se pudo hacer."""
+    if not isinstance(rel, str) or not CON_MUDA.fullmatch(rel) or not os.path.isfile(os.path.join(d, rel)):
+        return None
+    destino = rel.removesuffix(".mp4") + MUDO
+    if not catalogo._al_dia(os.path.join(d, destino), [os.path.join(d, rel)]):
+        try:
+            catalogo._ffmpeg_a(os.path.join(d, destino), ["-i", os.path.join(d, rel), "-map", "0:v:0", "-c", "copy", "-movflags", "+faststart", "-map_metadata", "-1"])
+        except (RuntimeError, OSError):
+            return None
+    return destino
+
+
+def mudas(d, rutas):
+    """{ruta: su copia sin sonido, o None}."""
+    with ThreadPoolExecutor(2) as ex:
+        return dict(zip(rutas, ex.map(lambda r: muda(d, r), rutas)))

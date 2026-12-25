@@ -115,12 +115,12 @@ def _pam(img):
     return ruta
 
 
-def poner(base, salida, k, r, ruta, aspecto, marco, tramo, borrar, fps=25, zoom=1.0, foto=None, recorte="", revela=()):
+def poner(base, salida, k, r, ruta, aspecto, marco, tramo, borrar, fps=25, zoom=1.0, foto=None, recorte="", revela=(), tinte=()):
     """(argumentos de entrada, grafo) que ponen el recuadro `r` sobre [base] (a `fps`) y dejan el resultado en [salida], sin más filtros
     detrás. Usa las entradas de `k` a `k + 2`.
 
     ruta, aspecto: lo que se enseña y su ancho/alto; foto: None si es un vídeo, o los filtros que la enderezan («» si ya lo está);
-    recorte: el que le quita las bandas a un proxy; revela: los filtros que lo pasan a color normal. marco: (x, y, ancho, alto) en px del cuadro que se verá dentro de [base].
+    recorte: el que le quita las bandas a un proxy; revela: los filtros que lo pasan a color normal; tinte: los del color de todo el montaje, ya en yuv. marco: (x, y, ancho, alto) en px del cuadro que se verá dentro de [base].
     tramo: (cuándo empieza la toma en [base], lo que dura, lo que da el vídeo). borrar: donde se apunta el fichero temporal del borde."""
     ini, largo, queda = tramo
     a, b = ventana(r, largo, queda)
@@ -158,7 +158,7 @@ def poner(base, salida, k, r, ruta, aspecto, marco, tramo, borrar, fps=25, zoom=
     elif t0:
         final.append(f"setpts=PTS+{t0:.3f}/TB")
     return entrada, (
-        f"[{k}:v]{imagen},setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=2,trim=end_frame={n}[rec_i];"
+        f"[{k}:v]{imagen},setsar=1,format=yuv420p{''.join(',' + x for x in tinte)},tpad=stop_mode=clone:stop_duration=2,trim=end_frame={n}[rec_i];"
         f"[{k + 2}:v]format=yuva420p[rec_b];[rec_i][rec_b]overlay=eof_action=repeat,format=yuva420p[rec_o];"
         f"[{k + 1}:v]format=rgba,extractplanes=r[rec_m];[rec_o][rec_m]alphamerge{''.join(',' + f for f in final)}[rec_f];"
         f"[{base}][rec_f]overlay=x={x}:y={y}:eof_action=pass,format=yuv420p[{salida}]")

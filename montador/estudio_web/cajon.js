@@ -698,12 +698,12 @@ function estadoFragmento() {
   return { v, rs, r, dur, min: minimoFragmento(dur), entrada: r ? r.entrada_s : f.borrador.entrada_s, salida: r ? r.salida_s : f.borrador.salida_s };
 }
 
-/** Voz, orden y comentario del trozo: los de su clip en la Línea si está elegido (el material solo trae el rango y el estado). */
+/** Sonido, orden y comentario del trozo: los de su clip en la Línea si está elegido (el material solo trae el rango y el estado). */
 function datosDelTrozo(r) {
   const x = L.items.find(i => i.tipo === "video" && i.seg.id === CJ.sid && refDe(i) === r.ref);
-  if (x) return { conocido: true, voz: !!x.toma.voz, tras: x.toma.tras == null ? null : x.toma.tras, comentario: x.toma.comentario || "" };
-  if ("voz" in r) return { conocido: true, voz: !!r.voz, tras: r.tras == null ? null : r.tras, comentario: r.comentario || "" };
-  return { conocido: false, voz: false, tras: null, comentario: "" };
+  if (x) return { conocido: true, sonido: sonidoDe(x), tras: x.toma.tras == null ? null : x.toma.tras, comentario: x.toma.comentario || "" };
+  if ("voz" in r) return { conocido: true, sonido: sonidoDe({ toma: r }), tras: r.tras == null ? null : r.tras, comentario: r.comentario || "" };
+  return { conocido: false, sonido: "mudo", tras: null, comentario: "" };
 }
 
 function abrirFragmento(v) {
@@ -855,9 +855,10 @@ function pintarFragmento() {
     b.title = r ? FRAG_AYUDAS[est] : "Añádelo antes al montaje";
   }
   const voz = $("#frag-voz"), com = $("#frag-comentario");
-  voz.checked = r ? datos.voz : f.borrador.voz;
+  voz.value = r ? datos.sonido : f.borrador.voz ? "voz" : "mudo";
   voz.disabled = r ? !datos.conocido : !dur;
-  voz.title = r && !datos.conocido ? FRAG_SIN_DATOS : "El fragmento lleva su voz (cuenta para las frases)";
+  if (voz.options) voz.options[1].disabled = !r;          // el ambiente es de lo que ya está en el montaje
+  voz.title = r && !datos.conocido ? FRAG_SIN_DATOS : "Qué se oye del fragmento: nada, lo de alrededor bajo la música, o su voz (cuenta para las frases)";
   com.value = r ? datos.comentario : "";
   com.disabled = !r || !datos.conocido;
   com.title = !r ? "Disponible cuando el fragmento esté en el montaje" : !datos.conocido ? FRAG_SIN_DATOS : "Nota sobre este fragmento (no cambia el montaje)";
@@ -906,9 +907,9 @@ function cambiarEstadoFragmento(estado) {
 function cambiarVozFragmento() {
   const e = estadoFragmento();
   if (!e) return false;
-  const on = $("#frag-voz").checked === true;
-  if (!e.r) { CJ.frag.borrador.voz = on; return false; }
-  return editarFragmento({ accion: "voz", refs: [e.r.ref], on });
+  const modo = $("#frag-voz").value;
+  if (!e.r) { CJ.frag.borrador.voz = modo === "voz"; return false; }
+  return editarFragmento({ accion: "sonido", refs: [e.r.ref], modo });
 }
 
 function cambiarTrasFragmento() {

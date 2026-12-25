@@ -125,7 +125,7 @@ function rutaAOp(metodo, ruta, cuerpo) {
     if (post && area === "editar") return { op: "editar", args: c };
     if (post && area === "deshacer") return { op: "deshacer", args: c };
     if (post && area === "rehacer") return { op: "rehacer", args: c };
-    if (post && ["fotograma", "fotograma_guardar", "corregir", "lut", "lut_anadir", "aspecto_guardar", "aspecto_quitar", "revelado", "revelar", "seguir", "titulo", "grabar", "narracion_anadir", "version"].includes(area)) return { op: area, args: c };
+    if (post && ["fotograma", "fotograma_guardar", "corregir", "mudas", "lut", "lut_anadir", "aspecto_guardar", "aspecto_quitar", "revelado", "revelar", "seguir", "titulo", "grabar", "narracion_anadir", "version"].includes(area)) return { op: area, args: c };
     if (get && area === "picos") {
       const audio = new URLSearchParams(consulta).get("audio");
       return audio == null ? null : { op: "picos", args: { audio } };
@@ -443,12 +443,25 @@ async function cargarProyecto() {
   return true;
 }
 
+/** Pregunta `texto` en un cuadro de la app, con `si` en el botón de seguir. -> true si se acepta (Escape es que no). */
+function consultar(texto, si) {
+  const d = $("#consulta");
+  if (!d || typeof d.showModal !== "function" || d.open) return Promise.resolve(confirm(texto));
+  $("#consulta-texto").textContent = texto; $("#consulta-si").textContent = si;
+  d.returnValue = "";
+  d.onkeydown = ev => ev.stopPropagation();        // los atajos de la página, no mientras pregunta
+  return new Promise(ok => {
+    d.addEventListener("close", () => ok(d.returnValue === "si"), { once: true });
+    d.showModal();
+  });
+}
+
 /** ¿Se puede dejar la pestaña actual (o su segmento)? Primero acaba de guardar; solo si un guardado fue rechazado
  * y el cambio sigue en pantalla, lo pregunta. */
 async function puedeDejar(que) {
   if (st.pestana) await vaciarGuardados(st.pestana);
   if (!st.pestana || !sucia(st.pestana)) return true;
-  return confirm(`Hay cambios sin guardar en ${NOMBRE_PESTANA[st.pestana]}. ¿${que} y perderlos?`);
+  return consultar(`Hay cambios sin guardar en ${NOMBRE_PESTANA[st.pestana]}. ¿${que} y perderlos?`, que);
 }
 
 /** Olvida los cambios sin guardar de la pestaña `p` (al dejarla: se recarga del servidor al volver). */
@@ -642,7 +655,7 @@ async function cargarEscenas(sid, nav) {
   const seq = ++E.seqCarga;
   if (sid === null) {
     E.sid = null; E.datos = null; E.trozos = []; E.sucio = false;
-    $("#esc-info").textContent = ""; $("#suma").textContent = "—"; $("#balance").textContent = "";
+    $("#esc-info").textContent = ""; $("#suma").textContent = "—"; $("#balance").textContent = ""; $("#esc-ajustar").hidden = true;
     vacioPanel($("#lista"), "No hay segmentos de clips.");
     return;
   }
@@ -652,7 +665,7 @@ async function cargarEscenas(sid, nav) {
   if (status !== 200) {
     E.sid = null; E.datos = null; E.trozos = [];
     mensajesEscenas([`No se pudo cargar el segmento «${sid}»:`].concat(errores(d, status)), []);
-    $("#esc-info").textContent = ""; $("#suma").textContent = "—"; $("#balance").textContent = "";
+    $("#esc-info").textContent = ""; $("#suma").textContent = "—"; $("#balance").textContent = ""; $("#esc-ajustar").hidden = true;
     vacioPanel($("#lista"), "No se puede mostrar este segmento.");
     return;
   }
@@ -686,6 +699,9 @@ function pintarListaEscenas() {
   });
   aplicarFiltro();
 }
+
+/** Lo que suena de un clip: `voz` manda sobre el ambiente (como el motor). */
+function sonidoDe(x) { const t = x.toma; return t.voz ? "voz" : t.sonido === "ambiente" ? "ambiente" : "mudo"; }
 
 function vocesDe(archivo) { return (E.datos.voces || []).filter(v => v.archivo === archivo); }
 /** La velocidad de un trozo o una toma (1 la normal), lo que dura en el montaje y el segundo del original que toca en el instante
@@ -995,6 +1011,7 @@ async function pedirVista() {
 function pintarContador(v) {
   const suma = $("#suma"), bal = $("#balance");
   bal.className = "balance";
+  $("#esc-ajustar").hidden = true;
   if (!hayTramo()) {
     suma.textContent = "Sin tramo de música";
     bal.textContent = "Elige el tramo en Música"; bal.classList.add("mal");
@@ -1016,6 +1033,24 @@ function pintarContador(v) {
   if (v.falta_s > 0) { bal.textContent = `Faltan ${seg(v.falta_s)}`; bal.classList.add("falta"); }
   else if (v.sobra_s > 0) { bal.textContent = `Sobran ${seg(v.sobra_s)}`; bal.classList.add("sobra"); }
   else { bal.textContent = "Cuadra"; bal.classList.add("ok"); }
+  $("#esc-ajustar").hidden = !n || !(v.falta_s > 0 || v.sobra_s > 0);
+}
+
+/** Alarga o acorta la música del segmento de Escenas o de Fotos (`p`) hasta lo que hay elegido, sin pasar por la pestaña Música. */
+async function ajustarMusicaDe(p) {
+  const foto = p === "fotos", sid = foto ? P.sid : E.sid, nav = st.seqNav, b = $(foto ? "#fot-ajustar" : "#esc-ajustar");
+  if (sid === null || b.disabled) return;
+  const decir = (mal, avisos) => { if (foto) { lista($("#fot-errores"), mal); lista($("#fot-avisos"), avisos); } else mensajesEscenas(mal, avisos); };
+  b.disabled = true;
+  try {
+    await vaciarGuardados(p);
+    const { status, d } = await pedirSeguro("POST", "/api/editar", { accion: "musica", sid, cambios: { duracion_s: "clips" } });
+    if (!vigente(nav) || sid !== (foto ? P.sid : E.sid)) return;
+    if (status !== 200) { decir(errores(d, status), []); return; }
+    await (foto ? cargarFotos : cargarEscenas)(sid, nav);
+    if ((d.avisos || []).length) decir([], d.avisos);
+    if (await cargarProyecto()) pintarSelectorSegmentos();
+  } finally { b.disabled = false; }
 }
 
 /** Indica en cada trozo elegido qué toma sale de él (la que cae dentro de su rango). */
@@ -1599,7 +1634,7 @@ async function cargarFotos(sid, nav) {
   lista($("#fot-errores"), []); lista($("#fot-avisos"), []);
   if (sid === null) {
     P.sid = null; P.datos = null; P.fotos = []; P.final = null;
-    $("#fot-info").textContent = ""; $("#fot-suma").textContent = "—"; $("#fot-balance").textContent = "";
+    $("#fot-info").textContent = ""; $("#fot-suma").textContent = "—"; $("#fot-balance").textContent = ""; $("#fot-ajustar").hidden = true;
     vacioPanel($("#fot-elegidas"), "No hay segmentos de fotos."); $("#fot-libres").textContent = "";
     return;
   }
@@ -1661,7 +1696,8 @@ function pintarInfoFotos() {
 
 function pintarContadorFotos() {
   const d = P.datos, n = P.fotos.length, suma = $("#fot-suma"), bal = $("#fot-balance");
-  bal.className = "balance";
+  bal.className = "balance"; bal.title = "";
+  $("#fot-ajustar").hidden = true;
   if (d.tramo_error) {
     suma.textContent = `${plural(n, "foto elegida", "fotos elegidas")} · sin tramo de música`;
     bal.textContent = "Elige el tramo en Música"; bal.classList.add("mal");
@@ -1678,6 +1714,8 @@ function pintarContadorFotos() {
     const durFinal = (d.compases_tramo - (n - 1) * P.cpf) * d.compas_s;
     bal.textContent = "Caben"; bal.title = `La de cierre dura unos ${seg(durFinal)}`; bal.classList.add("ok");
   }
+  // sobran fotos, o la de cierre se queda mucho más que las demás
+  $("#fot-ajustar").hidden = !n || (n <= caben && d.compases_tramo - necesarios < 2 * P.cpf);
   return caben;
 }
 
@@ -1977,6 +2015,7 @@ const L = { pila: { hay_deshacer: undefined, hay_rehacer: false }, datos: null, 
             pistas: { v1: { oculta: false }, a1: { silencio: false }, a2: { silencio: false } },   // solo la vista previa (nunca el render)
             marcas: { a: null, b: null },    // entrada y salida sobre la regla (s; siempre a < b); solo la vista previa
             bucle: false,                    // 🔁: al llegar a la marca de salida, vuelve a la de entrada (único mecanismo de bucle de la Línea)
+            pintado: 0, PINTAR_MS: 28,       // cuándo se pintó por última vez y cada cuánto, como poco, sonando (ver sobraPintar)
             tPrev: null,                     // el instante del fotograma anterior al reproducir (para detectar que se cruza la salida)
             medidor: { musica: NaN, voz: NaN },              // lo último escrito en el medidor (solo se toca el DOM al cambiar)
             efNegro: 0, veloListo: false,                    // el negro puesto en el velo del fundido y si tiene `will-change`
@@ -3095,11 +3134,19 @@ function proxyDe(tm) { return (CAL.actual === "ligera" && tm.proxy_ligero) || tm
  * `.cache/corregidos/` como `corregidos/` (no se expone `.cache`). */
 function rutaMedio(ruta) { return String(ruta).replace(/^\.cache\/(proxies-240|corregidos)\//, "$1/"); }
 
+/** Las copias sin sonido de lo que se reproduce: {ruta: la muda, o null si no se pudo hacer}. Las pide `corSiguiente`. Un clip mudo que
+ * no lleva pista de sonido le cuesta mucho menos a WebKit que uno con la pista callada. */
+const MUDAS = {};
+function suenaToma(tm) { return tm.ancla === "apertura" || !!tm.voz || tm.sonido === "ambiente"; }
+
 /** Lo que se reproduce de una toma: su copia con el color y el sonido corregidos si ya está hecha, o su proxy. La copia es
  * solo un trozo del clip: empieza en su segundo `desde` y ya va a su velocidad (`vel`: segundos del clip por cada uno suyo). `falta`: tiene correcciones y la copia aún no está. */
 function medioDe(tm) {
   const c = tm.corregido, r = c && (CAL.actual === "ligera" ? c.ligera || c.normal : c.normal || c.ligera);
-  return r ? { ruta: r, desde: c.desde_s, vel: velDe(c), falta: false } : { ruta: proxyDe(tm), desde: 0, vel: 1, falta: !!c };
+  const m = r ? { ruta: r, desde: c.desde_s, vel: velDe(c), falta: false } : { ruta: proxyDe(tm), desde: 0, vel: 1, falta: !!c };
+  m.base = m.ruta;
+  if (!suenaToma(tm)) m.ruta = MUDAS[m.ruta] || m.ruta;
+  return m;
 }
 
 /** El segundo del clip original en el que empieza el fichero que tiene `v`, y por dónde va, en segundos del clip. */
@@ -3114,9 +3161,11 @@ function ponerRitmo(v, tm) {
 }
 
 /** Si el vídeo de delante, con el clip `tm` en el segundo `t`, debe pasar a otra copia: porque la suya no llega a `t` o porque
- * hay una corrección distinta ya lista (`libre`: en pausa o en un salto, que no corta nada). Un cambio de calidad no cuenta. */
+ * hay una corrección distinta ya lista (`libre`: en pausa o en un salto, que no corta nada). O porque la suya es muda y ahora tiene
+ * que sonar. Un cambio de calidad no cuenta. */
 function copiaVieja(v, tm, t, libre) {
   const tiene = v.dataset.src || "", m = medioDe(tm), src = url(rutaMedio(m.ruta)), corregida = s => s.includes("corregidos/");
+  if (tiene.includes(".mudo.") && suenaToma(tm)) return true;
   if (tiene === src || !(corregida(tiene) || corregida(src))) return false;
   return (libre && !m.falta) || t < desdeDe(v) || t > desdeDe(v) + v.duration * (v._vel || 1) + 0.1;
 }
@@ -3290,8 +3339,18 @@ function armarCambio(c) {
   c.limpiar = () => { v.removeEventListener("timeupdate", avanzo); v.removeEventListener("playing", suena); };
 }
 
-function pintarLinea() {
-  const t = tiempoLinea();
+/** Si este repintado se puede saltar: sonando y lejos de un corte, con uno de cada dos basta (el vídeo va a 25 o 30 por segundo) y la
+ * página gasta mucho menos. En una foto, cerca del corte, con un cambio de clip a medias o tras un salto no se salta ninguno. */
+function sobraPintar(ahora, t) {
+  return L.jugando && !L.bucle && !L.forzar && !L.cambio && !L.adelanto && !L.relevo && !L.espera && !L.arranque && ahora - L.pintado < L.PINTAR_MS
+    && !!L.xDelante && L.xDelante.tipo !== "foto" && t >= L.xDelante.ini && t < L.xDelante.fin - 0.05;
+}
+
+/** `marca`: la que da requestAnimationFrame; quien la llama a mano la quiere pintada ya. */
+function pintarLinea(marca) {
+  const t = tiempoLinea(), llega = performance.now();
+  if (typeof marca === "number" && sobraPintar(llega, t)) { cancelAnimationFrame(L.raf); L.raf = requestAnimationFrame(pintarLinea); return; }
+  L.pintado = llega;
   // el bucle (único): al cruzar la marca de salida, vuelve a la de entrada con el mismo salto que cualquier otro (también si es
   // un scrub del usuario más allá de la salida: con 🔁 activo, el cabezal no pasa de la marca de salida)
   if (L.jugando && L.bucle && hayMarcas() && L.tPrev !== null && L.tPrev < L.marcas.b && t >= L.marcas.b) { L.tPrev = null; buscarLinea(L.marcas.a); return; }
@@ -3992,8 +4051,7 @@ function claudeFin(p) {
   pintarEstadoClaude();
   if (p.ediciones) refrescarPila();                        // Claude añadió lotes a la pila
   if (p.ediciones) {
-    limpiarSeleccion();                                    // las claves son posicionales
-    if (st.pestana === "linea") cargarLinea(st.seg.todos, st.seqNav);
+    if (st.pestana === "linea") cargarLinea(null, st.seqNav);      // el cabezal y lo elegido se quedan donde están
     else $("#aviso-fuera").hidden = false;                 // red de seguridad: los datos de otra pestaña pueden estar viejos
   }
 }
@@ -4074,7 +4132,7 @@ async function invertirUltimo(sentido, lote) {
       const pregunta = lote
         ? "Después de este encargo hubo más cambios en los mismos segmentos (de Claude o tuyos). Deshacerlo los quita también. ¿Seguir?"
         : `${(r.errores || []).join("\n")}\n\nSi sigues, se pisan esos cambios. ¿${rehacer ? "Rehacer" : "Deshacer"} igualmente?`;
-      if (!confirm(pregunta)) return;
+      if (!(await consultar(pregunta, rehacer ? "Rehacer" : "Deshacer"))) return;
       r = await invocar(true);
     }
     if (r && r.errores && !r.lote) { aviso(r.errores.join("\n"), true); refrescarPila(); return; }
@@ -4085,8 +4143,7 @@ async function invertirUltimo(sentido, lote) {
       try { pintarHistorialClaude(await window.__TAURI__.core.invoke("claude_historial")); }
       catch (e) { aviso(`Se ${rehacer ? "rehízo" : "deshizo"} el lote ${r && r.lote ? r.lote : ""}`.trim(), false); }
     }
-    limpiarSeleccion();                                // las claves son posicionales
-    await cargarLinea(st.seg.todos, st.seqNav);
+    await cargarLinea(null, st.seqNav);                // sin segmento: el cabezal y lo elegido se quedan donde están
     refrescarPila(r && typeof r.hay_deshacer === "boolean" ? { hay_deshacer: r.hay_deshacer, hay_rehacer: !!r.hay_rehacer } : undefined);
   } catch (e) {
     aviso(String(e), true);
@@ -4543,8 +4600,8 @@ async function marcarEstribillo(t, quitar = false) {
   if (!c || M.marcando) return;
   const que = quitar ? `¿Quitar el estribillo de «${c.cancion}»?`
     : `¿Marcar el estribillo de «${c.cancion}» en ${mmss(compasCercano(c, t))} (al compás)?`;
-  if (!confirm(`${que}\nVale para todos los segmentos que usan esta canción.`)) return;
   M.marcando = true;
+  if (!(await consultar(`${que}\nVale para todos los segmentos que usan esta canción.`, quitar ? "Quitar" : "Marcar"))) { M.marcando = false; return; }
   try {
     const conrev = conRev("musica", { cancion: c.cancion, estribillo_s: quitar ? null : redondear(t) });
     if (!conrev) { lista($("#mus-errores"), [`${SIN_REV}: no se ${quitar ? "quitó" : "marcó"} el estribillo.`]); return; }
@@ -4958,7 +5015,7 @@ async function iniciar() {
   $("#lin-rehacer").addEventListener("click", () => rehacerUltimo());
   instalarAyudaLinea();
   instalarPistas();
-  $("#lin-recargar").addEventListener("click", () => cargarLinea(st.seg.todos, st.seqNav));
+  $("#lin-recargar").addEventListener("click", () => cargarLinea(null, st.seqNav));
   const sc = $("#tl-scroll");
   sc.addEventListener("pointerdown", ev => {
     if (ev.button !== 0 || !L.total) return;
@@ -5035,6 +5092,8 @@ async function iniciar() {
   $("#mus-dura").addEventListener("change", ev => musicaAMedida(leerDuracion(ev.target.value)));
   $("#mus-dura").addEventListener("keydown", ev => { if (ev.key === "Enter") ev.target.blur(); });
   $("#mus-clips").addEventListener("click", () => musicaAMedida("clips"));
+  $("#esc-ajustar").addEventListener("click", () => ajustarMusicaDe("escenas"));
+  $("#fot-ajustar").addEventListener("click", () => ajustarMusicaDe("fotos"));
   $("#mus-entera").addEventListener("click", () => musicaAMedida(null));
   $("#mus-sin-estribillo").addEventListener("click", () => marcarEstribillo(null, true));
 

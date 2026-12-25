@@ -103,7 +103,7 @@ try {
             <button id="frag-estado-propuesto" type="button" data-estado="propuesto">Propuesto</button>
             <button id="frag-estado-descartado" type="button" data-estado="descartado">Descartado</button>
           </span></div>
-        <label class="ins-fila"><span class="ins-etq">Con voz</span><input type="checkbox" id="frag-voz"></label>
+        <label class="ins-fila"><span class="ins-etq">Sonido</span><select id="frag-voz"><option value="mudo">Mudo</option><option value="ambiente">Ambiente</option><option value="voz">Voz</option></select></label>
         <label class="ins-fila"><span class="ins-etq">Sitio</span><select id="frag-tras" title="Dónde va en el montaje: en su hora (orden cronológico) o fuera de orden"></select></label>
         <label class="ins-fila"><span class="ins-etq">Nota</span><textarea id="frag-comentario" class="ins-comentario" rows="2" maxlength="2000" title="Nota sobre este fragmento (no cambia el montaje)"></textarea></label>
         <h3 class="ins-titulo">Con el clip elegido en la línea</h3>
@@ -296,6 +296,7 @@ try {
     <div class="fila contador">
       <div id="suma" class="suma">—</div>
       <div id="balance" class="balance"></div>
+      <button id="esc-ajustar" type="button" class="ico-btn" title="Alarga o acorta la música, por compases, hasta lo que hay elegido" aria-label="Ajustar la música" hidden><span class="ico ajustar"></span></button>
       <div id="estado-vista" class="estado-vista"></div>
       <div id="esc-estado-guardado" class="estado-guardado"></div>
     </div>
@@ -363,6 +364,7 @@ try {
     <div class="fila contador">
       <div id="fot-suma" class="suma">—</div>
       <div id="fot-balance" class="balance"></div>
+      <button id="fot-ajustar" type="button" class="ico-btn" title="Alarga o acorta la música, por compases, hasta lo que hay elegido" aria-label="Ajustar la música" hidden><span class="ico ajustar"></span></button>
       <div id="fot-estado-guardado" class="estado-guardado"></div>
     </div>
     <ul id="fot-avisos" class="mensajes avisos"></ul>
@@ -487,6 +489,16 @@ try {
     <button id="exp-cancelar" type="button">Cancelar</button>
     <button id="exp-ok" type="button" class="exp-principal">Exportar</button>
   </div>
+</dialog>
+
+<dialog id="consulta" class="exportar consulta" aria-labelledby="consulta-texto">
+  <form method="dialog">
+    <p id="consulta-texto" class="consulta-texto"></p>
+    <div class="exp-botones">
+      <button value="no">Cancelar</button>
+      <button id="consulta-si" value="si" autofocus>Seguir</button>
+    </div>
+  </form>
 </dialog>
 
 <template id="tpl-trozo">

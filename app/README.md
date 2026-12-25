@@ -149,6 +149,11 @@ al analizar la música o al abrir la Línea; si falta, la Línea dibuja la energ
   al siguiente. Ocupan ~60 % de los normales (en Picos: 79,5 MB frente a 132,9 MB); la mejora de fluidez al saltar no
   está medida. El estudio web no los genera: usa los que existan y avisa cuando faltan.
 
+- **Clips mudos**: WebKit descodifica y sincroniza la pista de sonido aunque el `<video>` esté callado. Los clips que no suenan salen de su
+  `<nombre>.mudo.mp4` (op `mudas`, `proxies.py`), el mismo vídeo sin pista; la página las pide en pausa (`corPedirMudas`) y hasta entonces usa
+  la de siempre. Un clip al que se le pone sonido cambia al momento a su fichero con pista.
+- **Repintado**: sonando y lejos de un corte, `pintarLinea` se salta uno de cada dos fotogramas de la pantalla (`sobraPintar`).
+
 ## Motor: `src/motor.rs`
 
 - La primera llamada a `invoke("api", {op, args})` lanza `<montador>/bin/montador rpc --proyecto <montaje>` y
