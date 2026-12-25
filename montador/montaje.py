@@ -1106,23 +1106,24 @@ def _comprobar_pico(ruta, tmp, sonido=None):
 
 def _recortar(origen, tmp, off_f, dur_f, alto, techo, progreso):
     """Recorta `origen` a [off_f, off_f+dur_f) recodificando (exacto al fotograma) con fundidos de sonido de 0,3 s."""
-    dur = dur_f / FPS
-    # el -ss va delante: salta a la imagen clave anterior y desde ahí descarta hasta el fotograma justo, en vez de descodificarlo todo desde el principio
-    fade = f"afade=t=in:st=0:d={FADE_BORDE_S},afade=t=out:st={max(dur - FADE_BORDE_S, 0):.3f}:d={FADE_BORDE_S}"
-    extra, avance = COLOR_BT709 if alto in (1080, 2160) else [], _avance(progreso, dur)
+    dur, antes = dur_f / FPS, 0.5 / FPS if off_f else 0
+    # el -ss va delante: salta a la imagen clave anterior y desde ahí descarta hasta el fotograma justo, en vez de descodificarlo todo desde el principio.
+    # Medio fotograma antes: en un montaje de piezas juntadas la marca del fotograma puede caer unas milésimas antes de su sitio, y se perdía
+    entrada = ["-ss", f"{off_f / FPS - antes:.3f}", "-i", origen]
+    imagen, sonido = "setpts=PTS-STARTPTS", (f"atrim=start={antes:.3f},asetpts=PTS-STARTPTS,afade=t=in:st=0:d={FADE_BORDE_S},"
+                                             f"afade=t=out:st={max(dur - FADE_BORDE_S, 0):.3f}:d={FADE_BORDE_S}")
+    fin, avance = ["-t", f"{dur:.3f}", "-map_chapters", "-1", "-movflags", "+faststart", tmp], _avance(progreso, dur)
     if d := render.grafica_de_salida(alto):                    # la imagen por un lado, y luego el sonido con ella
-        imagen, (grafica, prepara) = os.path.splitext(tmp)[0] + ".imagen.mp4", render.lectura(origen)
+        sola, (grafica, prepara) = os.path.splitext(tmp)[0] + ".imagen.mp4", render.lectura(origen)
         try:
-            render.con_la_grafica(d, [*grafica, "-ss", f"{off_f / FPS:.3f}", "-i", origen], f"[0:v]{','.join([*prepara, 'setpts=PTS-STARTPTS', render.ETIQUETAS_COLOR])}[vout]", dur_f, imagen,
-                                  "recorte del tramo", avance)
-            return render.ffmpeg(["-i", imagen, "-ss", f"{off_f / FPS:.3f}", "-i", origen, "-map", "0:v", "-map", "1:a", "-t", f"{dur:.3f}", "-c:v", "copy", "-af", fade, *render.AUDIO,
-                                  "-map_chapters", "-1", "-movflags", "+faststart", tmp], "recorte del tramo")
+            render.con_la_grafica(d, [*grafica, *entrada], f"[0:v]{','.join([*prepara, imagen, render.ETIQUETAS_COLOR])}[vout]", dur_f, sola, "recorte del tramo", avance)
+            render.ffmpeg(["-i", sola, *entrada, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-af", sonido, *render.AUDIO, *fin], "recorte del tramo")
         finally:
-            render._quitar([imagen])
-    render.ffmpeg(["-ss", f"{off_f / FPS:.3f}", "-i", origen, "-t", f"{dur:.3f}", "-af", fade,
-                   *render.codificacion(alto), "-pix_fmt", render.pixel(), *techo, *extra, *render.AUDIO, "-r", str(FPS),
-                   "-map_chapters", "-1", "-movflags", "+faststart", tmp], "recorte del tramo",
-                  progreso=avance)
+            render._quitar([sola])
+        return
+    extra = COLOR_BT709 if alto in (1080, 2160) else []
+    render.ffmpeg([*entrada, "-vf", imagen, "-af", sonido, *render.codificacion(alto), "-pix_fmt", render.pixel(), *techo, *extra, *render.AUDIO, "-r", str(FPS),
+                   "-frames:v", str(dur_f), *fin], "recorte del tramo", progreso=avance)
 
 
 def _un_segmento(origen, tmp, dur_f, progreso):

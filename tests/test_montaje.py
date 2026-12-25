@@ -2308,9 +2308,24 @@ class TestAlto2160(unittest.TestCase):
             montaje._recortar(junto, tramo, 6, 9, 2160, [], None)
             self.assertEqual((self.cuenta(junto), self.cuenta(tramo)), (20, 9))
             # el tramo empieza en el fotograma 6: se parece a él y no al de al lado
-            salida = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-i", tramo, "-f", "lavfi", "-i", "testsrc2=s=3840x2160:r=25:d=1", "-lavfi",
+            salida = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-i", tramo, "-i", junto, "-lavfi",
                                      "[1:v]trim=start_frame=6:end_frame=10,setpts=PTS-STARTPTS[b];[0:v]trim=end_frame=4[a];[a][b]psnr", "-f", "null", "-"], capture_output=True, text=True).stderr
-            self.assertGreater(float(re.search(r"PSNR y:([\d.]+)", salida).group(1)), 28)
+            self.assertGreater(float(re.search(r"PSNR y:([\d.]+)", salida).group(1)), 40)
+
+    def test_el_tramo_no_pierde_su_primer_fotograma(self):
+        """Aunque las marcas de tiempo del montaje caigan unas milésimas antes de su sitio (pasa al juntar piezas): se perdía el primero y se repetía el segundo."""
+        limpio, origen, tramo = (os.path.join(self.tmp, n) for n in ("l.mp4", "o.mp4", "tramo.mp4"))
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "nullsrc=s=64x64:r=25:d=2,geq=lum='16+N*4':cb=128:cr=128,format=yuv420p", "-f", "lavfi", "-i", "sine=d=2",
+                        "-c:v", "libx264", "-crf", "1", "-bf", "0", "-video_track_timescale", "12800", "-c:a", "aac", limpio], check=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", limpio, "-c", "copy", "-bsf:v", "setts=ts='if(N,TS-20,TS)'", origen], check=True)        # 1,6 ms
+        montaje._recortar(origen, tramo, 10, 12, 540, [], None)
+        antes, ahora = self.lumas(origen)[10:22], self.lumas(tramo)
+        self.assertEqual(len(ahora), 12)
+        self.assertLess(max(abs(x - y) for x, y in zip(antes, ahora)), 2, (antes, ahora))          # cada fotograma es 4 niveles más claro que el anterior
+
+    def lumas(self, ruta):
+        crudo = subprocess.run(["ffmpeg", "-v", "error", "-i", ruta, "-fps_mode", "passthrough", "-vf", "scale=1:1:flags=area,format=gray", "-f", "rawvideo", "-"], capture_output=True, check=True)
+        return list(crudo.stdout)
 
     def cuenta(self, ruta):
         return int(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", ruta],
