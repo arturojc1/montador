@@ -654,7 +654,7 @@ def retraso(s):
     return f"adelay={ms}|{ms},asetpts=N/SR/TB," if ms else ""
 
 
-def _sonido_toma(c, dur, entrada_def, salida_def, desde_s):
+def _sonido_toma(c, dur, entrada_def, salida_def, desde_s=0):
     """Filtros de volumen y fundidos del sonido propio de la toma `c` (de `dur` s), a continuación de la ganancia
     automática. Sin campos (o a 0), los fundidos de siempre (`entrada_def` y `salida_def`: (st, d) o None). `desde_s`: el segundo del original en
     que empieza."""

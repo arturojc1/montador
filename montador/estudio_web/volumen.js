@@ -28,7 +28,7 @@ function volPintar(v) {
     if (s < v.a - 1e-6 || s > v.z + 1e-6) return;
     const p = document.createElement("div");
     p.className = "tl-vol-p"; p.dataset.k = k; p.title = volTexto(db);
-    p.style.left = `${x(s) * 100}%`; p.style.top = `${volAlto(db) * 100}%`;
+    p.style.left = `clamp(5px, ${x(s) * 100}%, 100% - 5px)`; p.style.top = `${volAlto(db) * 100}%`;
     v.caja.append(p);
   });
 }
