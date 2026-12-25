@@ -126,7 +126,7 @@ def crear_proyecto(base):
 
 class TestHuellaSinEfectos(unittest.TestCase):
     """La huella de un segmento sin campos de efectos es la de antes de que existieran (los valores esperados salen de
-    calcularla con el código anterior): ningún montaje ya renderizado se vuelve a renderizar."""
+    calcularla con el código anterior): ningún montaje ya renderizado se vuelve a renderizar. Las de 1080 son las de «faster» (0.18.0)."""
     TRAMO = {"ruta": "/x/c.wav", "pulsos": [0.0, 0.5, 1.0, 1.5, 2.0]}
     TOMAS = [{"archivo": "A.MP4", "entrada_s": 1.0, "salida_s": 5.0, "t_segmento_s": 0.0, "voz": True, "ancla": None,
               "compases": 2, "trozo_entrada_s": 0.5, "trozo_salida_s": 5.5, "volumen_db": -6, "ruta": "/x/A.MP4",
@@ -136,9 +136,9 @@ class TestHuellaSinEfectos(unittest.TestCase):
     FOTOS = [{"archivo": "F1.jpg", "ruta": "/x/F1.jpg", "t_segmento_s": 0.0, "dur_s": 4.0},
              {"archivo": "F2.jpg", "ruta": "/x/F2.jpg", "t_segmento_s": 4.0, "dur_s": 8.0, "giro": 90}]
     ESPERADA = {("clips", 540, 0): "f000e0c285dd899451b597e43b9414ccf6e33bc0522e0d47ae09779b169ecf72",
-                ("clips", 1080, 12): "21708ae214c7956dcb515ad67136dd8664e1f9557cf973626a2343a5d8399f73",
+                ("clips", 1080, 12): "7ea12802bdcdfe1ceae2d9c773c999fbfbdc37bcf35813358145bc97f33f484d",
                 ("fotos", 540, 0): "e8f00db780beaa37c17a8ceed01d368afa6308532555e210ad25a24b1a8e02f1",
-                ("fotos", 1080, 12): "2d08d6ce29e9534ba5ec294e0263eb387e672540aab3f40d92dc82db73316a1d"}
+                ("fotos", 1080, 12): "e780a268a4ff71a0a266c5debaa1b822c29084311dbe0b7c07358861034e865c"}
 
     def setUp(self):
         pa = mock.patch.object(montaje, "_fuentes", lambda x: {"/x/c.wav": [1, 2]})
@@ -1455,7 +1455,7 @@ class TestMontaje(unittest.TestCase):
         render.limpiar_piezas(os.path.join(self.tmp, "no existe"))
 
     def test_la_grafica_solo_si_da_lo_mismo(self):
-        v = {"streams": [{"codec_name": "hevc", "pix_fmt": "yuvj420p", "width": 5120, "height": 3840}]}
+        v = {"streams": [{"codec_name": "hevc", "profile": "Main", "pix_fmt": "yuvj420p", "width": 5120, "height": 3840}]}
         sumas = {"bien": "MD5=1", "mal": "MD5=2", "no": ""}
 
         def corre(cmd, **k):
@@ -1465,14 +1465,30 @@ class TestMontaje(unittest.TestCase):
         with mock.patch.object(render.subprocess, "run", corre), mock.patch.dict(os.environ):
             os.environ.pop("MONTADOR_SIN_GRAFICA", None)
             for hay, espera in ((["/d/no", "/d/bien"], ["-hwaccel", "vaapi", "-hwaccel_device", "/d/bien"]), (["/d/mal"], []), ([], [])):
-                render._igual_en_la_grafica.cache_clear()
+                render._GRAFICA.clear()
                 with mock.patch.object(render.glob, "glob", lambda _: hay):
                     self.assertEqual(render.en_grafica("x.mp4"), espera, hay)
-            render._igual_en_la_grafica.cache_clear()
+            with mock.patch.object(render.glob, "glob", lambda _: ["/d/bien"]):       # otro vídeo de la misma clase: no se vuelve a comprobar
+                self.assertEqual(render.en_grafica("y.mp4"), [])
+            render._GRAFICA.clear()
             v["streams"][0].update(width=1920, height=1080)                 # pequeño: no merece la pena
             with mock.patch.object(render.glob, "glob", lambda _: ["/d/bien"]):
                 self.assertEqual(render.en_grafica("x.mp4"), [])
-        render._igual_en_la_grafica.cache_clear()
+        render._GRAFICA.clear()
+
+    def test_con_bateria(self):
+        """Solo si se está gastando la del propio ordenador: la del ratón no cuenta."""
+        for k, (fuentes, espera) in enumerate((([("Battery", "", "Discharging")], True), ([("Battery", "", "Charging")], False), ([("Mains", "", "")], False),
+                                               ([("Battery", "Device", "Discharging"), ("Battery", "", "Full")], False), ([], False))):
+            raiz = os.path.join(self.tmp, f"corriente{k}")
+            for n, (tipo, alcance, estado) in enumerate(fuentes):
+                os.makedirs(os.path.join(raiz, str(n)))
+                for f, x in (("type", tipo), ("scope", alcance), ("status", estado)):
+                    if x:
+                        with open(os.path.join(raiz, str(n), f), "w", encoding="ascii") as sale:
+                            sale.write(x + "\n")
+            with mock.patch.object(render, "CORRIENTE", raiz):
+                self.assertEqual(render.con_bateria(), espera, fuentes)
 
     def test_huella_ignora_comentario_pero_no_volumen(self):
         x = self.preparado("dia1")
@@ -2213,8 +2229,8 @@ class TestAlto2160(unittest.TestCase):
                                    "-f", "md5", "-"], check=True, capture_output=True, text=True).stdout
         self.assertEqual(suma(f"format=nv12,{render.planos(ruta)},"), suma(""))
 
-    def test_hilos_acotados_solo_en_4k(self):
-        """En 4K se limitan los hilos de decodificación y de codificación (memoria acotada), en las piezas y en las colas."""
+    def test_grafica_siempre_e_hilos_acotados_en_4k(self):
+        """El original se lee con la gráfica a cualquier tamaño; los hilos de codificación solo se limitan en 4K (memoria acotada)."""
         cap = []
         c = {"ruta": "o.mp4", "entrada_s": 0.0, "archivo": "o.mp4"}
         with mock.patch.object(render, "ffmpeg", lambda args, *a, **k: cap.append(list(args))), mock.patch.object(render, "en_grafica", lambda r: ["-hwaccel", "vaapi"]), \
@@ -2223,15 +2239,10 @@ class TestAlto2160(unittest.TestCase):
                 render._toma_intermedia(0, c, 100, 3840, 2160, 2160, "i.mp4", "t", 5, None, pieza)
                 render._toma_intermedia(0, c, 100, 1920, 1080, 1080, "i.mp4", "t", 5, None, pieza)
         cola4k, cola1080, pieza4k, pieza1080 = cap
-        for cmd, hilos in ((cola4k, ["2", "3"]), (pieza4k, ["2", "6", "2"])):
+        for cmd, hilos in ((cola4k, ["2", "3"]), (pieza4k, ["2", "6", "2"]), (cola1080, ["2"]), (pieza1080, ["2", "2"])):      # el último, el de la cola
             self.assertEqual(cmd[:4], ["-hwaccel", "vaapi", "-threads", "2"])
             self.assertTrue(cmd[cmd.index("-filter_complex") + 1].startswith("[0:v]format=pix_fmts=yuv420p,"))
             self.assertEqual([cmd[k + 1] for k, x in enumerate(cmd) if x == "-threads"], hilos)
-        self.assertNotIn("-threads", cola1080)
-        self.assertEqual([pieza1080[k + 1] for k, x in enumerate(pieza1080) if x == "-threads"], ["2"])      # solo la cola
-        for cmd in (cola1080, pieza1080):
-            self.assertNotIn("-hwaccel", cmd)
-            self.assertFalse(cmd[cmd.index("-filter_complex") + 1].startswith("[0:v]format="))
         self.assertEqual([pieza4k[k + 1] for k, x in enumerate(pieza4k) if x == "-frames:v"], ["100", "5"])
 
     def test_comprobar_espacio_rechaza_con_gb(self):

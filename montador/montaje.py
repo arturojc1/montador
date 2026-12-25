@@ -792,7 +792,8 @@ def recodificar(origen, destino, ancho, alto, codif, audio_k, progreso=None, tot
     if os.path.exists(tmp):
         os.unlink(tmp)
     try:
-        render.ffmpeg(["-i", origen, "-vf", f"scale={ancho}:{alto}:flags=lanczos,setsar=1", *codif,
+        grafica, prepara = render.lectura(origen)
+        render.ffmpeg([*grafica, "-i", origen, "-vf", ",".join([*prepara, f"scale={ancho}:{alto}:flags=lanczos,setsar=1"]), *codif,
                        "-pix_fmt", "yuv420p", "-r", str(FPS),
                        *(["-c:a", "copy"] if audio_k is None else ["-c:a", "aac", "-b:a", f"{audio_k}k",
                                                                    "-ar", "48000"]),
@@ -1235,6 +1236,8 @@ def _final(d, confirmado=False, salida_dir=None, validar_mlt=True, progreso=None
                                   {sg.get("id"): _titulo_segmento(sg) for sg in p["segmentos"] if sg.get("id")}))
     for a in resultado.get("avisos", []):
         render.mensaje(f"Aviso: {a}")
+    if render.con_bateria():
+        render.mensaje("El portátil no está enchufado: con la batería tarda bastante más")
     segs = _render_segmentos(d, xs, alto, progreso,
                              huecos=huecos_segmentos(p_unir, [x["seg"]["id"] for x in xs], p),
                              ventanas=[(0, 0)] * len(xs) if solo_sonido else _ventanas(plan, prevista) if plan["tipo"] == "tramo" else None)

@@ -174,9 +174,10 @@ def juntar(nombres, carpeta, destino, fallo):
         raise RuntimeError(f"{fallo}: " + (r.stderr.strip().splitlines() or ["ffmpeg falló"])[-1])
 
 
-def reordenar(origen, destino, forma, entrada_s, salida_s, antes_s, despues_s, dur_s, hilos=2):
+def reordenar(origen, destino, forma, entrada_s, salida_s, antes_s, despues_s, dur_s, hilos=2, grafica=((), ())):
     """Escribe en `destino` (sin sonido) el trozo `entrada_s`–`salida_s` de `origen` con sus fotogramas en el orden de `forma`, con `antes_s` de
-    más por delante y `despues_s` por detrás. Darle la vuelta guarda los fotogramas en memoria: se hace por partes cortas."""
+    más por delante y `despues_s` por detrás. Darle la vuelta guarda los fotogramas en memoria: se hace por partes cortas. `grafica`: ver
+    render.lectura."""
     x = datos(origen)
     fps, diez, etiquetas = x["fps"], x["diez"], x["etiquetas"]
     dur_s = dur_s or x["dura"] or salida_s
@@ -189,10 +190,10 @@ def reordenar(origen, destino, forma, entrada_s, salida_s, antes_s, despues_s, d
             cortes = [(a, n)] if s == 0 else [(a + i, min(parte, n - i)) for i in range(0, n, parte)]
             for b, m in (cortes[::-1] if s < 0 else cortes):
                 leer = m if s else 1
-                vf = [f"fps={fps:.6f}", "tpad=stop_mode=clone:stop=-1", f"trim=end_frame={leer}", *(["reverse"] if s < 0 else [f"loop=loop={m - 1}:size=1:start=0"] if not s and m > 1 else []),
+                vf = [*grafica[1], f"fps={fps:.6f}", "tpad=stop_mode=clone:stop=-1", f"trim=end_frame={leer}", *(["reverse"] if s < 0 else [f"loop=loop={m - 1}:size=1:start=0"] if not s and m > 1 else []),
                       f"setpts=N/({fps:.6f}*TB)"]
                 nombres.append(f"{len(nombres):05d}.mp4")
-                r = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-y", "-threads", str(hilos), "-ss", f"{max(b - 0.5, 0) / fps:.5f}", "-i", origen, "-an", "-sn", "-dn",
+                r = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-y", *grafica[0], "-threads", str(hilos), "-ss", f"{max(b - 0.5, 0) / fps:.5f}", "-i", origen, "-an", "-sn", "-dn",
                                     "-vf", ",".join(vf), "-frames:v", str(m), "-c:v", "libx264", "-preset", "ultrafast", "-crf", "6", "-pix_fmt", pix, *etiquetas, "-threads", str(hilos + 1),
                                     "-map_metadata", "-1", "-video_track_timescale", "90000", os.path.join(carpeta, nombres[-1])], capture_output=True, text=True, stdin=subprocess.DEVNULL)
                 if r.returncode:

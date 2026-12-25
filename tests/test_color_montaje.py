@@ -1,6 +1,7 @@
 """El color de todo el montaje: encima del de cada clip, igual en la copia de la vista previa, en lo que se exporta y en la página."""
 import json
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -38,11 +39,22 @@ class Datos(unittest.TestCase):
 
     def test_las_dos_en_orden_y_sin_corregir_nada_es_lo_de_siempre(self):
         f = color.filtros(color.con_montaje({"contraste": 30, "claridad": 20}, {"look": "cine"}), 540)
-        luts = [x for x in f if x.startswith("lut3d")]
+        luts = [x for x in f if "lut3d" in x]
         self.assertEqual(len(luts), 2)
         self.assertLess(f.index(luts[0]), f.index(luts[1]))
         self.assertIn(color.lut({"look": "cine"}), luts[1])
         self.assertEqual(color.filtros(color.con_montaje(CLIP, {}), 540), color.filtros(CLIP, 540))
+
+    def test_ninguna_lut_a_diez_bits(self):
+        """A 10 bits ffmpeg no tiene cuentas rápidas para una LUT: van a 16, y sin ir y venir si no hay nada más que hacer en RGB."""
+        for c in ({"contraste": 30}, {"contraste": 30, "claridad": 20}, {"zonas": [{"forma": "circulo", "x": 50, "y": 50, "ancho": 20, "alto": 20, "exposicion": 1}]}):
+            cad = ",".join(color.filtros(color.con_montaje(c, {"look": "cine"}), 540))
+            formato = ""
+            for paso in re.split(r"[,;]", cad):
+                formato = paso if "format=" in paso else formato
+                if "lut3d=" in paso:
+                    self.assertTrue(formato.endswith("format=gbrp16le"), cad)
+        self.assertNotIn("gbrp10le", ",".join(color.filtros(color.con_montaje({"contraste": 30}, {"look": "cine"}), 540)))
 
 
 class Guardar(tc.Base):

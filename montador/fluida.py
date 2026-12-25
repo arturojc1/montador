@@ -220,16 +220,17 @@ def _fotograma(a, b, t):
     return [entre(p, q, u, v, t) for p, q in zip(a["juntos"], b["juntos"])]
 
 
-def hacer(origen, destino, segundos, w, h, hilos=2):
-    """Escribe en `destino` (sin sonido, a 25 fps) lo que se ve en cada uno de los `segundos` de `origen`, en orden, a w×h."""
+def hacer(origen, destino, segundos, w, h, hilos=2, grafica=((), ())):
+    """Escribe en `destino` (sin sonido, a 25 fps) lo que se ve en cada uno de los `segundos` de `origen`, en orden, a w×h.
+    `grafica`: ver render.lectura."""
     np = musica._np()
     x = velocidad.datos(origen)
     fps, diez = x["fps"], x["diez"]
     w, h = w // 2 * 2, h // 2 * 2
     primero = max(math.floor(min(segundos) * fps) - 1, 0)
     pix, tipo, escala = ("yuv420p10le", np.uint16, 0.25) if diez else ("yuvj420p" if x["completa"] else "yuv420p", np.uint8, 1.0)
-    lee = subprocess.Popen(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", "-threads", str(hilos), "-ss", f"{max(primero - 0.5, 0) / fps:.5f}", "-i", origen, "-an", "-sn", "-dn",
-                            "-vf", f"fps={fps:.6f},scale={w}:{h}", "-pix_fmt", pix, "-f", "rawvideo", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+    lee = subprocess.Popen(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", *grafica[0], "-threads", str(hilos), "-ss", f"{max(primero - 0.5, 0) / fps:.5f}", "-i", origen, "-an", "-sn", "-dn",
+                            "-vf", ",".join([*grafica[1], f"fps={fps:.6f}", f"scale={w}:{h}"]), "-pix_fmt", pix, "-f", "rawvideo", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
     # por la tubería no llega el color: hay que ponérselo a los fotogramas (las opciones solas no llegan todas al fichero)
     pares = dict(zip(x["etiquetas"][::2], x["etiquetas"][1::2]))
     color_de = ":".join(f"{k}={pares[o]}" for k, o in (("range", "-color_range"), ("colorspace", "-colorspace"), ("color_trc", "-color_trc"), ("color_primaries", "-color_primaries")) if o in pares)

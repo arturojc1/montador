@@ -792,6 +792,13 @@ def peso_zona(z, visto=(1.0, 1.0), tope=255, veces=(1, 1)):
     return f"{e}st(5,clip({t},0,1));{tope}*({'1-' if z.get('invertir') else ''}{w})"
 
 
+def _aplica(ajustes, fmt):
+    """El filtro que pasa por la LUT de `ajustes` una imagen en `fmt`. A 16 bits aunque la imagen vaya a 10: ffmpeg solo tiene cuentas rápidas (AVX2) para 8 y
+    para 16, y a 10 el procesador trabaja casi el triple para dar lo mismo."""
+    hace = f"lut3d=file='{lut(ajustes)}':interp=tetrahedral"
+    return f"format=gbrp16le,{hace},format={fmt}" if fmt == "gbrp10le" else hace
+
+
 def _zona(z, visto, fmt, alto=0):
     """El filtro de una zona sobre una imagen en `fmt` (gbrp o gbrp10le), con `alto` líneas a la vista: la mezcla de la imagen con ella misma
     corregida, desenfocada o pixelada. La máscara se calcula una vez, con el primer fotograma; si la zona se mueve, se calcula mayor y se va
@@ -799,7 +806,7 @@ def _zona(z, visto, fmt, alto=0):
     a, b, r, m, c = (f"[z{next(_ZONAS)}]" for _ in range(5))
     gris, tope = ("gray10le", 1023) if fmt == "gbrp10le" else ("gray", 255)
     ajustes = {k: z[k] for k in ZONA_AJUSTES if k in z}
-    hace = [f"lut3d=file='{lut(ajustes)}':interp=tetrahedral"] if ajustes else []
+    hace = [_aplica(ajustes, fmt)] if ajustes else []
     if z.get("desenfoque"):
         hace.append(f"gblur=sigma={max(DESENFOQUE * z['desenfoque'] / 100 * alto, 0.3):.3f}:steps=2")
     if z.get("pixelar"):
@@ -894,8 +901,9 @@ def filtros(c, alto, esquina=1.0, visto=(1.0, 1.0)):
         k = c["ruido"] / 100
         res.append(f"hqdn3d={6 * k:.2f}:{4.5 * k:.2f}:{8 * k:.2f}:{6 * k:.2f}")
     if solo_lut(c) or c.get("montaje") or c.get("vineta") or c.get("zonas") or any(c.get(k) for k in ALREDEDOR):
-        res += ["scale=in_color_matrix=bt709:in_range=tv:out_range=pc", "format=gbrp10le",
-                *_en_rgb(c, visto, "gbrp10le", alto),
+        fmt = "gbrp10le" if c.get("zonas") or any(c.get(k) for k in ALREDEDOR) else "gbrp16le"        # solo con LUT, sin ir y venir (ver _aplica)
+        res += ["scale=in_color_matrix=bt709:in_range=tv:out_range=pc", f"format={fmt}",
+                *_en_rgb(c, visto, fmt, alto),
                 *(["format=rgb24", _vineta(c, esquina)] if c.get("vineta") else []),
                 "scale=out_color_matrix=bt709:out_range=tv", "format=yuv420p"]
     if c.get("nitidez"):
@@ -910,9 +918,9 @@ def _en_rgb(c, visto, fmt, alto):
     """Los filtros del color sobre una imagen en `fmt`, por orden: lo que quita la neblina, la LUT, la claridad, las zonas, el resplandor y la LUT de
     todo el montaje."""
     mira = lambda k: [_alrededor(k, c[k], visto, fmt)] if c.get(k) else []
-    return [*mira("neblina"), *([f"lut3d=file='{lut(c)}':interp=tetrahedral"] if solo_lut(c) else []), *mira("claridad"),
+    return [*mira("neblina"), *([_aplica(c, fmt)] if solo_lut(c) else []), *mira("claridad"),
             *(_zona(z, visto, fmt, alto) for z in c.get("zonas") or ()), *mira("resplandor"),
-            *([f"lut3d=file='{lut(c['montaje'])}':interp=tetrahedral"] if c.get("montaje") else [])]
+            *([_aplica(c["montaje"], fmt)] if c.get("montaje") else [])]
 
 
 def filtros_foto(c, alto, visto=(1.0, 1.0)):

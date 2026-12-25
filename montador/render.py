@@ -10,7 +10,6 @@ no necesitan escapado; lo que sí va en un filtro (drawtext) pasa por `escapar_f
 """
 import contextlib
 import contextvars
-import functools
 import glob
 import hashlib
 import json
@@ -46,8 +45,8 @@ FUNDIDO_AMBIENTE_S = 0.2
 ALTOS = (540, 1080, 2160)
 # Codificación de los segmentos y de la unión según el alto (los tests la abrevian con mock.patch.dict).
 CODIFICACION = {540: ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"],
-                1080: ["-c:v", "libx264", "-preset", "medium", "-crf", "18"],
-                # «faster» y no «medium»: a la misma tasa, SSIM 0,9659 frente a 0,9665 y un tercio menos de tiempo
+                # «faster» y no «medium»: a la misma tasa, SSIM 0,9802 frente a 0,9815 y la mitad de trabajo (en 4K, 0,9659 y 0,9665)
+                1080: ["-c:v", "libx264", "-preset", "faster", "-crf", "18"],
                 2160: ["-c:v", "libx264", "-preset", "faster", "-crf", "18"]}
 AUDIO = ["-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
 # el de los segmentos, que se vuelve a comprimir al unirlos: con menos, el AAC de ffmpeg se inventa de vez en cuando un pico de hasta 3 dB. No va
@@ -232,12 +231,26 @@ MENSAJE = None
 # Dónde mira `memoria_grupo` (parcheables en las pruebas).
 CGROUP_PROPIO = "/proc/self/cgroup"
 RAIZ_CGROUP = "/sys/fs/cgroup"
+# Y dónde `con_bateria`.
+CORRIENTE = "/sys/class/power_supply"
 
 
 def mensaje(texto):
     """Cuenta al registro qué está haciendo el motor (si la CLI lo pidió con --progreso)."""
     if MENSAJE:
         MENSAJE(texto)
+
+
+def con_bateria():
+    """Si el ordenador es un portátil sin enchufar: el procesador va mucho más despacio, y una exportación también."""
+    def lee(d, que):
+        try:
+            with open(os.path.join(d, que), encoding="ascii") as f:
+                return f.read().strip()
+        except OSError:
+            return ""
+    # las de alcance «Device» son del ratón o del teclado
+    return any(lee(d, "type") == "Battery" and lee(d, "scope") != "Device" and lee(d, "status") == "Discharging" for d in glob.glob(os.path.join(CORRIENTE, "*")))
 
 
 def mmss(segundos):
@@ -374,19 +387,28 @@ def dimensiones(ruta):
     return (h, w) if abs(rot) % 180 == 90 else (w, h)
 
 
-@functools.lru_cache(maxsize=None)
-def _igual_en_la_grafica(ruta, codec, pixel, w, h):
+_GRAFICA = {}        # {clase de vídeo: el dispositivo que lo descodifica igual que el procesador, o None}
+
+
+def _igual_en_la_grafica(ruta, *clase):
     """El dispositivo que descodifica vídeo como el de `ruta` y saca exactamente la misma imagen que el procesador, o None. Se comprueba una vez
-    por cada clase de vídeo, con sus primeros fotogramas."""
+    por cada `clase` de vídeo (códec, perfil, píxel, ancho y alto), con sus primeros fotogramas: con uno de 5K son varios segundos."""
+    if clase not in _GRAFICA:
+        _GRAFICA[clase] = _comprobar_grafica(ruta, clase[2])
+    return _GRAFICA[clase]
+
+
+def _comprobar_grafica(ruta, pixel):
     crudo, rango = "p010le" if "10" in pixel else "nv12", "pc" if pixel.startswith("yuvj") else "tv"
     suma = lambda *a: subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-v", "error", *a, "-an", "-frames:v", "3", "-f", "md5", "-"], capture_output=True,
                                      text=True, stdin=subprocess.DEVNULL).stdout.strip()
+    tres = ["-t", "0.12"]                      # sin esto lee mucho más de lo que va a mirar
     bien = None
     for d in sorted(glob.glob("/dev/dri/renderD*")):
-        suya = suma("-hwaccel", "vaapi", "-hwaccel_device", d, "-hwaccel_output_format", "vaapi", "-noautorotate", "-i", ruta, "-map", "0:v:0", "-vf",
+        suya = suma("-hwaccel", "vaapi", "-hwaccel_device", d, "-hwaccel_output_format", "vaapi", "-noautorotate", *tres, "-i", ruta, "-map", "0:v:0", "-vf",
                     f"hwdownload,format={crudo},setparams=range={rango},format={pixel}")
         if suya:
-            bien = bien or suma("-noautorotate", "-i", ruta, "-map", "0:v:0", "-pix_fmt", pixel)
+            bien = bien or suma("-noautorotate", *tres, "-i", ruta, "-map", "0:v:0", "-pix_fmt", pixel)
             if suya == bien:
                 return d
     return None
@@ -397,13 +419,13 @@ def en_grafica(ruta):
     gráfica falla, ffmpeg sigue con el procesador."""
     if os.environ.get("MONTADOR_SIN_GRAFICA"):
         return []
-    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,pix_fmt,width,height", "-of", "json", ruta],
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,profile,pix_fmt,width,height", "-of", "json", ruta],
                          capture_output=True, text=True).stdout
     try:
         v = json.loads(out)["streams"][0]
         if v["width"] * v["height"] < PIXELES_GRAFICA:
             return []
-        d = _igual_en_la_grafica(ruta, v["codec_name"], v["pix_fmt"], v["width"], v["height"])
+        d = _igual_en_la_grafica(ruta, v["codec_name"], v.get("profile"), v["pix_fmt"], v["width"], v["height"])
     except (ValueError, LookupError):
         return []
     return ["-hwaccel", "vaapi", "-hwaccel_device", d] if d else []
@@ -415,6 +437,12 @@ def planos(ruta):
     pixel_origen = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=pix_fmt", "-of", "csv=p=0", ruta],
                                   capture_output=True, text=True).stdout.strip().strip(",")
     return f"format=pix_fmts={pixel_origen.replace('yuvj', 'yuv') or 'yuv420p'}"
+
+
+def lectura(ruta):
+    """(los argumentos que van delante de `-i ruta`, los primeros filtros) para leer el vídeo `ruta` con la gráfica, o ([], [])."""
+    grafica = en_grafica(ruta)
+    return (grafica, [planos(ruta)]) if grafica else ([], [])
 
 
 _CAMPOS_FIRMA = ("codec_type,codec_name,profile,level,width,height,pix_fmt,r_frame_rate,time_base,sample_rate,"
@@ -798,7 +826,7 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
     if rampa and rampa["forma"] in velocidad.ORDENES:           # del revés: se prepara el trozo ya en ese orden y se sigue con él
         orden, antes = destino + ".orden.mp4", min(c["entrada_s"], optica.MARGEN_S * max(v, 1) + optica.PASO_S) if (c.get("optica") or {}).get("estabilizar") else 0
         salida_s = c["entrada_s"] + frames / FPS * v
-        velocidad.reordenar(c["ruta"], orden, rampa["forma"], c["entrada_s"], salida_s, antes, (leidos - frames) / FPS * v + optica.MARGEN_S * max(v, 1) + 0.5, None, hilos.get("entrada", 2))
+        velocidad.reordenar(c["ruta"], orden, rampa["forma"], c["entrada_s"], salida_s, antes, (leidos - frames) / FPS * v + optica.MARGEN_S * max(v, 1) + 0.5, None, hilos.get("entrada", 2), lectura(c["ruta"]))
         c, rampa = {**c, "ruta": orden, "entrada_s": antes, "salida_s": antes + salida_s - c["entrada_s"]}, None
     lenta, borrar = None, [orden] if orden else []
     if (v < 1 or rampa) and fluida.hace_falta(c, _fps(c["ruta"]), FPS):          # a cámara lenta: se prepara el trozo ya a su velocidad y con los fotogramas que le faltan
@@ -808,7 +836,7 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
         k = min(1, max(W / tam[0], H / tam[1]) * _acercado(c, *tam, W, H))         # no más grande de lo que se va a ver
         cuando = fluida.instantes(v, rampa, antes, frames, antes + leidos + math.ceil((optica.MARGEN_S + 0.5) * FPS), FPS)
         try:
-            fluida.hacer(c["ruta"], lenta, [c["entrada_s"] + s for s in cuando], round(tam[0] * k), round(tam[1] * k), hilos.get("entrada", 2))
+            fluida.hacer(c["ruta"], lenta, [c["entrada_s"] + s for s in cuando], round(tam[0] * k), round(tam[1] * k), hilos.get("entrada", 2), lectura(c["ruta"]))
         except BaseException:
             _quitar(borrar)
             raise
@@ -820,8 +848,8 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
     # `ini`: el segundo de lo leído en que empieza la toma
     ritmo_desde = lambda ini: velocidad.filtros_video(v, fps_origen, FPS, (rampa, ini, frames / FPS) if rampa else None)
     ritmo = ritmo_desde(0)
-    grafica = en_grafica(ruta) if hilos else []
-    entrada = [*grafica, *(["-threads", str(hilos["entrada"])] if hilos else []),
+    grafica, prepara = lectura(ruta)
+    entrada = [*grafica, *(["-threads", "2"] if grafica or hilos else []),
                "-ss", f"{c['entrada_s']:.3f}", "-t", f"{(leidos / FPS + 0.5) * v:.3f}", "-i", ruta]
     o = optica.limpio(c.get("optica") or {})
     trf, desde = None, 0
@@ -849,7 +877,7 @@ def _toma_intermedia(i, c, frames, W, H, alto, destino, que, cola=0, previa=None
         cad = _cadena_video(0, w, h, leidos, W, H, c.get("corregir_luz"), c.get("realce_cara"), [] if rec else efectos, etalonaje, optica.filtros_lente(o),
                             optica.filtro_mover(o, trf, ancho, FPS) if trf else None, desde, ritmo, revela, encuadra, velocidad.parada(rampa, frames))
         if grafica:
-            cad = cad.replace("[0:v]", f"[0:v]{planos(ruta)},", 1)
+            cad = cad.replace("[0:v]", f"[0:v]{prepara[0]},", 1)
         if n_enc:
             entrada = [*entrada, *entrada_cola(previa)]
         if rec:

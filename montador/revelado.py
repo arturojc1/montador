@@ -272,7 +272,7 @@ def filtros(ruta, r, rango_de_entrada=None):
         return []
     m, entero = formato(ruta)
     cubo = _lut_de_camara(r["lut_ruta"]) if r.get("lut_ruta") else lut(r, entero)
-    return [f"scale=in_color_matrix={m}:in_range={rango_de_entrada or ('pc' if entero else 'tv')}:out_range=pc", "format=gbrp12le",
+    return [f"scale=in_color_matrix={m}:in_range={rango_de_entrada or ('pc' if entero else 'tv')}:out_range=pc", "format=gbrp16le",
             f"lut3d=file='{cubo}':interp=tetrahedral", "setparams=color_primaries=bt709:color_trc=bt709",
             "scale=out_color_matrix=bt709:out_range=tv", "format=yuv420p10le", "setparams=colorspace=bt709:range=tv"]
 

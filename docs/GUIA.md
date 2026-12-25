@@ -123,8 +123,9 @@ En una exportación parcial el nombre lleva el segmento o el tramo («<Título> 
 que hace más que no se usan). Si paras una exportación o se corta, la siguiente sigue donde iba; si cambias un clip, solo se rehace el suyo
 (y el que se funde con él); y un tramo solo renderiza los clips que caen dentro.
 
-**Cuánto tarda:** el 4K tarda unas 3-4 veces más que el 1080p, y un montaje largo puede ser cuestión de horas. Las
-piezas se unen sin recodificar, así que no hace falta mucha memoria, pero sí disco libre (un 4K ocupa unos 30 MB por
+**Cuánto tarda:** el 4K tarda unas 3-4 veces más que el 1080p, y un montaje largo puede ser cuestión de horas. **Enchufa el
+portátil**: con la batería el procesador va mucho más despacio (si lo olvidas, el registro de la exportación lo dice). Los originales de 4K o más
+los lee la tarjeta gráfica, si sabe hacerlo sin cambiar ni un píxel. Las piezas se unen sin recodificar, así que no hace falta mucha memoria, pero sí disco libre (un 4K ocupa unos 30 MB por
 segundo de vídeo mientras se hace). Si falta espacio, se para antes de empezar. Si a un clip le falta memoria, se repite en dos pasos, que gastan menos; si aun así no llega, la exportación se detiene con un aviso
 (prueba con 1080p o cierra otras aplicaciones). Tras un primer render, la app
 estima el tiempo con lo que tardó el anterior de cada perfil (solo cuenta el render del máster, y solo si en
